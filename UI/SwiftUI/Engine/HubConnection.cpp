@@ -1,0 +1,57 @@
+/*
+ * Copyright (c) 2026, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <AK/Format.h>
+#include <LibCore/Process.h>
+#include <UI/SwiftUI/Engine/HubConnection.h>
+
+namespace Ladybird {
+
+static SwiftUIHubConnection* s_the;
+
+SwiftUIHubConnection::SwiftUIHubConnection(NonnullOwnPtr<IPC::Transport> transport)
+    : HubClientDefaults(move(transport))
+{
+    s_the = this;
+}
+
+SwiftUIHubConnection::~SwiftUIHubConnection()
+{
+    // NB: A connection can outlive the one that took its place, as when a launch connects to a second Hub.
+    if (s_the == this)
+        s_the = nullptr;
+}
+
+SwiftUIHubConnection* SwiftUIHubConnection::the_if_connected()
+{
+    return s_the;
+}
+
+void SwiftUIHubConnection::did_initialize()
+{
+    m_did_initialize = true;
+    set_peer_owns_this_process(true);
+}
+
+void SwiftUIHubConnection::did_ignore_message(StringView name)
+{
+    if (m_ignored_messages.set(name) != AK::HashSetResult::InsertedNewEntry)
+        return;
+    m_ignored_message_names.append(name);
+    dbgln("SwiftUI: No handler yet for the Hub's message {}", name);
+}
+
+void SwiftUIHubConnection::die()
+{
+    // NB: A Hub that ends before answering initialize() has just found that there is nothing for us to do.
+    if (!m_did_initialize)
+        return;
+
+    // The UI has nothing left to show without the Hub. This matches the Qt frontend.
+    Core::Process::terminate_immediately(1);
+}
+
+}

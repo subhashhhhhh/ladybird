@@ -12,6 +12,7 @@
 #include <LibWebCommon/WebView/Utilities.h>
 
 #include "EventLoopImplementationMacOS.h"
+#include <UI/SwiftUI/Engine/HubLauncher.h>
 
 #import "LadybirdBridge.h"
 
@@ -80,6 +81,97 @@ static ByteString to_byte_string(NSString* string)
 + (NSString*)resourceRoot
 {
     return to_ns_string(WebView::s_ladybird_resource_root);
+}
+
+@end
+
+// NB: Never destroyed: the connection must not be torn down by static destructors after the event loop is gone. The Hub
+//     ends with this process.
+static Ladybird::HubLaunch* s_hub_launch;
+static LBHubState s_hub_state = LBHubStateNotLaunched;
+static NSString* s_hub_failure_reason;
+
+@implementation LBHub
+
++ (LBHubState)launch
+{
+    VERIFY([NSThread isMainThread]);
+    VERIFY(s_main_event_loop);
+    if (s_hub_state != LBHubStateNotLaunched)
+        return s_hub_state;
+
+    // AppKit reads its own options (-NSDocumentRevisionsDebugMode YES, -ApplePersistenceIgnoreState YES, ...) from argv
+    // too. The Hub would take them for URLs.
+    Vector<ByteString> arguments;
+    auto* process_arguments = [[NSProcessInfo processInfo] arguments];
+    for (NSUInteger i = 1; i < process_arguments.count; ++i) {
+        NSString* argument = process_arguments[i];
+        if ([argument hasPrefix:@"-NS"] || [argument hasPrefix:@"-Apple"]) {
+            ++i;
+            continue;
+        }
+        arguments.append(to_byte_string(argument));
+    }
+
+    auto launch = Ladybird::launch_hub(arguments);
+    if (launch.is_error()) {
+        s_hub_failure_reason = to_ns_string(ByteString::formatted("{}", launch.error()));
+        s_hub_state = LBHubStateFailed;
+        return s_hub_state;
+    }
+
+    s_hub_launch = new Ladybird::HubLaunch(launch.release_value());
+    s_hub_state = s_hub_launch->connection ? LBHubStateConnected : LBHubStateEnded;
+    return s_hub_state;
+}
+
++ (void)notifyUIDidStart
+{
+    if (s_hub_state != LBHubStateConnected)
+        return;
+    // NB: Messages to the Hub arrive in order, so this comes after whatever the windows have asked to show.
+    s_hub_launch->connection->async_ui_did_start();
+}
+
++ (LBHubState)state
+{
+    return s_hub_state;
+}
+
++ (int)exitStatus
+{
+    if (s_hub_state != LBHubStateEnded)
+        return 0;
+    return s_hub_launch->exit_status.value_or(0);
+}
+
++ (nullable NSString*)failureReason
+{
+    return s_hub_failure_reason;
+}
+
++ (pid_t)processIdentifier
+{
+    if (s_hub_state != LBHubStateConnected)
+        return 0;
+    return s_hub_launch->process->pid();
+}
+
++ (nullable NSString*)configDirectory
+{
+    if (s_hub_state != LBHubStateConnected)
+        return nil;
+    return to_ns_string(s_hub_launch->initial_state->config_directory);
+}
+
++ (NSArray<NSString*>*)unhandledMessageNames
+{
+    auto* names = [NSMutableArray array];
+    if (s_hub_state == LBHubStateConnected) {
+        for (auto name : s_hub_launch->connection->ignored_message_names())
+            [names addObject:to_ns_string(name)];
+    }
+    return names;
 }
 
 @end

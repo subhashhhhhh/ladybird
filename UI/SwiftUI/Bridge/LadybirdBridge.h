@@ -34,4 +34,39 @@ NS_ASSUME_NONNULL_BEGIN
 
 @end
 
+typedef NS_ENUM(NSInteger, LBHubState) {
+    // launch: has not been called.
+    LBHubStateNotLaunched,
+    // The Hub answered, and the browser runs.
+    LBHubStateConnected,
+    // The Hub found nothing for this launch to do and ended, as when another Ladybird with this profile took its URLs.
+    LBHubStateEnded,
+    // The Hub could not be started or connected to.
+    LBHubStateFailed,
+};
+
+// The browser's Hub process, which the app starts and talks to over IPC.
+@interface LBHub : NSObject
+
+// Starts ladybird-hub with the app's command-line arguments (without AppKit's own -NS/-Apple options), and waits for
+// it to answer. Call once, on the main thread, after +[LBEnvironment initializePlatform]. Blocks until the Hub answers.
++ (LBHubState)launch;
+
+// Tells the Hub that the UI has asked for what its windows start out showing.
++ (void)notifyUIDidStart;
+
+@property (class, readonly) LBHubState state;
+// When the state is LBHubStateEnded, how the Hub ended. Otherwise 0.
+@property (class, readonly) int exitStatus;
+// When the state is LBHubStateFailed, why. Otherwise nil.
+@property (class, readonly, copy, nullable) NSString* failureReason;
+// The Hub's process ID, or 0 when not connected.
+@property (class, readonly) pid_t processIdentifier;
+// Where the Hub keeps this profile's settings, or nil when not connected.
+@property (class, readonly, copy, nullable) NSString* configDirectory;
+// The Hub's messages that arrived with no handler yet, in the order they first arrived.
+@property (class, readonly, copy) NSArray<NSString*>* unhandledMessageNames;
+
+@end
+
 NS_ASSUME_NONNULL_END

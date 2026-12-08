@@ -40,6 +40,9 @@ struct BrowserWindowView: View {
                     Label("Engine event loop: \(heartbeat) ticks", systemImage: heartbeat > 0 ? "waveform.path.ecg" : "hourglass")
                         .font(.callout.monospacedDigit())
                         .accessibilityIdentifier("engine-heartbeat")
+                    // Whether the app started the Hub and connected to it (LAD-9). Read again on every tick, as the
+                    // Hub's messages keep arriving.
+                    HubStatusView(tick: heartbeat)
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -52,6 +55,8 @@ struct BrowserWindowView: View {
             LBEnvironment.startHeartbeat(withInterval: 1) { count in
                 heartbeat = count
             }
+            // NB: Sent once the window shows what it starts out with, as the Qt frontend does after opening its windows.
+            LBHub.notifyUIDidStart()
         }
     }
 }
@@ -97,6 +102,45 @@ struct HelperStatus: Identifiable {
     static func current() -> [HelperStatus] {
         ["ladybird-hub", "ladybird-render", "ladybird-net", "ladybird-gpu"].map {
             HelperStatus(name: $0, path: LBEnvironment.path(forHelperProcess: $0))
+        }
+    }
+}
+
+private struct HubStatusView: View {
+    // Only there so the view is read again on each heartbeat tick.
+    let tick: Int
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label(summary, systemImage: LBHub.state == .connected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                .foregroundStyle(LBHub.state == .connected ? Color.green : Color.orange)
+                .accessibilityIdentifier("hub-status")
+            if LBHub.state == .connected {
+                Text("Profile: \(LBHub.configDirectory ?? "?")")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Text("Hub messages with no handler yet: \(LBHub.unhandledMessageNames.count)")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("hub-unhandled-messages")
+            }
+        }
+    }
+
+    private var summary: String {
+        switch LBHub.state {
+        case .connected:
+            return "Hub: connected, pid \(LBHub.processIdentifier)"
+        case .ended:
+            // FIXME: The Qt frontend ends the app here, as another Ladybird took over. Do the same once this app is the
+            //        browser people use; until then, saying so is more useful than vanishing.
+            return "Hub: ended with status \(LBHub.exitStatus). Is another Ladybird using this profile?"
+        case .failed:
+            return "Hub: failed to start: \(LBHub.failureReason ?? "unknown reason")"
+        case .notLaunched:
+            return "Hub: not started"
+        @unknown default:
+            return "Hub: unknown state"
         }
     }
 }

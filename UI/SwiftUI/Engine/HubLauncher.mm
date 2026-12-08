@@ -1,0 +1,152 @@
+/*
+ * Copyright (c) 2026, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <AK/AtomicRefCounted.h>
+#include <AK/Hex.h>
+#include <LibCore/MachPort.h>
+#include <LibCore/System.h>
+#include <LibIPC/Encoder.h>
+#include <LibIPC/MachBootstrapListener.h>
+#include <LibIPC/Transport.h>
+#include <LibIPC/TransportBootstrapMach.h>
+#include <LibWebCommon/WebView/Utilities.h>
+#include <UI/Qt/LaunchURLsMacOS.h>
+#include <UI/Qt/ScrollbarPreferencesMac.h>
+#include <UI/SwiftUI/Engine/HubLauncher.h>
+
+#import <AppKit/AppKit.h>
+
+namespace Ladybird {
+
+// What the Hub gets its end of the connection from. The thread that answers the Hub can outlive connecting.
+struct HubBootstrap : public AtomicRefCounted<HubBootstrap> {
+    IPC::TransportBootstrapMachServer server;
+};
+
+static ErrorOr<ByteString> hub_executable_path()
+{
+    for (auto const& path : TRY(WebView::get_paths_for_helper_process("ladybird-hub"sv))) {
+        if (!Core::System::access(path, X_OK).is_error())
+            return path;
+    }
+    return Error::from_string_literal("Unable to find the Hub");
+}
+
+static String string_from_ns_string(NSString* string)
+{
+    return MUST(String::from_utf8(StringView { [string UTF8String], strlen([string UTF8String]) }));
+}
+
+Hub::UIInfo current_ui_info()
+{
+    Hub::UIInfo info;
+
+    // NB: On macOS, WebContent resolves system-ui with CoreText, so neither font family is sent, as in the Qt frontend.
+    auto* appearance = [[NSApplication sharedApplication] effectiveAppearance];
+    auto is_dark = [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
+    info.interface_color_scheme = is_dark ? Web::CSS::PreferredColorScheme::Dark : Web::CSS::PreferredColorScheme::Light;
+
+    // FIXME: Say yes to each of these once the SwiftUI app has it.
+    info.supports_picture_in_picture = false;
+    info.has_location_source = false;
+    info.has_translator = false;
+    info.has_spell_checker = false;
+    info.spell_checker_learns_for_every_tag = false;
+    info.spell_checker_can_suggest = false;
+    info.supports_selection_clipboard = false;
+    info.supports_system_menu_bar = true;
+    info.supports_vertical_tabs = true;
+    info.supports_private_browsing_windows = false;
+    info.supports_client_side_window_decorations = false;
+
+    // As the Qt frontend on macOS reports them.
+    info.reports_scroll_momentum = true;
+    info.scrolls_elastically = true;
+    info.scrollbar_track_press_jumps = scrollbar_track_press_jumps();
+    info.scrollbars_always_shown = scrollbars_always_shown();
+
+    auto* workspace = [NSWorkspace sharedWorkspace];
+    info.prefers_reduced_motion = [workspace accessibilityDisplayShouldReduceMotion];
+    info.prefers_more_contrast = [workspace accessibilityDisplayShouldIncreaseContrast];
+
+    // The system's languages, most preferred first, as BCP 47 tags.
+    for (NSString* language in [NSLocale preferredLanguages])
+        info.preferred_languages.append(string_from_ns_string(language));
+
+    return info;
+}
+
+ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)
+{
+    VERIFY(pthread_main_np());
+    auto hub_path = TRY(hub_executable_path());
+
+    IPC::MessageBuffer ui_info_buffer;
+    IPC::Encoder encoder { ui_info_buffer };
+    TRY(encoder.encode(current_ui_info()));
+
+    Vector<ByteString> hub_arguments = browser_arguments;
+    // NB: When macOS launches the browser to open a URL or a file, the URL is in a launch Apple event to this process,
+    //     never in argv. The Hub opens it like a URL from the command line.
+    hub_arguments.extend(take_urls_from_launch_apple_events());
+    hub_arguments.append(ByteString::formatted("--ui-info={}", encode_hex(ui_info_buffer.data().span())));
+    hub_arguments.append(ByteString::formatted("--ui-pid={}", Core::System::getpid()));
+
+    // NB: This must answer while the main thread waits for the Hub to initialize, so it answers on its own thread.
+    auto hub_bootstrap = adopt_ref(*new HubBootstrap);
+    IPC::MachBootstrapListener bootstrap_listener { WebView::mach_server_name_for_process("Ladybird-UI"sv, Core::System::getpid()) };
+    if (!bootstrap_listener.is_initialized())
+        return Error::from_string_literal("Unable to start the Mach server for the Hub");
+    bootstrap_listener.on_bootstrap_request = [hub_bootstrap](IPC::MachBootstrapListener::BootstrapRequest request) {
+        if (auto result = hub_bootstrap->server.handle_bootstrap_request(request.pid, move(request.reply_port)); result.is_error())
+            dbgln("Unable to bootstrap the Hub: {}", result.error());
+    };
+    hub_arguments.append(ByteString::formatted("--ui-mach-server={}", bootstrap_listener.server_port_name()));
+
+    Core::ProcessSpawnOptions spawn_options {
+        .name = "ladybird-hub"sv,
+        .executable = hub_path,
+        .arguments = hub_arguments,
+    };
+
+    auto port_a_recv = TRY(Core::MachPort::create_with_right(Core::MachPort::PortRight::Receive));
+    auto port_a_send = TRY(port_a_recv.insert_right(Core::MachPort::MessageRight::MakeSend));
+    auto port_b_recv = TRY(Core::MachPort::create_with_right(Core::MachPort::PortRight::Receive));
+    auto port_b_send = TRY(port_b_recv.insert_right(Core::MachPort::MessageRight::MakeSend));
+
+    // The Hub may receive startup messages before it has constructed its transport.
+    IPC::Transport::raise_receive_queue_limit(port_b_recv);
+
+    auto transport = TRY(IPC::Transport::create(move(port_a_recv), move(port_b_send)));
+
+    Optional<Core::Process> spawned_process;
+    {
+        MutexLocker child_registration_locker(hub_bootstrap->server.child_registration_lock());
+        spawned_process = TRY(Core::Process::spawn(spawn_options));
+        hub_bootstrap->server.register_child_transport(spawned_process->pid(), IPC::TransportBootstrapMachPorts { move(port_b_recv), move(port_a_send) });
+    }
+    auto process = spawned_process.release_value();
+
+    HubLaunch launch;
+    auto connection = adopt_ref(*new SwiftUIHubConnection(move(transport)));
+
+    // The Hub can find that there is nothing for us to do, as when another process has this profile and takes our URLs.
+    // It ends right away then.
+    // FIXME: The Qt frontend offers to end a browser with this profile that doesn't answer, and tries again. Do that.
+    auto state_or_error = connection->try_initialize();
+    if (state_or_error.is_error()) {
+        launch.exit_status = TRY(process.wait_for_termination());
+        return launch;
+    }
+
+    connection->did_initialize();
+    launch.connection = move(connection);
+    launch.process = move(process);
+    launch.initial_state = state_or_error.release_value();
+    return launch;
+}
+
+}

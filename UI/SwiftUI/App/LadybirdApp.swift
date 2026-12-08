@@ -11,6 +11,8 @@ import SwiftUI
 struct LadybirdApp: App {
     init() {
         LBEnvironment.initializePlatform()
+        // Blocks until the Hub answers, as the Qt frontend does before showing anything. The window says how it went.
+        LBHub.launch()
     }
 
     var body: some Scene {

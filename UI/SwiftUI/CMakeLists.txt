@@ -26,15 +26,55 @@ enable_language(Swift)
 
 # The bridge is the only place where Swift meets the engine's C++. Swift sees nothing but the plain Objective-C header
 # in Bridge/LadybirdBridge.h, through Bridge/module.modulemap.
+# The Hub sends the UI many kinds of message, and upstream changes them most days. The SwiftUI HubConnection overrides
+# only those it handles; HubClientDefaults, generated from the Hub's endpoint, logs the rest (Engine/HubConnection.h).
+set(ladybird_swiftui_hub_client_endpoint "${CMAKE_BINARY_DIR}/Services/Hub/HubClientEndpoint.h")
+set(ladybird_swiftui_hub_client_defaults "${CMAKE_CURRENT_BINARY_DIR}/HubClientDefaults.h")
+add_custom_command(
+    OUTPUT "${ladybird_swiftui_hub_client_defaults}"
+    COMMAND "${CMAKE_COMMAND}" -DINPUT=${ladybird_swiftui_hub_client_endpoint} -DOUTPUT=${ladybird_swiftui_hub_client_defaults}
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/Engine/GenerateHubClientDefaults.cmake"
+    DEPENDS "${ladybird_swiftui_hub_client_endpoint}" Engine/GenerateHubClientDefaults.cmake
+    COMMENT "Generating HubClientDefaults.h"
+    VERBATIM
+)
+
 add_library(ladybird_swiftui_bridge STATIC
     Bridge/EventLoopImplementationMacOS.mm
     Bridge/LadybirdBridge.mm
+    Engine/HubConnection.cpp
+    Engine/HubLauncher.mm
+    "${ladybird_swiftui_hub_client_defaults}"
 )
-# NB: Both files use ARC, as the AppKit port did. ARC leaves CoreFoundation objects alone, so the event loop's CFRelease
+# NB: The Objective-C++ files use ARC, as the AppKit port did. ARC leaves CoreFoundation objects alone, so the event loop's CFRelease
 #     calls still apply.
 target_compile_options(ladybird_swiftui_bridge PRIVATE -fobjc-arc)
 target_include_directories(ladybird_swiftui_bridge PRIVATE ${LADYBIRD_SOURCE_DIR} ${LADYBIRD_SOURCE_DIR}/Services)
-target_link_libraries(ladybird_swiftui_bridge PUBLIC AK LibCore LibWebCommon "-framework Foundation" "-framework AppKit")
+target_link_libraries(ladybird_swiftui_bridge PUBLIC AK LibCore LibIPC LibWebCommon ladybird_swiftui_shared hubipc "-framework Foundation" "-framework AppKit")
+
+# LAD-6: Qt-free files of the Qt frontend, compiled where they are rather than moved, so upstream's fixes to them reach us
+# with no merge conflicts. Qt is not on this library's include path, so a file that starts using Qt fails here, loudly.
+# Add a file only once a feature needs it, and only if it builds without any other UI/Qt file that uses Qt.
+set(ladybird_swiftui_shared_qt_files
+    BookmarkStore.cpp
+    DownloadPresentation.cpp
+    LaunchURLsMacOS.cpp
+    SessionHistorySnapshotStorage.cpp
+    SessionStore.cpp
+    WindowCloseCoordinator.cpp
+    # NB: These are built without ARC, as in UI/Qt.
+    Conversions.mm
+    ExternalURLHandler.mm
+    ScrollbarPreferencesMac.mm
+)
+list(TRANSFORM ladybird_swiftui_shared_qt_files PREPEND "${LADYBIRD_SOURCE_DIR}/UI/Qt/")
+add_library(ladybird_swiftui_shared STATIC ${ladybird_swiftui_shared_qt_files})
+target_include_directories(ladybird_swiftui_shared PUBLIC ${LADYBIRD_SOURCE_DIR} ${LADYBIRD_SOURCE_DIR}/Services)
+# NB: As for the Qt UI (UI/CMakeLists.txt): on macOS the Hub is a process of its own, which the UI reaches only by IPC.
+target_compile_definitions(ladybird_swiftui_shared PUBLIC LADYBIRD_HUB_IN_OWN_PROCESS)
+target_link_libraries(ladybird_swiftui_shared PUBLIC
+    AK LibCore LibDatabase LibFileSystem LibGfx LibIPC LibThreading LibURL LibWebView hubipc
+    "-framework Carbon" "-framework Cocoa")
 
 set(ladybird_swiftui_bundle_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Ladybird SwiftUI.app")
 
