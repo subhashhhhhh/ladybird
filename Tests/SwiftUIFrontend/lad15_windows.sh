@@ -285,7 +285,7 @@ expect "popup-shows-its-site" "popup-site: '$(In=Paint ax read popup-site)'" bas
 "$X" key "$P" w cmd,shift
 expect "popup-closes-with-command-shift-w" "windows: $(titles), were $n_w" until_ 5 is "$n_w" wins
 n="$(At="$L" rows)"
-"$X" click "$P" $(At="$L" page_point 10 70)
+"$X" click "$P" $(At="$L" page_point 5 63) # The link: 40 px text from 60% down.
 sleep 2
 expect "target-blank-opens-a-tab-in-the-same-window" "windows: $(titles), rows: $(At="$L" row_titles)" \
     bash -c "[[ \$('$D' $P windows) == $n_w && \$(AXDRIVER_WINDOW_AT='$L' '$D' $P count tab-row) == $((n + 1)) ]]"
