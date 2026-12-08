@@ -54,6 +54,55 @@ final class TabModel: Identifiable {
     // The page asks whether to leave it (beforeunload). The window asks the user and answers once: true to leave.
     var onBeforeUnloadRequest: ((@escaping (Bool) -> Void) -> Void)?
 
+    // A dialog the page shows (alert(), confirm() or prompt()), which waits for the user. It shows over the tab's page
+    // whenever the tab is shown; a tab in the background keeps it until the user comes to it.
+    struct PageDialog: Identifiable {
+        let id = UUID()
+        let kind: LBPageDialogKind
+        // Who asks: "example.com says".
+        let title: String
+        let message: String
+        // What a prompt holds, which starts as the page's default.
+        var text: String
+        // After the first dialog of a page, the user can stop it from showing more.
+        let offersToBlockFurtherDialogs: Bool
+        var blocksFurtherDialogs = false
+        // Bumped when WebDriver changes the text, so the field selects it again.
+        var textRevision = 0
+    }
+    var pageDialog: PageDialog?
+    // A dialog waits in a tab the user isn't looking at.
+    var hasWaitingDialog: Bool { pageDialog != nil || datePicker != nil }
+    private var dialogsShownByDocument = 0
+    private var dialogsAreBlockedForDocument = false
+    private var dialogsAreSuppressedUntilNavigation = false
+    private var documentURL: URL?
+
+    // A <select>'s dropdown, which opens at a point of the page view, in points from its top-left.
+    struct SelectDropdown: Identifiable {
+        let id = UUID()
+        let position: CGPoint
+        let minimumWidth: CGFloat
+        let items: [LBSelectItem]
+    }
+    var selectDropdown: SelectDropdown?
+
+    // An <input> that picks a date, month, week, time or both, as text in the form HTML gives for its type.
+    struct DatePicker: Identifiable {
+        let id = UUID()
+        let inputType: String
+        var value: String
+        let minimum: String
+        let maximum: String
+    }
+    var datePicker: DatePicker?
+
+    // The pickers that are windows of their own (files and colors), which the window opens for the tab.
+    var onFilePickerRequest: ((_ allowsMultipleFiles: Bool, _ acceptedTypeIdentifiers: [String]) -> Void)?
+    var onColorPickerRequest: ((NSColor) -> Void)?
+    private(set) var isFilePickerOpen = false
+    private(set) var isColorPickerOpen = false
+
     // A new, blank tab. Nil if the Hub isn't connected.
     convenience init?(isPrivate: Bool = false) {
         guard let tab = LBTab.openPrivateTab(isPrivate) else { return nil }
@@ -76,6 +125,65 @@ final class TabModel: Identifiable {
         tab.onCloseRequest = { [weak self] in
             MainActor.assumeIsolated { self?.onCloseRequest?() }
         }
+        tab.onDialogRequest = { [weak self] kind, message, defaultText in
+            MainActor.assumeIsolated { self?.showDialog(kind, message: message, defaultText: defaultText) }
+        }
+        tab.onDialogTextChange = { [weak self] text in
+            MainActor.assumeIsolated {
+                guard let self, self.pageDialog?.kind == .prompt else { return }
+                self.pageDialog?.text = text
+                self.pageDialog?.textRevision += 1
+            }
+        }
+        tab.onDialogAcceptRequest = { [weak self] in
+            MainActor.assumeIsolated { self?.answerDialog(accepted: true) }
+        }
+        tab.onDialogDismissRequest = { [weak self] in
+            MainActor.assumeIsolated { self?.answerDialog(accepted: false) }
+        }
+        tab.onBrowserInitiatedNavigation = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                // NB: The page is going, and dialogs its unload handlers show would only be in the way, as in the Qt
+                //     frontend.
+                self.dialogsAreSuppressedUntilNavigation = true
+                self.answerDialog(accepted: false)
+                self.closeSelectDropdown(itemID: nil)
+                self.closeDatePicker(value: nil)
+            }
+        }
+        tab.onSelectDropdownRequest = { [weak self] position, minimumWidth, items in
+            MainActor.assumeIsolated {
+                self?.selectDropdown = SelectDropdown(position: position, minimumWidth: minimumWidth, items: items)
+            }
+        }
+        tab.onDatePickerRequest = { [weak self] inputType, value, minimum, maximum in
+            MainActor.assumeIsolated {
+                self?.datePicker = DatePicker(inputType: inputType, value: value, minimum: minimum, maximum: maximum)
+            }
+        }
+        tab.onFilePickerRequest = { [weak self] allowsMultipleFiles, types in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isFilePickerOpen = true
+                guard let handler = self.onFilePickerRequest else {
+                    self.closeFilePicker(paths: [])
+                    return
+                }
+                handler(allowsMultipleFiles, types)
+            }
+        }
+        tab.onColorPickerRequest = { [weak self] color in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.isColorPickerOpen = true
+                guard let handler = self.onColorPickerRequest else {
+                    self.updateColorPicker(nil, closed: true)
+                    return
+                }
+                handler(color)
+            }
+        }
         tab.onBeforeUnloadRequest = { [weak self] answer in
             MainActor.assumeIsolated {
                 guard let handler = self?.onBeforeUnloadRequest else {
@@ -97,6 +205,69 @@ final class TabModel: Identifiable {
         }
     }
 
+    // MARK: Dialogs and pickers
+
+    private func showDialog(_ kind: LBPageDialogKind, message: String, defaultText: String?) {
+        if dialogsAreSuppressedUntilNavigation || dialogsAreBlockedForDocument {
+            tab.answerDialogAccepted(false, text: nil)
+            return
+        }
+        dialogsShownByDocument += 1
+        pageDialog = PageDialog(
+            kind: kind,
+            title: Self.dialogTitle(for: url),
+            message: message,
+            text: defaultText ?? "",
+            offersToBlockFurtherDialogs: dialogsShownByDocument > 1)
+    }
+
+    // A dialog says which site it comes from, as other browsers' do, so that a page can't pass one off as the browser's.
+    private static func dialogTitle(for url: URL?) -> String {
+        // NB: A page with no host (as a data: URL), whose origin is opaque, can't be named.
+        guard let url, let host = url.host(percentEncoded: false), !host.isEmpty else { return "This page says" }
+        let name = url.port.map { "\(host):\($0)" } ?? host
+        return "\(name) says"
+    }
+
+    // Answers the page's dialog: OK, or Cancel (or the dialog going away). A prompt answers with its text.
+    func answerDialog(accepted: Bool) {
+        guard let dialog = pageDialog else { return }
+        if UserDefaults.standard.bool(forKey: "LadybirdLogDialogs") {
+            NSLog("Ladybird answers a dialog (accepted: %d) from:\n%@", accepted, Thread.callStackSymbols.prefix(12).joined(separator: "\n"))
+        }
+        pageDialog = nil
+        if dialog.blocksFurtherDialogs {
+            dialogsAreBlockedForDocument = true
+        }
+        tab.answerDialogAccepted(accepted, text: dialog.kind == .prompt ? dialog.text : nil)
+    }
+
+    func closeSelectDropdown(itemID: UInt32?) {
+        guard selectDropdown != nil else { return }
+        selectDropdown = nil
+        tab.closeSelectDropdown(withItemID: itemID.map { Int64($0) } ?? -1)
+    }
+
+    func closeDatePicker(value: String?) {
+        guard datePicker != nil else { return }
+        datePicker = nil
+        tab.closeDatePicker(withValue: value)
+    }
+
+    func closeFilePicker(paths: [String]) {
+        guard isFilePickerOpen else { return }
+        isFilePickerOpen = false
+        tab.closeFilePicker(withPaths: paths)
+    }
+
+    func updateColorPicker(_ color: NSColor?, closed: Bool) {
+        guard isColorPickerOpen else { return }
+        if closed {
+            isColorPickerOpen = false
+        }
+        tab.updateColorPicker(color, closed: closed)
+    }
+
     // The name the tab goes by in the sidebar and the window's title.
     var displayTitle: String {
         if !title.isEmpty { return title }
@@ -112,7 +283,8 @@ final class TabModel: Identifiable {
     // Loads what was typed into the address field. False if it isn't a URL or something to make one of.
     @discardableResult
     func load(userInput: String) -> Bool {
-        tab.loadUserInput(userInput)
+        leavePage()
+        return tab.loadUserInput(userInput)
     }
 
     // Closes the page now, so it stops running. The window calls this when it closes: SwiftUI may keep the window's
@@ -124,10 +296,33 @@ final class TabModel: Identifiable {
 
     var isClosed: Bool { tab.isClosed }
 
-    func load(_ url: URL) { tab.load(url) }
-    func goBack() { tab.goBack() }
-    func goForward() { tab.goForward() }
-    func reload() { tab.reload() }
+    func load(_ url: URL) {
+        leavePage()
+        tab.load(url)
+    }
+    func goBack() {
+        leavePage()
+        tab.goBack()
+    }
+    func goForward() {
+        leavePage()
+        tab.goForward()
+    }
+    func reload() {
+        leavePage()
+        tab.reload()
+    }
+
+    // The user navigates the page themselves, which answers what it asked as cancelled first, so that the page has its
+    // answer before it goes. (The Hub tells of the navigation too, through onBrowserInitiatedNavigation, but only once
+    // it has started.)
+    private func leavePage() {
+        guard pageDialog != nil || selectDropdown != nil || datePicker != nil else { return }
+        dialogsAreSuppressedUntilNavigation = true
+        answerDialog(accepted: false)
+        closeSelectDropdown(itemID: nil)
+        closeDatePicker(value: nil)
+    }
     func stopLoading() { tab.stopLoading() }
     func zoomIn() { tab.zoomIn() }
     func zoomOut() { tab.zoomOut() }
@@ -138,7 +333,19 @@ final class TabModel: Identifiable {
         tab.close()
     }
 
+    private static func withoutFragment(_ url: URL) -> URL {
+        guard var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        components.fragment = nil
+        return components.url ?? url
+    }
+
+    // The user chose to stay on a page that asked before it was left, so the page may show dialogs again.
+    func pageWasNotLeft() {
+        dialogsAreSuppressedUntilNavigation = false
+    }
+
     private func refresh() {
+        let wasLoading = isLoading
         title = tab.title
         url = tab.url
         siteForDisplay = tab.siteForDisplay ?? ""
@@ -147,6 +354,16 @@ final class TabModel: Identifiable {
         canGoForward = tab.canGoForward
         zoomLevel = tab.zoomLevel
         favicon = tab.favicon
+        // NB: A navigation within the document (to a fragment) keeps its dialog count, as the document stays.
+        if url.map(Self.withoutFragment) != documentURL.map(Self.withoutFragment) {
+            documentURL = url
+            dialogsShownByDocument = 0
+            dialogsAreBlockedForDocument = false
+            dialogsAreSuppressedUntilNavigation = false
+        } else if wasLoading && !isLoading {
+            // A navigation the browser started that stayed on the document (a reload, or one the page stopped).
+            dialogsAreSuppressedUntilNavigation = false
+        }
         changeCount += 1
     }
 }

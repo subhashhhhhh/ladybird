@@ -16,9 +16,14 @@
 #include <AK/kmalloc.h>
 #include <Hub/HubClientEndpoint.h>
 #include <LibGfx/Bitmap.h>
+#include <LibGfx/Color.h>
 #include <LibGfx/Cursor.h>
 #include <LibWebCommon/HTML/ActivateTab.h>
+#include <LibWebCommon/HTML/ColorPickerUpdateState.h>
+#include <LibWebCommon/HTML/FileFilter.h>
 #include <LibWebCommon/HTML/PreparedNavigationDescriptor.h>
+#include <LibWebCommon/HTML/SelectItem.h>
+#include <LibWebCommon/HTML/SelectedFile.h>
 #include <LibWebCommon/HTML/WebViewHints.h>
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibURL/URL.h>
@@ -124,6 +129,35 @@ public:
     void request_close_preflight(Function<void(bool may_close)>);
     // The page asks whether to leave it, as it has unsaved changes. The UI asks the user and answers once.
     Function<void(Function<void(bool leave)>)> on_request_before_unload;
+
+    // The page's dialogs: alert(), confirm() and prompt(). The page waits until the dialog is answered, once, with the
+    // matching *_closed(). A view with no handler answers as a dismissed dialog would. WebDriver can type into a prompt,
+    // accept or dismiss the dialog, through the on_request_* below them.
+    Function<void(Utf16String const& message)> on_request_alert;
+    Function<void(Utf16String const& message)> on_request_confirm;
+    Function<void(Utf16String const& message, Utf16String const& default_value)> on_request_prompt;
+    Function<void(Utf16String const& text)> on_request_set_prompt_text;
+    Function<void()> on_request_accept_dialog;
+    Function<void()> on_request_dismiss_dialog;
+    void alert_closed();
+    void confirm_closed(bool accepted);
+    void prompt_closed(Optional<Utf16String> response);
+    // The user is about to navigate the view themselves (the address field, reload, back or forward). A dialog the page
+    // shows is dismissed, as the page it belongs to is going.
+    Function<void()> on_before_browser_initiated_navigation;
+
+    // The page's form controls that pick with the browser's UI: a <select>'s dropdown, a file, a color and a date. Each is
+    // answered once; a view with no handler answers as if the user cancelled. The dropdown opens at a point of the view,
+    // in device pixels, at least as wide as given, also in device pixels.
+    Function<void(Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem>)> on_request_select_dropdown;
+    Function<void(Web::HTML::FileFilter const&, Web::HTML::AllowMultipleFiles)> on_request_file_picker;
+    Function<void(Color current_color)> on_request_color_picker;
+    Function<void(Utf16String const& input_type, Utf16String const& value, Utf16String const& minimum, Utf16String const& maximum)> on_request_date_picker;
+    void select_dropdown_closed(Optional<u32> selected_item_id);
+    void file_picker_closed(Vector<Web::HTML::SelectedFile>);
+    // A color picker can tell the page of each color the user tries, before the one they pick when it closes.
+    void color_picker_update(Optional<Color>, Web::HTML::ColorPickerUpdateState);
+    void date_picker_closed(Optional<Utf16String> picked_value);
 
     // Input. Each event goes to the Hub with a number, and the UI keeps the event's browser_data (such as the NSEvent it
     // came from) under that number until the Hub is done with it. A key event that the page did not use comes back

@@ -135,6 +135,17 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_activate_tab = nullptr;
     view->on_close_request = nullptr;
     view->on_request_before_unload = nullptr;
+    view->on_request_alert = nullptr;
+    view->on_request_confirm = nullptr;
+    view->on_request_prompt = nullptr;
+    view->on_request_set_prompt_text = nullptr;
+    view->on_request_accept_dialog = nullptr;
+    view->on_request_dismiss_dialog = nullptr;
+    view->on_before_browser_initiated_navigation = nullptr;
+    view->on_request_select_dropdown = nullptr;
+    view->on_request_file_picker = nullptr;
+    view->on_request_color_picker = nullptr;
+    view->on_request_date_picker = nullptr;
     view->on_unhandled_key_event = nullptr;
     view->on_cursor_change = nullptr;
     view->on_tooltip_change = nullptr;
@@ -239,6 +250,48 @@ void SwiftUIView::request_close_preflight(Function<void(bool may_close)> on_comp
     auto request_id = m_next_request_id++;
     m_pending_close_preflights.set(request_id, move(on_complete));
     hub->async_view_request_close_preflight(m_view_id, request_id);
+}
+
+void SwiftUIView::alert_closed()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
+        hub->async_view_alert_closed(m_view_id);
+}
+
+void SwiftUIView::confirm_closed(bool accepted)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
+        hub->async_view_confirm_closed(m_view_id, accepted);
+}
+
+void SwiftUIView::prompt_closed(Optional<Utf16String> response)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
+        hub->async_view_prompt_closed(m_view_id, move(response));
+}
+
+void SwiftUIView::select_dropdown_closed(Optional<u32> selected_item_id)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
+        hub->async_view_select_dropdown_closed(m_view_id, selected_item_id);
+}
+
+void SwiftUIView::file_picker_closed(Vector<Web::HTML::SelectedFile> selected_files)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
+        hub->async_view_file_picker_closed(m_view_id, move(selected_files));
+}
+
+void SwiftUIView::color_picker_update(Optional<Color> picked_color, Web::HTML::ColorPickerUpdateState state)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
+        hub->async_view_color_picker_update(m_view_id, picked_color, state);
+}
+
+void SwiftUIView::date_picker_closed(Optional<Utf16String> picked_value)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
+        hub->async_view_date_picker_closed(m_view_id, move(picked_value));
 }
 
 void SwiftUIView::did_finish_close_preflight(u64 request_id, bool may_close)

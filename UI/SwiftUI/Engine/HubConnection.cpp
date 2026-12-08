@@ -214,6 +214,86 @@ void SwiftUIHubConnection::view_request_before_unload(u64 view_id, u64 answer_id
     });
 }
 
+void SwiftUIHubConnection::view_request_alert(u64 view_id, Utf16String message)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_alert)
+        view->on_request_alert(message);
+    else
+        async_view_alert_closed(view_id);
+}
+
+void SwiftUIHubConnection::view_request_confirm(u64 view_id, Utf16String message)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_confirm)
+        view->on_request_confirm(message);
+    else
+        async_view_confirm_closed(view_id, false);
+}
+
+void SwiftUIHubConnection::view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_prompt)
+        view->on_request_prompt(message, default_value);
+    else
+        async_view_prompt_closed(view_id, {});
+}
+
+void SwiftUIHubConnection::view_request_set_prompt_text(u64 view_id, Utf16String message)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_set_prompt_text)
+        view->on_request_set_prompt_text(message);
+}
+
+void SwiftUIHubConnection::view_before_browser_initiated_navigation(u64 view_id)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_before_browser_initiated_navigation)
+        view->on_before_browser_initiated_navigation();
+}
+
+void SwiftUIHubConnection::view_request_accept_dialog(u64 view_id)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_accept_dialog)
+        view->on_request_accept_dialog();
+}
+
+void SwiftUIHubConnection::view_request_dismiss_dialog(u64 view_id)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_dismiss_dialog)
+        view->on_request_dismiss_dialog();
+}
+
+void SwiftUIHubConnection::view_request_select_dropdown(u64 view_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_select_dropdown)
+        view->on_request_select_dropdown(content_position, minimum_width, move(items));
+    else
+        async_view_select_dropdown_closed(view_id, {});
+}
+
+void SwiftUIHubConnection::view_request_file_picker(u64 view_id, Web::HTML::FileFilter accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_file_picker)
+        view->on_request_file_picker(accepted_file_types, allow_multiple_files);
+    else
+        async_view_file_picker_closed(view_id, {});
+}
+
+void SwiftUIHubConnection::view_request_color_picker(u64 view_id, Color current_color)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_color_picker)
+        view->on_request_color_picker(current_color);
+    else
+        async_view_color_picker_update(view_id, {}, Web::HTML::ColorPickerUpdateState::Closed);
+}
+
+void SwiftUIHubConnection::view_request_date_picker(u64 view_id, Utf16String input_type, Utf16String value, Utf16String minimum, Utf16String maximum)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_date_picker)
+        view->on_request_date_picker(input_type, value, minimum, maximum);
+    else
+        async_view_date_picker_closed(view_id, {});
+}
+
 void SwiftUIHubConnection::view_session_history_changed(u64 view_id, WebView::SessionHistorySnapshot history, URL::URL url)
 {
     if (auto* view = SwiftUIView::find(view_id))

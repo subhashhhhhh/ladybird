@@ -9,10 +9,12 @@
 #include <LibURL/Parser.h>
 #include <LibWebView/StringConversionsMacOS.h>
 #include <LibWebView/URL.h>
+#include <LibWebView/Utilities.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
 
 #import "LBTabInternal.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSURL* ns_url(URL::URL const& url)
 {
@@ -109,7 +111,100 @@ static bool websites_prefer_dark()
     return [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
 }
 
+@implementation LBSelectItem
+
+- (instancetype)initWithKind:(LBSelectItemKind)kind itemID:(uint32_t)itemID label:(NSString*)label selected:(BOOL)selected disabled:(BOOL)disabled items:(NSArray<LBSelectItem*>*)items
+{
+    if (!(self = [super init]))
+        return nil;
+    _kind = kind;
+    _itemID = itemID;
+    _label = [label copy];
+    _isSelected = selected;
+    _isDisabled = disabled;
+    _items = [items copy];
+    return self;
+}
+
+@end
+
+static LBSelectItem* select_item_from_option(Web::HTML::SelectItemOption const& option)
+{
+    return [[LBSelectItem alloc] initWithKind:LBSelectItemKindOption itemID:option.id label:WebView::utf16_string_to_ns_string(option.label) selected:option.selected disabled:option.disabled items:@[]];
+}
+
+static NSArray<LBSelectItem*>* select_items(Vector<Web::HTML::SelectItem> const& items)
+{
+    auto* result = [NSMutableArray<LBSelectItem*> arrayWithCapacity:items.size()];
+    for (auto const& item : items) {
+        item.visit(
+            [&](Web::HTML::SelectItemOption const& option) {
+                [result addObject:select_item_from_option(option)];
+            },
+            [&](Web::HTML::SelectItemOptionGroup const& group) {
+                auto* options = [NSMutableArray<LBSelectItem*> arrayWithCapacity:group.items.size()];
+                for (auto const& option : group.items)
+                    [options addObject:select_item_from_option(option)];
+                [result addObject:[[LBSelectItem alloc] initWithKind:LBSelectItemKindGroup itemID:0 label:WebView::utf16_string_to_ns_string(group.label) selected:NO disabled:NO items:options]];
+            },
+            [&](Web::HTML::SelectItemSeparator const&) {
+                [result addObject:[[LBSelectItem alloc] initWithKind:LBSelectItemKindSeparator itemID:0 label:@"" selected:NO disabled:NO items:@[]]];
+            });
+    }
+    return result;
+}
+
+// The uniform type identifiers of what an <input type=file> accepts. A type macOS doesn't know is left out.
+static NSArray<NSString*>* accepted_type_identifiers(Web::HTML::FileFilter const& filter)
+{
+    auto* result = [NSMutableArray<NSString*> array];
+    for (auto const& type : filter.filters) {
+        UTType* ut_type = type.visit(
+            [](Web::HTML::FileFilter::FileType file_type) -> UTType* {
+                switch (file_type) {
+                case Web::HTML::FileFilter::FileType::Audio:
+                    return UTTypeAudio;
+                case Web::HTML::FileFilter::FileType::Image:
+                    return UTTypeImage;
+                case Web::HTML::FileFilter::FileType::Video:
+                    return UTTypeMovie;
+                }
+                VERIFY_NOT_REACHED();
+            },
+            [](Web::HTML::FileFilter::MimeType const& mime_type) -> UTType* {
+                return [UTType typeWithMIMEType:WebView::utf16_string_to_ns_string(mime_type.value)];
+            },
+            [](Web::HTML::FileFilter::Extension const& extension) -> UTType* {
+                return [UTType typeWithFilenameExtension:WebView::utf16_string_to_ns_string(extension.value)];
+            });
+        if (ut_type && ![result containsObject:ut_type.identifier])
+            [result addObject:ut_type.identifier];
+    }
+    return result;
+}
+
+// NB: WebView::ns_string_to_utf16_string() can't take an empty string, whose code units have no storage.
+static Utf16String utf16_string_from_ns_string(NSString* string)
+{
+    if (string.length == 0)
+        return {};
+    return WebView::ns_string_to_utf16_string(string);
+}
+
+static Color color_from_ns_color(NSColor* color)
+{
+    auto* srgb = [color colorUsingColorSpace:NSColorSpace.sRGBColorSpace] ?: NSColor.blackColor;
+    auto component = [](CGFloat value) { return static_cast<u8>(clamp(round(value * 255), 0.0, 255.0)); };
+    return Color(component(srgb.redComponent), component(srgb.greenComponent), component(srgb.blueComponent));
+}
+
 @implementation LBTab {
+    // What the page waits on the user for: a dialog, or one of its form controls' pickers. Each is answered once.
+    Optional<LBPageDialogKind> _pendingDialog;
+    BOOL _selectDropdownIsOpen;
+    BOOL _filePickerIsOpen;
+    BOOL _colorPickerIsOpen;
+    BOOL _datePickerIsOpen;
     OwnPtr<Ladybird::SwiftUIView> _view;
     __weak LBPageView* _pageView;
     int64_t _sessionTabID;
@@ -143,6 +238,78 @@ static bool websites_prefer_dark()
 - (BOOL)needsBeforeUnloadCheck
 {
     return _view && _view->needs_beforeunload_check();
+}
+
+- (BOOL)hasDialog
+{
+    return _pendingDialog.has_value();
+}
+
+- (void)answerDialogAccepted:(BOOL)accepted text:(nullable NSString*)text
+{
+    auto kind = exchange(_pendingDialog, {});
+    if (!kind.has_value() || !_view)
+        return;
+    switch (*kind) {
+    case LBPageDialogKindAlert:
+        _view->alert_closed();
+        break;
+    case LBPageDialogKindConfirm:
+        _view->confirm_closed(accepted);
+        break;
+    case LBPageDialogKindPrompt:
+        _view->prompt_closed(accepted ? Optional<Utf16String> { utf16_string_from_ns_string(text) } : Optional<Utf16String> {});
+        break;
+    }
+}
+
+- (void)showDialog:(LBPageDialogKind)kind message:(Utf16String const&)message defaultText:(Optional<Utf16String> const&)defaultText
+{
+    _pendingDialog = kind;
+    if (!self.onDialogRequest) {
+        [self answerDialogAccepted:NO text:nil];
+        return;
+    }
+    self.onDialogRequest(kind, WebView::utf16_string_to_ns_string(message), defaultText.has_value() ? WebView::utf16_string_to_ns_string(*defaultText) : nil);
+}
+
+- (void)closeSelectDropdownWithItemID:(int64_t)itemID
+{
+    if (!exchange(_selectDropdownIsOpen, NO) || !_view)
+        return;
+    _view->select_dropdown_closed(itemID >= 0 ? Optional<u32> { static_cast<u32>(itemID) } : Optional<u32> {});
+}
+
+- (void)closeFilePickerWithPaths:(NSArray<NSString*>*)paths
+{
+    if (!exchange(_filePickerIsOpen, NO) || !_view)
+        return;
+    Vector<Web::HTML::SelectedFile> files;
+    for (NSString* path in paths) {
+        auto file = WebView::create_selected_file(ByteString(path.fileSystemRepresentation));
+        if (file.is_error()) {
+            dbgln("SwiftUI: Could not read the file {} that the user picked: {}", path.UTF8String, file.error());
+            continue;
+        }
+        files.append(file.release_value());
+    }
+    _view->file_picker_closed(move(files));
+}
+
+- (void)updateColorPicker:(nullable NSColor*)color closed:(BOOL)closed
+{
+    if (!_colorPickerIsOpen || !_view)
+        return;
+    if (closed)
+        _colorPickerIsOpen = NO;
+    _view->color_picker_update(color ? Optional<Color> { color_from_ns_color(color) } : Optional<Color> {}, closed ? Web::HTML::ColorPickerUpdateState::Closed : Web::HTML::ColorPickerUpdateState::Update);
+}
+
+- (void)closeDatePickerWithValue:(nullable NSString*)value
+{
+    if (!exchange(_datePickerIsOpen, NO) || !_view)
+        return;
+    _view->date_picker_closed(value ? Optional<Utf16String> { utf16_string_from_ns_string(value) } : Optional<Utf16String> {});
 }
 
 - (void)requestClosePreflight:(void (^)(BOOL mayClose))completion
@@ -238,6 +405,91 @@ static bool websites_prefer_dark()
         strong_self.onBeforeUnloadRequest(^(BOOL leave) {
             shared_answer->answer(leave);
         });
+    };
+    _view->on_request_alert = [weak_self](Utf16String const& message) {
+        [weak_self showDialog:LBPageDialogKindAlert message:message defaultText:{}];
+    };
+    _view->on_request_confirm = [weak_self](Utf16String const& message) {
+        [weak_self showDialog:LBPageDialogKindConfirm message:message defaultText:{}];
+    };
+    _view->on_request_prompt = [weak_self](Utf16String const& message, Utf16String const& default_value) {
+        [weak_self showDialog:LBPageDialogKindPrompt message:message defaultText:default_value];
+    };
+    _view->on_request_set_prompt_text = [weak_self](Utf16String const& text) {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onDialogTextChange)
+            strong_self.onDialogTextChange(WebView::utf16_string_to_ns_string(text));
+    };
+    _view->on_request_accept_dialog = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onDialogAcceptRequest)
+            strong_self.onDialogAcceptRequest();
+        else
+            [strong_self answerDialogAccepted:YES text:nil];
+    };
+    _view->on_request_dismiss_dialog = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onDialogDismissRequest)
+            strong_self.onDialogDismissRequest();
+        else
+            [strong_self answerDialogAccepted:NO text:nil];
+    };
+    _view->on_before_browser_initiated_navigation = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onBrowserInitiatedNavigation)
+            strong_self.onBrowserInitiatedNavigation();
+    };
+    _view->on_request_select_dropdown = [weak_self](Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self)
+            return;
+        strong_self->_selectDropdownIsOpen = YES;
+        if (!strong_self.onSelectDropdownRequest) {
+            [strong_self closeSelectDropdownWithItemID:-1];
+            return;
+        }
+        auto scale = strong_self->_view ? strong_self->_view->device_pixel_ratio() : 1;
+        if (scale <= 0)
+            scale = 1;
+        strong_self.onSelectDropdownRequest(NSMakePoint(content_position.x() / scale, content_position.y() / scale), minimum_width / scale, select_items(items));
+    };
+    _view->on_request_file_picker = [weak_self](Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self)
+            return;
+        strong_self->_filePickerIsOpen = YES;
+        if (!strong_self.onFilePickerRequest) {
+            [strong_self closeFilePickerWithPaths:@[]];
+            return;
+        }
+        strong_self.onFilePickerRequest(allow_multiple_files == Web::HTML::AllowMultipleFiles::Yes, accepted_type_identifiers(accepted_file_types));
+    };
+    _view->on_request_color_picker = [weak_self](Color current_color) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self)
+            return;
+        strong_self->_colorPickerIsOpen = YES;
+        if (!strong_self.onColorPickerRequest) {
+            [strong_self updateColorPicker:nil closed:YES];
+            return;
+        }
+        strong_self.onColorPickerRequest([NSColor colorWithSRGBRed:current_color.red() / 255.0 green:current_color.green() / 255.0 blue:current_color.blue() / 255.0 alpha:1]);
+    };
+    _view->on_request_date_picker = [weak_self](Utf16String const& input_type, Utf16String const& value, Utf16String const& minimum, Utf16String const& maximum) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self)
+            return;
+        // NB: The page asks again only after its picker closed, but an answer must still go to each request.
+        if (strong_self->_datePickerIsOpen && strong_self->_view) {
+            strong_self->_view->date_picker_closed({});
+            return;
+        }
+        strong_self->_datePickerIsOpen = YES;
+        if (!strong_self.onDatePickerRequest) {
+            [strong_self closeDatePickerWithValue:nil];
+            return;
+        }
+        strong_self.onDatePickerRequest(WebView::utf16_string_to_ns_string(input_type), WebView::utf16_string_to_ns_string(value), WebView::utf16_string_to_ns_string(minimum), WebView::utf16_string_to_ns_string(maximum));
     };
     _view->on_open_new_view = [weak_self](u64 new_view_id, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints const& hints) {
         LBTab* strong_self = weak_self;

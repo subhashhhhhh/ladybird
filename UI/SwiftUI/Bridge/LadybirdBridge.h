@@ -114,6 +114,32 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 
 @end
 
+// The kinds of dialog a page can show: alert(), confirm() and prompt().
+typedef NS_ENUM(NSInteger, LBPageDialogKind) {
+    LBPageDialogKindAlert,
+    LBPageDialogKindConfirm,
+    LBPageDialogKindPrompt,
+};
+
+typedef NS_ENUM(NSInteger, LBSelectItemKind) {
+    LBSelectItemKindOption,
+    LBSelectItemKindGroup,
+    LBSelectItemKindSeparator,
+};
+
+// One entry of a <select>'s dropdown: an option, a group of options under a heading, or a separator.
+@interface LBSelectItem : NSObject
+@property (readonly) LBSelectItemKind kind;
+// The ID to answer with when the user picks the option. 0 for a group or separator.
+@property (readonly) uint32_t itemID;
+// The option's text, or the group's heading.
+@property (readonly, copy) NSString* label;
+@property (readonly) BOOL isSelected;
+@property (readonly) BOOL isDisabled;
+// A group's options. Empty for anything else.
+@property (readonly, copy) NSArray<LBSelectItem*>* items;
+@end
+
 // One tab's page: a view of the Hub, which the engine loads and runs in its own processes.
 // Use it on the main thread only. A tab closes its view when it is freed.
 @interface LBTab : NSObject
@@ -176,6 +202,38 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 - (void)requestClosePreflight:(void (^)(BOOL mayClose))completion;
 // The page asks whether to leave it, as it has changes it would lose. Answer once: YES to leave.
 @property (copy, nullable) void (^onBeforeUnloadRequest)(void (^answer)(BOOL leave));
+
+// The page shows a dialog (alert(), confirm() or prompt()) and waits until it is answered, once, with
+// -answerDialogAccepted:text:. Without a handler the page gets the answer of a dismissed dialog. A prompt comes with
+// its default text, which is nil for the others.
+@property (copy, nullable) void (^onDialogRequest)(LBPageDialogKind kind, NSString* message, NSString* _Nullable defaultText);
+// Answers the dialog: accepted (OK) or not (Cancel, or closed), with the text of a prompt. Does nothing if no dialog waits.
+- (void)answerDialogAccepted:(BOOL)accepted text:(nullable NSString*)text;
+@property (readonly) BOOL hasDialog;
+// WebDriver types into the prompt, or accepts or dismisses the dialog.
+@property (copy, nullable) void (^onDialogTextChange)(NSString* text);
+@property (copy, nullable) void (^onDialogAcceptRequest)(void);
+@property (copy, nullable) void (^onDialogDismissRequest)(void);
+// The page is about to be navigated away from by the browser (the address field, reload, back or forward), which
+// dismisses its dialog.
+@property (copy, nullable) void (^onBrowserInitiatedNavigation)(void);
+
+// A <select> asks for its dropdown, at a point of the page view in points from its top-left, at least as wide as given
+// in points. Answer once with -closeSelectDropdownWithItemID:, -1 for none. Without a handler, none is picked.
+@property (copy, nullable) void (^onSelectDropdownRequest)(NSPoint position, CGFloat minimumWidth, NSArray<LBSelectItem*>* items);
+- (void)closeSelectDropdownWithItemID:(int64_t)itemID;
+// An <input type=file> asks for files: one, or many, of the types given (none for any type). Answer once with the
+// paths the user picked, none if they cancelled.
+@property (copy, nullable) void (^onFilePickerRequest)(BOOL allowsMultipleFiles, NSArray<NSString*>* acceptedTypeIdentifiers);
+- (void)closeFilePickerWithPaths:(NSArray<NSString*>*)paths;
+// An <input type=color> asks for a color, starting at its own. Each color the user tries goes to the page with
+// -updateColorPicker:closed:NO, and the one they pick, or nil if they cancel, with closed:YES.
+@property (copy, nullable) void (^onColorPickerRequest)(NSColor* currentColor);
+- (void)updateColorPicker:(nullable NSColor*)color closed:(BOOL)closed;
+// An <input> of type date, month, week, time or datetime-local asks for a value, in the form the HTML spec gives for
+// that type, between a minimum and maximum (empty for none). Answer once with the value picked, or nil to keep its own.
+@property (copy, nullable) void (^onDatePickerRequest)(NSString* inputType, NSString* value, NSString* minimum, NSString* maximum);
+- (void)closeDatePickerWithValue:(nullable NSString*)value;
 
 @end
 

@@ -103,6 +103,7 @@ add_executable(ladybird_swiftui
     App/PageView.swift
     App/SidebarStore.swift
     App/Spaces.swift
+    App/PageDialogs.swift
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES

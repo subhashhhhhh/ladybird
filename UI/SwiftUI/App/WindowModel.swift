@@ -5,6 +5,7 @@
  */
 
 import AppKit
+import UniformTypeIdentifiers
 import LadybirdBridge
 import Observation
 
@@ -13,7 +14,13 @@ import Observation
 @MainActor
 final class WindowModel {
     private(set) var tabs: [TabModel] = []
-    private(set) var selectedTabID: UInt64?
+    private(set) var selectedTabID: UInt64? {
+        didSet {
+            // A <select>'s dropdown belongs to the page it opened over, and closes when the page isn't shown.
+            guard oldValue != selectedTabID, let oldValue, let previous = tabs.first(where: { $0.id == oldValue }) else { return }
+            previous.closeSelectDropdown(itemID: nil)
+        }
+    }
     // A private window holds only private tabs, and opens only private ones. Set before it has any tab.
     var isPrivate = false
     // A popup's window shows only its page, under a strip with the site, and is as small as the page asks.
@@ -179,6 +186,14 @@ final class WindowModel {
         tab.onCloseRequest = { [weak self, weak tab] in
             guard let self, let tab else { return }
             self.close(tab)
+        }
+        tab.onFilePickerRequest = { [weak self, weak tab] allowsMultipleFiles, types in
+            guard let self, let tab else { return }
+            self.showFilePicker(for: tab, allowsMultipleFiles: allowsMultipleFiles, typeIdentifiers: types)
+        }
+        tab.onColorPickerRequest = { [weak self, weak tab] color in
+            guard let self, let tab else { return }
+            self.showColorPicker(for: tab, color: color)
         }
         tab.onBeforeUnloadRequest = { [weak self, weak tab] answer in
             guard let self, let tab, self.contains(viewID: tab.id) else {
@@ -581,7 +596,61 @@ final class WindowModel {
     // The answer to the page's question shown, true to leave the page.
     func answerBeforeUnloadPrompt(leave: Bool) {
         guard !beforeUnloadPrompts.isEmpty else { return }
-        beforeUnloadPrompts.removeFirst().answer(leave)
+        let prompt = beforeUnloadPrompts.removeFirst()
+        if !leave {
+            tabs.first { $0.id == prompt.tabID }?.pageWasNotLeft()
+        }
+        prompt.answer(leave)
+    }
+
+    // MARK: Pickers
+
+    // An <input type=file> asks for files. The open panel is a sheet of the window, which doesn't bring the app forward.
+    // NB: For tests, which can't reach a sheet while the app is in the background, launching with
+    //     -LadybirdFilePickerAnswer picks without a panel: "cancel", or the paths to pick, separated by colons.
+    private func showFilePicker(for tab: TabModel, allowsMultipleFiles: Bool, typeIdentifiers: [String]) {
+        if let answer = UserDefaults.standard.string(forKey: "LadybirdFilePickerAnswer") {
+            let paths = answer == "cancel" ? [] : answer.split(separator: ":").map(String.init)
+            tab.closeFilePicker(paths: allowsMultipleFiles ? paths : Array(paths.prefix(1)))
+            return
+        }
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = allowsMultipleFiles
+        panel.allowedContentTypes = typeIdentifiers.compactMap { UTType($0) }
+        panel.message = allowsMultipleFiles ? "Choose files to upload" : "Choose a file to upload"
+        let finish: (NSApplication.ModalResponse) -> Void = { [weak tab] response in
+            MainActor.assumeIsolated {
+                tab?.closeFilePicker(paths: response == .OK ? panel.urls.map(\.path) : [])
+            }
+        }
+        if let nsWindow {
+            panel.beginSheetModal(for: nsWindow, completionHandler: finish)
+        } else {
+            panel.begin(completionHandler: finish)
+        }
+    }
+
+    // An <input type=color> asks for a color. The system's color panel tells the page each color the user tries, and the
+    // one it shows when it closes.
+    // NB: For tests, launching with -LadybirdColorPickerAnswer picks without the panel: "cancel", or a color as #rrggbb.
+    private func showColorPicker(for tab: TabModel, color: NSColor) {
+        if let answer = UserDefaults.standard.string(forKey: "LadybirdColorPickerAnswer") {
+            if let picked = Self.color(hex: answer) {
+                tab.updateColorPicker(picked, closed: false)
+                tab.updateColorPicker(picked, closed: true)
+            } else {
+                tab.updateColorPicker(nil, closed: true)
+            }
+            return
+        }
+        ColorPanelSession.shared.begin(for: tab, color: color)
+    }
+
+    private static func color(hex: String) -> NSColor? {
+        guard hex.hasPrefix("#"), hex.count == 7, let value = UInt32(hex.dropFirst(), radix: 16) else { return nil }
+        return NSColor(srgbRed: CGFloat((value >> 16) & 0xff) / 255, green: CGFloat((value >> 8) & 0xff) / 255, blue: CGFloat(value & 0xff) / 255, alpha: 1)
     }
 
     // MARK: Closing the window
@@ -1201,5 +1270,47 @@ final class BrowserController: NSObject, LBTabOpener {
         MainActor.assumeIsolated {
             openWindow(with: tabs.map { TabModel(tab: $0) }, isPrivate: isPrivate, placement: placement)
         }
+    }
+}
+
+// The system's color panel, while a page's <input type=color> uses it. There is one panel for the app, so a page that
+// asks while another uses it takes it over, and the other gets the color it shows.
+@MainActor
+final class ColorPanelSession: NSObject {
+    static let shared = ColorPanelSession()
+    private weak var tab: TabModel?
+    private var closeObserver: NSObjectProtocol?
+
+    func begin(for tab: TabModel, color: NSColor) {
+        finish()
+        self.tab = tab
+        let panel = NSColorPanel.shared
+        panel.showsAlpha = false
+        panel.isContinuous = true
+        panel.setTarget(nil)
+        panel.color = color
+        panel.setTarget(self)
+        panel.setAction(#selector(colorChanged(_:)))
+        closeObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: panel, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.finish() }
+        }
+        // NB: Not orderFrontRegardless or makeKey: the panel shows without bringing the app forward.
+        panel.orderFront(nil)
+    }
+
+    @objc private func colorChanged(_ sender: NSColorPanel) {
+        tab?.updateColorPicker(sender.color, closed: false)
+    }
+
+    private func finish() {
+        if let closeObserver {
+            NotificationCenter.default.removeObserver(closeObserver)
+        }
+        closeObserver = nil
+        let panel = NSColorPanel.shared
+        panel.setTarget(nil)
+        panel.setAction(nil)
+        tab?.updateColorPicker(panel.color, closed: true)
+        tab = nil
     }
 }

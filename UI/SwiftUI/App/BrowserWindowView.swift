@@ -27,7 +27,7 @@ struct BrowserWindowView: View {
                     SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
                         .frame(width: 240)
 
-                    PageCard(tab: window.selectedTab, frameModel: frameModel)
+                    PageCard(tab: window.selectedTab, window: window, frameModel: frameModel)
                         .padding([.top, .bottom, .trailing], 8)
                 }
                 .frame(minWidth: 640, minHeight: 400)
@@ -42,18 +42,6 @@ struct BrowserWindowView: View {
         .navigationTitle(windowTitle)
         .focusedSceneValue(\.browserWindow, window)
         .background(WindowActivityObserver(window: window))
-        .alert(
-            "Leave this page?",
-            isPresented: Binding(get: { window.beforeUnloadPrompt != nil }, set: { _ in }),
-            presenting: window.beforeUnloadPrompt
-        ) { _ in
-            Button("Leave", role: .destructive) { window.answerBeforeUnloadPrompt(leave: true) }
-                .accessibilityIdentifier("leave-page-button")
-            Button("Stay", role: .cancel) { window.answerBeforeUnloadPrompt(leave: false) }
-                .accessibilityIdentifier("stay-on-page-button")
-        } message: { _ in
-            Text("Changes you made may not be saved.")
-        }
         // NB: A card in the window rather than a sheet, which is a window of its own that assistive apps don't reach
         //     while the app is in the background.
         .overlay {
@@ -182,6 +170,7 @@ private struct PopupContent: View {
 // The current tab's page, or a hint when there is none.
 private struct PageCard: View {
     let tab: TabModel?
+    let window: WindowModel
     let frameModel: PageFrameModel
 
     var body: some View {
@@ -193,6 +182,11 @@ private struct PageCard: View {
             }
             PageView(tab: tab, frameModel: frameModel, cornerRadius: 10)
                 .opacity(tab == nil ? 0 : 1)
+            // What the page asks of the user shows over it, and only while its tab is shown.
+            if let tab {
+                PageOverlay(tab: tab, window: window)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // NB: The page view clips itself to its rounded corners. The shadow goes on a shape behind it, as a shadow of
@@ -594,6 +588,7 @@ private struct TabRow: View {
 
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tab.displayTitle)
+        .modifier(DialogWaitingHint(isWaiting: tab.hasWaitingDialog && !isSelected))
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction(.default, select)
         // NB: The close button shows only while the pointer is over the row, so assistive apps close a tab this way.
@@ -608,6 +603,20 @@ private struct TabRow: View {
             }
         }
         .accessibilityIdentifier("tab-row")
+    }
+}
+
+// Tells assistive apps that a page the user isn't looking at waits for them to answer its dialog, in the element's help.
+// NB: Only then: an empty hint can hide the element's title from them.
+private struct DialogWaitingHint: ViewModifier {
+    let isWaiting: Bool
+
+    func body(content: Content) -> some View {
+        if isWaiting {
+            content.accessibilityHint("dialog waiting")
+        } else {
+            content
+        }
     }
 }
 
@@ -650,6 +659,10 @@ private struct SpaceButton: View {
     @State private var isTargeted = false
 
     private var isActive: Bool { space.id == window.activeSpaceID }
+    // A page of the Space that isn't shown waits for the user to answer it.
+    private var hasWaitingDialog: Bool {
+        window.tabs.contains { !$0.isPinned && $0.spaceID == space.id && $0.hasWaitingDialog && $0.id != window.selectedTabID }
+    }
 
     var body: some View {
         Text(space.badge)
@@ -668,6 +681,7 @@ private struct SpaceButton: View {
             .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: menuItems))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(space.name)
+            .modifier(DialogWaitingHint(isWaiting: hasWaitingDialog))
             .accessibilityAddTraits(isActive ? [.isSelected, .isButton] : .isButton)
             .accessibilityAction(.default) { window.switchToSpace(space.id) }
             .accessibilityAction(named: "Edit Space") { window.editingSpaceID = space.id }
@@ -899,6 +913,7 @@ private struct PinnedTile: View {
         ]))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(tab.displayTitle)
+        .modifier(DialogWaitingHint(isWaiting: tab.hasWaitingDialog && !isSelected))
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction(.default) { window.select(tab) }
         .accessibilityAction(named: "Unpin Tab") { window.unpin(tab) }
@@ -1300,7 +1315,7 @@ private struct EngineStatusPanel: View {
             Text(verbatim: spaceState)
                 .accessibilityIdentifier("space-state")
             if let tab {
-                TabStatusView(tab: tab)
+                TabStatusView(tab: tab, window: window)
             }
             // What the page view shows (LAD-11), in device pixels.
             // NB: verbatim, so that the sizes don't get thousands separators.
@@ -1318,6 +1333,27 @@ private struct EngineStatusPanel: View {
 // What the tab reports.
 private struct TabStatusView: View {
     let tab: TabModel
+    let window: WindowModel
+
+    // "none", or what waits: "alert pending", "confirm pending", "prompt pending" or "beforeunload pending", then the
+    // pickers that are open.
+    private var pageDialogState: String {
+        var parts: [String] = []
+        if let prompt = window.beforeUnloadPrompt, prompt.tabID == tab.id {
+            parts.append("beforeunload pending")
+        }
+        switch tab.pageDialog?.kind {
+        case .alert: parts.append("alert pending")
+        case .confirm: parts.append("confirm pending")
+        case .prompt: parts.append("prompt pending")
+        default: break
+        }
+        if let dropdown = tab.selectDropdown { parts.append("dropdown \(dropdown.items.count) items") }
+        if let picker = tab.datePicker { parts.append("date picker \(picker.inputType)") }
+        if tab.isFilePickerOpen { parts.append("file picker") }
+        if tab.isColorPickerOpen { parts.append("color picker") }
+        return parts.isEmpty ? "none" : parts.joined(separator: " · ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -1335,6 +1371,9 @@ private struct TabStatusView: View {
                 .accessibilityIdentifier("tab-state")
             Text(tab.pinnedURL.map { "pinned \($0.absoluteString)" } ?? "not pinned")
                 .accessibilityIdentifier("tab-pinned")
+            // What the page waits on the user for (LAD-34).
+            Text(verbatim: pageDialogState)
+                .accessibilityIdentifier("page-dialog-state")
         }
     }
 }

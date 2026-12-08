@@ -91,6 +91,20 @@ private:
     virtual void app_open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate is_private, Web::HTML::ActivateTab activate_tab) override;
     virtual void view_request_before_unload(u64 view_id, u64 answer_id, String source) override;
     virtual void view_close_preflight_finished(u64 view_id, u64 request_id, bool may_close) override;
+
+    // ^HubClientEndpoint: the page's dialogs and the pickers of its form controls. Each goes to its SwiftUIView, or is
+    // answered as cancelled when that has no handler, so the page doesn't wait forever.
+    virtual void view_request_alert(u64 view_id, Utf16String message) override;
+    virtual void view_request_confirm(u64 view_id, Utf16String message) override;
+    virtual void view_request_prompt(u64 view_id, Utf16String message, Utf16String default_value) override;
+    virtual void view_request_set_prompt_text(u64 view_id, Utf16String message) override;
+    virtual void view_before_browser_initiated_navigation(u64 view_id) override;
+    virtual void view_request_accept_dialog(u64 view_id) override;
+    virtual void view_request_dismiss_dialog(u64 view_id) override;
+    virtual void view_request_select_dropdown(u64 view_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items) override;
+    virtual void view_request_file_picker(u64 view_id, Web::HTML::FileFilter accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) override;
+    virtual void view_request_color_picker(u64 view_id, Color current_color) override;
+    virtual void view_request_date_picker(u64 view_id, Utf16String input_type, Utf16String value, Utf16String minimum, Utf16String maximum) override;
     virtual void view_session_history_changed(u64 view_id, WebView::SessionHistorySnapshot history, URL::URL url) override;
     virtual void view_open_new_view(u64 view_id, u64 new_view_id, Hub::ViewState new_view_state, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints hints) override;
     virtual void view_activate_tab(u64 view_id) override;
