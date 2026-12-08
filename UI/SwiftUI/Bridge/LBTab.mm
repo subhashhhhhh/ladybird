@@ -301,6 +301,10 @@ static NSString* feature_name(Web::Permissions::PermissionName name)
 
 @end
 
+@interface LBCompositorLayers ()
+- (instancetype)initWithDescription:(Compositing::CompositorLayersDescription const&)description;
+@end
+
 @interface LBTranslationTarget ()
 - (instancetype)initWithTarget:(Hub::TranslationTarget const&)target current:(Optional<String> const&)current;
 @end
@@ -1019,6 +1023,51 @@ struct PendingPermissionPrompt {
 - (nullable NSString*)performanceStatsNote
 {
     return _performanceStatsNote;
+}
+
+- (nullable LBCompositorLayers*)compositorLayers
+{
+    if (!_view || !_view->compositor_layers().has_value())
+        return nil;
+    return [[LBCompositorLayers alloc] initWithDescription:*_view->compositor_layers()];
+}
+
+static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
+{
+    Vector<u64> result;
+    for (NSNumber* id in ids)
+        result.append(id.unsignedLongLongValue);
+    return result;
+}
+
+- (void)setCompositorLayer:(uint64_t)layerID hidden:(BOOL)hidden
+{
+    if (_view)
+        _view->set_compositor_layer_hidden(layerID, hidden);
+}
+
+- (void)setSelectedCompositorLayers:(NSArray<NSNumber*>*)layerIDs
+{
+    if (_view)
+        _view->set_selected_compositor_layers(layer_ids(layerIDs));
+}
+
+- (void)showOnlyCompositorLayers:(NSArray<NSNumber*>*)layerIDs
+{
+    if (_view)
+        _view->show_only_compositor_layers(layer_ids(layerIDs));
+}
+
+- (void)showAllCompositorLayers
+{
+    if (_view)
+        _view->show_all_compositor_layers();
+}
+
+- (void)resetCompositorLayerRasterCounts
+{
+    if (_view)
+        _view->reset_compositor_layer_raster_counts();
 }
 
 - (void)debugRequest:(NSString*)request

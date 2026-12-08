@@ -218,6 +218,7 @@ private:
     virtual void view_pointer_lock_change(u64 view_id, bool locked, String host) override;
     virtual void view_request_screenshot(u64 view_id) override;
     virtual void view_performance_stats(u64 view_id, WebView::TabPerformanceStats stats) override;
+    virtual void view_compositor_layers_change(u64 view_id, Compositing::CompositorLayersDescription layers) override;
     virtual void view_did_take_frame_snapshot(u64 view_id, u64 request_id, Optional<Gfx::ShareableBitmap> snapshot) override;
     virtual void view_request_permission(u64 view_id, u64 answer_id, WebView::PermissionPromptRequest request) override;
     virtual void view_cancel_permission_prompt(u64 view_id, WebView::PermissionPromptRequest request) override;

@@ -744,6 +744,12 @@ void SwiftUIHubConnection::view_performance_stats(u64 view_id, WebView::TabPerfo
         view->on_performance_stats(stats);
 }
 
+void SwiftUIHubConnection::view_compositor_layers_change(u64 view_id, Compositing::CompositorLayersDescription layers)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_compositor_layers(move(layers));
+}
+
 void SwiftUIHubConnection::view_request_screenshot(u64 view_id)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_request_screenshot)

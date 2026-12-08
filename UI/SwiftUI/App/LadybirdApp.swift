@@ -48,6 +48,10 @@ struct LadybirdApp: App {
             TaskManagerView()
         }
         .defaultSize(width: 820, height: 620)
+        Window("Compositor Layers", id: "compositor-layers") {
+            CompositorLayersView()
+        }
+        .defaultSize(width: 1240, height: 560)
     }
 }
 

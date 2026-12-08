@@ -276,6 +276,16 @@ public:
     // Performance Monitor is on (LAD-45).
     Function<void(WebView::TabPerformanceStats const&)> on_performance_stats;
     void debug_request(StringView request, StringView argument = {});
+
+    // The compositor's layers for this page, while the Debug menu shows them (LAD-45), as the Qt frontend's
+    // CompositorLayersWindow lists them. None until the page presents a frame with them shown.
+    Optional<Compositing::CompositorLayersDescription> const& compositor_layers() const { return m_compositor_layers; }
+    void did_change_compositor_layers(Compositing::CompositorLayersDescription);
+    void set_compositor_layer_hidden(u64 layer_id, bool hidden);
+    void set_selected_compositor_layers(Vector<u64> layer_ids);
+    void show_only_compositor_layers(Vector<u64> layer_ids);
+    void show_all_compositor_layers();
+    void reset_compositor_layer_raster_counts();
     void dump_gc_graph();
 
     // The page's accessibility tree (LAD-44), as the Qt frontend's WebContentView keeps it: fetched only once an
@@ -320,6 +330,7 @@ private:
     Hub::ViewState m_state;
     RefPtr<Gfx::Bitmap const> m_favicon;
     HashMap<u64, Function<void(RefPtr<Gfx::Bitmap const>)>> m_pending_frame_snapshots;
+    Optional<Compositing::CompositorLayersDescription> m_compositor_layers;
     void fetch_accessibility_tree();
     void did_update_accessibility_tree(Optional<Vector<i64>> removed_ids);
     OwnPtr<WebView::AccessibilityTreeManager> m_accessibility_manager;

@@ -789,6 +789,41 @@ void SwiftUIView::debug_request(StringView request, StringView argument)
         hub->async_view_debug_request(m_view_id, request, argument);
 }
 
+void SwiftUIView::did_change_compositor_layers(Compositing::CompositorLayersDescription layers)
+{
+    m_compositor_layers = move(layers);
+}
+
+void SwiftUIView::set_compositor_layer_hidden(u64 layer_id, bool hidden)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_compositor_layer_hidden(m_view_id, layer_id, hidden);
+}
+
+void SwiftUIView::set_selected_compositor_layers(Vector<u64> layer_ids)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_selected_compositor_layers(m_view_id, move(layer_ids));
+}
+
+void SwiftUIView::show_only_compositor_layers(Vector<u64> layer_ids)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_show_only_compositor_layers(m_view_id, move(layer_ids));
+}
+
+void SwiftUIView::show_all_compositor_layers()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_show_all_compositor_layers(m_view_id);
+}
+
+void SwiftUIView::reset_compositor_layer_raster_counts()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_reset_compositor_layer_raster_counts(m_view_id);
+}
+
 void SwiftUIView::dump_gc_graph()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())

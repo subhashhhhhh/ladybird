@@ -105,6 +105,44 @@ typedef NS_ENUM(NSInteger, LBPermissionOutcome) {
 @property (readonly) NSInteger defaultDeviceIndex;
 @end
 
+// A compositor layer, as the Qt frontend's CompositorLayersWindow shows one (LAD-45).
+@interface LBCompositorLayer : NSObject
+@property (readonly) uint64_t layerID;
+// Where in the stack, from the base layer up.
+@property (readonly) NSInteger position;
+// "L3", as the names of the layers above it and the dump call it.
+@property (readonly, copy) NSString* number;
+@property (readonly, copy) NSString* name;
+@property (readonly, copy) NSString* rasterSpace;
+@property (readonly, copy) NSString* elements;
+// Each node the layer's name or raster space mentions, a line each.
+@property (readonly, copy) NSString* nodes;
+@property (readonly, copy) NSString* holds;
+// "Yes", or "No: " and why not.
+@property (readonly, copy) NSString* shownByWindowServer;
+@property (readonly) uint64_t tilesRasteredSinceReset;
+@property (readonly, copy) NSString* rasterCausesSinceReset;
+// The color of its outline on the page, as 0xRRGGBB.
+@property (readonly) uint32_t outlineRGB;
+@property (readonly) BOOL hidden;
+@property (readonly, copy) NSString* placement;
+// The compositor's notes that mention the layer's nodes.
+@property (readonly, copy) NSArray<NSString*>* notes;
+@end
+
+@interface LBCompositorTileHighlight : NSObject
+@property (readonly, copy) NSString* rasterCause;
+@property (readonly) uint32_t rgb;
+@end
+
+@interface LBCompositorLayers : NSObject
+@property (readonly, copy) NSArray<LBCompositorLayer*>* layers;
+@property (readonly, copy) NSArray<NSString*>* notes;
+@property (readonly, copy) NSString* summaryOfLastFrame;
+@property (readonly, copy) NSString* summarySinceReset;
+@property (readonly, copy) NSArray<LBCompositorTileHighlight*>* tileHighlights;
+@end
+
 // A language the page can be translated to (LAD-43), as the Qt frontend's translation menu words it.
 @interface LBTranslationTarget : NSObject
 // "Translate to English", shown when no download is needed. Checked while the page is in that language.
@@ -461,6 +499,14 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (readonly, copy, nullable) NSString* performanceStatsNote;
 @property (copy, nullable) void (^onPerformanceStatsChange)(void);
 - (void)debugRequest:(NSString*)request;
+
+// The compositor's layers for the page, while the Debug menu shows them (LAD-45): nil until the page presents a frame.
+@property (readonly, nullable) LBCompositorLayers* compositorLayers;
+- (void)setCompositorLayer:(uint64_t)layerID hidden:(BOOL)hidden;
+- (void)setSelectedCompositorLayers:(NSArray<NSNumber*>*)layerIDs;
+- (void)showOnlyCompositorLayers:(NSArray<NSNumber*>*)layerIDs;
+- (void)showAllCompositorLayers;
+- (void)resetCompositorLayerRasterCounts;
 - (void)dumpGCGraph;
 
 // Screenshots (LAD-43). A screenshot starts from the page's menu, or when the Hub asks with onScreenshotRequest. The UI

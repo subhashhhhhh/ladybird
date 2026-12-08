@@ -1140,6 +1140,11 @@ final class BrowserController: NSObject, LBTabOpener {
     // A window other than a browser window, such as the Task Manager, closed: the browser window the user was last in is
     // the app's main window again, as it would be had the user clicked it. AppKit leaves the app with none otherwise,
     // and assistive apps then can't find the browser.
+    // The tab shown in the browser window the user was last in, which windows such as the compositor layers' follow.
+    var activeBrowserTab: TabModel? {
+        (windows.last { $0.model != nil })?.model?.selectedTab
+    }
+
     func browserWindowBecomesMainAgain() {
         guard let nsWindow = (windows.last { $0.model != nil })?.model?.nsWindow, nsWindow.isVisible else { return }
         nsWindow.makeMain()

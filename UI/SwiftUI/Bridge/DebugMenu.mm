@@ -144,3 +144,120 @@ static void (^s_on_settings_change)(void);
 }
 
 @end
+
+// The compositor's layers (LAD-45), worded as the Qt frontend's CompositorLayersWindow words them.
+
+static NSString* ns(String const& string)
+{
+    return WebView::string_to_ns_string(string);
+}
+
+static NSString* name_of_node(Compositing::CompositorLayerNodeDescription const& node)
+{
+    return [NSString stringWithFormat:@"%c%u", node.kind == Compositing::VisualContextNodeKind::Spatial ? 's' : 'e', node.index];
+}
+
+@interface LBCompositorLayer ()
+@property (readwrite) uint64_t layerID;
+@property (readwrite) NSInteger position;
+@property (readwrite, copy) NSString* number;
+@property (readwrite, copy) NSString* name;
+@property (readwrite, copy) NSString* rasterSpace;
+@property (readwrite, copy) NSString* elements;
+@property (readwrite, copy) NSString* nodes;
+@property (readwrite, copy) NSString* holds;
+@property (readwrite, copy) NSString* shownByWindowServer;
+@property (readwrite) uint64_t tilesRasteredSinceReset;
+@property (readwrite, copy) NSString* rasterCausesSinceReset;
+@property (readwrite) uint32_t outlineRGB;
+@property (readwrite) BOOL hidden;
+@property (readwrite, copy) NSString* placement;
+@property (readwrite, copy) NSArray<NSString*>* notes;
+@end
+
+@implementation LBCompositorLayer
+@end
+
+@interface LBCompositorTileHighlight ()
+@property (readwrite, copy) NSString* rasterCause;
+@property (readwrite) uint32_t rgb;
+@end
+
+@implementation LBCompositorTileHighlight
+@end
+
+@interface LBCompositorLayers ()
+@property (readwrite, copy) NSArray<LBCompositorLayer*>* layers;
+@property (readwrite, copy) NSArray<NSString*>* notes;
+@property (readwrite, copy) NSString* summaryOfLastFrame;
+@property (readwrite, copy) NSString* summarySinceReset;
+@property (readwrite, copy) NSArray<LBCompositorTileHighlight*>* tileHighlights;
+@end
+
+@implementation LBCompositorLayers
+
+- (instancetype)initWithDescription:(Compositing::CompositorLayersDescription const&)description
+{
+    if (!(self = [super init]))
+        return nil;
+    auto* notes = [NSMutableArray<NSString*> array];
+    for (auto const& note : description.notes)
+        [notes addObject:ns(note)];
+    _notes = notes;
+
+    auto* layers = [NSMutableArray<LBCompositorLayer*> array];
+    NSInteger position = 0;
+    for (auto const& layer : description.layers) {
+        auto* item = [LBCompositorLayer new];
+        item.layerID = layer.id;
+        item.position = position++;
+        item.number = [NSString stringWithFormat:@"L%u", layer.index];
+        item.name = ns(layer.name);
+        item.rasterSpace = ns(layer.raster_space);
+        auto* elements = [NSMutableArray<NSString*> array];
+        auto* node_lines = [NSMutableArray<NSString*> array];
+        auto* layer_notes = [NSMutableArray<NSString*> array];
+        for (auto const& node : layer.nodes) {
+            auto* element = ns(node.element);
+            if (element.length && ![elements containsObject:element])
+                [elements addObject:element];
+            [node_lines addObject:[NSString stringWithFormat:@"%@: %@", name_of_node(node), element.length ? element : @"no live element"]];
+            // A note mentions a node by its name as a word.
+            auto* pattern = [NSString stringWithFormat:@"\\b%@\\b", name_of_node(node)];
+            for (NSString* note in notes) {
+                if ([note rangeOfString:pattern options:NSRegularExpressionSearch].location != NSNotFound && ![layer_notes containsObject:note])
+                    [layer_notes addObject:note];
+            }
+        }
+        item.elements = [elements componentsJoinedByString:@", "];
+        item.nodes = [node_lines componentsJoinedByString:@"\n"];
+        item.notes = layer_notes;
+        item.holds = ns(layer.details);
+        item.shownByWindowServer = layer.why_window_server_does_not_show_it.has_value()
+            ? [@"No: " stringByAppendingString:ns(*layer.why_window_server_does_not_show_it)]
+            : @"Yes";
+        item.tilesRasteredSinceReset = layer.tiles_rastered_since_reset;
+        item.rasterCausesSinceReset = ns(layer.raster_causes_since_reset);
+        item.outlineRGB = layer.rgb_of_outline;
+        item.hidden = layer.hidden;
+        auto rect = layer.visible_rect_in_viewport;
+        item.placement = rect.is_empty()
+            ? @"Not shown in the viewport"
+            : [NSString stringWithFormat:@"Shown at %d,%d %dx%d in device pixels", rect.x(), rect.y(), rect.width(), rect.height()];
+        [layers addObject:item];
+    }
+    _layers = layers;
+    _summaryOfLastFrame = ns(description.summary_of_last_frame);
+    _summarySinceReset = ns(description.summary_since_reset);
+    auto* highlights = [NSMutableArray<LBCompositorTileHighlight*> array];
+    for (auto const& highlight : description.tile_highlights) {
+        auto* item = [LBCompositorTileHighlight new];
+        item.rasterCause = ns(highlight.raster_cause);
+        item.rgb = highlight.rgb;
+        [highlights addObject:item];
+    }
+    _tileHighlights = highlights;
+    return self;
+}
+
+@end
