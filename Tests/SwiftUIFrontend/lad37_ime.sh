@@ -276,8 +276,8 @@ else
     "$X" type "$P" "one two"
     "$X" key "$P" a ctrl; "$X" type "$P" "X"
     expect "control-a-goes-to-the-start" "value '$(value_of i)'" until_ 3 is "Xone two" value_of i
-    # NB: On the tester's Mac something system-wide takes ⌃E (and the next key) before any app sees it, even AppKit's own
-    #     text fields, so ⌘→ goes to the end here.
+    # NB: On the tester's Mac, Tinycast's emoji tool takes ⌃E (and the next key) system-wide before any app sees it, so
+    #     ⌘→ goes to the end here.
     "$X" key "$P" right cmd; "$X" type "$P" "Y"
     expect "command-right-goes-to-the-end" "value '$(value_of i)'; key-log: $(read_ key-log)" until_ 3 is "Xone twoY" value_of i
     "$X" key "$P" left opt; "$X" type "$P" "Z"
