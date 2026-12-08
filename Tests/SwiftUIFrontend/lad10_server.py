@@ -191,7 +191,24 @@ for (const e of document.querySelectorAll('input, textarea'))
             d: ev.data ?? '', k: ev.key ?? '', c: ev.isComposing ? 1 : 0 })));
 </script></body></html>"""
 
+# /find.html: words to find, a field that reports keys, and a word far down (finding it scrolls). ?sel selects "banana".
+FIND_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Find</title><style>
+html, body { margin: 0; font: 18px sans-serif; } input { position: fixed; left: 20px; top: 20px; width: 300px; height: 30px; }
+</style></head><body><input id=i><p id=t style="margin: 80px 20px 0">apple banana Apple cherry apple</p>
+<p id=far style="margin: 3000px 20px 40px">kiwi</p><script>
+const i = document.getElementById('i');
+for (const type of ['keydown', 'input'])
+    i.addEventListener(type, ev => fetch('/event?' + new URLSearchParams({ kind: type, id: 'i', v: i.value, k: ev.key ?? '' })));
+let last = -1;
+addEventListener('scroll', () => { const y = Math.round(scrollY); if (Math.abs(y - last) > 50) { last = y; fetch('/event?kind=scroll&id=w&v=' + y); } });
+if (location.search.includes('sel')) {
+    const t = document.getElementById('t').firstChild, r = document.createRange();
+    r.setStart(t, 6); r.setEnd(t, 12); getSelection().removeAllRanges(); getSelection().addRange(r);
+}
+</script></body></html>"""
+
 PAGES = {
+    "/find.html": FIND_PAGE,
     "/a.html": page("Page A", "<p>A</p>"),
     "/b.html": page("Page B", "<p>B</p>"),
     "/c.html": page("Page C", "<p>C</p>"),
