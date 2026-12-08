@@ -1294,9 +1294,11 @@ final class BrowserController: NSObject, LBTabOpener {
     func browserWindowBecomesMainAgain(besides closing: NSWindow? = nil) {
         let browserWindows = allWindows.compactMap(\.nsWindow).filter { $0 !== closing && $0.isVisible }
         guard !browserWindows.isEmpty else { return }
-        if let main = NSApp.mainWindow, main !== closing, browserWindows.contains(where: { $0 === main }) { return }
+        // NB: AppKit may have made another browser window main already, as it does when a window closes.
         let recent = recentMainWindows.reversed().compactMap(\.window).first { window in browserWindows.contains { $0 === window } }
+        if recent == nil, let main = NSApp.mainWindow, main !== closing, browserWindows.contains(where: { $0 === main }) { return }
         guard let nsWindow = recent ?? NSApp.orderedWindows.first(where: { window in browserWindows.contains { $0 === window } }) ?? browserWindows.last else { return }
+        if nsWindow === NSApp.mainWindow { return }
         nsWindow.makeMain()
         if NSApp.isActive {
             nsWindow.makeKey()
