@@ -42,6 +42,14 @@
 //   AXDriver <pid> menu-items <menu title>     prints that menu's items: "title<TAB>shortcut<TAB>on|off", one per line;
 //                                              "*" lists every menu's, each line starting with the menu's title
 //
+// With AXDRIVER_WINDOW=<text> in the environment, only windows whose title contains that text count, for every
+// command ("the first window" is then the first such window).
+//   AXDriver <pid> press-titled <title>        presses the button with that title, in any window or sheet
+//   AXDriver <pid> context-press <title>       presses the item with that title in the context menu that is open
+//   AXDriver <pid> raise                       brings the first window in front of the app's others (AXRaise; the
+//                                              app itself stays where it is among apps)
+//   AXDriver <pid> window-titles               prints each window's title, one per line
+//
 // Every command that acts checks that the frontmost app is the same before and after, and fails if the app came to the
 // front (exit 3).
 
@@ -79,6 +87,11 @@ func windows() -> [AXUIElement] {
             let window = window as! AXUIElement
             if !result.contains(where: { CFEqual($0, window) }) { result.append(window) }
         }
+    }
+    // Only real windows: not sheets, drawers or the like that some apps list.
+    result = result.filter { (attribute($0, kAXRoleAttribute) as? String) == kAXWindowRole }
+    if let only = ProcessInfo.processInfo.environment["AXDRIVER_WINDOW"], !only.isEmpty {
+        result = result.filter { ((attribute($0, kAXTitleAttribute) as? String) ?? "").contains(only) }
     }
     return result
 }
@@ -331,6 +344,31 @@ case "nth":
 case "focused":
     guard args.count == 4 else { fail("focused <identifier>", 2) }
     print((attribute(element(args[3]), kAXFocusedAttribute) as? Bool ?? false) ? "yes" : "no")
+case "press-titled", "context-press":
+    guard args.count == 4 else { fail("\(command) <title>", 2) }
+    let role = command == "press-titled" ? kAXButtonRole : kAXMenuItemRole
+    var found: AXUIElement?
+    // NB: An open context menu is a child of the app, not of a window.
+    let roots = command == "press-titled" ? windows() : children(app).filter { (attribute($0, kAXRoleAttribute) as? String) == kAXMenuRole }
+    for root in roots {
+        if walk(root, { e in
+            if (attribute(e, kAXRoleAttribute) as? String) == role, (attribute(e, kAXTitleAttribute) as? String) == args[3] { found = e; return true }
+            return false
+        }) { break }
+    }
+    guard let found else { fail("no \(role) titled \(args[3])") }
+    acting {
+        let result = AXUIElementPerformAction(found, kAXPressAction as CFString)
+        if result != .success { fail("could not press: \(result.rawValue)") }
+    }
+case "raise":
+    guard let window = windows().first else { fail("no window") }
+    acting {
+        let result = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+        if result != .success { fail("could not raise: \(result.rawValue)") }
+    }
+case "window-titles":
+    for window in windows() { print(attribute(window, kAXTitleAttribute) as? String ?? "") }
 case "frontmost":
     print(frontmost())
 case "window-title":

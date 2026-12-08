@@ -122,6 +122,15 @@ PAGES = {
     "/input.html": INPUT_PAGE,
     "/ticker.html": page("Ticker", "<script>setInterval(() => fetch('/tick?' + Date.now()), 200)</script>"),
     "/reload-count.html": None,  # Built per request.
+    # Asks before it's left (once the user has clicked in it, as browsers require), and says when it's really unloaded.
+    "/beforeunload.html": page("Leave?", "<p style='height:100vh'>stay</p>",
+                               "<script>addEventListener('beforeunload', e => { e.preventDefault(); e.returnValue = ''; fetch('/event?kind=beforeunload'); });"
+                               "addEventListener('pagehide', () => navigator.sendBeacon('/event?kind=pagehide'));</script>"),
+    # A button over the whole page that opens /paint.html in a popup 420x320 at 200,150 (paint.html reports its size
+    # and position), and a link to /b.html with target=_blank.
+    "/popup-opener.html": page("Opener", "<button id=open style='position:fixed;left:0;top:0;width:100%;height:50%' "
+                               "onclick=\"fetch('/event?kind=popup&ok=' + !!window.open('/paint.html', 'pop', 'popup,width=420,height=320,left=200,top=150'))\">open</button>"
+                               "<a id=blank href=/b.html target=_blank style='position:fixed;left:0;top:60%;font-size:40px'>blank</a>"),
     # /named-ticker.html?<name>: titled "Ticker <name>", fetches /tick-<name> every 200 ms, so each tab's page can be
     # told apart in the request log.
     "/named-ticker.html": page("Ticker", "<script>const n = location.search.slice(1); document.title = 'Ticker ' + n; "
