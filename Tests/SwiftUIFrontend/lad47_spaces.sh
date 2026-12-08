@@ -539,6 +539,8 @@ else
     "$X" key "$P" n ctrl,shift
     expect "control-shift-n-makes-a-space" "spaces: $(spaces)" until_ 5 is "Personal|Space 2" spaces
     expect "control-shift-n-opens-the-editor" "no editor" editor_open
+    expect "the-editor-focuses-the-name-field" "name field focused: $("$D" "$P" focused space-name-field)" until_ 3 is yes "$D" "$P" focused space-name-field
+    sleep 0.3 # A person takes far longer than this to start typing.
     "$X" type "$P" "Work"
     expect "typing-goes-in-the-name-field" "name field: '$(read_ space-name-field)'" until_ 3 bash -c "[[ \$('$D' $P read space-name-field) == *Work ]]"
     "$D" "$P" type space-name-field "Work" >/dev/null 2>&1
