@@ -242,9 +242,11 @@ expect "the-file-lands-whole-in-downloads" "in ~/Downloads: $(ls "$DL" | grep "$
 expect "the-file-is-byte-for-byte" "cmp differs" bash -c "python3 -I -c 'import sys; sys.stdout.buffer.write(bytes(i % 251 for i in range(200000)))' | cmp -s - '$DL/$TAG-one.bin'"
 expect "a-download-does-not-leave-the-page" "$(show)" bash -c "[[ \$('$D' $P read tab-title) == 'Page A' ]]"
 expect "the-downloads-button-appears" "no downloads-button" until_ 5 button
-expect "the-button-is-labelled" "label: $("$D" "$P" nth downloads-button 1 attrs 2>/dev/null | grep -E '^AX(Title|Description)' | tr '\t\n' '= ')" \
-    bash -c "'$D' $P nth downloads-button 1 attrs | grep -E '^AX(Title|Description)' | grep -q Downloads"
-expect "the-button-tells-it-finished" "value '$(bvalue)', help '$(bhelp)'" until_ 5 bash -c "[[ -n \$('$D' $P read downloads-button) && \$('$D' $P read downloads-button) != *%* ]]"
+expect "the-button-is-labelled" "label: $("$D" "$P" nth downloads-button 1 attrs 2>/dev/null | grep -E '^AX(Title|Description|AttributedDescription)' | cut -c1-60 | tr '\t\n' '= ')" \
+    bash -c "'$D' $P nth downloads-button 1 attrs | grep -E '^AX(Title|Description|AttributedDescription)'$'\t''Downloads'"
+raw_value() { "$D" "$P" nth downloads-button 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2 }'; }
+expect "a-finished-download-leaves-no-value" "AXValue '$(raw_value)' (VoiceOver would read it after the label)" test -z "$(raw_value)"
+expect "the-button-tells-it-finished" "value '$(bvalue)', help '$(bhelp)'" until_ 5 bash -c "[[ \$('$D' $P read downloads-button) != *%* ]]"
 
 section "2. Progress"
 
