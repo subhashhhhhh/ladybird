@@ -8,7 +8,7 @@
 # All of it right-clicks, so it takes over the mouse and keyboard and runs only with FOCUS_OK=1, given the user's OK.
 # Menu items are picked by typing their names, then Return. It saves the clipboard first and puts it back after.
 #
-# Not tested: the media menu's Speed row, Loop, Show Controls, Picture in Picture and Full Screen items (LAD-39's suite covers
+# Not tested: the media menu's Loop, Show Controls, Picture in Picture and Full Screen items (LAD-39's suite covers
 # those features), the dictionary popover itself (another process's window), and Inspect Element (LAD-45). Downloading is LAD-32's suite.
 #
 # Usage: Tests/SwiftUIFrontend/lad30_context_menus.sh [build-dir]
@@ -363,6 +363,14 @@ else
     menu_at 160 90; pick "Unmute"
     expect "unmute-unmutes" "video events: $(events_of pip video | tail -3 | paste -sd ';' -)" until_ 3 bash -c "grep '^/event?kind=pip&id=video&' '$WORK/requests.log' | grep -q 'v=unmuted'"
     menu_at 160 90; pick "Mute"
+    # The Speed row comes after Loop: ↓ five times highlights it, → steps 0.25.
+    menu_at 160 90
+    for _ in 1 2 3 4 5; do "$X" key "$P" down; sleep 0.15; done
+    "$X" key "$P" right; sleep 0.2; "$X" key "$P" right; sleep 0.4
+    expect "the-speed-row-changes-the-rate" "video events: $(events_of pip video | tail -3 | paste -sd ';' -)" until_ 3 bash -c "grep '^/event?kind=pip&id=video&' '$WORK/requests.log' | grep -q 'v=rate+1.5'"
+    close_menu
+    menu_at 160 90
+    expect "the-speed-row-shows-the-rate" "items '$(items)'" bash -c "[[ \$0 == *'1.50×'* ]]" "$(items)"
     close_menu
 
     # A private window.
