@@ -177,38 +177,36 @@ expect "moved-page-is-not-reloaded" "requests for the page: before $t_before, no
 a="$(ticks_of m)"; sleep 2
 expect "moved-page-keeps-running" "ticks in 2 s: $(($(ticks_of m) - a))" test $(($(ticks_of m) - a)) -ge 3
 
-# VoiceOver opens a row's menu with AXShowMenu: the same menu as a right-click.
+# VoiceOver reaches the row menu's actions: as actions on the row (as Close Tab is), or through AXShowMenu.
 At="$R" ax nth tab-row 1 parents >"$WORK/row-parents.txt"
-At="$R" ax nth tab-row 1 act AXShowMenu >/dev/null
-sleep 0.8
-"$D" "$P" app-children >"$WORK/axmenu.txt" 2>&1
-expect "row-menu-opens-for-voiceover" "after AXShowMenu the app's children: $(tr '\n' ';' <"$WORK/axmenu.txt"); tab-row 1 and above (role, id, actions): $(tr '\n' ';' <"$WORK/row-parents.txt")" \
-    grep -q "AXMenuItem.Move to New Window" "$WORK/axmenu.txt"
-"$X" key "$P" escape
-sleep 0.4
+row_actions="$(At="$R" ax nth tab-row 1 actions | tr '\n' ';')"
+voiceover_ok=no
+if [[ "$row_actions" == *"Move to New Window"* ]]; then
+    voiceover_ok=yes
+elif grep -q AXShowMenu "$WORK/row-parents.txt"; then
+    At="$R" ax nth tab-row 1 act AXShowMenu >/dev/null
+    sleep 0.8
+    "$D" "$P" app-children 2>&1 | grep -q "AXMenuItem.Move to New Window" && voiceover_ok=yes
+    "$X" key "$P" escape
+    sleep 0.4
+fi
+expect "row-menu-actions-reach-voiceover" "row actions: $row_actions; tab-row 1 and above (role, id, actions): $(tr '\n' ';' <"$WORK/row-parents.txt")" test "$voiceover_ok" == yes
 
-# Right-click the left window's only tab and move it: that window closes, as its last tab moved out.
+# Right-click the left window's only tab, and pick the menu's first item (Move to New Window) with the keyboard, as a
+# person can: the window it was in closes, as its last tab moved out, and a new window has the tab.
+old_id="$(At="$L" ax window-ids | head -1)"
 "$X" click "$P" $(At="$L" row_center 1) 1
 sleep 0.8
-"$D" "$P" app-children >"$WORK/context.txt" 2>&1
-expect "right-click-opens-the-row-menu" "the app's children: $(tr '\n' ';' <"$WORK/context.txt")" grep -q "AXMenuItem.Move to New Window" "$WORK/context.txt"
-if ! grep -q "AXMenuItem.Move to New Window" "$WORK/context.txt"; then
-    "$X" key "$P" escape
-    sleep 0.3
-    At="$L" ax nth tab-row 1 parents >"$WORK/row-parents.txt"
-    echo "       tab-row 1 and above (role, id, actions): $(tr '\n' ';' <"$WORK/row-parents.txt")"
-    At="$L" ax nth tab-row 1 act AXShowMenu >/dev/null # As VoiceOver opens it.
-    sleep 0.8
-fi
-if "$D" "$P" context-press "Move to New Window" >/dev/null 2>&1; then
-    pass "row-context-menu-moves-a-tab"
-    sleep 1.5
-    expect "window-closes-when-its-last-tab-moves-out" "windows: $(titles)" until_ 5 is 2 wins
-    expect "tab-moved-by-context-menu-is-in-a-window" "windows: $(titles)" has_window "Welcome"
+"$D" "$P" cg-windows >"$WORK/cg.txt" 2>&1
+echo "       on screen after the right-click (layer x y w h name): $(tr '\n' ';' <"$WORK/cg.txt")"
+expect "right-click-opens-the-row-menu" "no menu-layer window of the app on screen: $(tr '\n' ';' <"$WORK/cg.txt")" grep -q '^101 ' "$WORK/cg.txt"
+"$X" key "$P" down
+"$X" key "$P" return
+sleep 1.5
+expect "right-click-menu-moves-the-tab" "windows: $(titles), ids: $("$D" "$P" window-ids | tr '\n' ' '), the old one was $old_id" \
+    bash -c "[[ \$('$D' $P windows) == 2 ]] && ! '$D' $P window-ids | grep -q -x '$old_id' && '$D' $P window-titles | grep -q -x Welcome"
+if has_window Welcome; then
     In="Welcome" ax move 0 40 >/dev/null; In="Welcome" ax resize 900 640 >/dev/null
-else
-    fail "row-context-menu-moves-a-tab" "no item 'Move to New Window' after AXShowMenu either; the app's children: $("$D" "$P" app-children 2>&1 | tr '\n' ';')"
-    "$X" key "$P" escape
 fi
 sleep 0.8
 
