@@ -177,6 +177,16 @@ expect "moved-page-is-not-reloaded" "requests for the page: before $t_before, no
 a="$(ticks_of m)"; sleep 2
 expect "moved-page-keeps-running" "ticks in 2 s: $(($(ticks_of m) - a))" test $(($(ticks_of m) - a)) -ge 3
 
+# VoiceOver opens a row's menu with AXShowMenu: the same menu as a right-click.
+At="$R" ax nth tab-row 1 parents >"$WORK/row-parents.txt"
+At="$R" ax nth tab-row 1 act AXShowMenu >/dev/null
+sleep 0.8
+"$D" "$P" app-children >"$WORK/axmenu.txt" 2>&1
+expect "row-menu-opens-for-voiceover" "after AXShowMenu the app's children: $(tr '\n' ';' <"$WORK/axmenu.txt"); tab-row 1 and above (role, id, actions): $(tr '\n' ';' <"$WORK/row-parents.txt")" \
+    grep -q "AXMenuItem.Move to New Window" "$WORK/axmenu.txt"
+"$X" key "$P" escape
+sleep 0.4
+
 # Right-click the left window's only tab and move it: that window closes, as its last tab moved out.
 "$X" click "$P" $(At="$L" row_center 1) 1
 sleep 0.8
@@ -185,6 +195,8 @@ expect "right-click-opens-the-row-menu" "the app's children: $(tr '\n' ';' <"$WO
 if ! grep -q "AXMenuItem.Move to New Window" "$WORK/context.txt"; then
     "$X" key "$P" escape
     sleep 0.3
+    At="$L" ax nth tab-row 1 parents >"$WORK/row-parents.txt"
+    echo "       tab-row 1 and above (role, id, actions): $(tr '\n' ';' <"$WORK/row-parents.txt")"
     At="$L" ax nth tab-row 1 act AXShowMenu >/dev/null # As VoiceOver opens it.
     sleep 0.8
 fi

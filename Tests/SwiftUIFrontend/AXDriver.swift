@@ -31,7 +31,9 @@
 //                                              space-separated
 //   AXDriver <pid> nth <identifier> <n> <command> [child-identifier] [text]
 //                                              runs read, exists, press, select, frame, actions (prints its action
-//                                              names) or "act <name>" (performs the action whose name contains <name>)
+//                                              names), "parents" (role and actions of it and each element above it, up
+//                                              to the window) or "act <name>" (performs the action whose name contains
+//                                              <name>)
 //                                              on the nth (1-based) such element, or, given a child identifier, on
 //                                              that element inside it
 //   AXDriver <pid> focused <identifier>        prints "yes" if the element has its window's focus, else "no"
@@ -339,6 +341,16 @@ case "nth":
         acting {
             let result = AXUIElementPerformAction(target, kAXPressAction as CFString)
             if result != .success { fail("could not press: \(result.rawValue)") }
+        }
+    case "parents":
+        var e: AXUIElement? = target
+        while let current = e {
+            var n: CFArray?
+            AXUIElementCopyActionNames(current, &n)
+            let role = attribute(current, kAXRoleAttribute) as? String ?? "?"
+            print("\(role)\t\(attribute(current, "AXIdentifier") as? String ?? "")\t\(((n as? [String]) ?? []).map { $0.split(separator: "\n").first.map(String.init) ?? $0 }.joined(separator: ","))")
+            if role == kAXWindowRole { break }
+            if let parent = attribute(current, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() { e = (parent as! AXUIElement) } else { e = nil }
         }
     case "actions":
         for name in actionNames { print(name.replacingOccurrences(of: "\n", with: " | ")) }
