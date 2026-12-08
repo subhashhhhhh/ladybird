@@ -84,10 +84,11 @@ set(ladybird_swiftui_shared_qt_files
     DefaultBrowserMacOS.mm
     PlatformColorsMac.mm
     SpellCheckerMac.mm
+    TranslatorMac.mm
 )
 list(TRANSFORM ladybird_swiftui_shared_qt_files PREPEND "${LADYBIRD_SOURCE_DIR}/UI/Qt/")
 # NB: Keep this list as UI/Qt/CMakeLists.txt has it: a file written for ARC leaks or crashes without it.
-set_source_files_properties("${LADYBIRD_SOURCE_DIR}/UI/Qt/CaptureAuthorizerMacOS.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/DefaultBrowserMacOS.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/PlatformColorsMac.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/SpellCheckerMac.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties("${LADYBIRD_SOURCE_DIR}/UI/Qt/CaptureAuthorizerMacOS.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/DefaultBrowserMacOS.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/PlatformColorsMac.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/SpellCheckerMac.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/TranslatorMac.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 add_library(ladybird_swiftui_shared STATIC ${ladybird_swiftui_shared_qt_files})
 target_include_directories(ladybird_swiftui_shared PUBLIC ${LADYBIRD_SOURCE_DIR} ${LADYBIRD_SOURCE_DIR}/Services)
 # NB: As for the Qt UI (UI/CMakeLists.txt): on macOS the Hub is a process of its own, which the UI reaches only by IPC.
@@ -123,6 +124,8 @@ add_executable(ladybird_swiftui
     App/DownloadsButton.swift
     App/Bookmarks.swift
     App/PermissionPrompt.swift
+    # NB: Qt's bridge to Apple's Translation framework, which has no Objective-C API. Its classes are TranslatorMac.mm's.
+    ${LADYBIRD_SOURCE_DIR}/UI/Qt/TranslationServiceMac.swift
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES
@@ -134,7 +137,9 @@ set_target_properties(ladybird_swiftui PROPERTIES
 target_compile_options(ladybird_swiftui PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-I ${CMAKE_CURRENT_SOURCE_DIR}/Bridge>"
 )
-target_link_libraries(ladybird_swiftui PRIVATE ladybird_swiftui_bridge "-framework SwiftUI" "-framework AppKit")
+target_link_libraries(ladybird_swiftui PRIVATE ladybird_swiftui_bridge "-framework SwiftUI" "-framework AppKit" "-framework NaturalLanguage")
+# NB: The Translation framework only exists from macOS 15, and the browser runs on older versions without it.
+target_link_options(ladybird_swiftui PRIVATE "LINKER:-weak_framework,Translation")
 
 # The bundle's Info.plist.
 set(LADYBIRD_SWIFTUI_BUNDLE_IDENTIFIER "${LADYBIRD_BUNDLE_IDENTIFIER}.SwiftUI")

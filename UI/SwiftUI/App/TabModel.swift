@@ -125,6 +125,10 @@ final class TabModel: Identifiable {
     private(set) var permissionSite: String?
     private(set) var sitePermissions: [LBSitePermission] = []
     // The page's process crashed: the tab shows a crash screen with Reload instead of the page (LAD-40).
+    // Translation (LAD-43): the address field offers it while the Hub does, for the page's language.
+    private(set) var translationOffered = false
+    private(set) var isTranslated = false
+    private(set) var isDownloadingTranslationLanguages = false
     private(set) var showsCrashScreen = false
     private(set) var crashWasForMemoryLimit = false
     private(set) var crashedURL = ""
@@ -381,6 +385,7 @@ final class TabModel: Identifiable {
     // Closes the page now, so it stops running. The window calls this when it closes: SwiftUI may keep the window's
     // state, and with it this model, for a while after.
     func close() {
+        answerExternalURLConfirmation(false)
         tab.close()
         refresh()
     }
@@ -495,6 +500,8 @@ final class TabModel: Identifiable {
     // answer before it goes. (The Hub tells of the navigation too, through onBrowserInitiatedNavigation, but only once
     // it has started.)
     private func leavePage() {
+        // A link for another app is the page's: the user leaving it turns the request down (LAD-42).
+        answerExternalURLConfirmation(false)
         guard pageDialog != nil || selectDropdown != nil || datePicker != nil else { return }
         dialogsAreSuppressedUntilNavigation = true
         answerDialog(accepted: false)
@@ -532,6 +539,9 @@ final class TabModel: Identifiable {
         canGoForward = tab.canGoForward
         zoomLevel = tab.zoomLevel
         favicon = tab.favicon
+        translationOffered = tab.translationOffered
+        isTranslated = tab.isTranslated
+        isDownloadingTranslationLanguages = tab.isDownloadingTranslationLanguages
         showsCrashScreen = tab.showsCrashScreen
         crashWasForMemoryLimit = tab.crashWasForMemoryLimit
         crashedURL = tab.crashedURL
@@ -539,6 +549,8 @@ final class TabModel: Identifiable {
         sitePermissions = tab.sitePermissions
         // NB: A navigation within the document (to a fragment) keeps its dialog count, as the document stays.
         if url.map(Self.withoutFragment) != documentURL.map(Self.withoutFragment) {
+            // NB: As when the page navigates by itself.
+            answerExternalURLConfirmation(false)
             documentURL = url
             dialogsShownByDocument = 0
             dialogsAreBlockedForDocument = false

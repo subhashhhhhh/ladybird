@@ -82,7 +82,7 @@ Hub::UIInfo current_ui_info()
     }
     info.microphone_authorization = SwiftUIHubConnection::capture_authorizer().authorization(WebView::CaptureDevice::Microphone);
     info.camera_authorization = SwiftUIHubConnection::capture_authorizer().authorization(WebView::CaptureDevice::Camera);
-    info.has_translator = false;
+    info.has_translator = SwiftUIHubConnection::translator() != nullptr;
     // The system's spell checker (Engine/HubConnection.cpp), which marks misspelled words in the page's text fields.
     auto& spell_checker = SwiftUIHubConnection::spell_checker();
     info.has_spell_checker = true;

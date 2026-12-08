@@ -323,3 +323,46 @@ struct ExternalURLConfirmationCard: View {
         .accessibilityIdentifier("external-url-confirmation")
     }
 }
+
+// The page's translation menu, from a button in the address field while the page is offered a translation (LAD-43), as
+// the Qt frontend's: a language to translate to, the languages to download first, Show Original, the slower and better
+// models, and the user's preferred languages in Settings.
+struct TranslateButton: View {
+    let tab: TabModel
+
+    var body: some View {
+        Menu {
+            if let bridgeTab = tab.bridgeTab {
+                ForEach(Array(bridgeTab.translationTargets.enumerated()), id: \.offset) { index, target in
+                    if target.canTranslate {
+                        Toggle(target.translateTitle, isOn: Binding(get: { target.isCurrent }, set: { _ in bridgeTab.translateToTarget(at: index) }))
+                    }
+                    if let downloadTitle = target.downloadTitle {
+                        Button(downloadTitle) { bridgeTab.downloadLanguagesForTarget(at: index) }
+                            .disabled(target.isDownloading)
+                    }
+                }
+                Button("Show Original") { bridgeTab.showOriginal() }
+                    .disabled(!bridgeTab.isTranslated)
+                Divider()
+                if let title = bridgeTab.higherQualityTranslationTitle {
+                    Toggle(title, isOn: Binding(get: { bridgeTab.prefersHigherQualityTranslation }, set: { bridgeTab.setPrefersHigherQualityTranslation($0) }))
+                }
+                Button("Preferred Languages…") {
+                    BrowserController.shared.activateOrOpenTab(with: URL(string: "about:settings#editLanguages")!)
+                }
+            }
+        } label: {
+            Image(systemName: tab.isTranslated ? "translate" : "character.bubble")
+                .foregroundStyle(tab.isTranslated ? Color.accentColor : .white.opacity(0.7))
+                .symbolEffect(.pulse, isActive: tab.isDownloadingTranslationLanguages)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(tab.isTranslated ? "Showing translation" : tab.isDownloadingTranslationLanguages ? "Downloading a language to translate this page" : "Translate this page")
+        .accessibilityLabel("Translate")
+        .accessibilityValue(tab.isTranslated ? "Showing translation" : "")
+        .accessibilityIdentifier("translate-button")
+    }
+}

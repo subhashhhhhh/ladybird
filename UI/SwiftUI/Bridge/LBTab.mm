@@ -301,6 +301,58 @@ static NSString* feature_name(Web::Permissions::PermissionName name)
 
 @end
 
+@interface LBTranslationTarget ()
+- (instancetype)initWithTarget:(Hub::TranslationTarget const&)target current:(Optional<String> const&)current;
+@end
+
+// "English" for "en-US", in English, as the Qt frontend names languages.
+static NSString* language_display_name(String const& language)
+{
+    auto* code = WebView::string_to_ns_string(language);
+    auto* primary = [code componentsSeparatedByString:@"-"].firstObject ?: code;
+    auto* locale = [NSLocale localeWithLocaleIdentifier:@"en"];
+    return [locale localizedStringForLanguageCode:primary] ?: primary;
+}
+
+@implementation LBTranslationTarget
+
+- (instancetype)initWithTarget:(Hub::TranslationTarget const&)target current:(Optional<String> const&)current
+{
+    if (!(self = [super init]))
+        return nil;
+    auto* name = language_display_name(target.language);
+    _translateTitle = [NSString stringWithFormat:@"Translate to %@", name];
+    _canTranslate = !target.needs_download;
+    _isCurrent = current.has_value() && WebView::is_same_language(*current, target.language);
+    _isDownloading = target.downloading;
+    if (target.needs_download || target.faster_after_download) {
+        // "Download Dutch to Translate to English…" for a Dutch page, but "Download Italian to Translate…" for an
+        // English one.
+        NSString* names;
+        NSString* to_target = @"";
+        if (target.languages_to_download.is_empty()) {
+            names = @"Languages";
+            to_target = [NSString stringWithFormat:@" to %@", name];
+        } else {
+            auto* list = [NSMutableArray array];
+            bool includes_target = false;
+            for (auto const& language : target.languages_to_download) {
+                [list addObject:language_display_name(language)];
+                includes_target |= WebView::is_same_language(language, target.language);
+            }
+            names = [list componentsJoinedByString:@" and "];
+            if (!includes_target)
+                to_target = [NSString stringWithFormat:@" to %@", name];
+        }
+        auto* verb = target.downloading ? @"Downloading" : @"Download";
+        auto* purpose = target.needs_download ? @"Translate" : @"Faster Translation";
+        _downloadTitle = [NSString stringWithFormat:@"%@ %@ %@ %@%@…", verb, names, target.needs_download ? @"to" : @"for", purpose, to_target];
+    }
+    return self;
+}
+
+@end
+
 @interface LBSitePermission ()
 - (instancetype)initWithRow:(WebView::SitePermissionRow const&)row;
 @end
@@ -939,6 +991,83 @@ struct PendingPermissionPrompt {
     _permissionPrompt = _permissionPrompts.is_empty() ? nil : [[LBPermissionPrompt alloc] initWithRequest:_permissionPrompts.first().request];
     if (self.onPermissionPromptChange)
         self.onPermissionPromptChange();
+}
+
+- (BOOL)translationOffered
+{
+    return _view && _view->state().translation_offered;
+}
+
+- (BOOL)isTranslated
+{
+    return _view && _view->state().is_translated;
+}
+
+- (BOOL)isDownloadingTranslationLanguages
+{
+    if (!_view)
+        return NO;
+    for (auto const& target : _view->state().translation_targets) {
+        if (target.downloading)
+            return YES;
+    }
+    return NO;
+}
+
+- (NSArray<LBTranslationTarget*>*)translationTargets
+{
+    auto* targets = [NSMutableArray array];
+    if (!_view)
+        return targets;
+    for (auto const& target : _view->state().translation_targets)
+        [targets addObject:[[LBTranslationTarget alloc] initWithTarget:target current:_view->state().translation_target_language]];
+    return targets;
+}
+
+- (nullable NSString*)higherQualityTranslationTitle
+{
+    auto* translator = Ladybird::SwiftUIHubConnection::translator();
+    auto name = translator ? translator->higher_quality_models_name() : Optional<StringView> {};
+    if (!_view || !name.has_value())
+        return nil;
+    for (auto const& target : _view->state().translation_targets) {
+        if (target.higher_quality_available)
+            return [NSString stringWithFormat:@"Use %@ (Slower)", WebView::string_to_ns_string(*name)];
+    }
+    return nil;
+}
+
+- (BOOL)prefersHigherQualityTranslation
+{
+    return _view && _view->state().translation_prefers_higher_quality;
+}
+
+- (void)translateToTargetAtIndex:(NSInteger)index
+{
+    if (!_view || index < 0 || static_cast<size_t>(index) >= _view->state().translation_targets.size())
+        return;
+    auto const& target = _view->state().translation_targets[index];
+    if (!target.needs_download)
+        _view->translate_to(target.language);
+}
+
+- (void)downloadLanguagesForTargetAtIndex:(NSInteger)index
+{
+    if (!_view || index < 0 || static_cast<size_t>(index) >= _view->state().translation_targets.size())
+        return;
+    _view->download_translation_languages(_view->state().translation_targets[index].language);
+}
+
+- (void)showOriginal
+{
+    if (_view)
+        _view->show_original();
+}
+
+- (void)setPrefersHigherQualityTranslation:(BOOL)prefers
+{
+    if (_view)
+        _view->prefer_higher_quality_translation(prefers);
 }
 
 - (nullable NSString*)permissionSite

@@ -11,6 +11,7 @@
 #include <LibWebView/MediaSessionPlatformBackendMacOS.h>
 #include <UI/Qt/DefaultBrowserMacOS.h>
 #include <UI/Qt/ExternalURLHandler.h>
+#include <UI/Qt/TranslatorMac.h>
 #include <LibWebView/NotificationBackendMacOS.h>
 #include <UI/Qt/CaptureAuthorizerMacOS.h>
 #include <UI/Qt/SpellCheckerMac.h>
@@ -535,6 +536,85 @@ void SwiftUIHubConnection::view_crash_overlay_state_change(u64 view_id, bool)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_change)
         view->on_change();
+}
+
+WebView::Translator* SwiftUIHubConnection::translator()
+{
+    static auto* translator = [] {
+        auto translator = create_platform_translator();
+        // The Hub decides what to offer for each page, so it hears whenever a language's download starts or finishes.
+        if (translator) {
+            translator->on_languages_changed = [] {
+                if (auto* hub = SwiftUIHubConnection::the_if_connected())
+                    hub->async_translator_languages_changed();
+            };
+        }
+        return translator.leak_ptr();
+    }();
+    return translator;
+}
+
+void SwiftUIHubConnection::translator_detect_language(u64 request_id, Web::TranslationLanguageSample sample)
+{
+    auto* translator = SwiftUIHubConnection::translator();
+    if (!translator) {
+        async_translator_language_detected(request_id, {});
+        return;
+    }
+    translator->detect_language(sample, [request_id](Optional<String> language) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_translator_language_detected(request_id, language);
+    });
+}
+
+void SwiftUIHubConnection::translator_target_languages(u64 request_id, String source_language, Vector<String> candidates)
+{
+    auto* translator = SwiftUIHubConnection::translator();
+    if (!translator) {
+        async_translator_target_languages_ready(request_id, {});
+        return;
+    }
+    translator->target_languages(source_language, candidates, [request_id](Vector<WebView::Translator::TargetLanguage> target_languages) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_translator_target_languages_ready(request_id, target_languages);
+    });
+}
+
+void SwiftUIHubConnection::translator_create_session(u64 session_id, String source_language, String target_language, bool prefer_higher_quality)
+{
+    if (auto* translator = SwiftUIHubConnection::translator())
+        m_translator_sessions.set(session_id, translator->create_session(source_language, target_language, prefer_higher_quality));
+}
+
+void SwiftUIHubConnection::translator_choose_session_model_again(u64 session_id, bool prefer_higher_quality)
+{
+    if (auto session = m_translator_sessions.get(session_id); session.has_value())
+        translator()->choose_session_model_again(*session, prefer_higher_quality);
+}
+
+void SwiftUIHubConnection::translator_close_session(u64 session_id)
+{
+    if (auto session = m_translator_sessions.take(session_id); session.has_value())
+        translator()->close_session(*session);
+}
+
+void SwiftUIHubConnection::translator_translate(u64 request_id, u64 session_id, Web::TranslationUnit unit)
+{
+    auto session = m_translator_sessions.get(session_id);
+    if (!session.has_value()) {
+        async_translator_translation_finished(request_id, {});
+        return;
+    }
+    translator()->translate(*session, move(unit), [request_id](Optional<Vector<Web::TranslationRun>> runs) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_translator_translation_finished(request_id, runs);
+    });
+}
+
+void SwiftUIHubConnection::translator_open_language_download_settings()
+{
+    if (auto* translator = SwiftUIHubConnection::translator())
+        translator->open_language_download_settings();
 }
 
 WebView::DefaultBrowser& SwiftUIHubConnection::default_browser()

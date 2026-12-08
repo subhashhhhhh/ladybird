@@ -264,6 +264,30 @@ void SwiftUIView::set_site_permission(URL::Origin const& origin, Web::Permission
         hub->async_view_set_site_permission(m_view_id, origin, name, decision);
 }
 
+void SwiftUIView::translate_to(String const& language)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_translate_to(m_view_id, language);
+}
+
+void SwiftUIView::show_original()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_show_original(m_view_id);
+}
+
+void SwiftUIView::download_translation_languages(String const& language)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_download_translation_languages(m_view_id, language);
+}
+
+void SwiftUIView::prefer_higher_quality_translation(bool prefers)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_prefer_higher_quality_translation(m_view_id, prefers);
+}
+
 void SwiftUIView::reset_site_permissions(URL::Origin const& origin)
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())

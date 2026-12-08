@@ -16,6 +16,7 @@
 #include <LibWebView/NotificationBackend.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/SpellChecker.h>
+#include <LibWebView/Translator.h>
 #include <UI/SwiftUI/HubClientDefaults.h>
 
 namespace Ladybird {
@@ -88,6 +89,8 @@ public:
     // The system's camera and microphone authorization, as the Qt frontend's CaptureAuthorizerMacOS asks for it.
     static WebView::CaptureAuthorizer& capture_authorizer();
     static WebView::DefaultBrowser& default_browser();
+    // Apple's on-device translation (LAD-43), or null before macOS 26.4.
+    static WebView::Translator* translator();
     // Whether this is the default browser, as the system says, which the Hub hears of (LAD-42). The app reads it again as
     // it becomes active, since the user can change it in System Settings at any time.
     static void refresh_default_browser_status();
@@ -172,6 +175,14 @@ private:
     virtual void view_fullscreen_window(u64 view_id) override;
     virtual void app_did_enable_devtools(u16 port) override;
     virtual void default_browser_make_default() override;
+    virtual void translator_detect_language(u64 request_id, Web::TranslationLanguageSample sample) override;
+    virtual void translator_target_languages(u64 request_id, String source_language, Vector<String> candidates) override;
+    virtual void translator_create_session(u64 session_id, String source_language, String target_language, bool prefer_higher_quality) override;
+    virtual void translator_choose_session_model_again(u64 session_id, bool prefer_higher_quality) override;
+    virtual void translator_close_session(u64 session_id) override;
+    virtual void translator_translate(u64 request_id, u64 session_id, Web::TranslationUnit unit) override;
+    virtual void translator_open_language_download_settings() override;
+    HashMap<u64, WebView::Translator::SessionId> m_translator_sessions;
     virtual void external_url_resolve_handler(u64 request_id, URL::URL url) override;
     virtual void external_url_launch(u64 handler_id, u64 request_id, URL::URL url) override;
     virtual void external_url_release_handler(u64 handler_id) override;

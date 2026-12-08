@@ -116,6 +116,10 @@ public:
     // The site settings: a choice for the page's origin, or none to ask again; or all of them reset.
     void set_site_permission(URL::Origin const&, Web::Permissions::PermissionName, Optional<WebView::PermissionDecision>);
     void reset_site_permissions(URL::Origin const&);
+    void translate_to(String const& language);
+    void show_original();
+    void download_translation_languages(String const& language);
+    void prefer_higher_quality_translation(bool);
     // A definition to show for a word in the page, at its baseline's start in device pixels.
     Function<void(WebView::DictionaryLookup const&, Gfx::IntPoint)> on_request_dictionary_lookup;
     // The trackpad's Look Up (force click, three-finger tap) and ⌃⌘D: the page looks up the word at this point, in

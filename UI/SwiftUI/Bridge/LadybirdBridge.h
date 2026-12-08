@@ -105,6 +105,17 @@ typedef NS_ENUM(NSInteger, LBPermissionOutcome) {
 @property (readonly) NSInteger defaultDeviceIndex;
 @end
 
+// A language the page can be translated to (LAD-43), as the Qt frontend's translation menu words it.
+@interface LBTranslationTarget : NSObject
+// "Translate to English", shown when no download is needed. Checked while the page is in that language.
+@property (readonly, copy) NSString* translateTitle;
+@property (readonly) BOOL canTranslate;
+@property (readonly) BOOL isCurrent;
+// "Download Dutch to Translate to English…", or "…for Faster Translation…", or nil when there's nothing to download.
+@property (readonly, copy, nullable) NSString* downloadTitle;
+@property (readonly) BOOL isDownloading;
+@end
+
 // A site's choice for one permission, as its site settings show it.
 typedef NS_ENUM(NSInteger, LBSitePermissionDecision) {
     LBSitePermissionDecisionAsk,
@@ -394,6 +405,18 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)answerPermissionPrompt:(LBPermissionOutcome)outcome deviceIndex:(NSInteger)deviceIndex;
 // Opens the system's privacy settings for what the notice is about.
 - (void)openSystemSettingsForPermissionPrompt;
+// Translation (LAD-43): whether the page is offered to be translated, and what to.
+@property (readonly) BOOL translationOffered;
+@property (readonly) BOOL isTranslated;
+@property (readonly) BOOL isDownloadingTranslationLanguages;
+@property (readonly, copy) NSArray<LBTranslationTarget*>* translationTargets;
+// "Use <the higher-quality models> (Slower)", or nil when none are offered.
+@property (readonly, copy, nullable) NSString* higherQualityTranslationTitle;
+@property (readonly) BOOL prefersHigherQualityTranslation;
+- (void)translateToTargetAtIndex:(NSInteger)index;
+- (void)downloadLanguagesForTargetAtIndex:(NSInteger)index;
+- (void)showOriginal;
+- (void)setPrefersHigherQualityTranslation:(BOOL)prefers;
 // The site settings (LAD-35): the page's site, as "example.com", or nil for a page with none (as about: pages).
 @property (readonly, copy, nullable) NSString* permissionSite;
 // The permissions the user decided for the site, or that the page asked for. They change with onChange.
