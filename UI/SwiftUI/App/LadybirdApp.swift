@@ -117,6 +117,17 @@ private struct TabCommands: Commands {
                 .disabled(!(window?.selectedTab?.canViewSource ?? false))
             Divider()
         }
+        CommandGroup(after: .textEditing) {
+            Button("Find…") { window?.selectedTab?.openFindBar() }
+                .keyboardShortcut("f")
+                .disabled(window?.selectedTab == nil)
+            Button("Find Next") { window?.selectedTab?.findNext() }
+                .keyboardShortcut("g")
+                .disabled(window?.selectedTab == nil)
+            Button("Find Previous") { window?.selectedTab?.findPrevious() }
+                .keyboardShortcut("g", modifiers: [.command, .shift])
+                .disabled(window?.selectedTab == nil)
+        }
         CommandGroup(after: .pasteboard) {
             // NB: For the page, and for a text field, each of which handles pasteAsPlainText:.
             Button("Paste and Match Style") { NSApp.sendAction(#selector(NSTextView.pasteAsPlainText(_:)), to: nil, from: nil) }

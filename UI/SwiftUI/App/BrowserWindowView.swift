@@ -184,6 +184,11 @@ private struct PageCard: View {
                 .opacity(tab == nil ? 0 : 1)
             // What the page asks of the user shows over it, and only while its tab is shown.
             if let tab {
+                if tab.isFindBarOpen {
+                    FindBar(tab: tab, window: window)
+                        .id(tab.id)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                }
                 PageOverlay(tab: tab, window: window)
                     .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }

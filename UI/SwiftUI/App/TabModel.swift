@@ -101,6 +101,15 @@ final class TabModel: Identifiable {
     }
     var datePicker: DatePicker?
 
+    // Find in page (LAD-33): the bar over the page, what it looks for, and what the page found, as "2 of 5" or
+    // "No matches" (nil while there is no query, or the page hasn't answered).
+    private(set) var isFindBarOpen = false
+    private(set) var findQuery = ""
+    private(set) var findIsCaseSensitive = false
+    private(set) var findResult: String?
+    // Counts up for each ⌘F, so that the bar's field takes the keyboard again, with its text selected.
+    private(set) var findFocusRequests = 0
+
     // The pickers that are windows of their own (files and colors), which the window opens for the tab.
     var onFilePickerRequest: ((_ allowsMultipleFiles: Bool, _ acceptedTypeIdentifiers: [String]) -> Void)?
     var onColorPickerRequest: ((NSColor) -> Void)?
@@ -162,6 +171,18 @@ final class TabModel: Identifiable {
                 self.selectDropdown = SelectDropdown(position: position, minimumWidth: minimumWidth, items: items)
                 self.dropdownsOpened += 1
                 self.dropdownLog = "opened \(self.dropdownsOpened), closed \(self.dropdownsClosed)"
+            }
+        }
+        tab.onFindResult = { [weak self] current, total in
+            MainActor.assumeIsolated {
+                guard let self, self.isFindBarOpen, !self.findQuery.isEmpty else { return }
+                if total < 0 {
+                    self.findResult = nil
+                } else if total == 0 {
+                    self.findResult = "No matches"
+                } else {
+                    self.findResult = "\(current + 1) of \(total)"
+                }
             }
         }
         tab.onDatePickerRequest = { [weak self] inputType, value, minimum, maximum in
@@ -320,6 +341,55 @@ final class TabModel: Identifiable {
     func reload() {
         leavePage()
         tab.reload()
+    }
+
+    // ⌘F: opens the bar, or takes the keyboard to it. On opening, a text selection in the page is what it looks for, as
+    // in the Qt frontend.
+    func openFindBar() {
+        findFocusRequests += 1
+        guard !isFindBarOpen else { return }
+        isFindBarOpen = true
+        tab.requestSelectedText { [weak self] text in
+            MainActor.assumeIsolated {
+                guard let self, self.isFindBarOpen, let text, !text.contains("\n") else { return }
+                self.find(text)
+                self.findFocusRequests += 1
+            }
+        }
+        if !findQuery.isEmpty {
+            find(findQuery)
+        }
+    }
+
+    func find(_ query: String) {
+        findQuery = query
+        if query.isEmpty {
+            findResult = nil
+        }
+        tab.find(inPage: query, caseSensitive: findIsCaseSensitive)
+    }
+
+    func setFindCaseSensitive(_ isCaseSensitive: Bool) {
+        findIsCaseSensitive = isCaseSensitive
+        find(findQuery)
+    }
+
+    // ⌘G and ⇧⌘G, and Return and ⇧Return in the bar. With the bar closed, they open it.
+    func findNext() {
+        guard isFindBarOpen, !findQuery.isEmpty else { return openFindBar() }
+        tab.findNextMatch()
+    }
+
+    func findPrevious() {
+        guard isFindBarOpen, !findQuery.isEmpty else { return openFindBar() }
+        tab.findPreviousMatch()
+    }
+
+    func closeFindBar() {
+        guard isFindBarOpen else { return }
+        isFindBarOpen = false
+        findResult = nil
+        tab.endFindInPage()
     }
 
     func reloadBypassingCache() {

@@ -430,6 +430,12 @@ void SwiftUIHubConnection::view_selected_text(u64 view_id, u64 request_id, Optio
         view->did_get_selected_text(request_id, move(text));
 }
 
+void SwiftUIHubConnection::view_find_in_page(u64 view_id, size_t current_match_index, Optional<size_t> total_match_count)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_find_in_page_result)
+        view->on_find_in_page_result(current_match_index, total_match_count);
+}
+
 // A page's favicon can come before its load ends, so the history gets it again then, for the page it ended at.
 void SwiftUIHubConnection::view_load_finish(u64 view_id, URL::URL url)
 {

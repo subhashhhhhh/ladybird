@@ -146,6 +146,7 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_request_file_picker = nullptr;
     view->on_request_color_picker = nullptr;
     view->on_request_date_picker = nullptr;
+    view->on_find_in_page_result = nullptr;
     view->on_unhandled_key_event = nullptr;
     view->on_cursor_change = nullptr;
     view->on_tooltip_change = nullptr;
@@ -203,6 +204,30 @@ void SwiftUIView::set_next_history_visit_transition(WebView::HistoryVisitTransit
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_set_next_history_visit_transition(m_view_id, transition);
+}
+
+void SwiftUIView::find_in_page(Utf16String const& query, bool case_sensitive)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_find_in_page(m_view_id, query, case_sensitive ? CaseSensitivity::CaseSensitive : CaseSensitivity::CaseInsensitive);
+}
+
+void SwiftUIView::find_in_page_next_match()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_find_in_page_next_match(m_view_id);
+}
+
+void SwiftUIView::find_in_page_previous_match()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_find_in_page_previous_match(m_view_id);
+}
+
+void SwiftUIView::find_in_page_end()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_find_in_page_end(m_view_id);
 }
 
 void SwiftUIView::view_source()

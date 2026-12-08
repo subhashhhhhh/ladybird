@@ -234,6 +234,21 @@ final class WindowModel {
 
     // MARK: Switching tabs
 
+    // Gives the keyboard to the page shown, as after the find bar closes.
+    func focusPage() {
+        guard let nsWindow, let contentView = nsWindow.contentView else { return }
+        func pageView(in view: NSView) -> LBPageView? {
+            if let page = view as? LBPageView, page.tab != nil { return page }
+            for subview in view.subviews {
+                if let page = pageView(in: subview) { return page }
+            }
+            return nil
+        }
+        if let page = pageView(in: contentView) {
+            nsWindow.makeFirstResponder(page)
+        }
+    }
+
     func select(_ tab: TabModel) {
         guard contains(viewID: tab.id) else { return }
         if tab.id != selectedTabID {

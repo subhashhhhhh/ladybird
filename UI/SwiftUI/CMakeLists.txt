@@ -111,6 +111,7 @@ add_executable(ladybird_swiftui
     App/Spaces.swift
     App/PageDialogs.swift
     App/AddressSuggestions.swift
+    App/FindBar.swift
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES

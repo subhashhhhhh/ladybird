@@ -91,6 +91,14 @@ public:
     void paste(bool plain_text_only);
     void select_all();
     void request_selected_text(Function<void(Optional<ByteString>)>);
+
+    // Finding text in the page. Each search, and each move to the next or previous match, answers with the index of
+    // the match shown and the number of matches (none while the page doesn't know yet).
+    void find_in_page(Utf16String const& query, bool case_sensitive);
+    void find_in_page_next_match();
+    void find_in_page_previous_match();
+    void find_in_page_end();
+    Function<void(size_t current_match_index, Optional<size_t> total_match_count)> on_find_in_page_result;
     void did_get_selected_text(u64 request_id, Optional<ByteString>);
     void zoom_in();
     void zoom_out();

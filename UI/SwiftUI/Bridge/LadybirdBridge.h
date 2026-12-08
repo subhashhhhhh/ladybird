@@ -244,6 +244,16 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (copy, nullable) void (^onDatePickerRequest)(NSString* inputType, NSString* value, NSString* minimum, NSString* maximum);
 - (void)closeDatePickerWithValue:(nullable NSString*)value;
 
+// Finding text in the page. Each search, and each move to the next or previous match, answers through onFindResult with
+// the index of the match shown and the number of matches (-1 while the page doesn't know yet).
+- (void)findInPage:(NSString*)query caseSensitive:(BOOL)caseSensitive;
+- (void)findNextMatch;
+- (void)findPreviousMatch;
+- (void)endFindInPage;
+@property (copy, nullable) void (^onFindResult)(NSInteger currentMatchIndex, NSInteger totalMatchCount);
+// The text selected in the page, or nil for none.
+- (void)requestSelectedText:(void (^)(NSString* _Nullable text))completion;
+
 @end
 
 // Shows a tab's page: the frames the engine's GPU process draws, hosted from its CoreAnimation context. It sends the

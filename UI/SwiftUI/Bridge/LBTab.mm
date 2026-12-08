@@ -491,6 +491,11 @@ static Color color_from_ns_color(NSColor* color)
         }
         strong_self.onDatePickerRequest(WebView::utf16_string_to_ns_string(input_type), WebView::utf16_string_to_ns_string(value), WebView::utf16_string_to_ns_string(minimum), WebView::utf16_string_to_ns_string(maximum));
     };
+    _view->on_find_in_page_result = [weak_self](size_t current_match_index, Optional<size_t> total_match_count) {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onFindResult)
+            strong_self.onFindResult(static_cast<NSInteger>(current_match_index), total_match_count.has_value() ? static_cast<NSInteger>(*total_match_count) : -1);
+    };
     _view->on_open_new_view = [weak_self](u64 new_view_id, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints const& hints) {
         LBTab* strong_self = weak_self;
         auto* opener = LBHub.tabOpener;
@@ -573,6 +578,45 @@ static Color color_from_ns_color(NSColor* color)
 {
     if (_view)
         _view->reload();
+}
+
+- (void)findInPage:(NSString*)query caseSensitive:(BOOL)caseSensitive
+{
+    if (_view)
+        _view->find_in_page(utf16_string_from_ns_string(query), caseSensitive);
+}
+
+- (void)findNextMatch
+{
+    if (_view)
+        _view->find_in_page_next_match();
+}
+
+- (void)findPreviousMatch
+{
+    if (_view)
+        _view->find_in_page_previous_match();
+}
+
+- (void)endFindInPage
+{
+    if (_view)
+        _view->find_in_page_end();
+}
+
+- (void)requestSelectedText:(void (^)(NSString* _Nullable text))completion
+{
+    if (!_view) {
+        completion(nil);
+        return;
+    }
+    _view->request_selected_text([completion](Optional<ByteString> text) {
+        if (!text.has_value() || text->is_empty()) {
+            completion(nil);
+            return;
+        }
+        completion([NSString stringWithUTF8String:text->characters()]);
+    });
 }
 
 - (void)reloadBypassingCache
