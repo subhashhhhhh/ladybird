@@ -183,7 +183,16 @@ relaunch() {
 quit_() { finish "$P"; }
 crash() { kill -9 "$P"; for _ in $(seq 1 40); do kill -0 "$P" 2>/dev/null || break; sleep 0.25; done; sleep 2; }
 store() { find "$PROFILE" -name Sessions.db 2>/dev/null | head -1; }
-store_text() { local db; db="$(store)"; [[ -n "$db" ]] && sqlite3 -readonly "$db" .dump 2>/dev/null; }
+# NB: The store is a WAL database; a read-only open fails once SQLite has removed the -wal and -shm files at a clean
+#     close, so read a copy (with its -wal, if a running app has one).
+store_text() {
+    local db f
+    db="$(store)"
+    [[ -n "$db" ]] || return 1
+    rm -rf "$WORK/store-copy"; mkdir -p "$WORK/store-copy"
+    for f in "$db" "$db-wal"; do [[ -f "$f" ]] && cp "$f" "$WORK/store-copy/"; done
+    sqlite3 "$WORK/store-copy/Sessions.db" .dump 2>/dev/null
+}
 frame_() { "$D" "$P" window-frame 2>/dev/null; }
 # near "<x y w h>" "<x y w h>" [tolerance]: the two frames are within a few points.
 near() {
@@ -278,28 +287,38 @@ expect "restored-window-fits-the-screen" "frame $fx $fy $fw $fh, screen $sx $sy 
 "$D" "$P" move 120 90 >/dev/null
 
 # ---------------------------------------------------------------------------------------------------------------------
-section "6. Three crashes in a row turn restoring into an offer"
+section "6. Two crashes in a row turn restoring into an offer"
 
+# Upstream's session store stops restoring at launch after 2 unclean exits in a row
+# (UNCLEAN_EXITS_THAT_STOP_LAUNCH_RESTORE in UI/Qt/SessionStore.cpp).
 before="$(row_titles)"
-for n in 1 2 3; do
-    sleep 3
-    crash
-    relaunch || { fail "relaunch-after-crash-$n" "no window"; break; }
-    if [[ $n -lt 3 ]]; then
-        expect "crash-$n-still-restores" "rows: $(row_titles), expected $before" until_ 20 is "$before" row_titles
-    fi
-done
 sleep 3
-expect "third-crash-offers-to-restore" "no restore-tabs-button; rows: $(row_titles)" until_ 10 has restore-tabs-button
-expect "third-crash-does-not-restore-by-itself" "rows: $(row_titles)" bash -c "[[ \$('$D' $P read-all tab-row | paste -sd '|' -) != '$before' ]]"
+crash
+relaunch
+expect "crash-1-still-restores" "rows: $(row_titles), expected $before" until_ 20 is "$before" row_titles
+expect "crash-1-offers-nothing" "restore-tabs-button after one crash" bash -c "! '$D' $P exists restore-tabs-button"
+sleep 3
+crash
+relaunch
+expect "crash-2-offers-to-restore" "no restore-tabs-button; rows: $(row_titles)" until_ 10 has restore-tabs-button
+expect "crash-2-does-not-restore-by-itself" "rows: $(row_titles)" bash -c "[[ \$('$D' $P read-all tab-row | paste -sd '|' -) != '$before' ]]"
+expect "the-offer-says-what-it-does" "button reads '$(read_ restore-tabs-button)'" bash -c "[[ \$('$D' $P read restore-tabs-button) == *[Rr]estore* ]]"
 "$D" "$P" press restore-tabs-button >/dev/null 2>&1
-expect "the-offer-restores-the-tabs" "rows: $(row_titles), expected $before in them" \
-    until_ 20 bash -c "[[ \"|\$('$D' $P read-all tab-row | paste -sd '|' -)|\" == *'|$before|'* ]]"
+expect "the-offer-restores-the-tabs" "rows: $(row_titles), expected $before" until_ 20 is "$before" row_titles
 expect "the-offer-goes-once-used" "restore-tabs-button still there" until_ 5 bash -c "! '$D' $P exists restore-tabs-button"
+expect "restored-tabs-are-in-one-window" "windows: $("$D" "$P" windows)" test "$("$D" "$P" windows)" == 1
 quit_
 relaunch
 expect "a-clean-quit-resets-the-crash-count" "rows: $(row_titles); offer shown: $(has restore-tabs-button && echo yes || echo no)" \
-    until_ 20 bash -c "! '$D' $P exists restore-tabs-button && [[ \"|\$('$D' $P read-all tab-row | paste -sd '|' -)|\" == *'|$before|'* ]]"
+    until_ 20 bash -c "! '$D' $P exists restore-tabs-button && [[ \$('$D' $P read-all tab-row | paste -sd '|' -) == '$before' ]]"
+
+# "Not now" dismisses the offer without restoring.
+sleep 3; crash; relaunch; sleep 3; crash; relaunch
+until_ 10 has restore-tabs-button
+start_rows="$(row_titles)"
+"$D" "$P" press dismiss-restore-tabs-button >/dev/null 2>&1
+expect "not-now-dismisses-the-offer" "offer still shown" until_ 5 bash -c "! '$D' $P exists restore-tabs-button && ! '$D' $P exists dismiss-restore-tabs-button"
+expect "not-now-restores-nothing" "rows: $(row_titles), before $start_rows" is "$start_rows" row_titles
 quit_
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -323,7 +342,7 @@ else
     front() { "$X" activate "$P" 2>/dev/null; until_ 10 is "$P" "$X" frontmost; }
     page_click() { local x y w h; read -r x y w h <<<"$("$D" "$P" frame page-view)"; "$X" click "$P" $((x + w / 2)) $((y + h / 2)); }
 
-    relaunch
+    relaunch "$B/a.html" # After "Not now" the session may hold only a start page; this gives a page to work with.
     until_ 20 bash -c "[[ \$('$D' $P count tab-row) -ge 2 ]]"
     front || fail "app-comes-to-the-front" "frontmost is $("$X" frontmost)"
     page_click
