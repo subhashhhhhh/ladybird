@@ -9,7 +9,9 @@
 # It works through accessibility in the background, and never allows anything: Allow would make macOS show its own
 # dialog (taking focus) and change the user's privacy settings for the app.
 #
-# Not tested: Allow and Allow this time, the device picker, notifications shown and clicked, Escape (focused).
+# Section 5 clicks in the page (notifications need the user's activation), so it runs only with FOCUS_OK=1.
+#
+# Not tested: Allow and Allow this time, the device picker, notifications shown and clicked.
 #
 # Usage: Tests/SwiftUIFrontend/lad35_permissions.sh [build-dir]
 
@@ -276,7 +278,9 @@ sleep 2
 expect "never-allow-survives-a-relaunch" "prompt up: '$(ptitle)'; answer '$(answer geo)'" bash -c "! '$D' $P exists permission-prompt"
 settings_open
 "$D" "$P" press site-settings-reset >/dev/null 2>&1; sleep 0.5
-expect "reset-sets-ask" "location '$(perm_value location)'; site-settings open: $(has site-settings && echo yes || echo no); empty '$(read_ site-settings-empty)'" until_ 3 is "Ask" perm_value location
+# Reset with no request this session leaves no decision and no row, as in Qt; the popover then says so.
+expect "reset-removes-the-decision" "location row '$(perm_value location)'; site-settings open: $(has site-settings && echo yes || echo no)" until_ 3 bash -c "! '$D' $P exists site-permission-location"
+expect "and-says-nothing-is-set" "empty '$(read_ site-settings-empty)'" until_ 3 bash -c "[[ -n \$('$D' $P read site-settings-empty) ]]"
 settings_close
 submit "$B/perm.html?kind=geo" >/dev/null 2>&1
 expect "after-reset-the-site-is-asked-again" "no permission-prompt" until_ 5 prompt_up
@@ -284,15 +288,10 @@ expect "after-reset-the-site-is-asked-again" "no permission-prompt" until_ 5 pro
 
 section "3. Notifications, camera, microphone, and a queue"
 
-load_ "$B/perm.html?kind=notify,camera,mic" "Permissions"
-expect "a-notification-request-prompts" "no permission-prompt" until_ 5 prompt_up
-expect "its-title-says-notifications" "title '$(ptitle)'" is "$SITE wants to send you notifications" ptitle
-expect "notifications-allow-says-allow" "label '$(label permission-allow)'" is "Allow" label permission-allow
-expect "notifications-have-no-allow-once" "permission-allow-once is there" bash -c "! '$D' $P exists permission-allow-once"
+load_ "$B/perm.html?kind=notify,camera,mic" "Permissions"  # notify, without a click, is refused with no prompt
+expect "notifications-without-a-click-get-no-prompt" "answer '$(answer notify)'" until_ 3 answered notify "default"
+expect "a-camera-request-prompts" "title '$(ptitle)'" until_ 5 is "$SITE wants to use your camera" ptitle
 expect "prompts-come-one-at-a-time" "$("$D" "$P" count permission-prompt) prompts" is 1 "$D" "$P" count permission-prompt
-"$D" "$P" press permission-block >/dev/null 2>&1
-expect "notifications-hear-denied" "answer '$(answer notify)'" until_ 3 answered notify "denied"
-expect "the-next-prompt-follows" "title '$(ptitle)'" until_ 5 is "$SITE wants to use your camera" ptitle
 "$D" "$P" press permission-block >/dev/null 2>&1
 expect "the-camera-hears-not-allowed" "answer '$(answer camera)'" until_ 3 answered camera "NotAllowedError"
 expect "then-the-microphone" "title '$(ptitle)'" until_ 5 is "$SITE wants to use your microphone" ptitle
@@ -300,8 +299,8 @@ expect "then-the-microphone" "title '$(ptitle)'" until_ 5 is "$SITE wants to use
 expect "the-microphone-hears-not-allowed" "answer '$(answer mic)'" until_ 3 answered mic "NotAllowedError"
 expect "no-prompt-left" "title '$(ptitle)'" until_ 3 prompt_gone
 settings_open
-expect "site-settings-list-every-decision" "notifications '$(perm_value notifications)', camera '$(perm_value camera)', microphone '$(perm_value microphone)'" \
-    bash -c "[[ \$('$D' $P read site-permission-notifications) == Block && \$('$D' $P read site-permission-camera) == Block && \$('$D' $P read site-permission-microphone) == Block ]]"
+expect "site-settings-list-every-decision" "camera '$(perm_value camera)', microphone '$(perm_value microphone)'" \
+    bash -c "[[ \$('$D' $P read site-permission-camera) == Block && \$('$D' $P read site-permission-microphone) == Block ]]"
 "$D" "$P" press site-settings-reset >/dev/null 2>&1; sleep 0.5
 settings_close
 
@@ -310,7 +309,8 @@ section "4. Prompts belong to their tab, and about: pages"
 load_ "$B/perm.html?kind=geo" "Permissions"
 until_ 5 prompt_up
 new_tab_n="$(rows)"
-"$D" "$P" press new-tab-button >/dev/null 2>&1; sleep 1
+"$D" "$P" press new-tab-button >/dev/null 2>&1; sleep 0.5
+submit "$B/a.html" >/dev/null 2>&1; wait_for 10 tab-title "Page A"
 expect "a-new-tab-does-not-show-the-prompt" "rows $new_tab_n then $(rows); new-tab-button enabled: $("$D" "$P" enabled new-tab-button); prompt '$(ptitle)'" bash -c "[[ \$('$D' $P count tab-row) -gt $new_tab_n ]] && ! '$D' $P exists permission-prompt"
 "$D" "$P" nth tab-row "$(row_of Permissions)" press >/dev/null 2>&1
 expect "its-own-tab-shows-it-again" "prompt '$(ptitle)'; $(show)" until_ 3 prompt_up
@@ -319,6 +319,35 @@ load_ "about:version" "" >/dev/null 2>&1; sleep 1
 settings_open
 expect "an-about-page-has-no-site" "empty '$(read_ site-settings-empty)'" bash -c "[[ \$('$D' $P read site-settings-empty) == *\"isn't from a website\"* ]]"
 settings_close
+
+section "5. Notifications, asked from a click (focused)"
+
+if [[ "${FOCUS_OK:-}" != 1 ]]; then
+    echo "  NOT RUN: this part clicks in the page. Run with FOCUS_OK=1, with the user's OK."
+else
+    X="$WORK/inputposter"
+    xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/InputPoster.swift" -o "$X" >/dev/null 2>&1 || fail "inputposter-compiles"
+    "$X" activate "$P" >/dev/null 2>&1; for _ in $(seq 1 40); do [[ "$("$X" frontmost)" == "$P" ]] && break; "$X" activate "$P" >/dev/null 2>&1; sleep 0.25; done
+    load_ "$B/perm.html?onclick=notify" "Permissions"
+    read -r px py _ _ <<<"$(frame page-view)"
+    "$X" click "$P" $((px + 300)) $((py + 300))
+    expect "a-click-lets-a-page-ask-for-notifications" "no permission-prompt; answer '$(answer notify)'" until_ 5 prompt_up
+    expect "its-title-says-notifications" "title '$(ptitle)'" is "$SITE wants to send you notifications" ptitle
+    expect "notifications-allow-says-allow" "label '$(label permission-allow)'" is "Allow" label permission-allow
+    expect "notifications-have-no-allow-once" "permission-allow-once is there" bash -c "! '$D' $P exists permission-allow-once"
+    "$X" key "$P" escape; sleep 0.5
+    expect "escape-dismisses-the-prompt" "prompt still up" until_ 3 prompt_gone
+    settings_open
+    expect "escape-decides-nothing" "notifications '$(perm_value notifications)'" bash -c "[[ \$('$D' $P read site-permission-notifications) != Block && \$('$D' $P read site-permission-notifications) != Allow ]]"
+    settings_close
+    "$X" click "$P" $((px + 300)) $((py + 300))
+    until_ 5 prompt_up
+    "$D" "$P" press permission-block >/dev/null 2>&1
+    expect "notifications-hear-denied" "answer '$(answer notify)'" until_ 3 answered notify "denied"
+    settings_open
+    expect "site-settings-show-notifications-blocked" "notifications '$(perm_value notifications)'" is "Block" perm_value notifications
+    "$D" "$P" press site-settings-reset >/dev/null 2>&1; settings_close
+fi
 expect "permissions-never-crash" "pid $P gone" kill -0 "$P"
 quit_
 

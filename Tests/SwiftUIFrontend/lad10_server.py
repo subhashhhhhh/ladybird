@@ -237,6 +237,9 @@ const ask = {
     camera: () => navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'ok', e => e.name),
     mic: () => navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'ok', e => e.name),
 };
+// ?onclick=<kind>: asks on a click anywhere (notifications need the user's activation).
+const onclickKind = new URLSearchParams(location.search).get('onclick');
+if (onclickKind) addEventListener('click', async () => { try { report(onclickKind, await ask[onclickKind]()); } catch (e) { report(onclickKind, 'threw ' + e.name); } });
 (async () => {
     for (const kind of (new URLSearchParams(location.search).get('kind') || '').split(',').filter(Boolean)) {
         try { report(kind, await ask[kind]()); } catch (e) { report(kind, 'threw ' + e.name); }
