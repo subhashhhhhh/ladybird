@@ -14,11 +14,11 @@
 #
 # Usage: Tests/SwiftUIFrontend/lad_memory.sh [build-dir]
 
-# Budgets, in MB.
+# Budgets, in MB. Measured at 6750ac1db2 (two runs): empty 150, five heavy pages 425-433, leak 8-14, five real sites 678.
 BUDGET_EMPTY=190         # One window, one empty new tab.
-BUDGET_FIVE_LOCAL=0      # Five tabs of /heavy.html.
+BUDGET_FIVE_LOCAL=560      # Five tabs of /heavy.html.
 BUDGET_FIVE_REAL=1024    # Five real sites (the user's limit).
-BUDGET_LEAK=0            # Growth after opening and closing a heavy tab 10 times, over the same window before.
+BUDGET_LEAK=40            # Growth after opening and closing a heavy tab 10 times, over the same window before.
 
 
 set -uo pipefail
@@ -200,7 +200,8 @@ rows() { "$D" "$P" count tab-row 2>/dev/null; }
 until_() { local i n=$(($1 * 5)); shift; for ((i = 0; i < n; i++)); do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
 within() { # name measured budget detail
     if [[ "$3" -le 0 ]]; then echo "  MEASURED $1: $2 MB (no budget set yet)"; return; fi
-    expect "$1" "$2 MB, budget $3 MB. $4" test "$2" -le "$3"
+    expect "$1" "$2 MB, budget $3 MB. ${4:-}" test "$2" -le "$3"
+    echo "       $2 MB of a $3 MB budget"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
