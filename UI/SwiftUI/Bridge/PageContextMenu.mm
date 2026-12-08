@@ -1,0 +1,370 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <LibURL/Parser.h>
+#include <LibWebView/StringConversionsMacOS.h>
+#include <LibWebView/URL.h>
+#include <UI/SwiftUI/Engine/HubConnection.h>
+#include <UI/SwiftUI/Engine/View.h>
+
+#import "PageContextMenu.h"
+
+// An item's action, which the item keeps.
+@interface LBContextMenuAction : NSObject
+- (instancetype)initWithBlock:(void (^)(void))block;
+- (void)run:(id)sender;
+@end
+
+@implementation LBContextMenuAction {
+    void (^_block)(void);
+}
+
+- (instancetype)initWithBlock:(void (^)(void))block
+{
+    if (!(self = [super init]))
+        return nil;
+    _block = [block copy];
+    return self;
+}
+
+- (void)run:(id)sender
+{
+    if (_block)
+        _block();
+}
+
+@end
+
+namespace Ladybird {
+
+using WebView::ContextMenuKind;
+using WebView::ContextMenuMediaAction;
+using WebView::ContextMenuRequest;
+
+static NSMenuItem* add_item(NSMenu* menu, NSString* title, void (^block)(void), BOOL enabled = YES)
+{
+    auto* action = [[LBContextMenuAction alloc] initWithBlock:block];
+    auto* item = [[NSMenuItem alloc] initWithTitle:title action:enabled ? @selector(run:) : nil keyEquivalent:@""];
+    item.target = action;
+    // NB: The item keeps its target only weakly.
+    item.representedObject = action;
+    item.enabled = enabled;
+    [menu addItem:item];
+    return item;
+}
+
+static void add_separator(NSMenu* menu)
+{
+    if (menu.numberOfItems > 0 && !menu.itemArray.lastObject.isSeparatorItem)
+        [menu addItem:[NSMenuItem separatorItem]];
+}
+
+static SwiftUIHubConnection* hub()
+{
+    return SwiftUIHubConnection::the_if_connected();
+}
+
+static void copy_text(ByteString const& text)
+{
+    if (text.is_empty())
+        return;
+    auto* pasteboard = NSPasteboard.generalPasteboard;
+    [pasteboard clearContents];
+    [pasteboard setString:[NSString stringWithUTF8String:text.characters()] forType:NSPasteboardTypeString];
+}
+
+static void add_copy_url_item(NSMenu* menu, NSString* title, URL::URL const& url)
+{
+    auto text = WebView::url_text_to_copy(url);
+    add_item(menu, title, ^{
+        copy_text(text);
+    });
+}
+
+// A URL from the menu is the page's, a link's or an image's, so it's navigated to from the page, unless the user
+// selected it as text.
+static void add_open_in_new_tab_item(NSMenu* menu, u64 view_id, NSString* title, URL::URL const& url, Optional<Web::HTML::PreparedNavigationDescriptor> const& navigation)
+{
+    add_item(menu, title, ^{
+        auto* connection = hub();
+        if (!connection)
+            return;
+        if (navigation.has_value())
+            connection->async_view_open_navigation_in_new_tab(view_id, *navigation, Web::HTML::ActivateTab::No);
+        else
+            connection->async_view_open_url_in_new_tab(view_id, url, Web::HTML::ActivateTab::No);
+    });
+}
+
+static void add_open_url_items(NSMenu* menu, u64 view_id, bool is_private, URL::URL const& url, Optional<Web::HTML::PreparedNavigationDescriptor> const& navigation)
+{
+    add_open_in_new_tab_item(menu, view_id, @"Open Link in New Tab", url, navigation);
+    if (!is_private) {
+        add_item(menu, @"Open Link in New Window", ^{
+            auto* connection = hub();
+            if (!connection)
+                return;
+            if (navigation.has_value())
+                connection->async_view_open_navigation_in_new_window(view_id, *navigation, WebView::IsPrivate::No);
+            else
+                connection->async_view_open_url_in_new_window(view_id, url, WebView::IsPrivate::No);
+        });
+    }
+    add_item(menu, @"Open Link in Private Window", ^{
+        auto* connection = hub();
+        if (!connection)
+            return;
+        if (!navigation.has_value()) {
+            connection->async_view_open_url_in_new_window(view_id, url, WebView::IsPrivate::Yes);
+            return;
+        }
+        // A private window still gets the page as the navigation's initiator, but never the page's URL as its referrer.
+        auto private_navigation = *navigation;
+        private_navigation.referrer_policy = Web::ReferrerPolicy::ReferrerPolicy::NoReferrer;
+        connection->async_view_open_navigation_in_new_window(view_id, move(private_navigation), WebView::IsPrivate::Yes);
+    });
+}
+
+// FIXME: Download Linked File and Save Link As…, once the app shows downloads (LAD-32).
+static void add_link_items(NSMenu* menu, u64 view_id, bool is_private, Web::HTML::PreparedNavigationDescriptor const& navigation)
+{
+    auto const& url = navigation.url;
+    NSString* copy_title = @"Copy Link";
+    switch (WebView::url_type(url)) {
+    case WebView::URLType::Email:
+        copy_title = @"Copy Email Address";
+        break;
+    case WebView::URLType::Telephone:
+        copy_title = @"Copy Phone Number";
+        break;
+    case WebView::URLType::Other:
+        break;
+    }
+    add_open_url_items(menu, view_id, is_private, url, navigation);
+    add_separator(menu);
+    add_copy_url_item(menu, copy_title, url);
+}
+
+// Text can be edited only in a field, and copied only where there is some.
+static void add_text_edit_items(NSMenu* menu, u64 view_id, bool is_editable, bool has_selected_text)
+{
+    if (is_editable) {
+        add_item(menu, @"Cut", ^{
+            if (auto* view = SwiftUIView::find(view_id))
+                view->cut_selection();
+        });
+    }
+    if (is_editable || has_selected_text) {
+        add_item(menu, @"Copy", ^{
+            if (auto* view = SwiftUIView::find(view_id)) {
+                view->request_selected_text([](Optional<ByteString> text) {
+                    if (text.has_value())
+                        copy_text(*text);
+                });
+            }
+        });
+    }
+    if (is_editable) {
+        add_item(menu, @"Paste", ^{
+            if (auto* view = SwiftUIView::find(view_id))
+                view->paste(false);
+        });
+        add_item(menu, @"Paste and Match Style", ^{
+            if (auto* view = SwiftUIView::find(view_id))
+                view->paste(true);
+        });
+        add_item(menu, @"Select All", ^{
+            if (auto* view = SwiftUIView::find(view_id))
+                view->select_all();
+        });
+    }
+}
+
+static void add_search_item(NSMenu* menu, u64 view_id, Optional<String> const& selected_text)
+{
+    auto* connection = hub();
+    if (!connection || !connection->settings() || !selected_text.has_value())
+        return;
+    auto const& engine = connection->settings()->search_engine_settings().engine;
+    if (!engine.has_value())
+        return;
+    auto url = URL::Parser::basic_parse(engine->format_search_query_for_navigation(*selected_text));
+    if (!url.has_value())
+        return;
+    add_item(menu, WebView::string_to_ns_string(engine->format_search_query_for_display(*selected_text)), ^{
+        if (auto* connection = hub())
+            connection->async_view_open_url_in_new_tab(view_id, *url, Web::HTML::ActivateTab::Yes);
+    });
+}
+
+static void add_spelling_items(NSMenu* menu, u64 view_id, ContextMenuRequest const& request)
+{
+    if (!request.misspelled_word.has_value())
+        return;
+    for (auto const& guess : request.spelling_guesses) {
+        auto replacement = guess;
+        add_item(menu, WebView::utf16_string_to_ns_string(guess), ^{
+            if (auto* connection = hub())
+                connection->async_view_replace_context_menu_misspelling(view_id, replacement);
+        });
+    }
+    if (request.spelling_guesses.is_empty())
+        add_item(menu, @"No Guesses Found", nil, NO);
+    add_separator(menu);
+    auto word = *request.misspelled_word;
+    add_item(menu, @"Ignore Spelling", ^{
+        if (auto* connection = hub())
+            connection->async_view_ignore_misspelling(view_id, word);
+    });
+    add_item(menu, @"Learn Spelling", ^{
+        if (auto* connection = hub())
+            connection->async_view_learn_misspelling(view_id, word);
+    });
+}
+
+static NSMenu* create_page_menu(u64 view_id, ContextMenuRequest const& request)
+{
+    auto* menu = [[NSMenu alloc] initWithTitle:@"Page"];
+    // The page's own items are left out where the menu is about the text.
+    auto is_about_page = !request.is_editable && !request.selected_text.has_value();
+    auto* view = SwiftUIView::find(view_id);
+
+    add_spelling_items(menu, view_id, request);
+    add_separator(menu);
+    if (is_about_page && view) {
+        add_item(menu, @"Back", ^{
+            if (auto* view = SwiftUIView::find(view_id))
+                view->go_back();
+        }, view->state().can_navigate_back);
+        add_item(menu, @"Forward", ^{
+            if (auto* view = SwiftUIView::find(view_id))
+                view->go_forward();
+        }, view->state().can_navigate_forward);
+        add_item(menu, @"Reload", ^{
+            if (auto* view = SwiftUIView::find(view_id))
+                view->reload();
+        });
+    }
+    add_separator(menu);
+    add_text_edit_items(menu, view_id, request.is_editable, request.selected_text.has_value());
+    add_separator(menu);
+    add_search_item(menu, view_id, request.selected_text);
+    add_separator(menu);
+    if (is_about_page && view) {
+        add_item(menu, @"View Page Source", ^{
+            if (auto* view = SwiftUIView::find(view_id))
+                view->view_source();
+        }, view->state().can_view_source);
+    }
+    return menu;
+}
+
+static NSMenu* create_selected_text_link_menu(u64 view_id, bool is_private, ContextMenuRequest const& request, URL::URL const& url)
+{
+    auto* menu = [[NSMenu alloc] initWithTitle:@"Selected Link"];
+    add_open_url_items(menu, view_id, is_private, url, {});
+    add_separator(menu);
+    add_text_edit_items(menu, view_id, request.is_editable, true);
+    add_separator(menu);
+    add_search_item(menu, view_id, request.selected_text);
+    return menu;
+}
+
+// FIXME: Save Image As…, once the app shows downloads (LAD-32).
+static NSMenu* create_image_menu(u64 view_id, bool is_private, ContextMenuRequest const& request)
+{
+    auto* menu = [[NSMenu alloc] initWithTitle:@"Image"];
+    auto const& navigation = *request.navigation;
+    if (request.link_navigation.has_value()) {
+        add_link_items(menu, view_id, is_private, *request.link_navigation);
+        add_separator(menu);
+    }
+    add_open_in_new_tab_item(menu, view_id, @"Open Image in New Tab", navigation.url, navigation);
+    add_item(menu, @"Open Image", ^{
+        if (auto* view = SwiftUIView::find(view_id))
+            view->load(navigation);
+    });
+    add_separator(menu);
+    add_item(menu, @"Copy Image", ^{
+        if (auto* connection = hub())
+            connection->async_view_copy_context_menu_image(view_id);
+    }, request.image_can_be_copied);
+    add_copy_url_item(menu, @"Copy Image Address", navigation.url);
+    return menu;
+}
+
+static NSMenu* create_media_menu(u64 view_id, ContextMenuRequest const& request)
+{
+    auto* menu = [[NSMenu alloc] initWithTitle:@"Media"];
+    auto const& media = *request.media;
+    auto send = [view_id](ContextMenuMediaAction action) {
+        return ^{
+            if (auto* connection = hub())
+                connection->async_view_do_context_menu_media_action(view_id, action);
+        };
+    };
+    add_item(menu, media.is_playing ? @"Pause" : @"Play", send(ContextMenuMediaAction::TogglePlay));
+    add_item(menu, media.is_muted ? @"Unmute" : @"Mute", send(ContextMenuMediaAction::ToggleMute));
+    add_item(menu, media.has_user_agent_controls ? @"Hide Controls" : @"Show Controls", send(ContextMenuMediaAction::ToggleControls));
+    add_item(menu, @"Loop", send(ContextMenuMediaAction::ToggleLoop)).state = media.is_looping ? NSControlStateValueOn : NSControlStateValueOff;
+    if (media.is_video) {
+        add_separator(menu);
+        if (media.is_picture_in_picture)
+            add_item(menu, @"Exit Picture in Picture", send(ContextMenuMediaAction::TogglePictureInPicture));
+        else if (media.can_enter_picture_in_picture)
+            add_item(menu, @"Picture in Picture", send(ContextMenuMediaAction::TogglePictureInPicture));
+        add_item(menu, media.is_fullscreen ? @"Exit Full Screen" : @"Full Screen", send(ContextMenuMediaAction::ToggleFullscreen));
+    }
+    add_separator(menu);
+    if (media.media_url.has_value()) {
+        auto url = *media.media_url;
+        // NB: The page controls the media URL, so it's opened only as a navigation from the page.
+        if (request.navigation.has_value()) {
+            auto navigation = *request.navigation;
+            add_open_in_new_tab_item(menu, view_id, media.is_video ? @"Open Video in New Tab" : @"Open Audio in New Tab", url, navigation);
+            add_item(menu, media.is_video ? @"Open Video" : @"Open Audio", ^{
+                if (auto* view = SwiftUIView::find(view_id))
+                    view->load(navigation);
+            });
+        }
+        add_copy_url_item(menu, media.is_video ? @"Copy Video Address" : @"Copy Audio Address", url);
+    }
+    return menu;
+}
+
+NSMenu* create_page_context_menu(u64 view_id, ContextMenuRequest const& request, bool is_private)
+{
+    NSMenu* menu = nil;
+    switch (request.kind) {
+    case ContextMenuKind::Page:
+        if (request.selected_text.has_value()) {
+            if (auto url = WebView::url_from_text(*request.selected_text); url.has_value())
+                menu = create_selected_text_link_menu(view_id, is_private, request, *url);
+        }
+        break;
+    case ContextMenuKind::Link:
+        if (request.link_navigation.has_value()) {
+            menu = [[NSMenu alloc] initWithTitle:@"Link"];
+            add_link_items(menu, view_id, is_private, *request.link_navigation);
+        }
+        break;
+    case ContextMenuKind::Image:
+        if (request.navigation.has_value())
+            menu = create_image_menu(view_id, is_private, request);
+        break;
+    case ContextMenuKind::Media:
+        if (request.media.has_value())
+            menu = create_media_menu(view_id, request);
+        break;
+    }
+    if (!menu)
+        menu = create_page_menu(view_id, request);
+    while (menu.numberOfItems > 0 && menu.itemArray.lastObject.isSeparatorItem)
+        [menu removeItemAtIndex:menu.numberOfItems - 1];
+    return menu;
+}
+
+}

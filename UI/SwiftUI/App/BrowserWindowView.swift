@@ -1493,6 +1493,9 @@ private struct TabStatusView: View {
                 .accessibilityIdentifier("page-dialog-state")
             Text(verbatim: "dropdowns: \(tab.dropdownLog) · showing view \(window.selectedTabID ?? 0)")
                 .accessibilityIdentifier("dropdown-log")
+            // The last right-click menu's items (LAD-30). Read each heartbeat.
+            Text(verbatim: "context-menu: \(tab.bridgeTab?.contextMenuLog ?? "")")
+                .accessibilityIdentifier("context-menu-log")
         }
     }
 }

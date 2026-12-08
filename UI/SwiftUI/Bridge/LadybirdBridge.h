@@ -253,6 +253,9 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (copy, nullable) void (^onFindResult)(NSInteger currentMatchIndex, NSInteger totalMatchCount);
 // The text selected in the page, or nil for none.
 - (void)requestSelectedText:(void (^)(NSString* _Nullable text))completion;
+// The items of the last right-click menu, for the tester's status line: titles split by "|", "-" for a separator,
+// and "(off)" after a disabled one.
+@property (readonly) NSString* contextMenuLog;
 
 @end
 

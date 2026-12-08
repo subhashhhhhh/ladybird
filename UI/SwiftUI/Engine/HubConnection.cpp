@@ -436,6 +436,12 @@ void SwiftUIHubConnection::view_find_in_page(u64 view_id, size_t current_match_i
         view->on_find_in_page_result(current_match_index, total_match_count);
 }
 
+void SwiftUIHubConnection::view_request_context_menu(u64 view_id, WebView::ContextMenuRequest request)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_context_menu)
+        view->on_request_context_menu(request);
+}
+
 // A page's favicon can come before its load ends, so the history gets it again then, for the page it ended at.
 void SwiftUIHubConnection::view_load_finish(u64 view_id, URL::URL url)
 {

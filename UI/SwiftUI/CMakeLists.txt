@@ -46,6 +46,7 @@ add_library(ladybird_swiftui_bridge STATIC
     Bridge/LBPageView.mm
     Bridge/LBSession.mm
     Bridge/LBOmnibox.mm
+    Bridge/PageContextMenu.mm
     Bridge/LBTab.mm
     Engine/Clipboard.mm
     Engine/BrowserData.cpp

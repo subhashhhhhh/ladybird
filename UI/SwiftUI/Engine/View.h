@@ -99,6 +99,8 @@ public:
     void find_in_page_previous_match();
     void find_in_page_end();
     Function<void(size_t current_match_index, Optional<size_t> total_match_count)> on_find_in_page_result;
+    // A right click in the page, or the menu key: the menu to show, at request.widget_position in device pixels.
+    Function<void(WebView::ContextMenuRequest const&)> on_request_context_menu;
     void did_get_selected_text(u64 request_id, Optional<ByteString>);
     void zoom_in();
     void zoom_out();

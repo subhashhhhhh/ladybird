@@ -14,6 +14,7 @@
 #include <UI/SwiftUI/Engine/View.h>
 
 #import "LBTabInternal.h"
+#import "PageContextMenu.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSURL* ns_url(URL::URL const& url)
@@ -184,6 +185,19 @@ static NSArray<NSString*>* accepted_type_identifiers(Web::HTML::FileFilter const
 }
 
 // NB: WebView::ns_string_to_utf16_string() can't take an empty string, whose code units have no storage.
+// The last context menu's items, for the tester's status line: "Back|Forward(off)|-|Copy".
+static NSString* describe_context_menu(NSMenu* menu)
+{
+    auto* items = [NSMutableArray array];
+    for (NSMenuItem* item in menu.itemArray) {
+        if (item.isSeparatorItem)
+            [items addObject:@"-"];
+        else
+            [items addObject:item.enabled ? item.title : [item.title stringByAppendingString:@"(off)"]];
+    }
+    return [items componentsJoinedByString:@"|"];
+}
+
 static Utf16String utf16_string_from_ns_string(NSString* string)
 {
     if (string.length == 0)
@@ -205,6 +219,7 @@ static Color color_from_ns_color(NSColor* color)
     BOOL _filePickerIsOpen;
     BOOL _colorPickerIsOpen;
     BOOL _datePickerIsOpen;
+    NSString* _contextMenuLog;
     OwnPtr<Ladybird::SwiftUIView> _view;
     __weak LBPageView* _pageView;
     int64_t _sessionTabID;
@@ -496,6 +511,24 @@ static Color color_from_ns_color(NSColor* color)
         if (strong_self && strong_self.onFindResult)
             strong_self.onFindResult(static_cast<NSInteger>(current_match_index), total_match_count.has_value() ? static_cast<NSInteger>(*total_match_count) : -1);
     };
+    _view->on_request_context_menu = [weak_self](WebView::ContextMenuRequest const& request) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self || !strong_self->_view)
+            return;
+        LBPageView* page_view = strong_self.pageView;
+        if (!page_view || !page_view.window)
+            return;
+        auto* menu = Ladybird::create_page_context_menu(strong_self->_view->view_id(), request, strong_self.isPrivate);
+        strong_self->_contextMenuLog = describe_context_menu(menu);
+        auto scale = strong_self->_view->device_pixel_ratio();
+        if (scale <= 0)
+            scale = 1;
+        auto point = NSMakePoint(request.widget_position.x() / scale, request.widget_position.y() / scale);
+        // NB: The page view is flipped, as the page's coordinates are. The menu runs its own loop until it closes.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [menu popUpMenuPositioningItem:nil atLocation:point inView:page_view];
+        });
+    };
     _view->on_open_new_view = [weak_self](u64 new_view_id, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints const& hints) {
         LBTab* strong_self = weak_self;
         auto* opener = LBHub.tabOpener;
@@ -629,6 +662,11 @@ static Color color_from_ns_color(NSColor* color)
 {
     if (_view)
         _view->view_source();
+}
+
+- (NSString*)contextMenuLog
+{
+    return _contextMenuLog ?: @"";
 }
 
 - (BOOL)canViewSource

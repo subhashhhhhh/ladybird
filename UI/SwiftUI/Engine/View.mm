@@ -147,6 +147,7 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_request_color_picker = nullptr;
     view->on_request_date_picker = nullptr;
     view->on_find_in_page_result = nullptr;
+    view->on_request_context_menu = nullptr;
     view->on_unhandled_key_event = nullptr;
     view->on_cursor_change = nullptr;
     view->on_tooltip_change = nullptr;
