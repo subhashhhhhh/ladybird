@@ -139,6 +139,15 @@ PAGES = {
     "/peek.html": page("Peek", "<script>const who = location.search.slice(1);"
                                "fetch('/event?kind=peek&who=' + who + '&c=' + encodeURIComponent(document.cookie) + '&ls=' + encodeURIComponent(localStorage.getItem('k') || ''));"
                                "document.title = 'Peeked ' + who;</script>"),
+    # /heavy.html?<name>: a page with weight, the same every time: 4000 elements of text, a 1600x1200 canvas drawn
+    # over, and 100000 objects kept by script. Titled "Heavy <name>" once built.
+    "/heavy.html": page("Heavy", "<canvas id=c width=1600 height=1200></canvas><div id=d></div><script>"
+                                 "const n = location.search.slice(1); const d = document.getElementById('d');"
+                                 "for (let i = 0; i < 4000; i++) { const p = document.createElement('p'); p.textContent = 'Row ' + i + ' of a page with some weight to it'; d.appendChild(p); }"
+                                 "const g = document.getElementById('c').getContext('2d');"
+                                 "for (let i = 0; i < 2000; i++) { g.fillStyle = 'hsl(' + (i * 37 % 360) + ',70%,50%)'; g.fillRect(i * 13 % 1600, i * 7 % 1200, 60, 40); }"
+                                 "window.kept = []; for (let i = 0; i < 100000; i++) window.kept.push({ i, s: 'item ' + i });"
+                                 "document.title = 'Heavy ' + n;</script>"),
     # /named-ticker.html?<name>: titled "Ticker <name>", fetches /tick-<name> every 200 ms, so each tab's page can be
     # told apart in the request log.
     "/named-ticker.html": page("Ticker", "<script>const n = location.search.slice(1); document.title = 'Ticker ' + n; "

@@ -212,6 +212,7 @@ if ! relaunch "$B/a.html" "$B/c.html" || ! until_ 20 bash -c "'$D' $P read-all t
     exit 1
 fi
 pass "first-launch"
+until_ 15 bash -c "! '$D' $P read-all tab-row | grep -q -x 'about:blank'" # Welcome's title arrives after its row.
 first_rows="$(row_titles)"
 echo "       rows: $first_rows"
 "$D" "$P" nth tab-row "$(row_of 'Page C')" press >/dev/null
