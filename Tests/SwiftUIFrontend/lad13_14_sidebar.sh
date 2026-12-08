@@ -336,6 +336,12 @@ expect "tab-it-replaced-is-still-there" "ticks of one in 2 s: $(ticks_in one 2)"
 # ---------------------------------------------------------------------------------------------------------------------
 section "8. Closing tabs (LAD-14)"
 
+# VoiceOver reaches what the row's right-click menu offers as actions on the row (performing it is in
+# lad15_windows.sh's focused run, as it opens a window).
+acts_all="$(row "$(r 2)" actions | paste -sd ';' -)"
+expect "row-offers-move-to-new-window" "row actions: $acts_all" bash -c "[[ '$acts_all' == *'Move to New Window'* ]]"
+expect "row-offers-close-tab" "row actions: $acts_all" bash -c "[[ '$acts_all' == *'Close Tab'* ]]"
+
 # The close button only shows on hover. Without a mouse (VoiceOver, Switch Control, this suite), a row must still
 # offer closing: a Close Tab action on the row, or the button in the accessibility tree.
 acts="$(row "$(r 3)" actions | paste -sd ';' -)"
