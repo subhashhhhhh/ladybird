@@ -137,7 +137,8 @@ if [[ $LAUNCH == 1 ]]; then
     if pgrep -f "Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui" >/dev/null; then
         fail "heartbeat-app-launch" "the app is already running; quit it and rerun"
     else
-        open -g "$APP"
+        # The engine status panel, with the heartbeat, only shows with this argument.
+        open -g "$APP" --args -LadybirdShowEngineStatus YES
         pid=""
         for _ in $(seq 1 45); do pid="$(pgrep -f "Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
         if [[ -z "$pid" ]]; then

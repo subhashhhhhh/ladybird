@@ -91,7 +91,7 @@ launch() {
     P=""
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-    open -n -g "$APP" --args "$@"
+    open -n -g "$APP" --args -LadybirdShowEngineStatus YES "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
         [[ -n "$P" ]] && break
@@ -400,6 +400,31 @@ expect "no-shortcut-is-used-twice" "used twice: $dups; $(for d in $dups; do LC_A
 finish "$P"
 
 # ---------------------------------------------------------------------------------------------------------------------
+# ---------------------------------------------------------------------------------------------------------------------
+section "10. The engine status panel is for debugging only"
+
+# Every suite launches with -LadybirdShowEngineStatus YES to read it. Without that, a user doesn't see it.
+before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
+open -n -g "$APP" --args -ApplePersistenceIgnoreState YES --temporary-profile "$B/a.html"
+P=""
+for _ in $(seq 1 80); do
+    for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
+    [[ -n "$P" ]] && break
+    sleep 0.25
+done
+if [[ -z "$P" ]]; then
+    fail "launches-without-the-panel" "never started"
+else
+    STARTED_PIDS+=" $P"
+    for _ in $(seq 1 80); do [[ "$("$D" "$P" read-all tab-row 2>/dev/null | tail -1)" == "Page A" ]] && break; sleep 0.25; done
+    expect "launches-without-the-panel" "rows: $("$D" "$P" read-all tab-row 2>/dev/null | paste -sd '|' -)" \
+        test "$("$D" "$P" read-all tab-row 2>/dev/null | tail -1)" == "Page A"
+    expect "status-panel-hidden-by-default" "found: $(for i in engine-heartbeat hub-status tab-url tab-state page-frame; do has $i && printf '%s ' $i; done)" \
+        bash -c "! '$D' $P exists engine-heartbeat && ! '$D' $P exists hub-status && ! '$D' $P exists tab-url && ! '$D' $P exists tab-state && ! '$D' $P exists page-frame"
+    expect "window-title-without-the-panel" "title '$(title)'" test "$(title)" == "Page A"
+    finish "$P"
+fi
+
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 if [[ $FAILED -gt 0 ]]; then
     printf 'Failed:\n'

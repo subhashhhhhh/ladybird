@@ -83,7 +83,7 @@ PORT="$(cat "$WORK/port")"
 B="http://127.0.0.1:$PORT"
 
 before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-open -n -g "$APP" --args -ApplePersistenceIgnoreState YES --temporary-profile "$B/input.html?t"
+open -n -g "$APP" --args -LadybirdShowEngineStatus YES -ApplePersistenceIgnoreState YES --temporary-profile "$B/input.html?t"
 for _ in $(seq 1 80); do
     for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
     [[ -n "$P" ]] && break
@@ -290,12 +290,125 @@ sleep 5
 expect "stopped-page-never-arrives" "title: $("$D" "$P" read tab-title)" test "$("$D" "$P" read tab-title)" == Input
 
 # ---------------------------------------------------------------------------------------------------------------------
-section "6. Closing"
+section "6. Tabs from the keyboard and the mouse (LAD-14)"
+
+rows() { "$D" "$P" count tab-row 2>/dev/null; }
+row_titles() { "$D" "$P" read-all tab-row 2>/dev/null | paste -sd '|' -; }
+sel() { "$D" "$P" selected tab-row 2>/dev/null; }
+title_() { "$D" "$P" read tab-title 2>/dev/null; }
+wait_title() { local i; for ((i = 0; i < $1 * 5; i++)); do [[ "$(title_)" == "$2" ]] && return 0; sleep 0.2; done; return 1; }
+wait_rows() { local i; for ((i = 0; i < 15; i++)); do [[ "$(rows)" == "$1" ]] && return 0; sleep 0.2; done; return 1; }
+row_center() { local x y w h; read -r x y w h <<<"$("$D" "$P" nth tab-row "$1" frame)"; echo $((x + w / 2)) $((y + h / 2)); }
+row_of() { "$D" "$P" read-all tab-row | grep -n -x -- "$1" | head -1 | cut -d: -f1; } # title -> 1-based row
+go() { "$X" key "$P" l cmd; sleep 0.4; "$X" type "$P" "$1"; "$X" key "$P" return; }
 
 click 600 400
+n0="$(rows)"
+input_row="$(row_of Input)"
+echo "       rows at the start: $(row_titles)"
+"$X" key "$P" t cmd
+sleep 0.5
+expect "command-t-focuses-the-address-field" "focused: $("$D" "$P" focused address-field)" test "$("$D" "$P" focused address-field)" == yes
+expect "command-t-starts-an-empty-field" "field '$("$D" "$P" read address-field)'" test "$("$D" "$P" read address-field)" == ""
+expect "command-t-adds-no-row-before-typing" "rows: $(row_titles)" test "$(rows)" == "$n0"
+"$X" type "$P" "$B/a.html"
+"$X" key "$P" return
+expect "command-t-then-typing-opens-a-tab" "title '$(title_)'" wait_title 10 "Page A"
+expect "command-t-tab-goes-after-the-shown-one" "rows: $(row_titles), selected $(sel)" \
+    bash -c "[[ '$(rows)' == $((n0 + 1)) && '$(sel)' == $((input_row + 1)) && '$(row_of 'Page A')' == $((input_row + 1)) ]]"
+
+"$X" key "$P" l cmd
+sleep 0.5
+expect "command-l-shows-the-full-url" "field '$("$D" "$P" read address-field)'" test "$("$D" "$P" read address-field)" == "$B/a.html"
+"$X" type "$P" "$B/b.html" # Replaces the URL only if ⌘L selected it all.
+"$X" key "$P" return
+expect "command-l-selects-the-url-to-type-over" "title '$(title_)' url '$("$D" "$P" read tab-url)'" wait_title 10 "Page B"
+"$X" key "$P" [ cmd
+expect "command-[-goes-back" "title '$(title_)'" wait_title 5 "Page A"
+"$X" key "$P" ] cmd
+expect "command-]-goes-forward" "title '$(title_)'" wait_title 5 "Page B"
+go "$B/slow-5000.html"
+sleep 0.8
+"$X" key "$P" . cmd
+sleep 0.8
+expect "command-period-stops-loading" "$("$D" "$P" read tab-state)" bash -c "[[ \$('$D' $P read tab-state) == *' idle '* ]]"
+expect "stopped-tab-keeps-its-page" "title '$(title_)'" wait_title 6 "Page B"
+
+go "$B/c.html"
+wait_title 10 "Page C"
+last="$(rows)"
+"$X" key "$P" 1 cmd
+sleep 0.5
+expect "command-1-shows-the-first-tab" "selected $(sel)" test "$(sel)" == 1
+"$X" key "$P" 9 cmd
+sleep 0.5
+expect "command-9-shows-the-last-tab" "selected $(sel) of $last" test "$(sel)" == "$last"
+"$X" key "$P" tab ctrl
+sleep 0.5
+expect "control-tab-wraps-to-the-first" "selected $(sel)" test "$(sel)" == 1
+"$X" key "$P" tab ctrl,shift
+sleep 0.5
+expect "control-shift-tab-wraps-to-the-last" "selected $(sel)" test "$(sel)" == "$last"
+"$X" key "$P" 2 cmd
+sleep 0.5
+expect "command-2-shows-the-second-tab" "selected $(sel)" test "$(sel)" == 2
+
+"$X" click "$P" $(row_center "$(row_of Input)")
+sleep 0.6
+expect "clicking-a-row-shows-its-tab" "title '$(title_)', selected $(sel)" wait_title 3 "Input"
+
+# Hovering a row that isn't shown brings its close button; clicking that closes only that tab.
+target="$(row_of 'Page C')"
+"$X" move "$P" $(row_center "$target")
+sleep 0.6
+expect "hover-shows-the-close-button" "row $target: $("$D" "$P" nth tab-row "$target" actions | tr '\n' ' ')" \
+    "$D" "$P" nth tab-row "$target" exists tab-close-button
+read -r bx by bw bh <<<"$("$D" "$P" nth tab-row "$target" frame tab-close-button 2>/dev/null)"
+n1="$(rows)"
+[[ -n "${bx:-}" ]] && "$X" click "$P" $((bx + bw / 2)) $((by + bh / 2))
+expect "close-button-closes-that-tab" "rows: $(row_titles)" wait_rows $((n1 - 1))
+expect "close-button-keeps-the-shown-tab" "title '$(title_)'" test "$(title_)" == "Input"
+"$X" move "$P" $(at 600 400)
+sleep 0.4
+expect "close-button-goes-when-the-mouse-leaves" "still there" bash -c "! '$D' $P nth tab-row 1 exists tab-close-button && ! '$D' $P exists tab-close-button"
+
+# ⌘-clicking a link opens it in a new tab behind, without leaving the page or the app.
+n2="$(rows)"
+"$X" click "$P" $(at 410 125) 0 1 cmd
+sleep 1.5
+expect "command-click-opens-a-tab" "rows: $(row_titles)" wait_rows $((n2 + 1))
+expect "command-click-tab-opens-behind" "title '$(title_)', selected $(sel)" test "$(title_)" == "Input"
+expect "command-click-tab-loads" "rows: $(row_titles)" bash -c "[[ '$(row_titles)' == *Input*Input* ]]"
+expect "command-click-keeps-the-app-in-front" "frontmost $("$X" frontmost)" test "$("$X" frontmost)" == "$P"
+
+# Dragging a row to the top of the list moves the tab there.
+n3="$(rows)"
+from="$n3"
+moved="$("$D" "$P" nth tab-row "$from" read)"
+read -r fx fy <<<"$(row_center "$from")"
+read -r tx ty <<<"$(row_center 1)"
+"$X" drag "$P" "$fx" "$fy" "$tx" $((ty - 8)) 30
+sleep 1
+expect "dragging-a-row-moves-the-tab" "rows: $(row_titles) (moved '$moved')" test "$(row_of "$moved")" == 1
+expect "dragging-keeps-every-tab" "rows: $(row_titles)" test "$(rows)" == "$n3"
+
+# ⌘W closes the shown tab; Clear Tabs closes the rest; ⌘W in a window without tabs closes the window.
+"$X" click "$P" $(row_center "$(row_of Input)")
+sleep 0.5
+click 600 400
+"$X" key "$P" w cmd
+expect "command-w-closes-the-shown-tab" "rows: $(row_titles)" wait_rows $((n3 - 1))
+expect "command-w-keeps-the-window" "windows: $("$D" "$P" windows)" test "$("$D" "$P" windows)" == 1
+expect "command-w-removes-the-tab-it-closed" "rows: $(row_titles)" bash -c "[[ -z '$(row_of Input)' ]]"
+"$D" "$P" menu Tabs "Clear Tabs" >/dev/null 2>&1
+expect "clear-tabs-menu-closes-every-tab" "rows: $(row_titles)" wait_rows 0
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "7. Closing"
+
 "$X" key "$P" w cmd
 sleep 1.5
-expect "command-w-closes-the-window" "windows: $("$D" "$P" windows)" test "$("$D" "$P" windows)" == 0
+expect "command-w-closes-a-window-without-tabs" "windows: $("$D" "$P" windows)" test "$("$D" "$P" windows)" == 0
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 if [[ $FAILED -gt 0 ]]; then

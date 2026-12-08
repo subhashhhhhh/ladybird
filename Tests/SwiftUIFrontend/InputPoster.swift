@@ -10,7 +10,7 @@
 //   activate <pid>                                 brings the app to the front (the one command that changes focus)
 //   frontmost                                      prints the frontmost app's pid
 //   move <pid> <x> <y>
-//   click <pid> <x> <y> [button 0-4] [count]       count 2 is a double click
+//   click <pid> <x> <y> [button 0-4] [count] [modifiers]   count 2 is a double click; modifiers as for key
 //   drag <pid> <x0> <y0> <x1> <y1> [steps]
 //   wheel <pid> <x> <y> <lines-y> [lines-x] [times]   a mouse wheel, by the line; negative y scrolls down the page
 //   swipe <pid> <x> <y> <pixels-y> [momentum]      a touchpad scroll: began, changed..., ended, then momentum
@@ -62,7 +62,7 @@ func mouseTypes(_ button: Int) -> (CGEventType, CGEventType, CGEventType, CGMous
 }
 
 // The buttons as AppKit numbers them: 0 left, 1 right, 2 middle, 3 back, 4 forward.
-func click(_ point: CGPoint, button: Int, count: Int) {
+func click(_ point: CGPoint, button: Int, count: Int, modifiers: CGEventFlags = []) {
     let (down, up, _, cgButton) = mouseTypes(button)
     post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left))
     pause(60)
@@ -70,11 +70,13 @@ func click(_ point: CGPoint, button: Int, count: Int) {
         let d = CGEvent(mouseEventSource: source, mouseType: down, mouseCursorPosition: point, mouseButton: cgButton)
         d?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
         d?.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
+        if !modifiers.isEmpty { d?.flags = modifiers }
         post(d)
         pause(30)
         let u = CGEvent(mouseEventSource: source, mouseType: up, mouseCursorPosition: point, mouseButton: cgButton)
         u?.setIntegerValueField(.mouseEventClickState, value: Int64(i))
         u?.setIntegerValueField(.mouseEventButtonNumber, value: Int64(button))
+        if !modifiers.isEmpty { u?.flags = modifiers }
         post(u)
         pause(60)
     }
@@ -162,7 +164,7 @@ case "click":
     requireFront(args[2])
     let button = args.count > 5 ? Int(number(5)) : 0
     let count = args.count > 6 ? Int(number(6)) : 1
-    click(CGPoint(x: number(3), y: number(4)), button: button, count: count)
+    click(CGPoint(x: number(3), y: number(4)), button: button, count: count, modifiers: args.count > 7 ? flags(args[7]) : [])
 case "drag":
     requireFront(args[2])
     let from = CGPoint(x: number(3), y: number(4)), to = CGPoint(x: number(5), y: number(6))
