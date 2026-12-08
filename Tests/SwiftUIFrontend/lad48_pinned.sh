@@ -54,7 +54,7 @@ cleanup() {
     for p in $STARTED_PIDS; do kill -0 "$p" 2>/dev/null && kill -TERM "$p" 2>/dev/null; done
     [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null
     [[ -s "$WORK/defaults.plist" ]] && defaults import "$DEFAULTS_DOMAIN" "$WORK/defaults.plist"
-    rm -rf "${WORK:?}"
+    if [[ -n "${KEEP_WORK:-}" ]]; then echo "Kept $WORK"; else rm -rf "${WORK:?}"; fi
 }
 trap cleanup EXIT
 
@@ -261,8 +261,8 @@ show_row "Ticker two"
 expect "a-row-shows-over-a-tile" "url '$(read_ tab-url)', tile selected '$(tile_sel)', row selected '$(sel)'" \
     until_ 5 bash -c "[[ \$('$D' $P read tab-url) == '$B/named-ticker.html?two' && -z \$('$D' $P selected pinned-tile) && -n \$('$D' $P selected tab-row) ]]"
 expect "panel-says-not-pinned" "tab-pinned: '$(pinned_line)'" test "$(pinned_line)" == "not pinned"
-a="$(ticks_of one)"; sleep 2
-expect "hidden-tile-keeps-running" "ticks in 2 s: $(($(ticks_of one) - a))" test $(($(ticks_of one) - a)) -ge 3
+a="$(ticks_of one)"; sleep 3 # NB: The engine throttles timers in hidden pages to about one a second.
+expect "hidden-tile-keeps-running" "ticks in 3 s: $(($(ticks_of one) - a))" test $(($(ticks_of one) - a)) -ge 1
 show_tile "Page C"
 expect "pressing-a-tile-shows-it" "url '$(read_ tab-url)', tile selected '$(tile_sel)'" \
     until_ 5 bash -c "[[ \$('$D' $P read tab-url) == '$B/c.html' && \$('$D' $P selected pinned-tile) == 2 ]]"
@@ -302,10 +302,12 @@ expect "close-tab-sends-the-tile-home" "tiles: $(tile_titles)" until_ 10 is "Tic
 expect "close-tab-on-a-tile-shows-the-last-row" "url '$(read_ tab-url)', selected row '$(sel)'" until_ 5 is "$B/named-ticker.html?two" read_ tab-url
 show_tile "Ticker one"
 until_ 5 is "$B/named-ticker.html?one" read_ tab-url
+n_loads="$(grep -c "^/named-ticker.html?one" "$WORK/requests.log")"
 tile_act "Ticker one" "Close Tab" # Already at home: it only hides.
 expect "close-tab-at-home-keeps-the-tile-too" "tiles: $(tile_titles)" until_ 5 is "Ticker one|Page C" tile_titles
-a="$(ticks_of one)"; sleep 2
-expect "a-closed-tile-keeps-its-page-loaded" "ticks in 2 s: $(($(ticks_of one) - a))" test $(($(ticks_of one) - a)) -ge 3
+expect "close-tab-at-home-does-not-reload" "page loads of ?one: before $n_loads, now $(grep -c "^/named-ticker.html?one" "$WORK/requests.log")" test "$(grep -c "^/named-ticker.html?one" "$WORK/requests.log")" -eq "$n_loads"
+a="$(ticks_of one)"; sleep 3 # NB: The engine throttles timers in hidden pages to about one a second.
+expect "a-closed-tile-keeps-its-page-loaded" "ticks in 3 s: $(($(ticks_of one) - a)), page loads of ?one: before $n_loads, now $(grep -c "^/named-ticker.html?one" "$WORK/requests.log")" test $(($(ticks_of one) - a)) -ge 1
 
 # ---------------------------------------------------------------------------------------------------------------------
 section "6. Clear keeps tiles"
@@ -313,8 +315,8 @@ section "6. Clear keeps tiles"
 "$D" "$P" press clear-tabs-button >/dev/null 2>&1
 expect "clear-closes-the-tabs" "rows: $(row_titles)" until_ 5 is 0 rows
 expect "clear-keeps-the-tiles" "tiles: $(tile_titles)" is "Ticker one|Page C" tile_titles
-a="$(ticks_of one)"; sleep 2
-expect "tiles-keep-running-after-clear" "ticks in 2 s: $(($(ticks_of one) - a))" test $(($(ticks_of one) - a)) -ge 3
+a="$(ticks_of one)"; sleep 3 # NB: The engine throttles timers in hidden pages to about one a second.
+expect "tiles-keep-running-after-clear" "ticks in 3 s: $(($(ticks_of one) - a))" test $(($(ticks_of one) - a)) -ge 1
 ticks_two="$(ticks_of two)"; sleep 2
 expect "cleared-tab-stopped" "ticks of two in 2 s: $(($(ticks_of two) - ticks_two))" test "$(ticks_of two)" -eq "$ticks_two"
 
@@ -354,8 +356,9 @@ expect "a-tile-remembers-its-pinned-address" "tab-pinned: '$(pinned_line)'" unti
 expect "the-offer-comes-back-too" "no return-to-pinned-site-button" until_ 5 offer
 quit_
 relaunch
+until_ 20 is "Ticker one|Page B" tile_titles
 show_tile "Ticker one"
-expect "tiles-survive-two-relaunches" "tiles: $(tile_titles), url '$(read_ tab-url)'" until_ 10 is "$B/named-ticker.html?one" read_ tab-url
+expect "tiles-survive-two-relaunches" "tiles: $(tile_titles), url '$(read_ tab-url)', tile selected '$(tile_sel)', tab-pinned '$(pinned_line)'" until_ 10 is "$B/named-ticker.html?one" read_ tab-url
 quit_
 
 # ---------------------------------------------------------------------------------------------------------------------
