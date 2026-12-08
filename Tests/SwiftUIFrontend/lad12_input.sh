@@ -1,0 +1,305 @@
+#!/usr/bin/env bash
+#
+# TESTER-OWNED acceptance suite for LAD-12 ("send mouse, scroll and keyboard input to the page"). The builder must not
+# edit this file. If a check is wrong, message the tester.
+#
+# THIS SUITE TAKES OVER THE REAL MOUSE AND KEYBOARD: it brings the app to the front (which may switch Spaces), moves the
+# pointer, clicks and types. Run it only with the user's OK, and only while they are away from the computer:
+#
+#     LAD12_FOCUS_OK=1 Tests/SwiftUIFrontend/lad12_input.sh [build-dir]
+#
+# Without LAD12_FOCUS_OK=1 it runs nothing and says so. Every event is refused unless the app is frontmost
+# (InputPoster.swift), so if the user switches to another app, nothing is typed or clicked there. The user's clipboard
+# is saved first and put back at the end, and so are the app's saved window frames.
+#
+# It serves its pages on 127.0.0.1 (lad10_server.py); /input.html reports every input event it gets to the server.
+
+set -uo pipefail
+
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BUILD_DIR="$(cd "${1:-$SOURCE_DIR/Build/release}" && pwd)"
+if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
+    cmake_source="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$BUILD_DIR/CMakeCache.txt")"
+    cmake_build="$(sed -n 's/^CMAKE_CACHEFILE_DIR:INTERNAL=//p' "$BUILD_DIR/CMakeCache.txt")"
+    [[ -n "$cmake_source" && "$cmake_source" -ef "$SOURCE_DIR" ]] && SOURCE_DIR="$cmake_source"
+    [[ -n "$cmake_build" && "$cmake_build" -ef "$BUILD_DIR" ]] && BUILD_DIR="$cmake_build"
+fi
+APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
+APP_EXE_PATTERN="Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui"
+HERE="$SOURCE_DIR/Tests/SwiftUIFrontend"
+DEFAULTS_DOMAIN="org.ladybird.Ladybird.Development.SwiftUI"
+
+echo "LAD-12 acceptance suite"
+echo "  build: $BUILD_DIR"
+if [[ "${LAD12_FOCUS_OK:-}" != 1 ]]; then
+    echo "  NOT RUN: this suite takes over the mouse and keyboard. Run it with LAD12_FOCUS_OK=1, with the user's OK."
+    exit 2
+fi
+
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad12-tests.XXXXXX")"
+PASSED=0
+FAILED=0
+FAILED_NAMES=()
+pass() { PASSED=$((PASSED + 1)); printf '  \033[32mPASS\033[0m %s\n' "$1"; }
+fail() {
+    FAILED=$((FAILED + 1))
+    FAILED_NAMES+=("$1")
+    printf '  \033[31mFAIL\033[0m %s\n' "$1"
+    [[ -n "${2:-}" ]] && printf '       %s\n' "$2"
+}
+expect() { local name="$1" detail="$2"; shift 2; if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name" "$detail"; fi; }
+section() { printf '\n== %s\n' "$1"; }
+
+D="$WORK/axdriver"
+X="$WORK/inputposter"
+P=""
+SERVER_PID=""
+cleanup() {
+    [[ -n "$P" ]] && { "$D" "$P" quit >/dev/null 2>&1; sleep 2; kill -0 "$P" 2>/dev/null && kill -TERM "$P"; }
+    [[ -s "$WORK/clipboard.saved" ]] && "$X" clipboard-restore "$WORK/clipboard.saved"
+    [[ -s "$WORK/defaults.plist" ]] && defaults import "$DEFAULTS_DOMAIN" "$WORK/defaults.plist"
+    [[ -n "$SERVER_PID" ]] && kill "$SERVER_PID" 2>/dev/null
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+for tool in AXDriver:"$D" InputPoster:"$X"; do
+    if ! xcrun swiftc -O "$HERE/${tool%%:*}.swift" -o "${tool#*:}" >"$WORK/build.log" 2>&1; then
+        fail "${tool%%:*}-compiles" "$(grep -m3 error "$WORK/build.log" | tr '\n' ' ')"
+        exit 1
+    fi
+done
+if [[ "$("$X" layout)" != com.apple.keylayout.US && "$("$X" layout)" != com.apple.keylayout.ABC ]]; then
+    fail "keyboard-layout" "the typing checks need the US or ABC layout; it is $("$X" layout)"
+    exit 1
+fi
+"$X" clipboard-save "$WORK/clipboard.saved"
+defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
+
+python3 -I "$HERE/lad10_server.py" "$WORK/port" "$WORK/requests.log" >"$WORK/server.log" 2>&1 &
+SERVER_PID=$!
+for _ in $(seq 1 20); do [[ -s "$WORK/port" ]] && break; sleep 0.25; done
+PORT="$(cat "$WORK/port")"
+B="http://127.0.0.1:$PORT"
+
+before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
+open -n -g "$APP" --args -ApplePersistenceIgnoreState YES --temporary-profile "$B/input.html?t"
+for _ in $(seq 1 80); do
+    for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
+    [[ -n "$P" ]] && break
+    sleep 0.25
+done
+[[ -z "$P" ]] && { fail "app-launches" "never started"; exit 1; }
+for _ in $(seq 1 60); do "$D" "$P" exists page-view 2>/dev/null && break; sleep 0.25; done
+"$D" "$P" resize 1000 640 >/dev/null
+sleep 2
+read -r PX PY _ _ <<<"$("$D" "$P" frame page-view)"
+"$X" activate "$P" 2>/dev/null
+for _ in $(seq 1 50); do [[ "$("$X" frontmost)" == "$P" ]] && break; sleep 0.2; done
+[[ "$("$X" frontmost)" != "$P" ]] && { fail "app-comes-to-the-front" "frontmost is $("$X" frontmost)"; exit 1; }
+pass "app-comes-to-the-front"
+
+# The page's events since the log was last cleared, in the order the page sent them: "kind key=value ...".
+events() {
+    grep '^/event?' "$WORK/requests.log" | python3 -I -c '
+import sys, urllib.parse
+rows = [dict(urllib.parse.parse_qsl(l.strip().split("?", 1)[1], keep_blank_values=True)) for l in sys.stdin]
+rows.sort(key=lambda r: int(r["seq"]))
+for r in rows:
+    if r["kind"] in ("state", "selection"): continue
+    print(r["kind"], " ".join(f"{k}={v}".replace(chr(10), chr(92) + "n") for k, v in r.items() if k not in ("seq", "kind", "src")))'
+}
+last_value() { events | grep '^input ' | tail -1 | sed -E 's/.* value=(.*) inputType=.*/\1/'; }
+last_state() { grep 'kind=state' "$WORK/requests.log" | tail -1; }
+clear_log() { sleep 0.3; : >"$WORK/requests.log"; }
+at() { echo $((PX + $1)) $((PY + $2)); } # page CSS px (scale 1) -> screen points
+click() { "$X" click "$P" $(at "$1" "$2") "${3:-0}" "${4:-1}"; }
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "1. Typing"
+
+click 70 50
+"$X" key "$P" a cmd
+"$X" key "$P" delete
+clear_log
+"$X" type "$P" "Hello, World! 123"
+sleep 0.8
+expect "typed-text-arrives-exactly" "value: '$(last_value)'" test "$(last_value)" == "Hello, World! 123"
+expect "keys-have-codes" "$(events | grep '^keydown key=W ' | head -1)" bash -c "grep -q '^keydown key=W code=KeyW mods=S ' <<<\"\$0\"" "$(events)"
+downs="$(events | grep -c '^keydown ')"; ups="$(events | grep -c '^keyup ')"
+expect "every-key-comes-up" "$downs keydowns, $ups keyups" test "$downs" -eq "$ups"
+
+clear_log
+"$X" key "$P" delete; "$X" key "$P" delete
+sleep 0.5
+expect "backspace-deletes" "value: '$(last_value)'" test "$(last_value)" == "Hello, World! 1"
+"$X" key "$P" left; "$X" key "$P" left; "$X" type "$P" "X"
+sleep 0.5
+expect "arrows-move-the-caret" "value: '$(last_value)'" test "$(last_value)" == "Hello, World!X 1"
+"$X" key "$P" a ctrl; "$X" type "$P" "Q"
+sleep 0.5
+expect "control-a-goes-to-the-start" "value: '$(last_value)'" test "$(last_value)" == "QHello, World!X 1"
+"$X" key "$P" a cmd; "$X" type "$P" "z"
+sleep 0.5
+expect "command-a-selects-all" "value: '$(last_value)'" test "$(last_value)" == "z"
+"$X" key "$P" return; "$X" type "$P" "y"
+sleep 0.5
+expect "return-types-a-newline" "value: '$(last_value)'" test "$(last_value)" == 'z\ny'
+
+clear_log
+"$X" key "$P" tab
+sleep 0.8
+expect "tab-moves-focus" "$(last_state)" bash -c "grep -q 'active=second' <<<\"\$0\"" "$(last_state)"
+"$X" key "$P" tab shift
+sleep 0.8
+expect "shift-tab-moves-focus-back" "$(last_state)" bash -c "grep -q 'active=text' <<<\"\$0\"" "$(last_state)"
+expect "tab-types-nothing" "$(events | grep '^input ')" bash -c "! grep -q '^input ' <<<\"\$0\"" "$(events)"
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "2. Shortcuts and the clipboard"
+
+clear_log
+"$X" key "$P" a cmd
+"$X" key "$P" c cmd
+sleep 0.8
+expect "command-c-copies-from-the-page" "clipboard: '$("$X" clipboard-get)'" test "$("$X" clipboard-get)" == $'z\ny'
+expect "command-shortcuts-reach-the-page" "$(events | grep -E '^key(down|up) key=(a|c) ')" bash -c "grep -q '^keydown key=c code=KeyC mods=M' <<<\"\$0\"" "$(events)"
+# AppKit sends no keyUp for a key pressed with Command held; the page must still hear it come up (the Qt frontend does).
+expect "command-keys-come-up" "$(events | grep -E '^key(down|up) key=(a|c|Meta) ' | tr '\n' ';')" \
+    bash -c "grep -q '^keyup key=a ' <<<\"\$0\" && grep -q '^keyup key=c ' <<<\"\$0\"" "$(events)"
+
+"$X" clipboard-set "from the Mac"
+"$X" key "$P" a cmd
+"$X" key "$P" v cmd
+sleep 0.6
+expect "command-v-pastes-into-the-page" "value: '$(last_value)'" test "$(last_value)" == "from the Mac"
+"$X" key "$P" a cmd
+"$X" key "$P" x cmd
+sleep 0.6
+expect "command-x-cuts" "clipboard '$("$X" clipboard-get)', events: $(events | grep '^input' | tail -1)" \
+    bash -c "[[ \"\$0\" == 'from the Mac' ]] && grep -q 'inputType=deleteByCut' <<<\"\$1\"" "$("$X" clipboard-get)" "$(events)"
+"$X" key "$P" z cmd
+sleep 0.6
+expect "command-z-undoes" "value: '$(last_value)'" test "$(last_value)" == "from the Mac"
+
+clear_log
+"$X" key "$P" s cmd
+sleep 0.6
+expect "page-gets-command-s" "$(events | tr '\n' ';')" bash -c "grep -q '^keydown key=s code=KeyS mods=M' <<<\"\$0\"" "$(events)"
+# ⌘R belongs to the browser: it reloads, and the page doesn't get it.
+clear_log
+"$X" key "$P" r cmd
+sleep 1.5
+expect "command-r-does-not-reach-the-page" "$(events | grep 'key=r')" bash -c "! grep -q '^keydown key=r ' <<<\"\$0\"" "$(events)"
+expect "command-r-reloads" "requests for the page: $(grep -c '^/input.html' "$WORK/requests.log")" \
+    test "$(grep -c '^/input.html' "$WORK/requests.log")" -ge 1
+sleep 1
+
+# The address field has the keyboard: shortcuts go to it, not the page.
+read -r ax ay aw ah <<<"$("$D" "$P" frame address-field)"
+"$X" click "$P" $((ax + aw / 2)) $((ay + ah / 2))
+sleep 0.4
+clear_log
+"$X" key "$P" a cmd
+"$X" key "$P" c cmd
+sleep 0.6
+expect "command-c-in-the-address-field-copies-the-url" "clipboard: '$("$X" clipboard-get)'" bash -c "[[ \"\$0\" == '$B/input.html'* ]]" "$("$X" clipboard-get)"
+expect "page-gets-no-keys-while-the-field-has-focus" "$(events | grep '^key' | tr '\n' ';')" bash -c "! grep -q '^key' <<<\"\$0\"" "$(events)"
+expect "page-loses-focus-to-the-field" "$(last_state)" bash -c "grep -q 'focus=false' <<<\"\$0\"" "$(last_state)"
+"$X" key "$P" escape
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "3. The mouse"
+
+clear_log
+click 100 150
+sleep 0.6
+expect "click-lands-where-it-was-made" "$(events | grep '^mousedown' | head -1)" bash -c "grep -q '^mousedown button=0 buttons=1 detail=1 x=100 y=150 ' <<<\"\$0\"" "$(events)"
+expect "click-makes-a-click" "$(events | grep -c '^click ')" test "$(events | grep -c '^click button=0 ')" -eq 1
+expect "page-gets-focus-on-click" "$(last_state)" bash -c "sleep 0.6; grep -q 'focus=true' \"$WORK/requests.log\""
+
+clear_log
+click 40 190 0 2
+sleep 0.6
+expect "double-click" "$(events | grep -E '^(dblclick|mousedown)' | tr '\n' ';')" bash -c "grep -q '^dblclick button=0 buttons=0 detail=2 x=40 y=190' <<<\"\$0\"" "$(events)"
+expect "double-click-selects-a-word" "$(grep 'kind=selection' "$WORK/requests.log" | tail -1)" bash -c "grep -q 'text=alpha' \"$WORK/requests.log\""
+
+clear_log
+click 200 300 1
+sleep 0.6
+expect "right-click" "$(events | grep -E '^(mousedown|contextmenu)' | tr '\n' ';')" \
+    bash -c "grep -q '^mousedown button=2 buttons=2 ' <<<\"\$0\" && grep -q '^contextmenu button=2 ' <<<\"\$0\"" "$(events)"
+
+clear_log
+"$X" move "$P" $(at 300 300)
+sleep 0.2
+"$X" move "$P" $(at 310 280)
+sleep 0.5
+expect "pointer-moves-reach-the-page" "$(events | grep '^mousemove' | tail -1)" bash -c "grep -q '^mousemove x=310 y=280 buttons=0' <<<\"\$0\"" "$(events)"
+clear_log
+"$X" drag "$P" $(at 22 190) $(at 150 190) 20
+sleep 0.6
+expect "drag-moves-carry-the-button" "$(events | grep '^mousemove' | tail -1)" bash -c "grep -q '^mousemove x=150 y=190 buttons=1' <<<\"\$0\"" "$(events)"
+expect "drag-selects-text" "$(grep 'kind=selection' "$WORK/requests.log" | tail -1)" \
+    bash -c "grep 'kind=selection' \"$WORK/requests.log\" | tail -1 | grep -q 'text=alpha'"
+clear_log
+"$X" move "$P" $(at 100 300)
+"$X" move "$P" $((PX - 100)) $((PY + 300))
+sleep 0.6
+expect "leaving-the-page-is-told" "$(events | tr '\n' ';')" bash -c "grep -q '^docleave' <<<\"\$0\"" "$(events)"
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "4. Scrolling"
+
+sy() { last_state | sed -E 's/.*sy=([0-9.]+).*/\1/'; }
+sx() { last_state | sed -E 's/.*sx=([0-9.]+).*/\1/'; }
+click 600 400
+clear_log
+"$X" wheel "$P" $(at 600 400) -1 0 1
+sleep 0.8
+expect "wheel-line-scrolls-40px-down" "$(events | grep '^wheel' | tr '\n' ';') scrollY $(sy)" \
+    bash -c "grep -q '^wheel dx=0 dy=40 mode=0' <<<\"\$0\" && [[ \$1 == 40 ]]" "$(events)" "$(sy)"
+"$X" wheel "$P" $(at 600 400) 1 0 1
+sleep 0.8
+expect "wheel-scrolls-back-up" "scrollY $(sy)" test "$(sy)" == 0
+"$X" wheel "$P" $(at 600 400) 0 -2 1
+sleep 0.8
+expect "wheel-scrolls-sideways" "scrollX $(sx)" test "$(sx)" == 80
+"$X" wheel "$P" $(at 600 400) 0 2 1
+sleep 0.5
+clear_log
+"$X" swipe "$P" $(at 600 400) -300 0
+sleep 1.2
+expect "touchpad-scroll-is-exact" "scrollY $(sy) after a 300px swipe" test "$(sy)" == 300
+clear_log
+"$X" swipe "$P" $(at 600 400) -300 1
+sleep 1.5
+s="$(sy)"
+expect "touchpad-momentum-keeps-scrolling" "scrollY $s after a second 300px swipe with momentum (more than 700 expected)" bash -c "(( \${0%.*} > 700 ))" "$s"
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "5. Escape stops a load"
+
+"$D" "$P" submit address-field "$B/slow-5000.html" >/dev/null
+sleep 0.3
+click 600 400
+"$X" key "$P" escape
+sleep 0.8
+expect "escape-stops-loading" "$("$D" "$P" read tab-state)" bash -c "[[ \$('$D' $P read tab-state) == *' idle '* ]]"
+sleep 5
+expect "stopped-page-never-arrives" "title: $("$D" "$P" read tab-title)" test "$("$D" "$P" read tab-title)" == Input
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "6. Closing"
+
+click 600 400
+"$X" key "$P" w cmd
+sleep 1.5
+expect "command-w-closes-the-window" "windows: $("$D" "$P" windows)" test "$("$D" "$P" windows)" == 0
+
+printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+if [[ $FAILED -gt 0 ]]; then
+    printf 'Failed:\n'
+    printf '  %s\n' "${FAILED_NAMES[@]}"
+    exit 1
+fi

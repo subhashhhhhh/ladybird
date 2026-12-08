@@ -54,6 +54,59 @@ let frames = 0;
 setInterval(() => fetch('/raf?' + frames + '&sx=' + screenX + '&sy=' + screenY + '&vis=' + document.visibilityState), 500);
 </script></body></html>"""
 
+INPUT_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Input</title><style>
+html, body { margin: 0; font: 16px/20px sans-serif; }
+#text { position: absolute; left: 20px; top: 20px; width: 300px; height: 80px; }
+#second { position: absolute; left: 20px; top: 120px; width: 300px; }
+#box { position: absolute; left: 400px; top: 20px; width: 120px; height: 80px; background: rgb(0, 0, 255); }
+#box:hover { background: rgb(255, 0, 0); }
+#link { position: absolute; left: 400px; top: 120px; cursor: pointer; }
+#tip { position: absolute; left: 400px; top: 160px; width: 120px; height: 40px; background: #ccc; }
+#words { position: absolute; left: 20px; top: 170px; width: 340px; }
+#tall { position: absolute; left: 0; top: 0; width: 4000px; height: 6000px; pointer-events: none; }
+</style></head><body>
+<div id=tall></div>
+<textarea id=text></textarea>
+<input id=second>
+<div id=box></div>
+<a id=link href="#linked">a link</a>
+<div id=tip title="Tooltip text">tip</div>
+<p id=words>alpha bravo charlie delta</p>
+<script>
+let seq = 0;
+function send(kind, data) {
+    const q = new URLSearchParams(Object.assign({ seq: seq++, kind, src: location.search.slice(1) }, data));
+    fetch('/event?' + q, { keepalive: true });
+}
+const mods = e => (e.shiftKey ? 'S' : '') + (e.ctrlKey ? 'C' : '') + (e.altKey ? 'A' : '') + (e.metaKey ? 'M' : '');
+for (const type of ['keydown', 'keyup'])
+    addEventListener(type, e => {
+        send(type, { key: e.key, code: e.code, mods: mods(e), repeat: e.repeat, target: e.target.id || e.target.tagName });
+        if (e.metaKey && e.key === 's' && type === 'keydown') e.preventDefault();
+    }, true);
+addEventListener('input', e => send('input', { target: e.target.id, value: e.target.value, inputType: e.inputType }), true);
+for (const type of ['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu', 'auxclick'])
+    addEventListener(type, e => {
+        send(type, { button: e.button, buttons: e.buttons, detail: e.detail, x: e.clientX, y: e.clientY, mods: mods(e), target: e.target.id || e.target.tagName });
+        if (type === 'contextmenu') e.preventDefault();
+    }, true);
+let moves = 0;
+addEventListener('mousemove', e => { moves++; send('mousemove', { x: e.clientX, y: e.clientY, buttons: e.buttons, n: moves }); }, true);
+const box = document.getElementById('box');
+box.addEventListener('mouseenter', () => send('boxenter', { color: getComputedStyle(box).backgroundColor }));
+box.addEventListener('mouseleave', () => send('boxleave', { color: getComputedStyle(box).backgroundColor }));
+document.documentElement.addEventListener('mouseleave', () => send('docleave', {}));
+addEventListener('wheel', e => send('wheel', { dx: e.deltaX, dy: e.deltaY, mode: e.deltaMode }), { capture: true, passive: true });
+addEventListener('scroll', () => send('scroll', { sx: scrollX, sy: scrollY }));
+addEventListener('focus', () => send('focus', {}));
+addEventListener('blur', () => send('blur', {}));
+document.addEventListener('copy', () => send('copy', {}));
+document.addEventListener('paste', e => send('paste', { text: e.clipboardData ? e.clipboardData.getData('text/plain') : '' }));
+document.addEventListener('selectionchange', () => send('selection', { text: String(getSelection()) }));
+addEventListener('hashchange', () => send('hash', { hash: location.hash }));
+setInterval(() => send('state', { focus: document.hasFocus(), active: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : '', sy: scrollY, sx: scrollX }), 500);
+</script></body></html>"""
+
 PAGES = {
     "/a.html": page("Page A", "<p>A</p>"),
     "/b.html": page("Page B", "<p>B</p>"),
@@ -66,6 +119,7 @@ PAGES = {
     "/push-state.html": page("Push state", "<script>setTimeout(() => history.pushState({}, '', '/pushed-by-script'), 500)</script>"),
     "/fragment.html": page("Fragment", "<script>setTimeout(() => { location.hash = 'moved'; }, 500)</script>"),
     "/paint.html": PAINT_PAGE,
+    "/input.html": INPUT_PAGE,
     "/ticker.html": page("Ticker", "<script>setInterval(() => fetch('/tick?' + Date.now()), 200)</script>"),
     "/reload-count.html": None,  # Built per request.
 }
@@ -100,7 +154,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, RED_ICON, "image/png")
         if path == "/favicon.ico":
             return self.send(404, "no default favicon", "text/plain")
-        if path in ("/report", "/raf"):
+        if path in ("/report", "/raf", "/event"):
             return self.send(204, "", "text/plain")
         if path == "/tick":
             return self.send(204, "", "text/plain")
