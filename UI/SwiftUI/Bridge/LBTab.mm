@@ -526,8 +526,29 @@ static Color color_from_ns_color(NSColor* color)
             scale = 1;
         auto point = NSMakePoint(request.widget_position.x() / scale, request.widget_position.y() / scale);
         // NB: The page view is flipped, as the page's coordinates are. The menu runs its own loop until it closes.
+        // AppKit appends Services and Writing Tools items, which act on the window's focused text input rather than what
+        // the menu was opened for, as the Qt frontend notes.
+        menu.allowsContextMenuPlugIns = NO;
+        if (@available(macOS 15.2, *))
+            menu.automaticallyInsertsWritingToolsItems = NO;
         dispatch_async(dispatch_get_main_queue(), ^{
             [menu popUpMenuPositioningItem:nil atLocation:point inView:page_view];
+            // The menu's tracking takes the right button's release, which the page then never gets, so it would still
+            // see the button held. Send it the release once the button is up.
+            auto* window = page_view.window;
+            if (!window || (NSEvent.pressedMouseButtons & 2) != 0)
+                return;
+            auto location = [page_view convertPoint:point toView:nil];
+            auto* release = [NSEvent mouseEventWithType:NSEventTypeRightMouseUp
+                                               location:location
+                                          modifierFlags:0
+                                              timestamp:NSProcessInfo.processInfo.systemUptime
+                                           windowNumber:window.windowNumber
+                                                context:nil
+                                            eventNumber:0
+                                             clickCount:1
+                                               pressure:0];
+            [page_view rightMouseUp:release];
         });
     };
     _view->on_request_dictionary_lookup = [weak_self](WebView::DictionaryLookup const& lookup, Gfx::IntPoint position) {
