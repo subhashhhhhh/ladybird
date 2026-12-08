@@ -129,7 +129,17 @@ pf() { read_ page-frame | tr -d ',.'; }
 last_report() { grep "^/report?why=$1" "$WORK/requests.log" | tail -1 | cut -d'?' -f2 | tr '&' '\n'; }
 field() { grep "^$2=" <<<"$1" | cut -d= -f2; }
 # The page's animation-frame counter, as it last told it.
-raf() { grep '^/raf?' "$WORK/requests.log" | tail -1 | cut -d'?' -f2; }
+raf() { grep '^/raf?' "$WORK/requests.log" | tail -1 | cut -d'?' -f2 | cut -d'&' -f1; }
+# The window position the page last saw, as "x,y".
+page_position() { grep '^/raf?' "$WORK/requests.log" | tail -1 | sed -E 's/.*sx=(-?[0-9]+)&sy=(-?[0-9]+).*/\1,\2/'; }
+# hidden_frames <since-line> <seconds>: waits, then prints "<reports> <frames>": how many of the page's reports since that
+# line of the log were sent while it was hidden, and how many animation frames it ran between the first and last of them.
+hidden_frames() {
+    sleep "$2"
+    tail -n +"$1" "$WORK/requests.log" | grep '^/raf?' | grep 'vis=hidden' | cut -d'?' -f2 | cut -d'&' -f1 |
+        awk 'NR==1{first=$1} {last=$1; n++} END{print n+0, (n ? last-first : 0)}'
+}
+log_lines() { wc -l <"$WORK/requests.log" | tr -d ' '; }
 raf_in() { local a b; a="$(raf)"; sleep "$1"; b="$(raf)"; echo $(((${b:-0}) - (${a:-0}))); }
 
 # The CoreGraphics id of our app's window of the given size in points (the AX window frame's size).
@@ -203,7 +213,7 @@ expect "page-layout-size-is-the-card-in-css-px" "innerWidth×innerHeight $iw×$i
     bash -c "[[ \$(echo '$iw * $dpr' | bc | cut -d. -f1) == $cw && \$(echo '$ih * $dpr' | bc | cut -d. -f1) == $ch ]]"
 viewport="$(pf | grep -oE 'viewport [0-9]+×[0-9]+' | grep -oE '[0-9]+×[0-9]+')"
 expect "viewport-is-the-card-in-device-pixels" "page-frame says viewport $viewport, card is ${cw}×${ch}" test "$viewport" == "${cw}×${ch}"
-expect "frame-line-shows-the-shown-frame" "page-frame: '$(pf)', card ${cw}×${ch}" bash -c "[[ \"\$0\" == 'frame ${cw}×${ch} · viewport ${cw}×${ch}' ]]" "$(pf)"
+expect "frame-line-shows-the-shown-frame" "page-frame: '$(pf)', card ${cw}×${ch}" bash -c "[[ \"\$0\" == 'frame shown · viewport ${cw}×${ch}' ]]" "$(pf)"
 expect "page-view-is-an-accessibility-element" "no element with identifier page-view" "$D" "$P" exists page-view
 
 if [[ "$scales" == "1 " ]]; then
@@ -222,6 +232,10 @@ expect "available-screen-size-reaches-the-page" "screen.availWidth×availHeight 
     test "$(field "$LOAD" aw)x$(field "$LOAD" ah)" == "${SCREEN_VW}x${SCREEN_VH}"
 expect "window-position-reaches-the-page" "screenX,screenY $(field "$LOAD" sx),$(field "$LOAD" sy), window at $wx,$wy" \
     test "$(field "$LOAD" sx),$(field "$LOAD" sy)" == "$wx,$wy"
+"$D" "$P" move 300 200 >/dev/null 2>&1
+sleep 1.5
+read -r mx my _ _ <<<"$("$D" "$P" window-frame)"
+expect "window-move-reaches-the-page" "the page sees $(page_position), the window moved to $mx,$my" test "$(page_position)" == "$mx,$my"
 expect "window-size-reaches-the-page" "outerWidth×outerHeight $(field "$LOAD" ow)×$(field "$LOAD" oh), window ${ww}×${wh}" \
     test "$(field "$LOAD" ow)x$(field "$LOAD" oh)" == "${ww}x${wh}"
 
@@ -247,7 +261,7 @@ expect "after-resizing-page-layout-follows" "innerWidth×innerHeight $(field "$R
 expect "after-resizing-viewport-follows" "page-frame: '$(pf)', card ${cw}×${ch}" \
     bash -c "[[ \"\$0\" == *'viewport ${cw}×${ch}' ]]" "$(pf)"
 expect "after-resizing-frame-line-follows" "page-frame: '$(pf)', card ${cw}×${ch}" \
-    bash -c "[[ \"\$0\" == 'frame ${cw}×${ch} · viewport ${cw}×${ch}' ]]" "$(pf)"
+    bash -c "[[ \"\$0\" == 'frame shown · viewport ${cw}×${ch}' ]]" "$(pf)"
 expect "after-resizing-window-size-reaches-the-page" "outerWidth×outerHeight $(field "$RESIZE" ow)×$(field "$RESIZE" oh)" \
     test "$(field "$RESIZE" ow)x$(field "$RESIZE" oh)" == "1000x640"
 
@@ -293,11 +307,13 @@ expect "background-window-is-visible-to-the-page" "visibilityState at load: $(fi
 n="$(raf_in 2)"
 expect "background-window-keeps-animating" "$n animation frames in 2 s" test "$n" -ge 20
 
+mark="$(($(log_lines) + 1))"
 "$D" "$P" hide
-sleep 1.5
+for _ in $(seq 1 30); do [[ "$(field "$(last_report visibility)" vis)" == hidden ]] && break; sleep 0.2; done
+sleep 0.5
 expect "hidden-app-hides-the-page" "last visibility report: $(field "$(last_report visibility)" vis)" test "$(field "$(last_report visibility)" vis)" == hidden
-n="$(raf_in 2)"
-expect "hidden-app-stops-animating" "$n animation frames in 2 s while hidden" test "$n" -le 2
+read -r reports n <<<"$(hidden_frames "$mark" 3)"
+expect "hidden-app-stops-animating" "$n animation frames between $reports reports sent while hidden" test "$reports" -ge 2 -a "$n" -le 1
 "$D" "$P" unhide
 sleep 1.5
 expect "unhidden-app-shows-the-page" "last visibility report: $(field "$(last_report visibility)" vis)" test "$(field "$(last_report visibility)" vis)" == visible
@@ -307,11 +323,14 @@ capture unhidden
 check_page unhidden "after-unhide"
 
 # Minimize last.
+mark="$(($(log_lines) + 1))"
 "$D" "$P" minimize
-sleep 1.5
+# NB: Count frames only once the page is hidden: the minimize animation takes a moment.
+for _ in $(seq 1 30); do [[ "$(field "$(last_report visibility)" vis)" == hidden ]] && break; sleep 0.2; done
+sleep 0.5
 expect "minimized-window-hides-the-page" "last visibility report: $(field "$(last_report visibility)" vis)" test "$(field "$(last_report visibility)" vis)" == hidden
-n="$(raf_in 2)"
-expect "minimized-window-stops-animating" "$n animation frames in 2 s while minimized" test "$n" -le 2
+read -r reports n <<<"$(hidden_frames "$mark" 3)"
+expect "minimized-window-stops-animating" "$n animation frames between $reports reports sent while minimized" test "$reports" -ge 2 -a "$n" -le 1
 # NB: Restoring a minimized window through AX brings the app to the front, which this suite must not do.
 not_run "restoring-a-minimized-window" "restoring it through AX activates the app; needs the user's OK"
 not_run "fullscreen" "entering fullscreen switches Spaces; run only with the user's OK"

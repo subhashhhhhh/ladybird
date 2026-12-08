@@ -17,6 +17,7 @@
 //   AXDriver <pid> frame <identifier>         prints the element's frame on screen, in points: "x y width height"
 //   AXDriver <pid> window-frame                prints the first window's frame on screen, in points
 //   AXDriver <pid> resize <width> <height>     resizes the first window, in points
+//   AXDriver <pid> move <x> <y>                moves the first window's top-left corner to x, y on screen, in points
 //   AXDriver <pid> resize-drag <steps> <w0> <h0> <w1> <h1>
 //                                              resizes the first window from one size to another in steps 16 ms
 //                                              apart, as dragging its corner does; prints the slowest step in ms
@@ -171,6 +172,14 @@ case "resize":
     acting {
         let result = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
         if result != .success { fail("could not resize: \(result.rawValue)") }
+    }
+case "move":
+    guard args.count == 5, let x = Double(args[3]), let y = Double(args[4]) else { fail("move <x> <y>", 2) }
+    guard let window = windows().first else { fail("no window") }
+    var point = CGPoint(x: x, y: y)
+    acting {
+        let result = AXUIElementSetAttributeValue(window, kAXPositionAttribute as CFString, AXValueCreate(.cgPoint, &point)!)
+        if result != .success { fail("could not move: \(result.rawValue)") }
     }
 case "resize-drag":
     guard args.count == 8, let steps = Int(args[3]), steps > 0, let w0 = Double(args[4]), let h0 = Double(args[5]),

@@ -51,7 +51,7 @@ addEventListener('resize', () => report('resize'));
 document.addEventListener('visibilitychange', () => report('visibility'));
 let frames = 0;
 (function tick() { frames++; requestAnimationFrame(tick); })();
-setInterval(() => fetch('/raf?' + frames), 500);
+setInterval(() => fetch('/raf?' + frames + '&sx=' + screenX + '&sy=' + screenY + '&vis=' + document.visibilityState), 500);
 </script></body></html>"""
 
 PAGES = {
