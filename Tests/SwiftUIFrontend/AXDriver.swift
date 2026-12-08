@@ -412,6 +412,18 @@ case "nth":
             let result = AXUIElementPerformAction(target, name as CFString)
             if result != .success { fail("could not perform \(name): \(result.rawValue)") }
         }
+    case "select-row":
+        // Selects the table row this element sits in (an AXRow ancestor), as VoiceOver does.
+        var row: AXUIElement? = target
+        while let r = row, (attribute(r, kAXRoleAttribute) as? String) != (kAXRowRole as String) {
+            guard let parent = attribute(r, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() else { row = nil; break }
+            row = (parent as! AXUIElement)
+        }
+        guard let found = row else { fail("no AXRow above \(args[3]) \(n)") }
+        acting {
+            let result = AXUIElementSetAttributeValue(found, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+            if result != .success { fail("could not select the row: \(result.rawValue)") }
+        }
     case "select":
         acting {
             let result = AXUIElementSetAttributeValue(target, kAXSelectedAttribute as CFString, kCFBooleanTrue)
