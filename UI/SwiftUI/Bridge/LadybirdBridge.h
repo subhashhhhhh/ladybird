@@ -261,4 +261,56 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 
 @end
 
+// A row the address field suggests: a page from the history or the bookmarks, or a search.
+typedef NS_ENUM(NSInteger, LBSuggestionKind) {
+    LBSuggestionKindAddress,
+    LBSuggestionKindHistory,
+    LBSuggestionKindBookmark,
+    LBSuggestionKindSearch,
+};
+
+@interface LBSuggestion : NSObject
+@property (nonatomic, readonly) LBSuggestionKind kind;
+// What the field would hold for the row: an address, or the words to search for.
+@property (nonatomic, readonly, copy) NSString* text;
+@property (nonatomic, readonly, copy, nullable) NSString* title;
+@property (nonatomic, readonly, copy, nullable) NSString* subtitle;
+@property (nonatomic, readonly, copy, nullable) NSData* faviconPNG;
+@end
+
+// What the address field does as the user types in it: suggestions from the history, the bookmarks and the search
+// engine, the text completed inline, and where Return goes. LibWebView's Omnibox, which the Qt frontend's location bar
+// uses too.
+@interface LBOmnibox : NSObject
+- (instancetype)initWithPrivate:(BOOL)isPrivate;
+// Whether it suggests anything: not until the browser's data is open.
+@property (nonatomic, readonly) BOOL isAvailable;
+
+// From the field.
+- (void)beginEditing:(NSString*)text;
+- (void)endEditing;
+- (void)textEdited:(NSString*)text cursorAtEnd:(BOOL)cursorAtEnd;
+- (void)cursorMoved:(BOOL)cursorAtEnd;
+// Each says whether it took the key: when it didn't, the field does what it would.
+- (BOOL)acceptCompletion;
+- (void)willDeleteText;
+- (void)returnPressed;
+- (BOOL)escapeClosedPopup;
+- (BOOL)selectNextSuggestion;
+- (BOOL)selectPreviousSuggestion;
+- (void)suggestionClicked:(NSInteger)row;
+- (void)popupDismissed;
+
+@property (nonatomic, readonly) BOOL isPopupVisible;
+@property (nonatomic, readonly) NSArray<LBSuggestion*>* popupSuggestions;
+// -1 for none.
+@property (nonatomic, readonly) NSInteger popupSelectedRow;
+
+// To the field: the text to show, and where the selected part of it starts (-1 for none), as for an inline completion.
+@property (nonatomic, copy, nullable) void (^onDisplayChange)(NSString* text, NSInteger selectionStart);
+@property (nonatomic, copy, nullable) void (^onPopupChange)(void);
+// Where to go: an address, the search engine's for a search.
+@property (nonatomic, copy, nullable) void (^onCommit)(NSString* text, NSURL* _Nullable url);
+@end
+
 NS_ASSUME_NONNULL_END

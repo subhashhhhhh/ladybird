@@ -15,6 +15,7 @@
 #include <LibWebCommon/WebView/Utilities.h>
 #include <UI/Qt/LaunchURLsMacOS.h>
 #include <UI/Qt/ScrollbarPreferencesMac.h>
+#include <UI/SwiftUI/Engine/BrowserData.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/HubLauncher.h>
 
@@ -169,6 +170,7 @@ ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)
 
     connection->did_initialize();
     connection->did_change_settings(state_or_error.value().settings_json);
+    BrowserData::create(state_or_error.value().data_directory, state_or_error.value().uses_sql_database);
     launch.connection = move(connection);
     launch.process = move(process);
     launch.initial_state = state_or_error.release_value();

@@ -8,6 +8,7 @@
 #include <AK/JsonValue.h>
 #include <LibCore/Process.h>
 #include <UI/Qt/SpellCheckerMac.h>
+#include <UI/SwiftUI/Engine/BrowserData.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
 
@@ -380,6 +381,45 @@ void SwiftUIHubConnection::spell_checker_close_document(i64 document_tag)
 }
 
 // NB: Each answer goes to the connection that is open when it comes, as the system can answer after a reconnect.
+u64 SwiftUIHubConnection::fetch_search_suggestions(String engine_name, String query, WebView::IsPrivate is_private, Function<void(RequestResponse)> on_response)
+{
+    auto request_id = m_next_request_id++;
+    m_requests.set(request_id, move(on_response));
+    async_fetch_search_suggestions(request_id, move(engine_name), move(query), is_private);
+    return request_id;
+}
+
+void SwiftUIHubConnection::stop_request(u64 request_id)
+{
+    m_requests.remove(request_id);
+    async_stop_request(request_id);
+}
+
+void SwiftUIHubConnection::request_finished(u64 request_id, bool had_network_error, Optional<u32> response_code, Vector<HTTP::Header> response_headers, ByteString body)
+{
+    if (auto on_response = m_requests.take(request_id); on_response.has_value())
+        (*on_response)({ .had_network_error = had_network_error, .response_code = response_code, .headers = move(response_headers), .body = move(body) });
+}
+
+// The history keeps the pages visited, but not a private tab's.
+void SwiftUIHubConnection::view_visited_page(u64 view_id, URL::URL url, Optional<String> title, WebView::HistoryVisitTransition transition)
+{
+    auto* view = SwiftUIView::find(view_id);
+    auto* data = BrowserData::the();
+    if (!view || !data || view->is_private())
+        return;
+    data->history_store().record_visit(url, title, UnixDateTime::now(), transition);
+}
+
+void SwiftUIHubConnection::view_visited_page_title_change(u64 view_id, URL::URL url, String title)
+{
+    auto* view = SwiftUIView::find(view_id);
+    auto* data = BrowserData::the();
+    if (!view || !data || view->is_private())
+        return;
+    data->history_store().update_title(url, title);
+}
+
 void SwiftUIHubConnection::spell_checker_check(u64 request_id, i64 document_tag, Utf16String text)
 {
     ++s_spell_checks;

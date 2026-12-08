@@ -10,6 +10,7 @@
 #include <AK/HashTable.h>
 #include <AK/OwnPtr.h>
 #include <AK/Vector.h>
+#include <LibHTTP/Header.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/SpellChecker.h>
 #include <UI/SwiftUI/HubClientDefaults.h>
@@ -37,6 +38,18 @@ public:
 
     // The browser's settings, which the Hub keeps, as it last sent them. Null until it has.
     WebView::Settings const* settings() const { return m_settings.ptr(); }
+    // NB: For what observes the settings as they change, as the address field's suggestions do.
+    WebView::Settings* mutable_settings() { return m_settings.ptr(); }
+
+    // Requests the Hub makes for the UI, as for the search engine's suggestions. Each returns an ID for stop_request().
+    struct RequestResponse {
+        bool had_network_error { false };
+        Optional<u32> response_code;
+        Vector<HTTP::Header> headers;
+        ByteString body;
+    };
+    u64 fetch_search_suggestions(String engine_name, String query, WebView::IsPrivate, Function<void(RequestResponse)>);
+    void stop_request(u64 request_id);
     void did_change_settings(StringView settings_json);
 
     // The Hub asks the app to open tabs: for a link opened in a new tab or window, a page's window.open(), URLs opened
@@ -122,6 +135,10 @@ private:
     // ^HubClientEndpoint: spell checking, which the Hub asks for each document by a tag of its own.
     virtual void spell_checker_close_document(i64 document_tag) override;
     virtual void spell_checker_check(u64 request_id, i64 document_tag, Utf16String text) override;
+    virtual void request_finished(u64 request_id, bool had_network_error, Optional<u32> response_code, Vector<HTTP::Header> response_headers, ByteString body) override;
+    virtual void view_visited_page(u64 view_id, URL::URL url, Optional<String> title, WebView::HistoryVisitTransition transition) override;
+    virtual void view_visited_page_title_change(u64 view_id, URL::URL url, String title) override;
+
     virtual void spell_checker_guesses(u64 request_id, i64 document_tag, Utf16String word) override;
     virtual void spell_checker_ignore(i64 document_tag, Utf16String word) override;
     virtual void spell_checker_learn(i64 document_tag, Utf16String word) override;
@@ -142,6 +159,8 @@ private:
     HashTable<StringView> m_ignored_messages;
     Vector<StringView> m_ignored_message_names;
     HashMap<i64, WebView::SpellChecker::DocumentTag> m_spell_document_tags;
+    HashMap<u64, Function<void(RequestResponse)>> m_requests;
+    u64 m_next_request_id { 1 };
 };
 
 }

@@ -45,8 +45,10 @@ add_library(ladybird_swiftui_bridge STATIC
     Bridge/InputEvents.mm
     Bridge/LBPageView.mm
     Bridge/LBSession.mm
+    Bridge/LBOmnibox.mm
     Bridge/LBTab.mm
     Engine/Clipboard.mm
+    Engine/BrowserData.cpp
     Engine/HubConnection.cpp
     Engine/HubLauncher.mm
     Engine/View.mm
@@ -108,6 +110,7 @@ add_executable(ladybird_swiftui
     App/SidebarStore.swift
     App/Spaces.swift
     App/PageDialogs.swift
+    App/AddressSuggestions.swift
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES

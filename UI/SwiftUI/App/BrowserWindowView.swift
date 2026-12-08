@@ -261,6 +261,9 @@ private struct SidebarView: View {
     let frameModel: PageFrameModel
     @State private var address = ""
     @FocusState private var addressIsFocused: Bool
+    @State private var suggestions = AddressSuggestions()
+    // The text the app put in the field, rather than the user: no edit, so the omnibox isn't told of it.
+    @State private var addressSetByApp = ""
 
     private var tab: TabModel? { window.selectedTab }
 
@@ -322,14 +325,49 @@ private struct SidebarView: View {
                     .foregroundStyle(.white)
                     .focused($addressIsFocused)
                     .accessibilityIdentifier("address-field")
-                    .onSubmit(submitAddress)
+                    // NB: Return from the keyboard goes to the omnibox before this (see AddressSuggestions); this is
+                    //     for an assistive app's confirm.
+                    .onSubmit {
+                        if suggestions.isAvailable {
+                            suggestions.returnPressed()
+                        } else {
+                            submit(address)
+                        }
+                    }
                     .onExitCommand {
                         addressIsFocused = false
+                    }
+                    .onChange(of: address) { _, text in
+                        guard addressIsFocused, text != addressSetByApp else { return }
+                        suggestions.textEdited(text, cursorAtEnd: addressCursorIsAtEnd)
                     }
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background(.white.opacity(window.isComposingNewTab ? 0.2 : 0.12), in: RoundedRectangle(cornerRadius: 8))
+            // The suggestions show over what is under the field.
+            .overlay(alignment: .topLeading) {
+                if suggestions.isVisible, addressIsFocused {
+                    AddressSuggestionList(suggestions: suggestions)
+                        .offset(y: 36)
+                }
+            }
+            .zIndex(1)
+            .onAppear {
+                suggestions.onShowText = { text, selectionStart in
+                    setAddress(text)
+                    // NB: After SwiftUI has put the text in the field editor.
+                    DispatchQueue.main.async {
+                        guard let editor = window.nsWindow?.firstResponder as? NSTextView, editor.string == text else { return }
+                        let length = (text as NSString).length
+                        let start = min(selectionStart ?? length, length)
+                        editor.setSelectedRange(NSRange(location: start, length: length - start))
+                    }
+                }
+                suggestions.onCommit = { text, url in
+                    submit(url?.absoluteString ?? text)
+                }
+            }
             // The field shows the tab's site whenever the user isn't editing it: when the URL changes, when a load ends
             // without changing it (as after Stop), and when the user leaves the field without loading what they typed.
             // Editing starts from the whole URL, or from nothing for a new tab.
@@ -344,7 +382,7 @@ private struct SidebarView: View {
             }
             .onChange(of: window.addressFieldFocusRequests) { _, _ in
                 addressIsFocused = true
-                address = window.isComposingNewTab ? "" : editableURL
+                setAddress(window.isComposingNewTab ? "" : editableURL)
                 // ⌘L selects the whole field, even when the keyboard is in it already, so what is typed replaces it.
                 // NB: After SwiftUI has put the text in the field editor.
                 DispatchQueue.main.async {
@@ -354,9 +392,11 @@ private struct SidebarView: View {
             .onChange(of: addressIsFocused) { _, isFocused in
                 if isFocused {
                     if !window.isComposingNewTab {
-                        address = editableURL
+                        setAddress(editableURL)
                     }
+                    suggestions.beginEditing(address, isPrivate: window.isPrivate, window: window.nsWindow)
                 } else {
+                    suggestions.endEditing()
                     window.isComposingNewTab = false
                     showTabSiteUnlessEditing()
                 }
@@ -409,27 +449,38 @@ private struct SidebarView: View {
         })
     }
 
-    private func submitAddress() {
+    private func setAddress(_ text: String) {
+        addressSetByApp = text
+        address = text
+    }
+
+    // Whether the caret is at the end of the field, or what is selected reaches it, as an inline completion does.
+    private var addressCursorIsAtEnd: Bool {
+        guard let editor = window.nsWindow?.firstResponder as? NSTextView else { return true }
+        return NSMaxRange(editor.selectedRange()) == (editor.string as NSString).length
+    }
+
+    private func submit(_ input: String) {
         if window.isComposingNewTab {
-            if window.openNewTab(userInput: address) {
+            if window.openNewTab(userInput: input) {
                 addressIsFocused = false
             }
             return
         }
         guard let tab else {
-            if window.openNewTab(userInput: address) {
+            if window.openNewTab(userInput: input) {
                 addressIsFocused = false
             }
             return
         }
-        if tab.load(userInput: address) {
+        if tab.load(userInput: input) {
             addressIsFocused = false
         }
     }
 
     private func showTabSiteUnlessEditing() {
         guard !addressIsFocused else { return }
-        address = isOnNewTabPage ? "" : (tab?.siteForDisplay ?? "")
+        setAddress(isOnNewTabPage ? "" : (tab?.siteForDisplay ?? ""))
     }
 
     // The new tab page's own URL never shows in the field, as in Chrome and Safari: it is empty, to type in.

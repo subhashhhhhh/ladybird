@@ -1,0 +1,244 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <LibWebView/Omnibox.h>
+#include <LibWebView/StringConversionsMacOS.h>
+#include <UI/SwiftUI/Engine/BrowserData.h>
+#include <UI/SwiftUI/Engine/HubConnection.h>
+
+#import "LadybirdBridge.h"
+
+namespace Ladybird {
+
+// The address field's suggestions, from the history and the search engine, as the Qt frontend's SuggestionProvider
+// makes them.
+// FIXME: Suggest bookmarks too, once the app keeps them (LAD-31).
+class SwiftUISuggestionProvider final : public WebView::OmniboxSuggestionProvider {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    SwiftUISuggestionProvider(WebView::AutocompleteHost& host, WebView::IsPrivate is_private)
+        : m_autocomplete(host, is_private)
+    {
+        m_autocomplete.on_autocomplete_query_complete = [this](auto query_id, auto suggestions, auto kind) {
+            if (on_suggestions)
+                on_suggestions(query_id, move(suggestions), kind);
+        };
+    }
+
+    virtual void query(WebView::AutocompleteQueryID query_id, String query, size_t max_suggestions) override
+    {
+        m_autocomplete.query_autocomplete_engine(query_id, move(query), max_suggestions);
+    }
+
+    virtual void cancel() override { m_autocomplete.cancel_pending_query(); }
+    virtual void record_engagement(WebView::OmniboxEngagement engagement) override { m_autocomplete.record_engagement(move(engagement)); }
+
+private:
+    WebView::Autocomplete m_autocomplete;
+};
+
+}
+
+static NSString* ns_string(String const& string)
+{
+    return string.is_empty() ? @"" : WebView::string_to_ns_string(string);
+}
+
+static String ak_string(NSString* string)
+{
+    return string.length == 0 ? String {} : WebView::ns_string_to_string(string);
+}
+
+@interface LBSuggestion ()
+- (instancetype)initWithSuggestion:(WebView::AutocompleteSuggestion const&)suggestion;
+@end
+
+@implementation LBSuggestion
+
+- (instancetype)initWithSuggestion:(WebView::AutocompleteSuggestion const&)suggestion
+{
+    if (!(self = [super init]))
+        return nil;
+    using Source = WebView::AutocompleteSuggestionSource;
+    switch (suggestion.source) {
+    case Source::History:
+    case Source::Adaptive:
+        _kind = LBSuggestionKindHistory;
+        break;
+    case Source::Bookmark:
+        _kind = LBSuggestionKindBookmark;
+        break;
+    case Source::Search:
+        _kind = LBSuggestionKindSearch;
+        break;
+    default:
+        _kind = LBSuggestionKindAddress;
+        break;
+    }
+    _text = ns_string(suggestion.text);
+    if (suggestion.title.has_value() && !suggestion.title->is_empty())
+        _title = ns_string(*suggestion.title);
+    if (suggestion.subtitle.has_value() && !suggestion.subtitle->is_empty())
+        _subtitle = ns_string(*suggestion.subtitle);
+    if (suggestion.favicon_png.has_value() && !suggestion.favicon_png->is_empty())
+        _faviconPNG = [NSData dataWithBytes:suggestion.favicon_png->data() length:suggestion.favicon_png->size()];
+    return self;
+}
+
+@end
+
+@implementation LBOmnibox {
+    OwnPtr<WebView::Omnibox> _omnibox;
+    BOOL _isPrivate;
+}
+
+- (instancetype)initWithPrivate:(BOOL)isPrivate
+{
+    if (!(self = [super init]))
+        return nil;
+    _isPrivate = isPrivate;
+    auto* data = Ladybird::BrowserData::the();
+    if (!data)
+        return self;
+    auto is_private = isPrivate ? WebView::IsPrivate::Yes : WebView::IsPrivate::No;
+    _omnibox = make<WebView::Omnibox>(make<Ladybird::SwiftUISuggestionProvider>(*data, is_private));
+
+    __weak LBOmnibox* weak_self = self;
+    _omnibox->on_display_change = [weak_self](WebView::Omnibox::Display const& display) {
+        LBOmnibox* strong_self = weak_self;
+        if (!strong_self || !strong_self.onDisplayChange)
+            return;
+        // NB: The model counts in UTF-8 bytes, the field in UTF-16 code units.
+        NSInteger selection_start = -1;
+        if (display.selection_start.has_value())
+            selection_start = static_cast<NSInteger>(ns_string(MUST(display.text.substring_from_byte_offset(0, *display.selection_start))).length);
+        strong_self.onDisplayChange(ns_string(display.text), selection_start);
+    };
+    _omnibox->on_popup_change = [weak_self] {
+        LBOmnibox* strong_self = weak_self;
+        if (strong_self && strong_self.onPopupChange)
+            strong_self.onPopupChange();
+    };
+    _omnibox->on_selection_change = [weak_self] {
+        LBOmnibox* strong_self = weak_self;
+        if (strong_self && strong_self.onPopupChange)
+            strong_self.onPopupChange();
+    };
+    _omnibox->on_commit = [weak_self](String const& input) {
+        LBOmnibox* strong_self = weak_self;
+        if (!strong_self || !strong_self.onCommit)
+            return;
+        auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected();
+        Optional<WebView::SearchEngine> engine;
+        if (hub && hub->settings())
+            engine = hub->settings()->search_engine_settings().engine;
+        auto url = WebView::url_for_omnibox_destination(input, strong_self->_omnibox->destination_kind_for_last_commit(), engine, WebView::AppendTLD::No);
+        NSURL* ns_url = nil;
+        if (url.has_value())
+            ns_url = [NSURL URLWithString:WebView::string_to_ns_string(url->serialize())];
+        strong_self.onCommit(ns_string(input), ns_url);
+    };
+    return self;
+}
+
+- (BOOL)isAvailable
+{
+    return _omnibox != nullptr;
+}
+
+- (void)beginEditing:(NSString*)text
+{
+    if (_omnibox)
+        _omnibox->begin_editing(ak_string(text));
+}
+
+- (void)endEditing
+{
+    if (_omnibox)
+        _omnibox->end_editing();
+}
+
+- (void)textEdited:(NSString*)text cursorAtEnd:(BOOL)cursorAtEnd
+{
+    if (_omnibox)
+        _omnibox->text_edited(ak_string(text), cursorAtEnd);
+}
+
+- (void)cursorMoved:(BOOL)cursorAtEnd
+{
+    if (_omnibox)
+        _omnibox->cursor_moved(cursorAtEnd);
+}
+
+- (BOOL)acceptCompletion
+{
+    return _omnibox && _omnibox->accept_completion();
+}
+
+- (void)willDeleteText
+{
+    if (_omnibox)
+        _omnibox->will_delete_text();
+}
+
+- (void)returnPressed
+{
+    if (_omnibox)
+        _omnibox->return_pressed();
+}
+
+- (BOOL)escapeClosedPopup
+{
+    return _omnibox && _omnibox->escape_pressed() == WebView::Omnibox::EscapeAction::ClosedPopup;
+}
+
+- (BOOL)selectNextSuggestion
+{
+    return _omnibox && _omnibox->select_next_suggestion();
+}
+
+- (BOOL)selectPreviousSuggestion
+{
+    return _omnibox && _omnibox->select_previous_suggestion();
+}
+
+- (void)suggestionClicked:(NSInteger)row
+{
+    if (_omnibox && row >= 0 && static_cast<size_t>(row) < _omnibox->popup().suggestions.size())
+        _omnibox->suggestion_clicked(static_cast<size_t>(row));
+}
+
+- (void)popupDismissed
+{
+    if (_omnibox)
+        _omnibox->popup_dismissed();
+}
+
+- (BOOL)isPopupVisible
+{
+    return _omnibox && _omnibox->popup().is_visible;
+}
+
+- (NSArray<LBSuggestion*>*)popupSuggestions
+{
+    NSMutableArray<LBSuggestion*>* suggestions = [NSMutableArray array];
+    if (!_omnibox)
+        return suggestions;
+    for (auto const& suggestion : _omnibox->popup().suggestions)
+        [suggestions addObject:[[LBSuggestion alloc] initWithSuggestion:suggestion]];
+    return suggestions;
+}
+
+- (NSInteger)popupSelectedRow
+{
+    if (!_omnibox)
+        return -1;
+    auto selected = _omnibox->popup().selected_suggestion;
+    return selected.has_value() ? static_cast<NSInteger>(*selected) : -1;
+}
+
+@end
