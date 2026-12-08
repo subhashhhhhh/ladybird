@@ -184,6 +184,10 @@ switch command {
 case "read":
     guard args.count == 4 else { fail("read <identifier>", 2) }
     print(text(element(args[3])))
+case "selection":
+    // The selected text of a field (an inline completion shows selected).
+    guard args.count == 4 else { fail("selection <identifier>", 2) }
+    print(attribute(element(args[3]), kAXSelectedTextAttribute) as? String ?? "")
 case "help":
     guard args.count == 4 else { fail("help <identifier>", 2) }
     print(attribute(element(args[3]), kAXHelpAttribute) as? String ?? "")

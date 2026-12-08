@@ -289,6 +289,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/reload-count.html":
             RELOAD_COUNT["n"] += 1
             return self.send(200, page(f"Served {RELOAD_COUNT['n']}"))
+        if path.startswith("/w/late-") and path.endswith(".html"):
+            # /w/late-<name>.html: titled "Early", then "<Name> late" 300 ms after loading (a title change).
+            name = path[len("/w/late-"):-len(".html")]
+            return self.send(200, page("Early", "<p>late</p>", f"<script>setTimeout(() => document.title = '{name.capitalize()} late', 300)</script>"))
+        if path.startswith("/w/") and path.endswith(".html"):
+            # /w/<name>.html: a page titled "<Name> page", for history and suggestions.
+            name = path[len("/w/"):-len(".html")]
+            return self.send(200, page(f"{name.capitalize()} page", f"<p>{name}</p>"))
         if path == "/pushed-by-script":
             return self.send(200, page("Pushed (loaded directly)"))
         if path in PAGES and PAGES[path] is not None:

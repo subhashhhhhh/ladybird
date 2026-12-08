@@ -240,11 +240,13 @@ before="$(read_ tab-url)"
 n_before="$(wc -l <"$WORK/requests.log")"
 "$D" "$P" submit address-field "two words" >/dev/null 2>&1
 sleep 2
-# A fresh profile has no search engine (as upstream): words go nowhere. They must not be lost, nor load something odd.
-expect "words-without-a-search-engine-load-nothing" "url '$(read_ tab-url)'" test "$(read_ tab-url)" == "$before"
-expect "words-without-a-search-engine-stay-in-the-field" "field '$(read_ address-field)'" test "$(read_ address-field)" == "two words"
+# A fresh profile has no search engine (as upstream). Upstream's omnibox (LibWebView Autocomplete.cpp) offers "Choose a
+# search engine…" for words, which opens the settings' search section; nothing goes out to the network.
+expect "words-without-a-search-engine-open-search-settings" "url '$(read_ tab-url)'" test "$(read_ tab-url)" == "about:settings#search"
+expect "words-without-a-search-engine-request-nothing" "requests: $(tail -n +$((n_before + 1)) "$WORK/requests.log" | paste -sd ' ' -)" \
+    test "$(wc -l <"$WORK/requests.log")" -eq "$n_before"
 leave_field
-expect "leaving-the-field-shows-the-site-again" "field '$(read_ address-field)'" wait_for 3 address-field "$LSITE"
+expect "leaving-the-field-shows-the-page-again" "field '$(read_ address-field)'" wait_for 3 address-field "about:settings#search"
 expect "app-survives-words" "the app quit" kill -0 "$P"
 
 finish "$P"
