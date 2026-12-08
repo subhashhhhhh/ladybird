@@ -1148,7 +1148,7 @@ final class WindowModel {
 final class CompactMode {
     static let shared = CompactMode()
 
-    private static let key = "LBCompactMode"
+    private static let key = "LadybirdCompactMode"
 
     var isOn = UserDefaults.standard.bool(forKey: CompactMode.key) {
         didSet {
