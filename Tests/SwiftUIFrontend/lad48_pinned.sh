@@ -386,14 +386,15 @@ else
     "$X" drag "$P" $(center pinned-tile "$(tile_of 'After script')") $((lx + lw / 2)) $((ly + 10)) 40
     expect "dragging-a-tile-onto-the-list-unpins-it" "tiles: $(tile_titles), rows: $(row_titles)" \
         until_ 5 bash -c "! '$D' $P read-all pinned-tile | grep -q -x 'After script' && '$D' $P read-all tab-row | grep -q -x 'After script'"
-    # The right-click menu on a tile, its first item picked with the keyboard (Unpin Tab).
+    # The right-click menu on a tile, Unpin Tab picked with the keyboard by typing its name.
     first_tile="$("$D" "$P" nth pinned-tile 1 read)"
+    echo "       before the right-click: tiles $(tile_titles), rows $(row_titles), tile 1 at $(center pinned-tile 1)"
     "$X" click "$P" $(center pinned-tile 1) 1
     sleep 0.8
     "$D" "$P" cg-windows >"$WORK/cg.txt"
     expect "right-click-on-a-tile-opens-its-menu" "on screen: $(tr '\n' ';' <"$WORK/cg.txt")" grep -q '^101 ' "$WORK/cg.txt"
-    "$X" key "$P" down; "$X" key "$P" return
-    expect "tile-menu-first-item-unpins" "tiles: $(tile_titles), rows: $(row_titles)" \
+    "$X" type "$P" "Unpin"; sleep 0.3; "$X" key "$P" return
+    expect "tile-menu-unpins" "tiles: $(tile_titles), rows: $(row_titles)" \
         until_ 5 bash -c "! '$D' $P read-all pinned-tile | grep -q -x '$first_tile'"
     row_act "$first_tile" "Pin Tab"; until_ 5 bash -c "'$D' $P read-all pinned-tile | grep -q -x '$first_tile'"
     # ⌘1-9 and ⌃Tab go through the tiles first, then the tabs.

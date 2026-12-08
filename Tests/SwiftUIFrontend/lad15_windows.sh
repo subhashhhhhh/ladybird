@@ -205,15 +205,15 @@ elif grep -q AXShowMenu "$WORK/row-parents.txt"; then
 fi
 expect "row-menu-actions-reach-voiceover" "row actions: $row_actions; tab-row 1 and above (role, id, actions): $(tr '\n' ';' <"$WORK/row-parents.txt")" test "$voiceover_ok" == yes
 
-# Right-click the left window's only tab, and pick the menu's first item (Move to New Window) with the keyboard, as a
-# person can: the window it was in closes, as its last tab moved out, and a new window has the tab.
+# Right-click the left window's only tab, and pick Move to New Window with the keyboard by typing its name, as a person
+# can: the window it was in closes, as its last tab moved out, and a new window has the tab.
 old_id="$(At="$L" ax window-ids | head -1)"
 "$X" click "$P" $(At="$L" row_center 1) 1
 sleep 0.8
 "$D" "$P" cg-windows >"$WORK/cg.txt" 2>&1
 echo "       on screen after the right-click (layer x y w h name): $(tr '\n' ';' <"$WORK/cg.txt")"
 expect "right-click-opens-the-row-menu" "no menu-layer window of the app on screen: $(tr '\n' ';' <"$WORK/cg.txt")" grep -q '^101 ' "$WORK/cg.txt"
-"$X" key "$P" down
+"$X" type "$P" "Move to New"; sleep 0.3
 "$X" key "$P" return
 sleep 1.5
 expect "right-click-menu-moves-the-tab" "windows: $(titles), ids: $("$D" "$P" window-ids | tr '\n' ' '), the old one was $old_id" \
