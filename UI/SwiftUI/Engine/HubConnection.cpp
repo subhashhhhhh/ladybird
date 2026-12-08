@@ -148,10 +148,10 @@ void SwiftUIHubConnection::view_finish_handling_key_event(u64 view_id, u64 input
         view->did_finish_handling_key_event(input_id, move(event));
 }
 
-void SwiftUIHubConnection::view_finish_handling_mouse_event(u64 view_id, u64 input_id, Web::MouseEvent, Web::EventResult)
+void SwiftUIHubConnection::view_finish_handling_mouse_event(u64 view_id, u64 input_id, Web::MouseEvent event, Web::EventResult result)
 {
     if (auto* view = SwiftUIView::find(view_id))
-        view->did_finish_handling_mouse_event(input_id);
+        view->did_finish_handling_mouse_event(input_id, move(event), result);
 }
 
 void SwiftUIHubConnection::view_release_input(u64 view_id, u64 input_id)

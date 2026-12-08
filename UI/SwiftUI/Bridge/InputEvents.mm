@@ -358,6 +358,16 @@ static Web::DevicePixelPoint position_in_view(NSEvent* event, NSView* view)
     return { point.x * ratio, point.y * ratio };
 }
 
+Web::PinchEvent pinch_event_from_ns(NSEvent* event, NSView* view)
+{
+    Web::PinchEvent pinch_event;
+    pinch_event.position = position_in_view(event, view);
+    pinch_event.modifiers = key_modifiers_from_ns(event.modifierFlags);
+    pinch_event.scale_delta = event.magnification;
+    pinch_event.continues_gesture = event.phase != NSEventPhaseBegan && event.phase != NSEventPhaseMayBegin;
+    return pinch_event;
+}
+
 // As the Qt frontend measures it: from the top-left of the main screen, in the view's device pixels.
 static Web::DevicePixelPoint position_on_screen(NSView* view)
 {

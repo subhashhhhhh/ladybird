@@ -27,6 +27,8 @@ NSEvent* ns_event_of_key_event(Web::KeyEvent const&);
 // Positions are in the view's device pixels, from its top-left corner. The view must be flipped.
 Web::MouseEvent mouse_event_from_ns(Web::MouseEvent::Type, NSEvent*, NSView*, Web::UIEvents::MouseButton);
 Web::MouseEvent mouse_leave_event();
+// A step of a trackpad pinch. The first of a pinch does not continue an earlier one.
+Web::PinchEvent pinch_event_from_ns(NSEvent*, NSView*);
 
 // A scroll event, or nothing for one that only says momentum is about to follow the fingers' lift. The page hears of
 // the lift as the momentum's first step instead, as from the Qt frontend.

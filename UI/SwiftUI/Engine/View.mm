@@ -149,6 +149,7 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_find_in_page_result = nullptr;
     view->on_request_context_menu = nullptr;
     view->on_request_permission = nullptr;
+    view->on_finish_handling_mouse_event = nullptr;
     view->on_cancel_permission_prompt = nullptr;
     view->on_request_dictionary_lookup = nullptr;
     view->on_unhandled_key_event = nullptr;
@@ -569,10 +570,18 @@ void SwiftUIView::did_finish_handling_key_event(u64 input_id, Web::KeyEvent even
         on_unhandled_key_event(event);
 }
 
-void SwiftUIView::did_finish_handling_mouse_event(u64 input_id)
+void SwiftUIView::did_finish_handling_mouse_event(u64 input_id, Web::MouseEvent event, Web::EventResult result)
 {
-    // FIXME: A scroll the page had nothing to do with can become a swipe between pages, as in the Qt frontend (M3).
-    m_input_in_hub.remove(input_id);
+    if (auto browser_data = m_input_in_hub.take(input_id); browser_data.has_value())
+        event.browser_data = browser_data.release_value();
+    if (on_finish_handling_mouse_event)
+        on_finish_handling_mouse_event(event, result);
+}
+
+void SwiftUIView::enqueue_pinch_event(Web::PinchEvent event)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_enqueue_pinch_event(m_view_id, event);
 }
 
 void SwiftUIView::release_input(u64 input_id)

@@ -110,9 +110,24 @@ Hub::UIInfo current_ui_info()
     return info;
 }
 
+// The scrollbars follow System Settings while the browser runs, as in the Qt frontend.
+static void observe_ui_info_changes()
+{
+    static bool observing = false;
+    if (exchange(observing, true))
+        return;
+    static constexpr auto send = [] {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_ui_info_changed(current_ui_info());
+    };
+    on_scrollbar_track_press_behavior_change([] { send(); });
+    on_scrollbar_visibility_change([] { send(); });
+}
+
 ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)
 {
     VERIFY(pthread_main_np());
+    observe_ui_info_changes();
     auto hub_path = TRY(hub_executable_path());
 
     IPC::MessageBuffer ui_info_buffer;

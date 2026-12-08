@@ -241,7 +241,10 @@ public:
     void did_set_remote_layer(u32 context_id);
     void did_present_frame_in_remote_layer(Gfx::IntSize, double device_pixel_ratio);
     void did_finish_handling_key_event(u64 input_id, Web::KeyEvent);
-    void did_finish_handling_mouse_event(u64 input_id);
+    void did_finish_handling_mouse_event(u64 input_id, Web::MouseEvent, Web::EventResult);
+    // The page is done with a mouse event, with what the browser kept of it: a scroll with nothing to scroll can swipe.
+    Function<void(Web::MouseEvent const&, Web::EventResult)> on_finish_handling_mouse_event;
+    void enqueue_pinch_event(Web::PinchEvent);
     void release_input(u64 input_id);
     void did_change_cursor(Gfx::Cursor);
     void did_change_tooltip(Optional<ByteString>);

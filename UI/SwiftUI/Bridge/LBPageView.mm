@@ -91,7 +91,24 @@ static void note_key(NSEvent* event, NSString* route)
     note_key_text([NSString stringWithFormat:@"%@ %@", describe_key(event), route]);
 }
 
+// The trackpad gesture a scroll step was part of, so that one the page had nothing to scroll for can still become a
+// swipe between pages once the page says so, if the fingers have not lifted since.
+struct ScrollGestureData final : Web::BrowserInputData {
+    explicit ScrollGestureData(u64 gesture)
+        : gesture(gesture)
+    {
+    }
+    u64 gesture { 0 };
+};
+
+static constexpr CGFloat swipe_indicator_diameter = 40;
+static constexpr CGFloat swipe_indicator_travel = 16;
+
 @implementation LBPageView {
+    // The fingers' scroll gesture: its number, and its latest step on the touchpad, which a swipe is tracked from.
+    u64 _scrollGesture;
+    NSEvent* _latestFingerScrollEvent;
+    CAShapeLayer* _swipeIndicator;
     CALayer<LBCoreAnimationLayerHost>* _hostLayer;
     NSSize _viewportSize;
     NSSize _windowSize;
@@ -244,6 +261,12 @@ static void note_key(NSEvent* event, NSString* route)
     view->on_input_method_state_change = [weak_self] {
         [weak_self inputMethodStateChanged];
     };
+    view->on_finish_handling_mouse_event = [weak_self](Web::MouseEvent const& event, Web::EventResult result) {
+        if (result != Web::EventResult::NothingToScroll)
+            return;
+        if (auto const* data = as_if<ScrollGestureData>(event.browser_data.ptr()))
+            [weak_self trackSwipeOfGesture:data->gesture wheelEvent:event];
+    };
     view->request_remote_layer();
     view->update_screen_rects();
     view->set_current_tab_of_window(true);
@@ -279,6 +302,7 @@ static void note_key(NSEvent* event, NSString* route)
         view->on_cursor_change = nullptr;
         view->on_tooltip_change = nullptr;
         view->on_input_method_state_change = nullptr;
+        view->on_finish_handling_mouse_event = nullptr;
         // The tab goes to the background: hidden, and without the keyboard.
         if (_visible)
             view->set_visible(false);
@@ -1046,9 +1070,133 @@ static NSString* plain_string(id string)
         [super scrollWheel:event];
         return;
     }
-    // FIXME: A scroll the page has no use for can swipe between pages, and a pinch can zoom (M3).
-    if (auto wheel_event = Ladybird::wheel_event_from_ns(event, self); wheel_event.has_value())
+    // A step of the fingers on a touchpad, rather than of the momentum after they lift, may become a swipe.
+    auto is_finger_step = event.phase != NSEventPhaseNone && event.momentumPhase == NSEventPhaseNone;
+    if (event.phase == NSEventPhaseBegan || event.phase == NSEventPhaseMayBegin)
+        ++_scrollGesture;
+    if (is_finger_step)
+        _latestFingerScrollEvent = event;
+    if (auto wheel_event = Ladybird::wheel_event_from_ns(event, self); wheel_event.has_value()) {
+        if (is_finger_step && AK::abs(event.scrollingDeltaX) > AK::abs(event.scrollingDeltaY))
+            wheel_event->browser_data = make<ScrollGestureData>(_scrollGesture);
         view->enqueue_mouse_event(wheel_event.release_value());
+    }
+}
+
+// A pinch on the touchpad zooms the page's visual viewport, as in the Qt frontend.
+- (void)magnifyWithEvent:(NSEvent*)event
+{
+    auto* view = _tab.engineView;
+    if (!view) {
+        [super magnifyWithEvent:event];
+        return;
+    }
+    if (event.phase == NSEventPhaseEnded || event.phase == NSEventPhaseCancelled)
+        return;
+    view->enqueue_pinch_event(Ladybird::pinch_event_from_ns(event, self));
+}
+
+#pragma mark - Swiping between pages
+
+// Ported from the Qt frontend's WebContentViewMac.mm: a sideways scroll the page had no use for goes back or forward,
+// if the indicator at the edge is all the way in when the fingers lift.
+- (void)trackSwipeOfGesture:(u64)gesture wheelEvent:(Web::MouseEvent const&)wheel_event
+{
+    auto* scroll_event = gesture == _scrollGesture ? _latestFingerScrollEvent : nil;
+    if (!scroll_event || !NSEvent.isSwipeTrackingFromScrollEventsEnabled || !_tab)
+        return;
+    // The step the page answered for says which way the swipe goes, as the fingers may have turned around since.
+    BOOL swipes_back = wheel_event.wheel_delta_x < 0;
+    if (swipes_back ? !_tab.canGoBack : !_tab.canGoForward)
+        return;
+    _latestFingerScrollEvent = nil;
+
+    // AppKit keeps the rest of the gesture's scroll events to itself, so nothing else ends the gesture for the page.
+    if (auto* view = _tab.engineView) {
+        auto gesture_end = wheel_event.clone_without_browser_data();
+        gesture_end.wheel_delta_x = 0;
+        gesture_end.wheel_delta_y = 0;
+        gesture_end.wheel_tick_120ths_x = 0;
+        gesture_end.wheel_tick_120ths_y = 0;
+        gesture_end.scroll_gesture_phase = Web::ScrollGesturePhase::Ended;
+        view->enqueue_mouse_event(move(gesture_end));
+    }
+
+    static constexpr CGFloat gesture_amount_to_navigate = 0.3;
+    __weak LBPageView* weak_self = self;
+    __block BOOL fingers_lifted = NO;
+    __block CGFloat progress = 0;
+    __block CGFloat last_gesture_amount = 0;
+    [scroll_event trackSwipeEventWithOptions:NSEventSwipeTrackingLockDirection | NSEventSwipeTrackingClampGestureAmount
+                    dampenAmountThresholdMin:swipes_back ? 0 : -1
+                                         max:swipes_back ? 1 : 0
+                                usingHandler:^(CGFloat gesture_amount, NSEventPhase phase, BOOL is_complete, BOOL*) {
+                                    LBPageView* strong_self = weak_self;
+                                    if (!strong_self || fingers_lifted)
+                                        return;
+                                    auto moved = AK::abs(gesture_amount) - last_gesture_amount;
+                                    last_gesture_amount = AK::abs(gesture_amount);
+                                    progress = clamp(progress + moved / gesture_amount_to_navigate, 0.0, 1.0);
+                                    if (phase != NSEventPhaseEnded && phase != NSEventPhaseCancelled && !is_complete) {
+                                        [strong_self showSwipeIndicatorGoingBack:swipes_back progress:progress];
+                                        return;
+                                    }
+                                    fingers_lifted = YES;
+                                    [strong_self hideSwipeIndicator];
+                                    if (progress == 1) {
+                                        if (swipes_back)
+                                            [strong_self->_tab goBack];
+                                        else
+                                            [strong_self->_tab goForward];
+                                    }
+                                }];
+}
+
+- (void)showSwipeIndicatorGoingBack:(BOOL)goingBack progress:(CGFloat)progress
+{
+    if (!_swipeIndicator) {
+        _swipeIndicator = [CAShapeLayer layer];
+        _swipeIndicator.bounds = CGRectMake(0, 0, swipe_indicator_diameter, swipe_indicator_diameter);
+        auto* circle = CGPathCreateWithEllipseInRect(_swipeIndicator.bounds, nullptr);
+        _swipeIndicator.path = circle;
+        CGPathRelease(circle);
+        _swipeIndicator.zPosition = 100;
+        auto* chevron = [CAShapeLayer layer];
+        chevron.frame = _swipeIndicator.bounds;
+        chevron.fillColor = nil;
+        chevron.lineWidth = 2.5;
+        chevron.lineCap = kCALineCapRound;
+        chevron.lineJoin = kCALineJoinRound;
+        [_swipeIndicator addSublayer:chevron];
+        _swipeIndicator.actions = @{ @"position" : NSNull.null, @"fillColor" : NSNull.null };
+        chevron.actions = @{ @"strokeColor" : NSNull.null, @"path" : NSNull.null };
+        [self.layer addSublayer:_swipeIndicator];
+    }
+    auto* chevron = static_cast<CAShapeLayer*>(_swipeIndicator.sublayers.firstObject);
+    auto* path = CGPathCreateMutable();
+    auto center = swipe_indicator_diameter / 2;
+    auto direction = goingBack ? 1.0 : -1.0;
+    CGPathMoveToPoint(path, nullptr, center + 3 * direction, center - 7);
+    CGPathAddLineToPoint(path, nullptr, center - 4 * direction, center);
+    CGPathAddLineToPoint(path, nullptr, center + 3 * direction, center + 7);
+    chevron.path = path;
+    CGPathRelease(path);
+
+    // An indicator that navigates if the fingers lift shows its colors inverted.
+    auto activated = progress == 1;
+    _swipeIndicator.fillColor = (activated ? NSColor.labelColor : NSColor.windowBackgroundColor).CGColor;
+    chevron.strokeColor = (activated ? NSColor.windowBackgroundColor : NSColor.labelColor).CGColor;
+    if (NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion)
+        progress = 1;
+    auto distance_from_edge = swipe_indicator_diameter / 2 + swipe_indicator_travel * progress;
+    _swipeIndicator.position = CGPointMake(goingBack ? distance_from_edge : self.bounds.size.width - distance_from_edge, self.bounds.size.height / 2);
+    _swipeIndicator.opacity = static_cast<float>(0.4 + 0.6 * progress);
+    _swipeIndicator.hidden = NO;
+}
+
+- (void)hideSwipeIndicator
+{
+    _swipeIndicator.hidden = YES;
 }
 
 #pragma mark - The cursor and tooltip
