@@ -221,6 +221,7 @@ html, body { margin: 0; font: 18px sans-serif; } .f { position: fixed; left: 20p
 <script>
 const i = document.getElementById('i');
 i.addEventListener('input', () => fetch('/event?' + new URLSearchParams({ kind: 'input', id: 'i', v: i.value })));
+document.addEventListener('selectionchange', () => fetch('/event?' + new URLSearchParams({ kind: 'selection', id: 'doc', v: String(getSelection()) })));
 if (location.search.includes('sel')) {
     const t = document.getElementById('t').firstChild, r = document.createRange();
     r.setStart(t, 0); r.setEnd(t, 10); getSelection().removeAllRanges(); getSelection().addRange(r);

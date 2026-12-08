@@ -327,6 +327,15 @@ else
     pick "Copy"
     expect "copy-copies-the-selection" "clipboard '$(clip)'" until_ 2 is "selectable" clip
 
+    # After a menu closes (Escape), the page doesn't think the right button is still down: a drag selects, a click follows.
+    menu_at 500 400; k escape; sleep 0.3
+    "$X" drag "$P" $((px + 22)) $((py + 30)) $((px + 140)) $((py + 30)) 20; sleep 0.5
+    expect "a-drag-selects-after-a-menu" "selection '$(events_of selection doc | tail -1)'" until_ 2 bash -c "[[ \$0 == *selectable* ]]" "$(events_of selection doc | tail -1)"
+    menu_at 500 400; k escape; sleep 0.3
+    "$X" click "$P" $((px + 30)) $((py + 70))
+    expect "a-click-follows-a-link-after-a-menu" "$(show)" wait_for 10 tab-title "Page B"
+    load_ "$B/context.html" "Context"
+
     # Back, with history.
     load_ "$B/a.html" "Page A"
     read -r px py _ _ <<<"$(frame page-view)"
