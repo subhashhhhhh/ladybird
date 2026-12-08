@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+#
+# TESTER-OWNED acceptance suite for LAD-6 ("build the Qt-free UI files in place") and LAD-9 ("start the Hub and connect
+# to it"). The builder must not edit this file. If a check is wrong, message the tester.
+#
+# It never builds. It reads Build/<preset> and launches the app in the background (open -g), so it never takes focus or
+# switches Spaces. It only ever signals processes it started itself.
+#
+# Usage: Tests/SwiftUIFrontend/lad9_hub.sh [build-dir]
+
+set -uo pipefail
+
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BUILD_DIR="$(cd "${1:-$SOURCE_DIR/Build/release}" && pwd)"
+APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
+APP_ID="org.ladybird.Ladybird.Development.SwiftUI"
+APP_EXE_PATTERN="Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad9-tests.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+
+PASSED=0
+FAILED=0
+FAILED_NAMES=()
+pass() { PASSED=$((PASSED + 1)); printf '  \033[32mPASS\033[0m %s\n' "$1"; }
+fail() {
+    FAILED=$((FAILED + 1))
+    FAILED_NAMES+=("$1")
+    printf '  \033[31mFAIL\033[0m %s\n' "$1"
+    [[ -n "${2:-}" ]] && printf '       %s\n' "$2"
+}
+expect() { local name="$1" detail="$2"; shift 2; if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name" "$detail"; fi; }
+section() { printf '\n== %s\n' "$1"; }
+
+# Every descendant of a pid, breadth first.
+descendants() {
+    local queue=("$1") out=() pid child
+    while [[ ${#queue[@]} -gt 0 ]]; do
+        pid="${queue[0]}"
+        queue=("${queue[@]:1}")
+        for child in $(pgrep -P "$pid"); do
+            out+=("$child")
+            queue+=("$child")
+        done
+    done
+    echo "${out[@]:-}"
+}
+exe_of() { ps -o comm= -p "$1" 2>/dev/null; }
+alive() { kill -0 "$1" 2>/dev/null; }
+wait_gone() { # timeout-seconds pid... -> prints those still alive
+    local timeout="$1"; shift
+    local deadline=$(($(date +%s) + timeout)) left
+    while :; do
+        left=""
+        for p in "$@"; do alive "$p" && left+="$p "; done
+        [[ -z "$left" || $(date +%s) -ge $deadline ]] && break
+        sleep 0.5
+    done
+    echo "$left"
+}
+# Starts the app in the background; sets APP_PID and HUB_PID. Extra arguments go to the app.
+start_app() {
+    APP_PID=""
+    HUB_PID=""
+    STDERR_LOG="$WORK/stderr-$RANDOM.log"
+    : >"$STDERR_LOG"
+    if [[ $# -gt 0 ]]; then
+        open -n -g --stderr "$STDERR_LOG" "$APP" --args "$@"
+    else
+        open -n -g --stderr "$STDERR_LOG" "$APP"
+    fi
+    local before="$KNOWN_APP_PIDS"
+    for _ in $(seq 1 90); do
+        for p in $(pgrep -f "$APP_EXE_PATTERN"); do
+            [[ " $before " == *" $p "* ]] || APP_PID="$p"
+        done
+        [[ -n "$APP_PID" ]] && break
+        sleep 0.5
+    done
+    [[ -z "$APP_PID" ]] && return 1
+    KNOWN_APP_PIDS+=" $APP_PID"
+    for _ in $(seq 1 40); do
+        for p in $(pgrep -P "$APP_PID"); do
+            [[ "$(basename "$(exe_of "$p")")" == "ladybird-hub" ]] && HUB_PID="$p"
+        done
+        [[ -n "$HUB_PID" ]] && break
+        sleep 0.5
+    done
+    return 0
+}
+quit_app() { osascript -e "tell application id \"$APP_ID\" to quit" >/dev/null 2>&1; }
+crash_reports_since() {
+    find "$HOME/Library/Logs/DiagnosticReports" -newermt "@$1" \( -iname 'ladybird*' \) 2>/dev/null | tr '\n' ' '
+}
+KNOWN_APP_PIDS=""
+
+echo "LAD-6 / LAD-9 acceptance suite"
+echo "  build: $BUILD_DIR"
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "1. LAD-6: Qt-free UI/Qt files compiled in place, without Qt"
+
+cd "$SOURCE_DIR"
+BASE="$(git merge-base HEAD master)"
+SHARED_LIB="$BUILD_DIR/lib/libladybird_swiftui_shared.a"
+expect "shared-library-built" "$SHARED_LIB is missing" test -f "$SHARED_LIB"
+shared_files="$(python3 -I - "$BUILD_DIR/compile_commands.json" <<'PY'
+import json, sys
+for e in json.load(open(sys.argv[1])):
+    if 'ladybird_swiftui_shared.dir' in e.get('output', '') or 'ladybird_swiftui_shared.dir' in e['command']:
+        print(e['file'])
+PY
+)"
+count="$(grep -c . <<<"$shared_files")"
+expect "shared-library-has-sources" "no compile commands for ladybird_swiftui_shared" test "$count" -gt 0
+outside="$(grep -v "^$SOURCE_DIR/UI/Qt/" <<<"$shared_files" | tr '\n' ' ')"
+expect "shared-sources-come-from-UI-Qt" "sources from elsewhere: $outside" test -z "$outside"
+# Built in place: nothing under UI/Qt may have moved or changed.
+expect "UI-Qt-untouched" "$(git diff --name-status "$BASE" -- UI/Qt | tr '\n' ' ')" test -z "$(git diff --name-status "$BASE" -- UI/Qt)"
+# Without Qt: no Qt include path, framework path or define reaches these compiles.
+qt_flags="$(python3 -I - "$BUILD_DIR/compile_commands.json" <<'PY'
+import json, re, shlex, sys
+bad = set()
+for e in json.load(open(sys.argv[1])):
+    if 'ladybird_swiftui_shared.dir' not in e['command']:
+        continue
+    for arg in shlex.split(e['command']):
+        if re.search(r'(?i)qt6|/qt/|qtcore|qtgui|qtwidgets|-DQT_', arg) and not arg.endswith(('.cpp', '.mm', '.o')) and '/UI/Qt/' not in arg:
+            bad.add(arg)
+print(' '.join(sorted(bad)))
+PY
+)"
+expect "shared-compiles-without-qt" "Qt flags in the shared library's compiles: $qt_flags" test -z "$qt_flags"
+# Every compiled file is really free of Qt: no Qt header and no Q-class in it.
+qt_in_sources=""
+while IFS= read -r f; do
+    [[ -z "$f" ]] && continue
+    grep -qE '#include <Q|Q_OBJECT|\bQ(String|Object|Widget|Application)\b' "$f" && qt_in_sources+="$(basename "$f") "
+done <<<"$shared_files"
+expect "shared-sources-are-qt-free" "these use Qt: $qt_in_sources" test -z "$qt_in_sources"
+# The SwiftUI app must not link Qt through the shared library.
+libs="$(otool -L "$APP/Contents/MacOS/ladybird-swiftui" 2>/dev/null)"
+expect "app-still-does-not-link-qt" "$(grep -o 'Qt6[A-Za-z]*' <<<"$libs" | sort -u | tr '\n' ' ')" bash -c "! grep -q Qt6 <<<\"\$0\"" "$libs"
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "2. LAD-9: the app starts the Hub, and the Hub starts its helpers"
+
+if pgrep -f "Ladybird.app/Contents/MacOS/ladybird$" >/dev/null; then
+    fail "precondition-no-qt-ladybird-running" "the Qt Ladybird is running and holds the shared profile; quit it and rerun"
+    printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+    exit 1
+fi
+if pgrep -f "$APP_EXE_PATTERN" >/dev/null; then
+    fail "precondition-app-not-running" "Ladybird SwiftUI is already running; quit it and rerun"
+    printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+    exit 1
+fi
+
+STARTED="$(date +%s)"
+# AppKit's own arguments must not reach the Hub.
+if ! start_app -NSDocumentRevisionsDebugMode YES -ApplePersistenceIgnoreState YES; then
+    fail "app-launches" "the app never started"
+else
+    pass "app-launches"
+    expect "hub-started-by-the-app" "no ladybird-hub child of app pid $APP_PID within 20 s" test -n "$HUB_PID"
+fi
+
+if [[ -n "${HUB_PID:-}" ]]; then
+    hub_exe="$(exe_of "$HUB_PID")"
+    expect "hub-runs-from-the-swiftui-bundle" "hub executable: $hub_exe" bash -c "[[ \"\$0\" == \"\$1\"/* ]]" "$hub_exe" "$APP"
+    hub_args="$(ps -ww -o args= -p "$HUB_PID")"
+    expect "hub-gets-ui-pid" "args: $hub_args" bash -c "grep -q -- '--ui-pid=$APP_PID\b' <<<\"\$0\"" "$hub_args"
+    expect "hub-gets-ui-mach-server" "args: $hub_args" bash -c "grep -qE -- '--ui-mach-server=[^ ]+' <<<\"\$0\"" "$hub_args"
+    expect "hub-gets-hex-ui-info" "args: $hub_args" bash -c "grep -qE -- '--ui-info=[0-9a-fA-F]{8,}( |$)' <<<\"\$0\"" "$hub_args"
+    app_args="$(ps -ww -o args= -p "$APP_PID")"
+    # Control: the app itself did get the AppKit arguments, so the next check means something.
+    expect "control-app-received-appkit-arguments" "app args: $app_args" bash -c "grep -q -- '-NSDocumentRevisionsDebugMode' <<<\"\$0\"" "$app_args"
+    expect "appkit-arguments-not-passed-to-hub" "args: $hub_args" bash -c "! grep -qE -- ' -(NS|Apple)[A-Za-z]+' <<<\"\$0\"" "$hub_args"
+
+    # Done when the Hub starts its helper processes (it does so after ui_did_start).
+    helpers=""
+    for _ in $(seq 1 30); do
+        helpers=""
+        for p in $(descendants "$HUB_PID"); do helpers+="$(basename "$(exe_of "$p")") "; done
+        [[ "$helpers" == *ladybird-net* && "$helpers" == *ladybird-gpu* ]] && break
+        sleep 0.5
+    done
+    for needed in ladybird-net ladybird-gpu ladybird-reaper; do
+        expect "hub-started-$needed" "the Hub's children after 15 s: $helpers" bash -c "[[ \"\$0\" == *$needed* ]]" "$helpers"
+    done
+    wrong_bundle=""
+    for p in $(descendants "$HUB_PID"); do
+        e="$(exe_of "$p")"
+        [[ "$e" == "$APP"/* ]] || wrong_bundle+="$e "
+    done
+    expect "helpers-run-from-the-swiftui-bundle" "helpers from elsewhere: $wrong_bundle" test -z "$wrong_bundle"
+
+    sleep 2
+    expect "app-and-hub-stay-up" "app alive: $(alive "$APP_PID" && echo yes || echo no), hub alive: $(alive "$HUB_PID" && echo yes || echo no)" \
+        bash -c "kill -0 $APP_PID && kill -0 $HUB_PID"
+
+    # The log: unhandled messages are logged once each, and nothing failed.
+    unhandled="$(grep -o "No handler yet for the Hub's message [a-z_]*" "$STDERR_LOG" | awk '{print $NF}')"
+    dupes="$(sort <<<"$unhandled" | uniq -d | tr '\n' ' ')"
+    expect "each-unhandled-message-logged-once" "logged more than once: $dupes" test -z "${dupes// /}"
+    echo "       unhandled so far: $(sort -u <<<"$unhandled" | tr '\n' ' ')"
+    errors="$(grep -iE 'unable to|VERIFICATION FAILED|ASSERTION|panic|abort' "$STDERR_LOG" | head -3 | tr '\n' ' ')"
+    expect "no-errors-on-stderr" "$errors" test -z "$errors"
+
+    # Quit ends the app, the Hub and every helper.
+    tree="$HUB_PID $(descendants "$HUB_PID")"
+    quit_app
+    left="$(wait_gone 15 "$APP_PID" $tree)"
+    expect "quit-ends-app-hub-and-helpers" "still running after 15 s: $(for p in $left; do echo -n "$(basename "$(exe_of "$p")")($p) "; done)" test -z "$left"
+    for p in $left; do kill -9 "$p" 2>/dev/null; done
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "3. LAD-9: when one side dies, the other follows"
+
+# The Hub dies: the UI has nothing left to show, and ends (as the Qt frontend does).
+if start_app && [[ -n "$HUB_PID" ]]; then
+    sleep 3
+    tree="$(descendants "$HUB_PID")"
+    kill -9 "$HUB_PID"
+    left="$(wait_gone 15 "$APP_PID" $tree)"
+    expect "hub-killed-app-and-helpers-end" "still running 15 s after the Hub died: $(for p in $left; do echo -n "$(basename "$(exe_of "$p")")($p) "; done)" test -z "$left"
+    for p in $left; do kill -9 "$p" 2>/dev/null; done
+else
+    fail "hub-killed-setup" "could not start the app with a Hub"
+fi
+
+# The app dies: the reaper ends the Hub and every helper.
+if start_app && [[ -n "$HUB_PID" ]]; then
+    sleep 3
+    tree="$HUB_PID $(descendants "$HUB_PID")"
+    kill -9 "$APP_PID"
+    left="$(wait_gone 15 $tree)"
+    expect "app-killed-hub-and-helpers-end" "still running 15 s after the app died: $(for p in $left; do echo -n "$(basename "$(exe_of "$p")")($p) "; done)" test -z "$left"
+    for p in $left; do kill -9 "$p" 2>/dev/null; done
+else
+    fail "app-killed-setup" "could not start the app with a Hub"
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "4. LAD-9: a second copy of the app does not disturb the first"
+
+if start_app && [[ -n "$HUB_PID" ]]; then
+    FIRST_APP="$APP_PID"
+    FIRST_HUB="$HUB_PID"
+    sleep 3
+    first_tree="$FIRST_HUB $(descendants "$FIRST_HUB")"
+    if start_app; then
+        SECOND_APP="$APP_PID"
+        sleep 6
+        expect "second-copy-does-not-crash" "the second app is gone" alive "$SECOND_APP"
+        expect "first-app-unaffected" "the first app ended" alive "$FIRST_APP"
+        expect "first-hub-unaffected" "the first app's Hub ended" alive "$FIRST_HUB"
+        kill -TERM "$SECOND_APP" 2>/dev/null
+        wait_gone 10 "$SECOND_APP" >/dev/null
+    else
+        fail "second-copy-launches" "the second app never started"
+    fi
+    kill -TERM "$FIRST_APP" 2>/dev/null
+    left="$(wait_gone 15 "$FIRST_APP" $first_tree)"
+    for p in $left; do kill -9 "$p" 2>/dev/null; done
+else
+    fail "second-copy-setup" "could not start the first app with a Hub"
+fi
+
+crashes="$(crash_reports_since "$STARTED")"
+expect "no-crash-reports" "new crash reports: $crashes" test -z "$crashes"
+
+# ---------------------------------------------------------------------------------------------------------------------
+printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+if [[ $FAILED -gt 0 ]]; then
+    printf 'Failed:\n'
+    printf '  %s\n' "${FAILED_NAMES[@]}"
+    exit 1
+fi
