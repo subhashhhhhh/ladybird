@@ -37,6 +37,9 @@ if [[ "${FOCUS_OK:-}" != 1 ]]; then
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad15-tests.XXXXXX")"
+# Crash reports the app leaves while this suite runs (a crash on quit shows nowhere else).
+crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^ladybird-swiftui-' | sort; }
+CRASH_REPORTS_BEFORE="$(crash_reports)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad12-tests.XXXXXX")"
 PASSED=0
 FAILED=0
@@ -416,6 +419,10 @@ expect "leave-quits-the-app" "still running 10 s after Leave" until_ 10 bash -c 
 # The page is unloaded, as closing it would: its pagehide handler runs (and its beacon goes out). Known gap: the engine's
 # close of a page the UI closes doesn't run pagehide (the UI sends what Qt's does).
 known "leave-unloads-the-page" "$(grep -c pagehide "$WORK/requests.log") pagehide reports" grep -q pagehide "$WORK/requests.log"
+
+sleep 5 # ReportCrash takes a few seconds to write a report.
+new_reports="$(comm -13 <(echo "$CRASH_REPORTS_BEFORE") <(crash_reports) | paste -sd ' ' -)"
+expect "the-app-never-crashed" "new crash reports in ~/Library/Logs/DiagnosticReports: $new_reports" test -z "$new_reports"
 
 printf '\n%d passed, %d failed, %d known gaps\n' "$PASSED" "$FAILED" "$KNOWN"
 if [[ $FAILED -gt 0 ]]; then

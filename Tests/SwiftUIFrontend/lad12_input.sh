@@ -37,6 +37,9 @@ if [[ "${LAD12_FOCUS_OK:-}" != 1 ]]; then
 fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad12-tests.XXXXXX")"
+# Crash reports the app leaves while this suite runs (a crash on quit shows nowhere else).
+crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^ladybird-swiftui-' | sort; }
+CRASH_REPORTS_BEFORE="$(crash_reports)"
 PASSED=0
 FAILED=0
 FAILED_NAMES=()
@@ -418,6 +421,10 @@ section "7. Closing"
 "$X" key "$P" w cmd
 sleep 1.5
 expect "command-w-closes-a-window-without-tabs" "windows: $("$D" "$P" windows)" test "$("$D" "$P" windows)" == 0
+
+sleep 5 # ReportCrash takes a few seconds to write a report.
+new_reports="$(comm -13 <(echo "$CRASH_REPORTS_BEFORE") <(crash_reports) | paste -sd ' ' -)"
+expect "the-app-never-crashed" "new crash reports in ~/Library/Logs/DiagnosticReports: $new_reports" test -z "$new_reports"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 if [[ $FAILED -gt 0 ]]; then

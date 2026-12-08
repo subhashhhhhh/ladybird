@@ -30,6 +30,9 @@ fi
 APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
 APP_EXE_PATTERN="Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad17-tests.XXXXXX")"
+# Crash reports the app leaves while this suite runs (a crash on quit shows nowhere else).
+crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^ladybird-swiftui-' | sort; }
+CRASH_REPORTS_BEFORE="$(crash_reports)"
 PROFILE="$WORK/profile"
 DEFAULTS_DOMAIN="org.ladybird.Ladybird.Development.SwiftUI"
 defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
@@ -402,6 +405,10 @@ else
         until_ 10 bash -c "'$D' $P window-titles | grep -q -x 'Ticker second'"
     quit_
 fi
+
+sleep 5 # ReportCrash takes a few seconds to write a report.
+new_reports="$(comm -13 <(echo "$CRASH_REPORTS_BEFORE") <(crash_reports) | paste -sd ' ' -)"
+expect "the-app-never-crashed" "new crash reports in ~/Library/Logs/DiagnosticReports: $new_reports" test -z "$new_reports"
 
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 if [[ $FAILED -gt 0 ]]; then
