@@ -137,6 +137,7 @@ private:
     virtual void spell_checker_check(u64 request_id, i64 document_tag, Utf16String text) override;
     virtual void request_finished(u64 request_id, bool had_network_error, Optional<u32> response_code, Vector<HTTP::Header> response_headers, ByteString body) override;
     virtual void view_visited_page(u64 view_id, URL::URL url, Optional<String> title, WebView::HistoryVisitTransition transition) override;
+    virtual void view_load_finish(u64 view_id, URL::URL url) override;
     virtual void view_visited_page_title_change(u64 view_id, URL::URL url, String title) override;
 
     virtual void spell_checker_guesses(u64 request_id, i64 document_tag, Utf16String word) override;
@@ -161,6 +162,7 @@ private:
     HashMap<i64, WebView::SpellChecker::DocumentTag> m_spell_document_tags;
     HashMap<u64, Function<void(RequestResponse)>> m_requests;
     u64 m_next_request_id { 1 };
+    HashMap<u64, String> m_favicon_hashes;
 };
 
 }

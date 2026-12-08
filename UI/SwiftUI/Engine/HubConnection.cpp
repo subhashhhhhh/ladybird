@@ -6,6 +6,7 @@
 
 #include <AK/Format.h>
 #include <AK/JsonValue.h>
+#include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibCore/Process.h>
 #include <UI/Qt/SpellCheckerMac.h>
 #include <UI/SwiftUI/Engine/BrowserData.h>
@@ -105,6 +106,18 @@ void SwiftUIHubConnection::view_favicon_change(u64 view_id, Optional<Gfx::Sharea
     RefPtr<Gfx::Bitmap const> bitmap;
     if (favicon.has_value() && favicon->is_valid())
         bitmap = favicon->bitmap();
+    // The history keeps the favicon of the page, but not a private tab's.
+    m_favicon_hashes.remove(view_id);
+    if (bitmap && !view->is_private()) {
+        if (auto* data = BrowserData::the()) {
+            if (auto png = Gfx::PNGWriter::encode(*bitmap); !png.is_error()) {
+                if (auto hash = data->favicon_store().add_favicon(png.release_value()); hash.has_value()) {
+                    m_favicon_hashes.set(view_id, *hash);
+                    data->history_store().update_favicon(view->state().url, *hash);
+                }
+            }
+        }
+    }
     view->did_change_favicon(move(bitmap));
 }
 
@@ -409,6 +422,17 @@ void SwiftUIHubConnection::view_visited_page(u64 view_id, URL::URL url, Optional
     if (!view || !data || view->is_private())
         return;
     data->history_store().record_visit(url, title, UnixDateTime::now(), transition);
+}
+
+// A page's favicon can come before its load ends, so the history gets it again then, for the page it ended at.
+void SwiftUIHubConnection::view_load_finish(u64 view_id, URL::URL url)
+{
+    auto* view = SwiftUIView::find(view_id);
+    auto* data = BrowserData::the();
+    if (!view || !data || view->is_private())
+        return;
+    if (auto hash = m_favicon_hashes.get(view_id); hash.has_value())
+        data->history_store().update_favicon(url, *hash);
 }
 
 void SwiftUIHubConnection::view_visited_page_title_change(u64 view_id, URL::URL url, String title)
