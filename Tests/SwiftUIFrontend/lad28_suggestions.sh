@@ -377,7 +377,7 @@ else
     # Typing fast, and an accent.
     k l cmd; "$X" type "$P" "$SITE/w/fast-and-unvisited-name.html"; k return
     expect "fast-typing-loses-nothing" "$(show)" wait_for 10 tab-title "Fast-and-unvisited-name page"
-    k l cmd; t "caf"; k e alt; k e
+    k l cmd; t "caf"; k e opt; k e
     expect "an-accent-types-in-the-field" "field '$(field)'" until_ 2 is "café" field
     k escape; k escape
 

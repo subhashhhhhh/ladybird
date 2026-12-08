@@ -193,11 +193,12 @@ expect "surrounding-spaces-are-ignored" "$(show)" wait_for 10 tab-url "$B/b.html
 
 wait_state 5 ' idle ' >/dev/null
 before_requests="$(wc -l <"$WORK/requests.log")"
-before_url="$(read_ tab-url)"
 submit "hello world"
 sleep 2
-expect "text-that-is-not-a-url-loads-nothing" "requests went from $before_requests to $(wc -l <"$WORK/requests.log"), url $(read_ tab-url)" \
-    bash -c "[[ $(wc -l <"$WORK/requests.log") -eq $before_requests && \"\$0\" == \"$before_url\" ]]" "$(read_ tab-url)"
+# With no search engine (a fresh profile, as upstream), upstream's omnibox sends words to the search-engine chooser.
+expect "text-that-is-not-a-url-requests-nothing" "requests went from $before_requests to $(wc -l <"$WORK/requests.log")" \
+    test "$(wc -l <"$WORK/requests.log")" -eq "$before_requests"
+expect "text-that-is-not-a-url-opens-the-search-chooser" "url $(read_ tab-url)" test "$(read_ tab-url)" == "about:settings#search"
 expect "app-alive-after-text-that-is-not-a-url" "the app ended" kill -0 "$P"
 
 # The field follows the page's URL after every load, not only most of the time.
