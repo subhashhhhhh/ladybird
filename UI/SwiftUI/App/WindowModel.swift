@@ -29,7 +29,9 @@ final class WindowModel {
 
     // The tab whose page made the window full screen, as the Qt frontend's FullscreenMode. The window comes back as it
     // was: one the user had made full screen stays so.
-    private(set) var fullscreenTabID: UInt64?
+    private(set) var fullscreenTabID: UInt64? {
+        didSet { updateWindowButtons() }
+    }
     private var windowWasFullScreenBeforePage = false
     var isPageFullscreen: Bool { fullscreenTabID != nil }
     // Counts the times the notice of full screen or of a locked pointer is to show again.
@@ -191,13 +193,79 @@ final class WindowModel {
     // Puts the keyboard in the address field, to type a new tab's URL into.
     func composeNewTab() {
         isComposingNewTab = true
+        peekSidebar()
         addressFieldFocusRequests += 1
     }
 
     // Puts the keyboard in the address field, to type over the current tab's URL.
     func focusAddressField() {
         isComposingNewTab = false
+        peekSidebar()
         addressFieldFocusRequests += 1
+    }
+
+    // MARK: Compact mode (LAD-49)
+
+    // Whether the sidebar has slid out over the page, in compact mode.
+    private(set) var isSidebarPeeking = false {
+        didSet { updateWindowButtons() }
+    }
+    // What keeps the sidebar out: the pointer over it or at the window's edge, the keyboard in its address field.
+    var sidebarIsHovered = false { didSet { sidebarMayHide() } }
+    var edgeIsHovered = false {
+        didSet {
+            if edgeIsHovered { peekSidebar() } else { sidebarMayHide() }
+        }
+    }
+    var addressIsFocused = false { didSet { sidebarMayHide() } }
+    @ObservationIgnored private var sidebarHideWork: DispatchWorkItem?
+
+    // The sidebar is out of the way, in compact mode, unless it peeks.
+    var usesCompactSidebar: Bool { CompactMode.shared.isOn && !isPopup && !isPageFullscreen }
+
+    func peekSidebar() {
+        sidebarHideWork?.cancel()
+        sidebarHideWork = nil
+        guard usesCompactSidebar, !isSidebarPeeking else { return }
+        isSidebarPeeking = true
+    }
+
+    // The sidebar slides back after a moment once nothing keeps it out, so it doesn't flicker as the pointer passes.
+    func sidebarMayHide() {
+        sidebarHideWork?.cancel()
+        guard isSidebarPeeking else { return }
+        let work = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.sidebarIsHovered || self.edgeIsHovered || self.addressIsFocused {
+                    return
+                }
+                // A menu from the sidebar keeps it out until the menu closes.
+                if CompactMode.shared.menuIsOpen {
+                    self.sidebarMayHide()
+                    return
+                }
+                self.isSidebarPeeking = false
+            }
+        }
+        sidebarHideWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    func compactModeDidChange() {
+        sidebarHideWork?.cancel()
+        isSidebarPeeking = false
+        updateWindowButtons()
+    }
+
+    // The window's close, minimize and zoom buttons sit over the sidebar, so they go with it, and come back with it when
+    // the pointer reaches the window's corner.
+    func updateWindowButtons() {
+        guard let nsWindow else { return }
+        let hidden = usesCompactSidebar && !isSidebarPeeking
+        for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            nsWindow.standardWindowButton(kind)?.isHidden = hidden
+        }
     }
 
     // A new window (⌘N) opens on the new tab page, with the keyboard in the address field, as in other browsers. What is
@@ -1060,6 +1128,41 @@ final class WindowModel {
             LBHub.resetPrivateBrowsingSession()
         }
     }
+}
+
+// Compact mode (LAD-49), as in Arc and Zen: the sidebar hides and the page fills the window, and the sidebar slides
+// back over the page while the pointer is at the window's left edge. One setting for every window, kept across launches.
+@MainActor
+@Observable
+final class CompactMode {
+    static let shared = CompactMode()
+
+    private static let key = "LBCompactMode"
+
+    var isOn = UserDefaults.standard.bool(forKey: CompactMode.key) {
+        didSet {
+            UserDefaults.standard.set(isOn, forKey: Self.key)
+            for window in BrowserController.shared.allWindows {
+                window.compactModeDidChange()
+            }
+        }
+    }
+    // Whether a menu is open, such as a tab's context menu, which keeps a peeking sidebar out.
+    @ObservationIgnored private(set) var menuIsOpen = false
+    @ObservationIgnored private var observers: [NSObjectProtocol] = []
+
+    private init() {
+        observers = [
+            NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { CompactMode.shared.menuIsOpen = true }
+            },
+            NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated { CompactMode.shared.menuIsOpen = false }
+            },
+        ]
+    }
+
+    func toggle() { isOn.toggle() }
 }
 
 // Opens the tabs and windows the engine asks for: a link opened in a new tab goes in the window of the tab it was opened

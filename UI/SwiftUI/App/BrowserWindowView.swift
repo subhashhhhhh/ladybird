@@ -17,6 +17,11 @@ struct BrowserWindowView: View {
     @State private var frameModel = PageFrameModel()
     @Environment(\.openWindow) private var openWindow
 
+    // NB: A private window is purple, so it can't be taken for a normal one. A Space colours the window with its theme.
+    private var windowBackground: Color {
+        window.isPrivate ? Color(red: 0.25, green: 0.15, blue: 0.38) : window.activeSpace.theme.color
+    }
+
     var body: some View {
         Group {
             if window.isPopup {
@@ -24,14 +29,20 @@ struct BrowserWindowView: View {
                     .frame(minWidth: 100, minHeight: 100)
             } else {
                 HStack(spacing: 0) {
-                    // A page that went full screen fills the screen, without the sidebar.
-                    if !window.isPageFullscreen {
+                    // A page that went full screen fills the screen, without the sidebar. In compact mode, the sidebar
+                    // is over the page instead (LAD-49).
+                    if !window.isPageFullscreen, !window.usesCompactSidebar {
                         SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
                             .frame(width: 240)
                     }
 
                     PageCard(tab: window.selectedTab, window: window, frameModel: frameModel, cornerRadius: window.isPageFullscreen ? 0 : 10)
-                        .padding([.top, .bottom, .trailing], window.isPageFullscreen ? 0 : 8)
+                        .padding(window.usesCompactSidebar ? .all : [.top, .bottom, .trailing], window.isPageFullscreen ? 0 : 8)
+                }
+                .overlay(alignment: .topLeading) {
+                    if window.usesCompactSidebar {
+                        CompactSidebar(window: window, heartbeat: heartbeat, frameModel: frameModel, background: windowBackground)
+                    }
                 }
                 .frame(minWidth: 640, minHeight: 400)
                 .overlay(alignment: .top) {
@@ -39,9 +50,7 @@ struct BrowserWindowView: View {
                 }
             }
         }
-        // NB: A private window is purple, so it can't be taken for a normal one.
-        // A Space colours the window with its theme.
-        .background(window.isPrivate ? Color(red: 0.25, green: 0.15, blue: 0.38) : window.activeSpace.theme.color)
+        .background(windowBackground)
         .animation(.easeInOut(duration: 0.2), value: window.activeSpaceID)
         .ignoresSafeArea()
         // The title bar is hidden, but the Window menu, Mission Control and the Dock still show the window's title.
@@ -350,6 +359,7 @@ private struct WindowActivityObserver: NSViewRepresentable {
             geometryObservers = []
             guard let window else { return }
             model?.nsWindow = window
+            model?.updateWindowButtons()
             if let closeButton = window.standardWindowButton(.closeButton) {
                 closeButton.target = self
                 closeButton.action = #selector(closeButtonPressed(_:))
@@ -375,6 +385,47 @@ private struct WindowActivityObserver: NSViewRepresentable {
                 }
             }
         }
+    }
+}
+
+// The sidebar in compact mode (LAD-49): out of sight to the left of the window until the pointer reaches the window's left
+// edge, or its top left corner where the window's buttons are, or the keyboard goes to the address field; then over the
+// page, until nothing keeps it out. It stays in the window while out of sight, so that ⌘L and ⌘T find its address field.
+private struct CompactSidebar: View {
+    let window: WindowModel
+    let heartbeat: Int
+    let frameModel: PageFrameModel
+    let background: Color
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            // The edges that bring the sidebar out: the window's left edge, and the top of its left corner.
+            Color.clear
+                .frame(width: 8)
+                .frame(maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .onHover { window.edgeIsHovered = $0 }
+                .accessibilityHidden(true)
+            Color.clear
+                .frame(width: 90, height: 8)
+                .contentShape(Rectangle())
+                .onHover { window.edgeIsHovered = $0 }
+                .accessibilityHidden(true)
+            SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
+                .frame(width: 240)
+                .frame(maxHeight: .infinity)
+                .background(background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .shadow(color: .black.opacity(0.3), radius: 12, x: 2)
+                .padding(6)
+                .onHover { window.sidebarIsHovered = $0 }
+                .offset(x: window.isSidebarPeeking ? 0 : -270)
+                .allowsHitTesting(window.isSidebarPeeking)
+                .accessibilityHidden(!window.isSidebarPeeking)
+                .accessibilityIdentifier("compact-sidebar")
+        }
+        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .animation(.easeOut(duration: 0.18), value: window.isSidebarPeeking)
     }
 }
 
@@ -405,8 +456,21 @@ private struct SidebarView: View {
                         .help("Private window: its cookies, storage and history are forgotten when it closes")
                         .accessibilityIdentifier("private-window-badge")
                 }
+                Button { CompactMode.shared.toggle() } label: {
+                    Image(systemName: "sidebar.left")
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.white.opacity(0.7))
+                .help(CompactMode.shared.isOn ? "Keep the Sidebar Open (⌘S)" : "Hide the Sidebar (⌘S)")
+                .accessibilityLabel("Compact Mode")
+                .accessibilityValue(CompactMode.shared.isOn ? "on" : "off")
+                .accessibilityIdentifier("compact-mode-button")
             }
             .frame(height: 28)
+            .contentShape(Rectangle())
+            .contextMenu {
+                Toggle("Compact Mode", isOn: Binding(get: { CompactMode.shared.isOn }, set: { CompactMode.shared.isOn = $0 }))
+            }
 
             HStack(spacing: 4) {
                 Button { tab?.goBack() } label: { Image(systemName: "chevron.left") }
@@ -512,6 +576,7 @@ private struct SidebarView: View {
                 }
                 showTabSiteUnlessEditing()
             }
+            .onChange(of: addressIsFocused) { _, focused in window.addressIsFocused = focused }
             .onChange(of: window.addressFieldFocusRequests) { _, _ in
                 addressIsFocused = true
                 setAddress(window.isComposingNewTab ? "" : editableURL)
