@@ -161,18 +161,21 @@ if (ladybird_resource_outputs_before)
 endif()
 
 # Sign the whole bundle once everything is in place, with the same entitlements as the Qt browser (camera, microphone,
-# Bluetooth, location). It is signed again whenever the executable, a helper copy or a resource changes.
-set(ladybird_swiftui_signed_stamp "${CMAKE_CURRENT_BINARY_DIR}/ladybird_swiftui_bundle_signed.stamp")
+# Bluetooth, location). Signing is the app target's own last step, as for the Qt bundle, so building ladybird_swiftui
+# alone leaves a valid bundle. A changed helper copy or resource relinks the app, which signs the bundle again.
+add_custom_target(ladybird_swiftui_bundle_contents DEPENDS ${ladybird_swiftui_helper_copies} ${ladybird_swiftui_resource_outputs})
+add_dependencies(ladybird_swiftui ladybird_swiftui_bundle_contents)
+set_property(TARGET ladybird_swiftui APPEND PROPERTY LINK_DEPENDS
+    ${ladybird_swiftui_helper_copies} ${ladybird_swiftui_resource_outputs} "${LADYBIRD_ENTITLEMENTS_FILE}")
 ladybird_codesign_command(ladybird_swiftui_codesign_command ladybird-swiftui-bundle --entitlements "${LADYBIRD_ENTITLEMENTS_FILE}" -v "${ladybird_swiftui_bundle_dir}")
-add_custom_command(
-    OUTPUT "${ladybird_swiftui_signed_stamp}"
+# NB: POST_BUILD commands run in the order they are added, so this runs after the bundle layout steps above.
+add_custom_command(TARGET ladybird_swiftui POST_BUILD
     COMMAND ${ladybird_swiftui_codesign_command}
-    COMMAND "${CMAKE_COMMAND}" -E touch "${ladybird_swiftui_signed_stamp}"
-    DEPENDS ladybird_swiftui ${ladybird_swiftui_helper_copies} ${ladybird_swiftui_resource_outputs} "${LADYBIRD_ENTITLEMENTS_FILE}"
     COMMENT "Signing Ladybird SwiftUI.app"
     VERBATIM
 )
-add_custom_target(sign_ladybird_swiftui_bundle ALL DEPENDS "${ladybird_swiftui_signed_stamp}")
+# NB: Kept as a name for "the whole bundle", which scripts and run-swiftui use.
+add_custom_target(sign_ladybird_swiftui_bundle DEPENDS ladybird_swiftui)
 
 add_custom_target(run-swiftui
     COMMAND open -W --stdout "/dev/stdout" --stderr "/dev/stderr" "${ladybird_swiftui_bundle_dir}"

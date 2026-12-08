@@ -35,6 +35,25 @@ static ErrorOr<ByteString> hub_executable_path()
     return Error::from_string_literal("Unable to find the Hub");
 }
 
+// The SwiftUI app keeps its own profile, apart from the Qt browser's ("developer" or "default"), so the two can run side
+// by side, each with its own Hub, and neither sees the other's bookmarks, history or settings.
+// FIXME: Move the profile to a folder named after the browser once it has its own name.
+static constexpr auto swiftui_profile_name = "swiftui"sv;
+
+// Whether the arguments choose a profile already. LibWebView takes only one of these, so ours is added only when none is.
+static bool chooses_profile(Vector<ByteString> const& arguments)
+{
+    for (auto const& argument : arguments) {
+        // NB: What follows "--" are URLs.
+        if (argument == "--"sv)
+            break;
+        if (argument.is_one_of("--profile"sv, "--profile-path"sv, "--temporary-profile"sv)
+            || argument.starts_with("--profile="sv) || argument.starts_with("--profile-path="sv))
+            return true;
+    }
+    return false;
+}
+
 static String string_from_ns_string(NSString* string)
 {
     return MUST(String::from_utf8(StringView { [string UTF8String], strlen([string UTF8String]) }));
@@ -88,7 +107,10 @@ ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)
     IPC::Encoder encoder { ui_info_buffer };
     TRY(encoder.encode(current_ui_info()));
 
-    Vector<ByteString> hub_arguments = browser_arguments;
+    Vector<ByteString> hub_arguments;
+    if (!chooses_profile(browser_arguments))
+        hub_arguments.append(ByteString::formatted("--profile={}", swiftui_profile_name));
+    hub_arguments.extend(browser_arguments);
     // NB: When macOS launches the browser to open a URL or a file, the URL is in a launch Apple event to this process,
     //     never in argv. The Hub opens it like a URL from the command line.
     hub_arguments.extend(take_urls_from_launch_apple_events());
