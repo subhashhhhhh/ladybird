@@ -117,7 +117,8 @@ const p = new URLSearchParams(location.search);
 const kind = p.get('kind') || 'alert', msg = p.has('msg') ? p.get('msg') : 'Hello', def = p.get('def') || '';
 const n = +(p.get('n') || 1), name = p.get('name') || kind;
 document.title = 'Dialog ' + name;
-const send = o => fetch('/event?' + new URLSearchParams(Object.assign({ kind: 'answer', name }, o)));
+// NB: A synchronous request, so the report is out before a navigation the browser started can unload the page.
+const send = o => { const x = new XMLHttpRequest(); x.open('GET', '/event?' + new URLSearchParams(Object.assign({ kind: 'answer', name }, o)), false); try { x.send(); } catch (e) {} };
 function ask() {
     for (let i = 1; i <= n; i++) {
         const t0 = Date.now();

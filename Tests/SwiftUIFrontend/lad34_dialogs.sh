@@ -174,7 +174,16 @@ frontmost_pid() { "$D" "$$" frontmost 2>/dev/null; }
 
 rows() { "$D" "$P" count tab-row 2>/dev/null; }
 row_titles() { "$D" "$P" read-all tab-row 2>/dev/null | paste -sd '|' -; }
-row_of() { "$D" "$P" read-all tab-row 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1; }
+# NB: Rows can read as "" for a moment after a launch, so look again for a few seconds.
+row_of() {
+    local i r
+    for i in $(seq 1 15); do
+        r="$("$D" "$P" read-all tab-row 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1)"
+        [[ -n "$r" ]] && { echo "$r"; return 0; }
+        sleep 0.2
+    done
+    return 1
+}
 sel() { "$D" "$P" selected tab-row 2>/dev/null; }
 until_() { local i n=$(($1 * 5)); shift; for ((i = 0; i < n; i++)); do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }
 is() { [[ "$("${@:2}")" == "$1" ]]; }
@@ -256,10 +265,11 @@ expect "first-dialog-offers-no-block" "page-dialog-block-checkbox shown" bash -c
 expect "card-is-inside-the-page" "$(frames page-dialog)" inside page-dialog
 expect "panel-says-alert-pending" "page-dialog-state '$(dlg_state)'" is "alert pending" dlg_state
 expect "page-waits-for-the-answer" "answers: $(grep -c 'kind=answer' "$WORK/requests.log")" bash -c "! grep -q 'kind=answer&name=al&' '$WORK/requests.log'"
-# The rest of the window keeps working.
-new_tab "$B/b.html"
+# The rest of the window keeps working. NB: Tabs of one origin share a WebContent process, whose event loop a dialog
+#     pauses (as in Qt and other browsers), so the other tab is at another origin: localhost.
+new_tab "$L/b.html"
 expect "sidebar-works-while-a-dialog-is-up" "rows: $(row_titles)" until_ 10 bash -c "'$D' $P read-all tab-row | grep -q -x 'Page B'"
-expect "another-tab-shows-no-card" "page-dialog shown over Page B" until_ 5 bash -c "[[ \$('$D' $P read tab-url) == '$B/b.html' ]] && ! '$D' $P exists page-dialog"
+expect "another-tab-shows-no-card" "page-dialog shown over Page B" until_ 5 bash -c "[[ \$('$D' $P read tab-url) == '$L/b.html' ]] && ! '$D' $P exists page-dialog"
 expect "panel-says-none-for-another-tab" "page-dialog-state '$(dlg_state)'" until_ 5 is none dlg_state
 show_row "Dialog al"
 expect "the-card-comes-back-with-its-tab" "no page-dialog" until_ 5 dlg
@@ -332,7 +342,7 @@ section "5. A dialog from a hidden tab waits"
 
 new_tab "$(dialog_url 'kind=alert&name=h&auto=2500')"
 until_ 10 bash -c "'$D' $P read-all tab-row | grep -q -x 'Dialog h'"
-show_row "Page B"; until_ 5 is "$B/b.html" read_ tab-url
+show_row "Page B"; until_ 5 is "$L/b.html" read_ tab-url
 sleep 4
 expect "a-hidden-tab-dialog-does-not-show" "page-dialog over Page B" bash -c "! '$D' $P exists page-dialog"
 expect "its-row-says-a-dialog-waits" "row help '$(row_help 'Dialog h')'" bash -c "[[ \$('$D' $P nth tab-row \$('$D' $P read-all tab-row | grep -n -x 'Dialog h' | cut -d: -f1) help | tr A-Z a-z) == *'dialog waiting'* ]]"
@@ -347,11 +357,11 @@ expect "the-waiting-dialog-answers" "answer '$(answer h 1)'" until_ 5 is closed 
 section "6. Two tabs, two dialogs"
 
 new_tab "$(dialog_url 'kind=confirm&name=x1&auto=300')"; until_ 10 dlg
-new_tab "$(dialog_url 'kind=confirm&name=x2&auto=300')"
+new_tab "$L/dialog.html?kind=confirm&name=x2&auto=300" # Another origin: see section 1.
 expect "a-second-tab-gets-its-own-dialog" "no page-dialog in x2" until_ 10 bash -c "[[ \$('$D' $P read tab-title) == 'Dialog x2' ]] && '$D' $P exists page-dialog"
 show_row "Dialog x1"; until_ 5 dlg
 press_ page-dialog-ok-button
-expect "answering-one-answers-only-it" "x1 '$(answer x1 1)', x2 '$(answer x2 1)'" until_ 5 bash -c "grep -q 'name=x1&i=1&v=true' '$WORK/requests.log' && ! grep -q 'name=x2&' '$WORK/requests.log'"
+expect "answering-one-answers-only-it" "x1 '$(answer x1 1)', x2 '$(answer x2 1)'" until_ 5 bash -c "grep -q 'name=x1&i=1&v=true' '$WORK/requests.log' && ! grep -q 'kind=answer&name=x2&' '$WORK/requests.log'"
 show_row "Dialog x2"
 expect "the-other-dialog-is-still-up" "no page-dialog in x2" until_ 5 dlg
 press_ page-dialog-cancel-button
@@ -409,7 +419,7 @@ new_tab "$(dialog_url 'kind=alert&name=mv&auto=300')"
 until_ 10 dlg
 row_act "Dialog mv" "Move to New Window"
 expect "the-card-moves-with-its-tab" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 10 bash -c "AXDRIVER_WINDOW='Dialog mv' '$D' $P exists page-dialog"
-expect "a-moved-dialog-is-still-waiting" "answer '$(answer mv 1)'" bash -c "! grep -q 'name=mv&' '$WORK/requests.log'"
+expect "a-moved-dialog-is-still-waiting" "answer '$(answer mv 1)'" bash -c "! grep -q 'kind=answer&name=mv&' '$WORK/requests.log'"
 AXDRIVER_WINDOW='Dialog mv' "$D" "$P" press page-dialog-ok-button >/dev/null 2>&1
 expect "a-moved-dialog-answers" "answer '$(answer mv 1)'" until_ 5 is closed answer mv 1
 AXDRIVER_WINDOW='Dialog mv' "$D" "$P" close-window >/dev/null 2>&1
