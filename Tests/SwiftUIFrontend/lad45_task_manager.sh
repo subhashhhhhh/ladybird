@@ -8,7 +8,10 @@
 #
 # It works through accessibility in the background. It ends only a renderer of the app copy it started.
 #
-# Not tested: the search field, CPU figures' accuracy, Copy PID.
+# Section 4 starts from a profile with Show Debug menu on (config/Settings.json), and checks the Debug menu: its items,
+# the performance monitor, Enable Scripting, the Compositor Layers window, Crash Current Page.
+#
+# Not tested: the search field, CPU figures' accuracy, Copy PID, the Dump items (they write to the log).
 #
 # Usage: Tests/SwiftUIFrontend/lad45_task_manager.sh [build-dir]
 
@@ -291,6 +294,60 @@ expect "the-menu-item-turns-to-disable" "View: $("$D" "$P" menu-items View | cut
 "$D" "$P" menu View "Disable DevTools" >/dev/null 2>&1
 expect "disable-devtools-removes-it" "devtools-bar still there" until_ 5 bash -c "! '$D' $P exists devtools-bar"
 expect "never-crashes" "pid $P gone" kill -0 "$P"
+expect "no-debug-menu-by-default" "menus: $("$D" "$P" menu-items '*' | cut -f1 | sort -u | paste -sd ' ' -)" bash -c "! '$D' $P menu-items '*' | cut -f1 | grep -q -x Debug"
+quit_
+
+section "4. The Debug menu (a profile with Show Debug menu on)"
+
+PROFILE="$WORK/debug-profile"
+mkdir -p "$PROFILE/config"
+printf '{ "configVariables": { "debug.ui.show_advanced_debug_menu": true } }\n' >"$PROFILE/config/Settings.json"
+relaunch "$B/js.html" || fail "app-starts-with-debug-menu"
+wait_for 15 tab-title "Script"
+"$D" "$P" menu-items Debug 2>/dev/null >"$WORK/debug.txt"
+expect "the-debug-menu-is-there" "menus: $("$D" "$P" menu-items '*' | cut -f1 | sort -u | paste -sd ' ' -)" test -s "$WORK/debug.txt"
+for item in "Dump" "Show Line Box Borders" "Show Compositor Layers and Tiles" "Show Tab Performance Monitor" "Collect Garbage" \
+    "Crash Current Page" "Spoof User Agent" "Navigator Compatibility Mode" "Enable Scripting" "Block Pop-ups"; do
+    expect "debug-has-$(echo "$item" | tr ' A-Z' '-a-z')" "Debug: $(cut -f1 "$WORK/debug.txt" | paste -sd ';' -)" bash -c "cut -f1 '$WORK/debug.txt' | grep -q -x '$item'"
+done
+
+"$D" "$P" menu Debug "Show Tab Performance Monitor" >/dev/null 2>&1
+expect "the-performance-monitor-shows" "no performance-monitor; Debug item: $(grep 'Performance' "$WORK/debug.txt" | tr '\t' ' ')" until_ 5 has performance-monitor
+expect "it-reads-cpu-memory-and-fps" "monitor '$(read_ performance-monitor)'" until_ 3 bash -c "[[ \$('$D' $P read performance-monitor) =~ CPU.*MEM.*FPS ]]"
+m1="$(read_ performance-monitor)"; sleep 2.5; m2="$(read_ performance-monitor)"
+echo "       monitor: '$m1' then '$m2'"
+"$D" "$P" menu Debug "Show Tab Performance Monitor" >/dev/null 2>&1
+expect "toggling-it-again-hides-it" "performance-monitor still there" until_ 5 bash -c "! '$D' $P exists performance-monitor"
+
+n0="$(grep -c '^/event?kind=js&' "$WORK/requests.log")"
+"$D" "$P" menu Debug "Enable Scripting" >/dev/null 2>&1; sleep 0.5
+submit "$B/js.html?off" >/dev/null 2>&1; wait_for 10 tab-title "Script"; sleep 1
+expect "turning-scripting-off-stops-scripts" "script loads: $n0 then $(grep -c '^/event?kind=js&' "$WORK/requests.log")" test "$(grep -c '^/event?kind=js&' "$WORK/requests.log")" -eq "$n0"
+"$D" "$P" menu Debug "Enable Scripting" >/dev/null 2>&1; sleep 0.5
+submit "$B/js.html?on" >/dev/null 2>&1; wait_for 10 tab-title "Script"
+expect "turning-it-back-on-runs-them" "script loads: $(grep -c '^/event?kind=js&' "$WORK/requests.log"), was $n0" until_ 3 bash -c "[[ \$(grep -c '^/event?kind=js&' '$WORK/requests.log') -gt $n0 ]]"
+
+"$D" "$P" menu Debug "Show Compositor Layers and Tiles" >/dev/null 2>&1
+CL() { AXDRIVER_WINDOW="Compositor Layers" "$D" "$P" "$@" 2>/dev/null; }
+expect "show-compositor-layers-opens-its-window" "windows: $("$D" "$P" window-titles | paste -sd ';' -)" until_ 5 bash -c "'$D' $P window-titles | grep -q -x 'Compositor Layers'"
+expect "the-layers-window-has-its-list" "no compositor-layers-list" until_ 3 bash -c "AXDRIVER_WINDOW='Compositor Layers' '$D' $P exists compositor-layers-list"
+expect "it-has-a-summary" "summary '$(CL read compositor-layers-summary | head -c 120)'" bash -c "[[ -n \$(AXDRIVER_WINDOW='Compositor Layers' '$D' $P read compositor-layers-summary) ]]"
+CL close-window >/dev/null
+expect "closing-it-gives-the-browser-window-back" "windows: '$("$D" "$P" window-titles | paste -sd ';' -)'" until_ 3 has address-field
+
+# Crash Current Page acts on the key window's tab, so it's off in the background.
+if [[ "${FOCUS_OK:-}" == 1 ]]; then
+    X="$WORK/inputposter"
+    xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/InputPoster.swift" -o "$X" >/dev/null 2>&1 || fail "inputposter-compiles"
+    "$X" activate "$P" >/dev/null 2>&1; for _ in $(seq 1 40); do [[ "$("$X" frontmost)" == "$P" ]] && break; "$X" activate "$P" >/dev/null 2>&1; sleep 0.25; done
+    "$D" "$P" menu Debug "Crash Current Page" >/dev/null 2>&1
+    expect "crash-current-page-shows-the-crash-screen" "no crash-screen; $(show)" until_ 10 has crash-screen
+    expect "the-browser-survives-it" "pid $P gone" kill -0 "$P"
+    has crash-screen && "$D" "$P" press crash-reload-button >/dev/null 2>&1
+    expect "the-page-comes-back" "$(show)" wait_for 10 tab-title "Script"
+else
+    echo "  NOT RUN (Crash Current Page): it needs the app in front. Run with FOCUS_OK=1, with the user's OK."
+fi
 quit_
 
 sleep 5 # ReportCrash takes a few seconds to write a report.

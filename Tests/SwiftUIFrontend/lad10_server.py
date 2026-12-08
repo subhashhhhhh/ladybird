@@ -298,6 +298,8 @@ A11Y_PAGE = """<!DOCTYPE html><html lang=en><head><meta charset=utf-8><title>Acc
 </body></html>"""
 
 PAGES = {
+    # A page whose script reports each load (to tell whether scripting runs).
+    "/js.html": page("Script", "<p>js</p>", "<script>fetch('/event?kind=js&id=load&v=' + Date.now())</script>"),
     "/a11y.html": A11Y_PAGE,
     # A French page and an English one, for translation.
     "/fr.html": '<!DOCTYPE html><html lang="fr"><head><meta charset=utf-8><title>Page en français</title></head><body><p>Bonjour tout le monde. Ceci est une page écrite en français, avec plusieurs phrases pour que la langue soit claire.</p></body></html>',
