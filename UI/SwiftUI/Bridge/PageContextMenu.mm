@@ -38,6 +38,112 @@
 
 @end
 
+// A Speed row with a slider, as the Qt frontend's PlaybackSpeedMenuItemMac.mm: 0.25× to 4×, by steps of 0.05× when
+// dragged, and of 0.25× with the arrow keys while the row is highlighted.
+static constexpr double minimum_playback_speed = 0.25;
+static constexpr double maximum_playback_speed = 4.0;
+static constexpr double playback_speed_drag_step = 0.05;
+static constexpr double playback_speed_key_step = 0.25;
+
+static NSString* format_playback_speed(double speed)
+{
+    return [NSString stringWithFormat:@"%.2f\u00D7", speed];
+}
+
+@interface LBPlaybackSpeedMenuItemView : NSView
+- (instancetype)initWithPlaybackSpeed:(double)speed onChange:(void (^)(double))onChange;
+@end
+
+@implementation LBPlaybackSpeedMenuItemView {
+    NSSlider* _slider;
+    NSTextField* _title;
+    NSTextField* _speedLabel;
+    void (^_onChange)(double);
+}
+
+- (instancetype)initWithPlaybackSpeed:(double)speed onChange:(void (^)(double))onChange
+{
+    if (!(self = [super initWithFrame:NSMakeRect(0, 0, 260, 24)]))
+        return nil;
+    _onChange = onChange;
+    self.autoresizingMask = NSViewWidthSizable;
+    _title = [NSTextField labelWithString:@"Speed"];
+    _title.font = [NSFont menuFontOfSize:0];
+    [self addSubview:_title];
+    _slider = [NSSlider sliderWithValue:clamp(speed, minimum_playback_speed, maximum_playback_speed) minValue:minimum_playback_speed maxValue:maximum_playback_speed target:self action:@selector(sliderChanged:)];
+    _slider.controlSize = NSControlSizeSmall;
+    _slider.continuous = YES;
+    [_slider setAccessibilityLabel:@"Speed"];
+    [self addSubview:_slider];
+    _speedLabel = [NSTextField labelWithString:format_playback_speed(speed)];
+    _speedLabel.font = [NSFont monospacedDigitSystemFontOfSize:_title.font.pointSize weight:NSFontWeightRegular];
+    _speedLabel.alignment = NSTextAlignmentRight;
+    _speedLabel.textColor = NSColor.secondaryLabelColor;
+    [self addSubview:_speedLabel];
+    return self;
+}
+
+- (void)layout
+{
+    [super layout];
+    auto bounds = self.bounds;
+    auto center = [&](NSView* view, CGFloat x, CGFloat width) {
+        auto height = view.fittingSize.height;
+        view.frame = NSMakeRect(x, floor((NSHeight(bounds) - height) / 2), width, height);
+    };
+    auto title_width = _title.fittingSize.width;
+    auto speed_width = ceil([format_playback_speed(minimum_playback_speed) sizeWithAttributes:@{ NSFontAttributeName : _speedLabel.font }].width);
+    center(_title, 22.5, title_width);
+    center(_speedLabel, NSWidth(bounds) - 14 - speed_width, speed_width);
+    auto slider_x = 22.5 + title_width + 8;
+    center(_slider, slider_x, NSWidth(bounds) - 14 - speed_width - 8 - slider_x);
+}
+
+- (BOOL)acceptsFirstResponder
+{
+    return YES;
+}
+
+- (void)viewWillDraw
+{
+    [super viewWillDraw];
+    // Menu tracking sends the keys it doesn't use to the menu window's first responder.
+    if (self.enclosingMenuItem.isHighlighted)
+        [self.window makeFirstResponder:self];
+}
+
+- (void)keyDown:(NSEvent*)event
+{
+    if (event.keyCode != 123 && event.keyCode != 124) {
+        [super keyDown:event];
+        return;
+    }
+    auto direction = event.keyCode == 124 ? 1 : -1;
+    auto steps = _slider.doubleValue / playback_speed_key_step;
+    auto target = direction > 0 ? floor(steps + 1e-9) + 1 : ceil(steps - 1e-9) - 1;
+    [self setPlaybackSpeed:clamp(target * playback_speed_key_step, minimum_playback_speed, maximum_playback_speed)];
+}
+
+- (void)sliderChanged:(NSSlider*)slider
+{
+    auto speed = round(slider.doubleValue / playback_speed_drag_step) * playback_speed_drag_step;
+    // The normal speed is easy to land on.
+    if (fabs(speed - 1.0) < 0.08)
+        speed = 1.0;
+    [self setPlaybackSpeed:speed];
+}
+
+- (void)setPlaybackSpeed:(double)speed
+{
+    _slider.doubleValue = speed;
+    _speedLabel.stringValue = format_playback_speed(speed);
+    if (_onChange)
+        _onChange(speed);
+}
+
+@end
+
+
 namespace Ladybird {
 
 using WebView::ContextMenuKind;
@@ -333,6 +439,15 @@ static NSMenu* create_media_menu(u64 view_id, ContextMenuRequest const& request)
     add_item(menu, media.is_muted ? @"Unmute" : @"Mute", send(ContextMenuMediaAction::ToggleMute));
     add_item(menu, media.has_user_agent_controls ? @"Hide Controls" : @"Show Controls", send(ContextMenuMediaAction::ToggleControls));
     add_item(menu, @"Loop", send(ContextMenuMediaAction::ToggleLoop)).state = media.is_looping ? NSControlStateValueOn : NSControlStateValueOff;
+    if (media.playback_rate.has_value()) {
+        auto* speed_item = [[NSMenuItem alloc] initWithTitle:@"Speed" action:nil keyEquivalent:@""];
+        speed_item.view = [[LBPlaybackSpeedMenuItemView alloc] initWithPlaybackSpeed:media.playback_rate.value()
+                                                                            onChange:^(double speed) {
+                                                                                if (auto* connection = hub())
+                                                                                    connection->async_view_set_context_menu_media_playback_rate(view_id, speed);
+                                                                            }];
+        [menu addItem:speed_item];
+    }
     if (media.is_video) {
         add_separator(menu);
         if (media.is_picture_in_picture)

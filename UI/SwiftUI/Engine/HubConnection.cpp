@@ -8,6 +8,7 @@
 #include <AK/JsonValue.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibCore/Process.h>
+#include <LibWebView/MediaSessionPlatformBackendMacOS.h>
 #include <LibWebView/NotificationBackendMacOS.h>
 #include <UI/Qt/CaptureAuthorizerMacOS.h>
 #include <UI/Qt/SpellCheckerMac.h>
@@ -504,6 +505,21 @@ void SwiftUIHubConnection::pip_close(u64 view_id)
     // NB: A window holds the view, which lets the Hub's view go as it goes. With no window, nothing here ever held it.
     if (!close_picture_in_picture_window(view_id))
         async_destroy_view(view_id);
+}
+
+// What the pages play shows in Now Playing (Control Center and the menu bar), and the media keys control it, as in the
+// Qt frontend (LAD-39).
+void SwiftUIHubConnection::media_session_update(Optional<Web::MediaSession::MediaSessionState> state)
+{
+    static WebView::MediaSessionPlatformBackendMacOS* backend = [] {
+        auto* backend = new WebView::MediaSessionPlatformBackendMacOS;
+        backend->on_action = [](Web::Bindings::MediaSessionAction action, Optional<double> seek_offset, Optional<double> seek_time, Optional<bool> fast_seek) {
+            if (auto* hub = SwiftUIHubConnection::the_if_connected())
+                hub->async_media_session_action(action, seek_offset, seek_time, fast_seek);
+        };
+        return backend;
+    }();
+    backend->update(state);
 }
 
 void SwiftUIHubConnection::view_fullscreen_window(u64 view_id)
