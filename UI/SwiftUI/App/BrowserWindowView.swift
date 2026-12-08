@@ -56,8 +56,19 @@ struct BrowserWindowView: View {
                 .id(spaceID)
             }
         }
-        .sheet(item: Binding(get: { window.bookmarkEditor }, set: { window.bookmarkEditor = $0 })) { request in
-            BookmarkEditor(request: request) { window.bookmarkEditor = nil }
+        // NB: A card too, not a sheet: AppKit won't quit while a window has a sheet, and ⌘Q must still quit.
+        .overlay {
+            if let request = window.bookmarkEditor {
+                ZStack {
+                    Color.black.opacity(0.3)
+                        .onTapGesture { window.bookmarkEditor = nil }
+                    BookmarkEditor(request: request) { window.bookmarkEditor = nil }
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .shadow(radius: 20)
+                        .onExitCommand { window.bookmarkEditor = nil }
+                }
+                .id(request.id)
+            }
         }
         .alert(
             "Delete “\(window.spaces.first { $0.id == window.spacePendingDeletion }?.name ?? "")”?",

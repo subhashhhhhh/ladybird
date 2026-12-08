@@ -73,6 +73,7 @@ struct BookmarkEditor: View {
     @State private var title = ""
     @State private var url = ""
     @State private var folderID: String?
+    @FocusState private var nameIsFocused: Bool
     private let bookmarks = BookmarksModel.shared
 
     private var isFolder: Bool {
@@ -112,6 +113,7 @@ struct BookmarkEditor: View {
                 .accessibilityIdentifier("bookmark-editor")
             Form {
                 TextField("Name", text: $title)
+                    .focused($nameIsFocused)
                     .accessibilityIdentifier("bookmark-name-field")
                 if !isFolder {
                     TextField("URL", text: $url)
@@ -148,7 +150,16 @@ struct BookmarkEditor: View {
         }
         .padding(20)
         .frame(width: 380)
-        .onAppear(perform: load)
+        .onAppear {
+            load()
+            // NB: The page view keeps the keyboard until it gives it up.
+            DispatchQueue.main.async {
+                if let window = NSApp.keyWindow, window.firstResponder is LBPageView {
+                    window.makeFirstResponder(nil)
+                }
+                nameIsFocused = true
+            }
+        }
     }
 
     private var isPageBookmark: Bool {
