@@ -710,7 +710,17 @@ private struct SpaceEditor: View {
             Text("Edit Space").font(.headline)
             TextField("Name", text: $name)
                 .focused($nameIsFocused)
-                .onAppear { nameIsFocused = true }
+                .onAppear {
+                    // NB: The page view or the address field may have the keyboard, and keep it from SwiftUI's focus
+                    //     unless AppKit lets go of it first. Then the whole name is selected, so typing replaces it.
+                    DispatchQueue.main.async {
+                        window.nsWindow?.makeFirstResponder(nil)
+                        nameIsFocused = true
+                        DispatchQueue.main.async {
+                            (window.nsWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+                        }
+                    }
+                }
                 .accessibilityIdentifier("space-name-field")
             TextField("Icon (an emoji or a letter)", text: $icon)
                 .accessibilityIdentifier("space-icon-field")

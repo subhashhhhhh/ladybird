@@ -307,7 +307,7 @@ final class WindowModel {
     // MARK: Spaces
 
     // Shows a Space: the tab it showed last, or its first; with none, the address field opens for a new tab.
-    func switchToSpace(_ spaceID: String) {
+    func switchToSpace(_ spaceID: String, composingIfEmpty: Bool = true) {
         guard spaces.contains(where: { $0.id == spaceID }) else { return }
         activeSpaceID = spaceID
         let list = listTabs
@@ -315,7 +315,9 @@ final class WindowModel {
             select(tab)
         } else {
             selectedTabID = nil
-            composeNewTab()
+            if composingIfEmpty {
+                composeNewTab()
+            }
         }
         saveSidebar()
     }
@@ -343,7 +345,8 @@ final class WindowModel {
         }
         let space = Space(name: "Space \(number)", theme: SpaceTheme.next(after: spaces.map(\.theme)))
         spaces.append(space)
-        switchToSpace(space.id)
+        // NB: The editor takes the keyboard; the address field gets it once the editor closes.
+        switchToSpace(space.id, composingIfEmpty: false)
         editingSpaceID = space.id
     }
 
