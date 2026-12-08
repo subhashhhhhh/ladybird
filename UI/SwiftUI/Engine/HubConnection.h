@@ -43,6 +43,18 @@ private:
     virtual void view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon) override;
     virtual void view_set_remote_layer(u64 view_id, Compositing::RemoteLayerHostHandle host_handle) override;
     virtual void view_did_present_frame_in_remote_layer(u64 view_id, Gfx::IntSize size, double device_pixel_ratio) override;
+    virtual void view_finish_handling_key_event(u64 view_id, u64 input_id, Web::KeyEvent event) override;
+    virtual void view_finish_handling_mouse_event(u64 view_id, u64 input_id, Web::MouseEvent event, Web::EventResult result) override;
+    virtual void view_release_input(u64 view_id, u64 input_id) override;
+    virtual void view_cursor_change(u64 view_id, Gfx::Cursor cursor) override;
+    virtual void view_enter_tooltip_area(u64 view_id, ByteString tooltip) override;
+    virtual void view_leave_tooltip_area(u64 view_id) override;
+
+    // ^HubClientEndpoint: the system clipboard, which pages copy to and paste from (Engine/Clipboard.mm).
+    virtual void app_set_clipboard_text(String text, WebView::Application::ClipboardType type) override;
+    virtual void app_insert_clipboard_item(Web::Clipboard::SystemClipboardItem item) override;
+    virtual void app_read_clipboard_text(u64 request_id, WebView::Application::ClipboardType type) override;
+    virtual void app_read_clipboard_item(u64 request_id) override;
     // NB: The synchronized resize awaits these itself (SwiftUIView::await_synchronized_resize_frame). One that arrives
     //     after its wait gave up has nothing left to do.
     virtual void view_did_hold_synchronized_resize_frame(u64, u64) override { }

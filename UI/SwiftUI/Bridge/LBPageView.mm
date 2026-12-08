@@ -9,6 +9,7 @@
 
 #import <QuartzCore/QuartzCore.h>
 
+#import "InputEvents.h"
 #import "LBTabInternal.h"
 
 // A CALayerHost shows the layer tree that another process commits into a CoreAnimation context, given the context's ID.
@@ -54,6 +55,14 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     NSPoint _windowPosition;
     double _devicePixelRatio;
     BOOL _visible;
+
+    NSTrackingArea* _trackingArea;
+    NSEventModifierFlags _modifierFlags;
+    // A key event the page did not use, which goes back through AppKit, as to the menus. This view lets it pass.
+    NSEvent* _eventBeingRedispatched;
+    NSCursor* _cursor;
+    BOOL _cursorHidden;
+    BOOL _hasSystemFocus;
 
     u64 _resizeToken;
     BOOL _pageLagsBehindResize;
@@ -135,8 +144,21 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     view->on_frame_presented = [weak_self] {
         [weak_self didPresentFrame];
     };
+    view->on_unhandled_key_event = [weak_self](Web::KeyEvent& event) {
+        [weak_self redispatchUnhandledKeyEvent:event];
+    };
+    view->on_cursor_change = [weak_self] {
+        [weak_self updateCursor];
+    };
+    view->on_tooltip_change = [weak_self] {
+        [weak_self updateTooltip];
+    };
     view->request_remote_layer();
     view->update_screen_rects();
+    _hasSystemFocus = NO;
+    [self updateSystemFocus];
+    [self updateCursor];
+    [self updateTooltip];
     [self updateHostLayer];
     [self updateGeometry];
     [self updateVisibility];
@@ -148,7 +170,11 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     if (auto* view = _tab.engineView) {
         view->on_remote_layer_change = nullptr;
         view->on_frame_presented = nullptr;
+        view->on_unhandled_key_event = nullptr;
+        view->on_cursor_change = nullptr;
+        view->on_tooltip_change = nullptr;
     }
+    [self showCursor];
 }
 
 - (void)didPresentFrame
@@ -233,6 +259,8 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
             [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowVisibilityDidChange:) name:name object:window];
         for (NSNotificationName name in @[ NSApplicationDidHideNotification, NSApplicationDidUnhideNotification ])
             [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowVisibilityDidChange:) name:name object:NSApp];
+        for (NSNotificationName name in @[ NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification ])
+            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowKeyStateDidChange:) name:name object:window];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowFrameDidChange:) name:NSWindowDidResizeNotification object:window];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowFrameDidChange:) name:NSWindowDidMoveNotification object:window];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screenParametersDidChange:) name:NSApplicationDidChangeScreenParametersNotification object:NSApp];
@@ -240,6 +268,7 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     }
     [self updateGeometry];
     [self updateVisibility];
+    [self updateSystemFocus];
 }
 
 - (void)screenParametersDidChange:(NSNotification*)notification
@@ -391,6 +420,265 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     _resizeToken = 0;
     if (auto* view = _tab.engineView)
         view->commit_synchronized_resize(token, held_frame_release_wait_limit);
+}
+
+#pragma mark - Focus
+
+- (BOOL)acceptsFirstResponder
+{
+    return _tab.engineView != nullptr;
+}
+
+- (BOOL)acceptsFirstMouse:(NSEvent*)event
+{
+    // NB: A click on the page of a window in the background only brings the window forward, as in Safari.
+    return NO;
+}
+
+- (BOOL)becomeFirstResponder
+{
+    BOOL became = [super becomeFirstResponder];
+    [self updateSystemFocus];
+    return became;
+}
+
+- (BOOL)resignFirstResponder
+{
+    BOOL resigned = [super resignFirstResponder];
+    // NB: The first responder changes after this returns.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self updateSystemFocus];
+    });
+    return resigned;
+}
+
+- (void)windowKeyStateDidChange:(NSNotification*)notification
+{
+    [self updateSystemFocus];
+}
+
+// The page has the system's focus while this view takes the keyboard's input in the key window.
+- (void)updateSystemFocus
+{
+    auto* view = _tab.engineView;
+    if (!view)
+        return;
+    BOOL has_focus = self.window.isKeyWindow && self.window.firstResponder == self;
+    if (has_focus == _hasSystemFocus)
+        return;
+    _hasSystemFocus = has_focus;
+    view->set_has_system_focus(has_focus);
+}
+
+#pragma mark - Keys
+
+- (BOOL)performKeyEquivalent:(NSEvent*)event
+{
+    // Shortcuts with ⌘ or ⌃ come here before keyDown:. The page gets them first, as with ⌘C in a text field, but for
+    // the browser's own; and those it does not use go back to the menus (see redispatchUnhandledKeyEvent:).
+    if (event.window != self.window || self.window.firstResponder != self || event == _eventBeingRedispatched)
+        return NO;
+    if (Ladybird::is_browser_reserved_key_equivalent(event))
+        return NO;
+    [self keyDown:event];
+    return YES;
+}
+
+- (void)keyDown:(NSEvent*)event
+{
+    if (event == _eventBeingRedispatched)
+        return;
+    auto* view = _tab.engineView;
+    if (!view) {
+        [super keyDown:event];
+        return;
+    }
+    auto key_event = Ladybird::key_event_from_ns(Web::KeyEvent::Type::KeyDown, event);
+    // Escape stops a page that is loading, as in the Qt frontend.
+    if (key_event.key == Web::UIEvents::KeyCode::Key_Escape && key_event.modifiers == Web::UIEvents::Mod_None && _tab.isLoading) {
+        [_tab stopLoading];
+        return;
+    }
+    // FIXME: Typing through input methods, such as for CJK, emoji and dead keys (M3).
+    view->enqueue_key_event(move(key_event));
+}
+
+- (void)keyUp:(NSEvent*)event
+{
+    if (event == _eventBeingRedispatched)
+        return;
+    auto* view = _tab.engineView;
+    if (!view) {
+        [super keyUp:event];
+        return;
+    }
+    view->enqueue_key_event(Ladybird::key_event_from_ns(Web::KeyEvent::Type::KeyUp, event));
+}
+
+// A modifier key going down or up.
+- (void)flagsChanged:(NSEvent*)event
+{
+    if (event == _eventBeingRedispatched)
+        return;
+    auto* view = _tab.engineView;
+    if (!view) {
+        [super flagsChanged:event];
+        return;
+    }
+    for (auto flag : { NSEventModifierFlagShift, NSEventModifierFlagControl, NSEventModifierFlagOption, NSEventModifierFlagCommand, NSEventModifierFlagCapsLock }) {
+        BOOL was_down = (_modifierFlags & flag) != 0;
+        BOOL is_down = (event.modifierFlags & flag) != 0;
+        if (was_down == is_down)
+            continue;
+        view->enqueue_key_event(Ladybird::key_event_from_ns(is_down ? Web::KeyEvent::Type::KeyDown : Web::KeyEvent::Type::KeyUp, event));
+    }
+    _modifierFlags = event.modifierFlags;
+}
+
+- (void)redispatchUnhandledKeyEvent:(Web::KeyEvent&)key_event
+{
+    auto* event = Ladybird::ns_event_of_key_event(key_event);
+    if (!event || event.type == NSEventTypeFlagsChanged)
+        return;
+    auto* previous = _eventBeingRedispatched;
+    _eventBeingRedispatched = event;
+    [NSApp sendEvent:event];
+    _eventBeingRedispatched = previous;
+}
+
+#pragma mark - The mouse
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if (_trackingArea)
+        [self removeTrackingArea:_trackingArea];
+    // NB: Hovering works in a window in the background too, as in other browsers. Without a tracking area, AppKit sends
+    //     no mouseMoved: at all.
+    _trackingArea = [[NSTrackingArea alloc] initWithRect:NSZeroRect
+                                                 options:NSTrackingActiveAlways | NSTrackingInVisibleRect | NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved | NSTrackingCursorUpdate
+                                                   owner:self
+                                                userInfo:nil];
+    [self addTrackingArea:_trackingArea];
+}
+
+- (void)sendMouseEvent:(NSEvent*)event type:(Web::MouseEvent::Type)type button:(Web::UIEvents::MouseButton)button
+{
+    if (auto* view = _tab.engineView)
+        view->enqueue_mouse_event(Ladybird::mouse_event_from_ns(type, event, self, button));
+}
+
+- (void)mouseDownWithEvent:(NSEvent*)event
+{
+    auto button = Ladybird::mouse_button_from_ns(event);
+    if (button == Web::UIEvents::MouseButton::None)
+        return;
+    [self.window makeFirstResponder:self];
+    [self sendMouseEvent:event type:Web::MouseEvent::Type::MouseDown button:button];
+}
+
+- (void)mouseUpWithEvent:(NSEvent*)event
+{
+    auto button = Ladybird::mouse_button_from_ns(event);
+    if (button == Web::UIEvents::MouseButton::None)
+        return;
+    [self sendMouseEvent:event type:Web::MouseEvent::Type::MouseUp button:button];
+}
+
+- (void)mouseDown:(NSEvent*)event { [self mouseDownWithEvent:event]; }
+- (void)rightMouseDown:(NSEvent*)event { [self mouseDownWithEvent:event]; }
+- (void)otherMouseDown:(NSEvent*)event { [self mouseDownWithEvent:event]; }
+- (void)mouseUp:(NSEvent*)event { [self mouseUpWithEvent:event]; }
+- (void)rightMouseUp:(NSEvent*)event { [self mouseUpWithEvent:event]; }
+- (void)otherMouseUp:(NSEvent*)event { [self mouseUpWithEvent:event]; }
+
+- (void)mouseMoved:(NSEvent*)event
+{
+    [self sendMouseEvent:event type:Web::MouseEvent::Type::MouseMove button:Web::UIEvents::MouseButton::None];
+}
+
+- (void)mouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
+- (void)rightMouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
+- (void)otherMouseDragged:(NSEvent*)event { [self mouseMoved:event]; }
+
+- (void)mouseEntered:(NSEvent*)event
+{
+    [self mouseMoved:event];
+}
+
+- (void)mouseExited:(NSEvent*)event
+{
+    if (auto* view = _tab.engineView)
+        view->enqueue_mouse_event(Ladybird::mouse_leave_event());
+    [self showCursor];
+}
+
+- (void)scrollWheel:(NSEvent*)event
+{
+    auto* view = _tab.engineView;
+    if (!view) {
+        [super scrollWheel:event];
+        return;
+    }
+    // FIXME: A scroll the page has no use for can swipe between pages, and a pinch can zoom (M3).
+    if (auto wheel_event = Ladybird::wheel_event_from_ns(event, self); wheel_event.has_value())
+        view->enqueue_mouse_event(wheel_event.release_value());
+}
+
+#pragma mark - The cursor and tooltip
+
+- (void)cursorUpdate:(NSEvent*)event
+{
+    [self applyCursor];
+}
+
+- (void)updateCursor
+{
+    auto* view = _tab.engineView;
+    auto* cursor = view ? Ladybird::ns_cursor_from_cursor(view->cursor()) : NSCursor.arrowCursor;
+    _cursor = cursor;
+    [self applyCursor];
+}
+
+- (BOOL)isPointerInside
+{
+    if (!self.window)
+        return NO;
+    auto location = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    return NSPointInRect(location, self.bounds);
+}
+
+// Shows the page's cursor while the pointer is over the page.
+- (void)applyCursor
+{
+    if (![self isPointerInside])
+        return;
+    if (!_cursor) {
+        if (!_cursorHidden) {
+            _cursorHidden = YES;
+            [NSCursor hide];
+        }
+        return;
+    }
+    [self showCursor];
+    [_cursor set];
+}
+
+- (void)showCursor
+{
+    if (_cursorHidden) {
+        _cursorHidden = NO;
+        [NSCursor unhide];
+    }
+}
+
+- (void)updateTooltip
+{
+    auto* view = _tab.engineView;
+    if (view && view->tooltip().has_value())
+        self.toolTip = [NSString stringWithUTF8String:view->tooltip()->characters()];
+    else
+        self.toolTip = nil;
 }
 
 @end

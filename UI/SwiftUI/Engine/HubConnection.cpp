@@ -96,6 +96,42 @@ void SwiftUIHubConnection::view_did_present_frame_in_remote_layer(u64 view_id, G
         view->did_present_frame_in_remote_layer(size, device_pixel_ratio);
 }
 
+void SwiftUIHubConnection::view_finish_handling_key_event(u64 view_id, u64 input_id, Web::KeyEvent event)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_finish_handling_key_event(input_id, move(event));
+}
+
+void SwiftUIHubConnection::view_finish_handling_mouse_event(u64 view_id, u64 input_id, Web::MouseEvent, Web::EventResult)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_finish_handling_mouse_event(input_id);
+}
+
+void SwiftUIHubConnection::view_release_input(u64 view_id, u64 input_id)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->release_input(input_id);
+}
+
+void SwiftUIHubConnection::view_cursor_change(u64 view_id, Gfx::Cursor cursor)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_cursor(move(cursor));
+}
+
+void SwiftUIHubConnection::view_enter_tooltip_area(u64 view_id, ByteString tooltip)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_tooltip(move(tooltip));
+}
+
+void SwiftUIHubConnection::view_leave_tooltip_area(u64 view_id)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_tooltip({});
+}
+
 void SwiftUIHubConnection::die()
 {
     // NB: A Hub that ends before answering initialize() has just found that there is nothing for us to do.

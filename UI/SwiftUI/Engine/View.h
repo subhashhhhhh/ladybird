@@ -7,13 +7,17 @@
 #pragma once
 
 #include <AK/Function.h>
-#include <AK/Time.h>
+#include <AK/HashMap.h>
 #include <AK/Optional.h>
+#include <AK/OwnPtr.h>
+#include <AK/Time.h>
 #include <AK/RefPtr.h>
 #include <AK/Utf16String.h>
 #include <AK/kmalloc.h>
 #include <Hub/HubClientEndpoint.h>
 #include <LibGfx/Bitmap.h>
+#include <LibGfx/Cursor.h>
+#include <LibWebCommon/Page/InputEvent.h>
 #include <LibURL/URL.h>
 
 namespace Ladybird {
@@ -80,6 +84,22 @@ public:
     void update_screen_rects();
     void set_visible(bool);
 
+    // Input. Each event goes to the Hub with a number, and the UI keeps the event's browser_data (such as the NSEvent it
+    // came from) under that number until the Hub is done with it. A key event that the page did not use comes back
+    // through on_unhandled_key_event with its browser_data, so the app can handle it, as with a menu's shortcut.
+    void enqueue_key_event(Web::KeyEvent);
+    void enqueue_mouse_event(Web::MouseEvent);
+    Function<void(Web::KeyEvent&)> on_unhandled_key_event;
+    // Whether the view has the keyboard focus of the system: its window is the key window, and the view its first
+    // responder. A page shows a caret and focus rings only while it does.
+    void set_has_system_focus(bool);
+
+    // What the pointer should look like over the page, and the tooltip of what is under it.
+    Gfx::Cursor const& cursor() const { return m_cursor; }
+    Function<void()> on_cursor_change;
+    Optional<ByteString> const& tooltip() const { return m_tooltip; }
+    Function<void()> on_tooltip_change;
+
     // A synchronized resize: the window's commit waits for a frame laid out at the new size, so that the two show
     // together. See the Qt frontend's WebContentView::synchronize_resize_with_remote_layer for the handshake.
     void begin_synchronized_resize(u64 token);
@@ -96,6 +116,11 @@ public:
     void did_change_favicon(RefPtr<Gfx::Bitmap const>);
     void did_set_remote_layer(u32 context_id);
     void did_present_frame_in_remote_layer(Gfx::IntSize, double device_pixel_ratio);
+    void did_finish_handling_key_event(u64 input_id, Web::KeyEvent);
+    void did_finish_handling_mouse_event(u64 input_id);
+    void release_input(u64 input_id);
+    void did_change_cursor(Gfx::Cursor);
+    void did_change_tooltip(Optional<ByteString>);
 
 private:
     SwiftUIView(u64 view_id, Hub::ViewState);
@@ -106,6 +131,10 @@ private:
     Hub::ViewState m_state;
     RefPtr<Gfx::Bitmap const> m_favicon;
     u32 m_remote_layer_context_id { 0 };
+    u64 m_next_input_id { 1 };
+    HashMap<u64, OwnPtr<Web::BrowserInputData>> m_input_in_hub;
+    Gfx::Cursor m_cursor { Gfx::StandardCursor::Arrow };
+    Optional<ByteString> m_tooltip;
 };
 
 }

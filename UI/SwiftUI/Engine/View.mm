@@ -227,6 +227,66 @@ void SwiftUIView::did_present_frame_in_remote_layer(Gfx::IntSize, double)
         on_frame_presented();
 }
 
+void SwiftUIView::enqueue_key_event(Web::KeyEvent event)
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub)
+        return;
+    auto input_id = m_next_input_id++;
+    m_input_in_hub.set(input_id, move(event.browser_data));
+    hub->async_view_enqueue_key_event(m_view_id, input_id, event.clone_without_browser_data());
+}
+
+void SwiftUIView::enqueue_mouse_event(Web::MouseEvent event)
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub)
+        return;
+    auto input_id = m_next_input_id++;
+    if (event.browser_data)
+        m_input_in_hub.set(input_id, move(event.browser_data));
+    hub->async_view_enqueue_mouse_event(m_view_id, input_id, event.clone_without_browser_data());
+}
+
+void SwiftUIView::set_has_system_focus(bool has_system_focus)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_has_system_focus(m_view_id, has_system_focus);
+}
+
+void SwiftUIView::did_finish_handling_key_event(u64 input_id, Web::KeyEvent event)
+{
+    if (auto browser_data = m_input_in_hub.take(input_id); browser_data.has_value())
+        event.browser_data = browser_data.release_value();
+    if (on_unhandled_key_event)
+        on_unhandled_key_event(event);
+}
+
+void SwiftUIView::did_finish_handling_mouse_event(u64 input_id)
+{
+    // FIXME: A scroll the page had nothing to do with can become a swipe between pages, as in the Qt frontend (M3).
+    m_input_in_hub.remove(input_id);
+}
+
+void SwiftUIView::release_input(u64 input_id)
+{
+    m_input_in_hub.remove(input_id);
+}
+
+void SwiftUIView::did_change_cursor(Gfx::Cursor cursor)
+{
+    m_cursor = move(cursor);
+    if (on_cursor_change)
+        on_cursor_change();
+}
+
+void SwiftUIView::did_change_tooltip(Optional<ByteString> tooltip)
+{
+    m_tooltip = move(tooltip);
+    if (on_tooltip_change)
+        on_tooltip_change();
+}
+
 void SwiftUIView::did_change_state(Hub::ViewState state)
 {
     m_state = move(state);

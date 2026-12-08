@@ -18,8 +18,8 @@ static NSURL* ns_url(URL::URL const& url)
     return [NSURL URLWithString:WebView::string_to_ns_string(serialized)];
 }
 
-// The favicon as an NSImage, copying the bitmap's pixels in whatever layout the engine gave them.
-static NSImage* ns_image(Gfx::Bitmap const& bitmap)
+// A bitmap as an NSImage, such as a favicon or a cursor, copying the bitmap's pixels in whatever layout the engine gave them.
+NSImage* LBImageFromBitmap(Gfx::Bitmap const& bitmap)
 {
     // NB: CoreGraphics declares the byte orders and alpha layouts as different enums, which are OR-ed into one value.
     auto layout = [](u32 byte_order, CGImageAlphaInfo alpha) { return static_cast<CGBitmapInfo>(byte_order) | static_cast<CGBitmapInfo>(alpha); };
@@ -231,7 +231,7 @@ static NSImage* ns_image(Gfx::Bitmap const& bitmap)
     auto favicon = _view->favicon();
     if (!favicon)
         return nil;
-    return ns_image(*favicon);
+    return LBImageFromBitmap(*favicon);
 }
 
 @end
