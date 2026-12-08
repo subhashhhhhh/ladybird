@@ -12,6 +12,7 @@ import SwiftUI
 // itself comes with LAD-11.
 struct BrowserWindowView: View {
     private let helperStatus = HelperStatus.current()
+    @State private var heartbeat = 0
 
     var body: some View {
         HStack(spacing: 0) {
@@ -34,6 +35,11 @@ struct BrowserWindowView: View {
                     Text("Resources: \(LBEnvironment.resourceRoot)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
+                    // Counts up once a second from a timer of the engine's own event loop (LAD-8). If it stops, the
+                    // engine's event loop is not running inside SwiftUI's.
+                    Label("Engine event loop: \(heartbeat) ticks", systemImage: heartbeat > 0 ? "waveform.path.ecg" : "hourglass")
+                        .font(.callout.monospacedDigit())
+                        .accessibilityIdentifier("engine-heartbeat")
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -42,6 +48,11 @@ struct BrowserWindowView: View {
         }
         .background(Color(red: 0.16, green: 0.35, blue: 0.27))
         .ignoresSafeArea()
+        .onAppear {
+            LBEnvironment.startHeartbeat(withInterval: 1) { count in
+                heartbeat = count
+            }
+        }
     }
 }
 

@@ -22,11 +22,14 @@ enable_language(Swift)
 # The bridge is the only place where Swift meets the engine's C++. Swift sees nothing but the plain Objective-C header
 # in Bridge/LadybirdBridge.h, through Bridge/module.modulemap.
 add_library(ladybird_swiftui_bridge STATIC
+    Bridge/EventLoopImplementationMacOS.mm
     Bridge/LadybirdBridge.mm
 )
-set_source_files_properties(Bridge/LadybirdBridge.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+# NB: Both files use ARC, as the AppKit port did. ARC leaves CoreFoundation objects alone, so the event loop's CFRelease
+#     calls still apply.
+target_compile_options(ladybird_swiftui_bridge PRIVATE -fobjc-arc)
 target_include_directories(ladybird_swiftui_bridge PRIVATE ${LADYBIRD_SOURCE_DIR} ${LADYBIRD_SOURCE_DIR}/Services)
-target_link_libraries(ladybird_swiftui_bridge PUBLIC AK LibCore LibWebCommon "-framework Foundation")
+target_link_libraries(ladybird_swiftui_bridge PUBLIC AK LibCore LibWebCommon "-framework Foundation" "-framework AppKit")
 
 set(ladybird_swiftui_bundle_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Ladybird SwiftUI.app")
 
@@ -51,32 +54,72 @@ set(ladybird_swiftui_info_plist "${CMAKE_CURRENT_BINARY_DIR}/Info.plist")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Info.plist" "${ladybird_swiftui_info_plist}")
 set_property(TARGET ladybird_swiftui APPEND PROPERTY LINK_DEPENDS "${ladybird_swiftui_info_plist}")
 
-# NB: For now the bundle borrows the helper processes and resources that the Qt bundle (Ladybird.app) already holds,
-#     through links. The engine looks for both next to the running executable (WebView::get_paths_for_helper_process,
-#     WebView::platform_init), so the links are all it needs. A bundle we ship will need real copies, and signing.
-set(ladybird_swiftui_link_commands)
-foreach (helper IN LISTS ladybird_helper_processes)
-    list(APPEND ladybird_swiftui_link_commands
-        COMMAND "${CMAKE_COMMAND}" -E create_symlink "$<TARGET_FILE:${helper}>" "${ladybird_swiftui_bundle_dir}/Contents/MacOS/$<TARGET_FILE_NAME:${helper}>"
-    )
-endforeach()
+set(ladybird_swiftui_macos_dir "${ladybird_swiftui_bundle_dir}/Contents/MacOS")
+set(ladybird_swiftui_resources_dir "${ladybird_swiftui_bundle_dir}/Contents/Resources")
 
 add_custom_command(TARGET ladybird_swiftui POST_BUILD
-    # NB: The Swift driver leaves a dependency file next to the executable when it links. It has no place in a bundle.
-    COMMAND "${CMAKE_COMMAND}" -E rm -f "${ladybird_swiftui_bundle_dir}/Contents/MacOS/main.d"
+    # NB: The Swift driver leaves a dependency file and the debug symbols next to the executable when it links. Neither
+    #     belongs in a bundle: the dependency file goes, and the symbols move out next to the bundle, where lldb and
+    #     crash reports still find them by UUID.
+    COMMAND "${CMAKE_COMMAND}" -E rm -f "${ladybird_swiftui_macos_dir}/main.d"
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ladybird-swiftui.dSYM"
+    COMMAND "${CMAKE_COMMAND}" -E rename "${ladybird_swiftui_macos_dir}/ladybird-swiftui.dSYM" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ladybird-swiftui.dSYM"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ladybird_swiftui_info_plist}" "${ladybird_swiftui_bundle_dir}/Contents/Info.plist"
+    # NB: Like the Qt bundle, the bundle reaches the engine's libraries in the build directory through this link, which
+    #     makes it not relocatable. Installing is a later step.
     COMMAND "${CMAKE_COMMAND}" -E create_symlink "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}" "${ladybird_swiftui_bundle_dir}/Contents/lib"
-    COMMAND "${CMAKE_COMMAND}" -E create_symlink "${LADYBIRD_BUNDLE_DIR}/Contents/Resources" "${ladybird_swiftui_bundle_dir}/Contents/Resources"
-    ${ladybird_swiftui_link_commands}
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${ladybird_swiftui_resources_dir}"
+    COMMAND iconutil --convert icns "${LADYBIRD_SOURCE_DIR}/UI/Icons/macos/app_icon.iconset" --output "${ladybird_swiftui_resources_dir}/app_icon.icns"
     VERBATIM
 )
 
-# The helpers and the Qt bundle's resources have to exist before the links to them are useful.
-add_dependencies(ladybird_swiftui ladybird ${ladybird_helper_processes})
+# The bundle holds its own copies of the helper processes. The engine finds them next to the running executable
+# (WebView::get_paths_for_helper_process). Each copy is redone whenever its helper is rebuilt. The helpers are already
+# signed with their own entitlements when they link, and copying keeps their signatures.
+set(ladybird_swiftui_helper_copies)
+foreach (helper IN LISTS ladybird_helper_processes)
+    set(helper_copy "${ladybird_swiftui_macos_dir}/$<TARGET_FILE_NAME:${helper}>")
+    add_custom_command(
+        OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/helper_copies/${helper}.copied"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${ladybird_swiftui_macos_dir}"
+        COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${helper}>" "${helper_copy}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/helper_copies"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/helper_copies/${helper}.copied"
+        DEPENDS ${helper}
+        COMMENT "Copying ${helper} into Ladybird SwiftUI.app"
+        VERBATIM
+    )
+    # NB: The build tracks each copy through a marker outside the bundle, so nothing extra ends up sealed in it.
+    list(APPEND ladybird_swiftui_helper_copies "${CMAKE_CURRENT_BINARY_DIR}/helper_copies/${helper}.copied")
+endforeach()
+
+# The bundle holds its own copy of the resources too (fonts, themes, icons, internal pages). The engine loads them from
+# the bundle's Contents/Resources (WebView::platform_init).
+get_property(ladybird_resource_outputs_before GLOBAL PROPERTY LADYBIRD_RESOURCE_OUTPUTS)
+copy_resources_to_build("${ladybird_swiftui_resources_dir}" ladybird_swiftui)
+get_property(ladybird_resource_outputs_after GLOBAL PROPERTY LADYBIRD_RESOURCE_OUTPUTS)
+set(ladybird_swiftui_resource_outputs ${ladybird_resource_outputs_after})
+if (ladybird_resource_outputs_before)
+    list(REMOVE_ITEM ladybird_swiftui_resource_outputs ${ladybird_resource_outputs_before})
+endif()
+
+# Sign the whole bundle once everything is in place, with the same entitlements as the Qt browser (camera, microphone,
+# Bluetooth, location). It is signed again whenever the executable, a helper copy or a resource changes.
+set(ladybird_swiftui_signed_stamp "${CMAKE_CURRENT_BINARY_DIR}/ladybird_swiftui_bundle_signed.stamp")
+ladybird_codesign_command(ladybird_swiftui_codesign_command ladybird-swiftui-bundle --entitlements "${LADYBIRD_ENTITLEMENTS_FILE}" -v "${ladybird_swiftui_bundle_dir}")
+add_custom_command(
+    OUTPUT "${ladybird_swiftui_signed_stamp}"
+    COMMAND ${ladybird_swiftui_codesign_command}
+    COMMAND "${CMAKE_COMMAND}" -E touch "${ladybird_swiftui_signed_stamp}"
+    DEPENDS ladybird_swiftui ${ladybird_swiftui_helper_copies} ${ladybird_swiftui_resource_outputs} "${LADYBIRD_ENTITLEMENTS_FILE}"
+    COMMENT "Signing Ladybird SwiftUI.app"
+    VERBATIM
+)
+add_custom_target(sign_ladybird_swiftui_bundle ALL DEPENDS "${ladybird_swiftui_signed_stamp}")
 
 add_custom_target(run-swiftui
     COMMAND open -W --stdout "/dev/stdout" --stderr "/dev/stderr" "${ladybird_swiftui_bundle_dir}"
     USES_TERMINAL
     VERBATIM
 )
-add_dependencies(run-swiftui ladybird_swiftui)
+add_dependencies(run-swiftui sign_ladybird_swiftui_bundle)
