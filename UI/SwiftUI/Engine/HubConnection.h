@@ -35,6 +35,13 @@ private:
     // ^HubClientDefaults
     virtual void did_ignore_message(StringView name) override;
 
+    // ^HubClientEndpoint: what views show. Each goes to the SwiftUIView of that ID (Engine/View.h).
+    virtual void view_state_changed(u64 view_id, Hub::ViewState state) override;
+    virtual void view_title_change(u64 view_id, Utf16String title) override;
+    virtual void view_url_change(u64 view_id, URL::URL url) override;
+    virtual void view_loading_state_change(u64 view_id, bool is_loading) override;
+    virtual void view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon) override;
+
     // ^IPC::ConnectionBase
     virtual void die() override;
 

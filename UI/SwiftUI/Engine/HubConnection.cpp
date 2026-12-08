@@ -7,6 +7,7 @@
 #include <AK/Format.h>
 #include <LibCore/Process.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
+#include <UI/SwiftUI/Engine/View.h>
 
 namespace Ladybird {
 
@@ -42,6 +43,41 @@ void SwiftUIHubConnection::did_ignore_message(StringView name)
         return;
     m_ignored_message_names.append(name);
     dbgln("SwiftUI: No handler yet for the Hub's message {}", name);
+}
+
+void SwiftUIHubConnection::view_state_changed(u64 view_id, Hub::ViewState state)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_state(move(state));
+}
+
+void SwiftUIHubConnection::view_title_change(u64 view_id, Utf16String title)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_title(move(title));
+}
+
+void SwiftUIHubConnection::view_url_change(u64 view_id, URL::URL url)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_url(move(url));
+}
+
+void SwiftUIHubConnection::view_loading_state_change(u64 view_id, bool is_loading)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_loading_state(is_loading);
+}
+
+void SwiftUIHubConnection::view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon)
+{
+    auto* view = SwiftUIView::find(view_id);
+    if (!view)
+        return;
+    RefPtr<Gfx::Bitmap const> bitmap;
+    if (favicon.has_value() && favicon->is_valid())
+        bitmap = favicon->bitmap();
+    view->did_change_favicon(move(bitmap));
 }
 
 void SwiftUIHubConnection::die()

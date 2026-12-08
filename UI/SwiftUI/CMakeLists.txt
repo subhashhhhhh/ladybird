@@ -42,8 +42,10 @@ add_custom_command(
 add_library(ladybird_swiftui_bridge STATIC
     Bridge/EventLoopImplementationMacOS.mm
     Bridge/LadybirdBridge.mm
+    Bridge/LBTab.mm
     Engine/HubConnection.cpp
     Engine/HubLauncher.mm
+    Engine/View.mm
     "${ladybird_swiftui_hub_client_defaults}"
 )
 # NB: The Objective-C++ files use ARC, as the AppKit port did. ARC leaves CoreFoundation objects alone, so the event loop's CFRelease
@@ -92,6 +94,7 @@ add_custom_command(
 add_executable(ladybird_swiftui
     App/LadybirdApp.swift
     App/BrowserWindowView.swift
+    App/TabModel.swift
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES

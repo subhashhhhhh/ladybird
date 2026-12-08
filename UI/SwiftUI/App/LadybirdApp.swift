@@ -10,6 +10,9 @@ import SwiftUI
 @main
 struct LadybirdApp: App {
     init() {
+        // NB: Otherwise AppKit takes each command-line argument that isn't an option, such as a URL to open, for a file to
+        //     open, and SwiftUI then shows no window at launch. The Hub gets the URLs (LBHub.launch) and resolves them.
+        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
         LBEnvironment.initializePlatform()
         // Blocks until the Hub answers, as the Qt frontend does before showing anything. The window says how it went.
         LBHub.launch()

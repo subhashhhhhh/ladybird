@@ -1,0 +1,195 @@
+/*
+ * Copyright (c) 2026, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <AK/OwnPtr.h>
+#include <LibURL/Parser.h>
+#include <LibWebView/StringConversionsMacOS.h>
+#include <LibWebView/URL.h>
+#include <UI/SwiftUI/Engine/View.h>
+
+#import "LadybirdBridge.h"
+
+static NSURL* ns_url(URL::URL const& url)
+{
+    auto serialized = url.serialize();
+    return [NSURL URLWithString:WebView::string_to_ns_string(serialized)];
+}
+
+// The favicon as an NSImage, copying the bitmap's pixels in whatever layout the engine gave them.
+static NSImage* ns_image(Gfx::Bitmap const& bitmap)
+{
+    // NB: CoreGraphics declares the byte orders and alpha layouts as different enums, which are OR-ed into one value.
+    auto layout = [](u32 byte_order, CGImageAlphaInfo alpha) { return static_cast<CGBitmapInfo>(byte_order) | static_cast<CGBitmapInfo>(alpha); };
+    CGBitmapInfo info = 0;
+    auto premultiplied = bitmap.alpha_type() == Gfx::AlphaType::Premultiplied;
+    switch (bitmap.format()) {
+    case Gfx::BitmapFormat::BGRA8888:
+        info = layout(kCGBitmapByteOrder32Little, premultiplied ? kCGImageAlphaPremultipliedFirst : kCGImageAlphaFirst);
+        break;
+    case Gfx::BitmapFormat::BGRx8888:
+        info = layout(kCGBitmapByteOrder32Little, kCGImageAlphaNoneSkipFirst);
+        break;
+    case Gfx::BitmapFormat::RGBA8888:
+        info = layout(kCGBitmapByteOrder32Big, premultiplied ? kCGImageAlphaPremultipliedLast : kCGImageAlphaLast);
+        break;
+    case Gfx::BitmapFormat::RGBx8888:
+        info = layout(kCGBitmapByteOrder32Big, kCGImageAlphaNoneSkipLast);
+        break;
+    case Gfx::BitmapFormat::Invalid:
+        return nil;
+    }
+
+    auto* data = CFDataCreate(kCFAllocatorDefault, bitmap.scanline_u8(0), bitmap.size_in_bytes());
+    auto* provider = CGDataProviderCreateWithCFData(data);
+    auto* color_space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    auto* image = CGImageCreate(bitmap.width(), bitmap.height(), 8, 32, bitmap.pitch(), color_space, info, provider, nullptr, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(color_space);
+    CGDataProviderRelease(provider);
+    CFRelease(data);
+    if (!image)
+        return nil;
+
+    auto* ns_image = [[NSImage alloc] initWithCGImage:image size:NSZeroSize];
+    CGImageRelease(image);
+    return ns_image;
+}
+
+@implementation LBTab {
+    OwnPtr<Ladybird::SwiftUIView> _view;
+}
+
+- (nullable instancetype)init
+{
+    if (!(self = [super init]))
+        return nil;
+
+    auto* screen = [NSScreen mainScreen];
+    auto* appearance = [[NSApplication sharedApplication] effectiveAppearance];
+    auto dark = [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
+
+    Ladybird::SwiftUIView::DisplayMetadata metadata;
+    metadata.device_pixel_ratio = screen ? screen.backingScaleFactor : 2;
+    metadata.maximum_frames_per_second = screen ? screen.maximumFramesPerSecond : 60;
+    if (screen)
+        metadata.display_id = [screen.deviceDescription[@"NSScreenNumber"] unsignedLongLongValue];
+    metadata.websites_prefer_dark = dark;
+
+    auto view = Ladybird::SwiftUIView::create(metadata);
+    if (view.is_error()) {
+        dbgln("SwiftUI: Could not open a tab: {}", view.error());
+        return nil;
+    }
+    _view = view.release_value();
+
+    __weak LBTab* weak_self = self;
+    _view->on_change = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onChange)
+            strong_self.onChange();
+    };
+    return self;
+}
+
+- (void)loadURL:(NSURL*)url
+{
+    auto parsed = URL::Parser::basic_parse(WebView::ns_string_to_string(url.absoluteString));
+    if (parsed.has_value())
+        _view->load(*parsed);
+}
+
+- (BOOL)loadUserInput:(NSString*)input
+{
+    // FIXME: Search with the user's search engine when the input isn't a URL, once the app reads the Hub's settings.
+    auto url = WebView::sanitize_url(WebView::ns_string_to_string(input), {}, WebView::AppendTLD::No);
+    if (!url.has_value())
+        return NO;
+    _view->load(*url);
+    return YES;
+}
+
+- (void)goBack
+{
+    _view->go_back();
+}
+
+- (void)goForward
+{
+    _view->go_forward();
+}
+
+- (void)reload
+{
+    _view->reload();
+}
+
+- (void)stopLoading
+{
+    _view->stop_loading();
+}
+
+- (void)zoomIn
+{
+    _view->zoom_in();
+}
+
+- (void)zoomOut
+{
+    _view->zoom_out();
+}
+
+- (void)resetZoom
+{
+    _view->reset_zoom();
+}
+
+- (uint64_t)viewID
+{
+    return _view->view_id();
+}
+
+- (NSString*)title
+{
+    return WebView::utf16_string_to_ns_string(_view->state().title);
+}
+
+- (nullable NSURL*)url
+{
+    auto const& url = _view->state().url;
+    // NB: A view that has shown nothing yet has an empty URL.
+    if (url.scheme().is_empty())
+        return nil;
+    return ns_url(url);
+}
+
+- (BOOL)isLoading
+{
+    return _view->state().is_loading;
+}
+
+- (BOOL)canGoBack
+{
+    return _view->state().can_navigate_back;
+}
+
+- (BOOL)canGoForward
+{
+    return _view->state().can_navigate_forward;
+}
+
+- (double)zoomLevel
+{
+    return _view->state().zoom_level;
+}
+
+- (nullable NSImage*)favicon
+{
+    auto favicon = _view->favicon();
+    if (!favicon)
+        return nil;
+    return ns_image(*favicon);
+}
+
+@end

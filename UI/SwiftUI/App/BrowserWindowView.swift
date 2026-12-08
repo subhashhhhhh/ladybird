@@ -13,10 +13,12 @@ import SwiftUI
 struct BrowserWindowView: View {
     private let helperStatus = HelperStatus.current()
     @State private var heartbeat = 0
+    // The window's one tab for now (LAD-10). Tabs and Spaces come with the sidebar (LAD-13).
+    @State private var tab: TabModel?
 
     var body: some View {
         HStack(spacing: 0) {
-            SidebarView()
+            SidebarView(tab: tab)
                 .frame(width: 240)
 
             PageCard {
@@ -43,6 +45,9 @@ struct BrowserWindowView: View {
                     // Whether the app started the Hub and connected to it (LAD-9). Read again on every tick, as the
                     // Hub's messages keep arriving.
                     HubStatusView(tick: heartbeat)
+                    if let tab {
+                        TabStatusView(tab: tab)
+                    }
                 }
                 .padding(24)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -55,6 +60,15 @@ struct BrowserWindowView: View {
             LBEnvironment.startHeartbeat(withInterval: 1) { count in
                 heartbeat = count
             }
+            if tab == nil, let newTab = TabModel() {
+                tab = newTab
+                // NB: Until the profile's first run is complete, the Hub puts about:welcome before the URLs asked for.
+                // FIXME: Open each URL in its own tab, as the Qt frontend does, once the sidebar has tabs (LAD-13). Until
+                //        then the one tab shows the last URL, which is what was asked for.
+                if let url = LBHub.initialURLs.last {
+                    newTab.load(url)
+                }
+            }
             // NB: Sent once the window shows what it starts out with, as the Qt frontend does after opening its windows.
             LBHub.notifyUIDidStart()
         }
@@ -62,19 +76,54 @@ struct BrowserWindowView: View {
 }
 
 private struct SidebarView: View {
+    let tab: TabModel?
+    @State private var address = ""
+    @FocusState private var addressIsFocused: Bool
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Leaves room for the window's close, minimize and zoom buttons, which sit over the sidebar.
             Color.clear.frame(height: 28)
 
-            RoundedRectangle(cornerRadius: 8)
-                .fill(.white.opacity(0.12))
-                .frame(height: 32)
-                .overlay(alignment: .leading) {
-                    Text("Search or enter address")
-                        .foregroundStyle(.white.opacity(0.6))
-                        .padding(.horizontal, 10)
+            HStack(spacing: 4) {
+                Button { tab?.goBack() } label: { Image(systemName: "chevron.left") }
+                    .disabled(!(tab?.canGoBack ?? false))
+                    .accessibilityIdentifier("tab-back")
+                Button { tab?.goForward() } label: { Image(systemName: "chevron.right") }
+                    .disabled(!(tab?.canGoForward ?? false))
+                    .accessibilityIdentifier("tab-forward")
+                Spacer()
+                Button {
+                    if tab?.isLoading ?? false { tab?.stopLoading() } else { tab?.reload() }
+                } label: {
+                    Image(systemName: (tab?.isLoading ?? false) ? "xmark" : "arrow.clockwise")
                 }
+                .accessibilityIdentifier("tab-reload")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.white.opacity(0.85))
+            .disabled(tab == nil)
+
+            TextField("Search or enter address", text: $address)
+                .textFieldStyle(.plain)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 10)
+                .frame(height: 32)
+                .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+                .focused($addressIsFocused)
+                .accessibilityIdentifier("address-field")
+                .onSubmit {
+                    if tab?.load(userInput: address) ?? false {
+                        addressIsFocused = false
+                    }
+                }
+                .onChange(of: tab?.url) { _, url in
+                    // NB: What the user is typing is not replaced by the page's URL changing under them.
+                    if !addressIsFocused {
+                        address = url?.absoluteString ?? ""
+                    }
+                }
+                .disabled(tab == nil)
 
             Spacer()
         }
@@ -142,5 +191,33 @@ private struct HubStatusView: View {
         @unknown default:
             return "Hub: unknown state"
         }
+    }
+}
+
+// What the tab reports, until the page itself shows in the card (LAD-11).
+private struct TabStatusView: View {
+    let tab: TabModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                if let favicon = tab.favicon {
+                    Image(nsImage: favicon).resizable().frame(width: 16, height: 16)
+                        .accessibilityIdentifier("tab-favicon")
+                }
+                Text(tab.title.isEmpty ? "(no title)" : tab.title)
+                    .font(.headline)
+                    .accessibilityIdentifier("tab-title")
+            }
+            Text(tab.url?.absoluteString ?? "(nothing loaded)")
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("tab-url")
+            Text("view \(tab.viewID) · \(tab.isLoading ? "loading" : "idle") · back \(tab.canGoBack ? "yes" : "no") · forward \(tab.canGoForward ? "yes" : "no") · zoom \(Int((tab.zoomLevel * 100).rounded()))% · \(tab.changeCount) changes")
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("tab-state")
+        }
+        .padding(.top, 8)
     }
 }

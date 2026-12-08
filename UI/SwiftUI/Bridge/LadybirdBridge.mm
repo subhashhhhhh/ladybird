@@ -164,6 +164,18 @@ static NSString* s_hub_failure_reason;
     return to_ns_string(s_hub_launch->initial_state->config_directory);
 }
 
++ (NSArray<NSURL*>*)initialURLs
+{
+    auto* urls = [NSMutableArray array];
+    if (s_hub_state == LBHubStateConnected) {
+        for (auto const& url : s_hub_launch->initial_state->urls) {
+            if (auto* ns_url = [NSURL URLWithString:to_ns_string(url.serialize().to_byte_string())])
+                [urls addObject:ns_url];
+        }
+    }
+    return urls;
+}
+
 + (NSArray<NSString*>*)unhandledMessageNames
 {
     auto* names = [NSMutableArray array];

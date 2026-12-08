@@ -9,6 +9,7 @@
 // The only header Swift imports from the engine side. It must stay plain Objective-C: no C++ types, no AK, no Ladybird
 // headers, so that Swift never has to understand the engine's own C++.
 
+#import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -64,8 +65,46 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 @property (class, readonly) pid_t processIdentifier;
 // Where the Hub keeps this profile's settings, or nil when not connected.
 @property (class, readonly, copy, nullable) NSString* configDirectory;
+// The URLs this launch was asked to open (from the command line or a launch Apple event), as the Hub resolved them.
+@property (class, readonly, copy) NSArray<NSURL*>* initialURLs;
 // The Hub's messages that arrived with no handler yet, in the order they first arrived.
 @property (class, readonly, copy) NSArray<NSString*>* unhandledMessageNames;
+
+@end
+
+// One tab's page: a view of the Hub, which the engine loads and runs in its own processes.
+// Use it on the main thread only. A tab closes its view when it is freed.
+@interface LBTab : NSObject
+
+// Opens a new view in the Hub, sized for the main screen. Nil if the Hub isn't connected or refuses.
+- (nullable instancetype)init;
+
+// Loads the URL.
+- (void)loadURL:(NSURL*)url;
+// Loads what the user typed in an address field: a URL, or a host or path to make one of. NO if it isn't one.
+- (BOOL)loadUserInput:(NSString*)input;
+- (void)goBack;
+- (void)goForward;
+- (void)reload;
+- (void)stopLoading;
+- (void)zoomIn;
+- (void)zoomOut;
+- (void)resetZoom;
+
+// The Hub's ID for the view.
+@property (readonly) uint64_t viewID;
+@property (readonly, copy) NSString* title;
+// What the tab shows, or nil before anything is.
+@property (readonly, copy, nullable) NSURL* url;
+@property (readonly) BOOL isLoading;
+@property (readonly) BOOL canGoBack;
+@property (readonly) BOOL canGoForward;
+// 1 is 100%.
+@property (readonly) double zoomLevel;
+@property (readonly, nullable) NSImage* favicon;
+
+// Called on the main thread after any of the properties above changed.
+@property (copy, nullable) void (^onChange)(void);
 
 @end
 
