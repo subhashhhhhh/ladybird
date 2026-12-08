@@ -448,7 +448,18 @@ else
     # css <x> <y>: a point in the page, in CSS pixels (the screens here have a scale of 1), as screen points.
     css() { local x y w h; read -r x y w h <<<"$(frame page-view)"; echo $((x + $1)) $((y + $2)); }
     # With TRACE_ROWS=1: the rows after each step, to find the one after which rows go stale.
-    trace_rows() { [[ -n "${TRACE_ROWS:-}" ]] && echo "       [rows after $1] count $("$D" "$P" count tab-row 2>/dev/null): $("$D" "$P" read-all tab-row 2>/dev/null | paste -sd '|' -)"; return 0; }
+    trace_rows() {
+        [[ -n "${TRACE_ROWS:-}" ]] || return 0
+        echo "       [rows after $1] count $("$D" "$P" count tab-row 2>/dev/null): $("$D" "$P" read-all tab-row 2>/dev/null | paste -sd '|' -)"
+        local n
+        n="$("$D" "$P" read-all tab-row 2>/dev/null | grep -n -x '' | head -1 | cut -d: -f1)"
+        if [[ -n "$n" && -z "${TRACED_DEAD:-}" ]]; then
+            TRACED_DEAD=1
+            echo "       [empty row $n] attrs: $("$D" "$P" nth tab-row "$n" attrs 2>&1 | tr '\t\n' '=;' | head -c 1200)"
+            echo "       [empty row $n] frame $("$D" "$P" nth tab-row "$n" frame 2>&1); window $("$D" "$P" window-frame); windows $("$D" "$P" windows); frontmost $("$X" frontmost)"
+        fi
+        return 0
+    }
     page_h() { local x y w h; read -r x y w h <<<"$(frame page-view)"; echo "$h"; }
     click_css() { "$X" click "$P" $(css "$1" "$2"); }
     dropdown() { has select-dropdown; }
@@ -588,10 +599,10 @@ else
     a_row="$(( $(rows) - 1 ))" # Page A, opened just before Select. NB: By place, in case its name reads empty.
     click_css 120 35; until_ 5 dropdown
     echo "       before switching: $(read_ dropdown-log); url $(read_ tab-url); rows $(row_titles); Page A at row $a_row"
-    "$D" "$P" nth tab-row "$a_row" press >/dev/null 2>&1; sleep 0.5
+    "$X" key "$P" "$a_row" cmd; sleep 0.5 # ⌘<n>, as a person would: rows can read dead to AX here (see unselected-rows-keep-their-names).
     echo "       after switching: $(read_ dropdown-log); url $(read_ tab-url)"
     expect "switching-tabs-closes-the-dropdown" "dropdown still up" dropdown_gone
-    show_row "Select"; sleep 0.5
+    "$X" key "$P" "$(( a_row + 1 ))" cmd; sleep 0.5
     expect "the-dropdown-does-not-come-back" "dropdown up again" bash -c "! '$D' $P exists select-dropdown"
     # Whatever the checks above left, no dropdown is up from here on.
     "$X" key "$P" escape; sleep 0.3; dropdown && { click_css 600 400; sleep 0.3; }
