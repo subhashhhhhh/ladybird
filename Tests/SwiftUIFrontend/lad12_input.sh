@@ -230,6 +230,7 @@ expect "double-click-selects-a-word" "$(grep 'kind=selection' "$WORK/requests.lo
 clear_log
 click 200 300 1
 sleep 0.6
+echo "       on screen after the right-click: $("$D" "$P" cg-windows 2>/dev/null | tr '\n' ';'); frontmost $("$X" frontmost 2>/dev/null)"
 expect "right-click" "$(events | grep -E '^(mousedown|contextmenu)' | tr '\n' ';')" \
     bash -c "grep -q '^mousedown button=2 buttons=2 ' <<<\"\$0\" && grep -q '^contextmenu button=2 ' <<<\"\$0\"" "$(events)"
 
