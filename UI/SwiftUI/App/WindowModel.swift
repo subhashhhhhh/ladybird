@@ -22,7 +22,15 @@ final class WindowModel {
 
     // The address field is open to type the URL of a new tab into, as after ⌘T. Return opens the tab; leaving the
     // field without doing so opens nothing.
-    var isComposingNewTab = false
+    var isComposingNewTab = false {
+        didSet {
+            if !isComposingNewTab {
+                startTab = nil
+            }
+        }
+    }
+    // The new tab page a new window opened with, which takes what is typed while the address field is still open for it.
+    private weak var startTab: TabModel?
     // Counts the requests to put the keyboard in the address field, which the sidebar follows.
     private(set) var addressFieldFocusRequests = 0
 
@@ -31,6 +39,10 @@ final class WindowModel {
         didSet {
             applyPendingPlacement()
             applyPendingSessionGeometry()
+            // NB: Once the window is on screen, so a window that is never moved still comes back where it was.
+            DispatchQueue.main.async { [weak self] in
+                MainActor.assumeIsolated { self?.recordGeometry() }
+            }
         }
     }
     // Where a popup asked for its window to go, until the window is on screen.
@@ -80,8 +92,21 @@ final class WindowModel {
         addressFieldFocusRequests += 1
     }
 
+    // A new window (⌘N) opens on the new tab page, with the keyboard in the address field, as in other browsers. What is
+    // typed then loads in that tab rather than in another.
+    func openStartPage() {
+        guard let tab = openNewTab(url: LBHub.newTabPageURL) else { return }
+        composeNewTab()
+        startTab = tab
+    }
+
     // Opens what was typed into the address field after ⌘T in a new tab, in front. False if it isn't a URL or search.
     func openNewTab(userInput: String) -> Bool {
+        if let startTab, startTab.id == selectedTabID, contains(viewID: startTab.id) {
+            guard startTab.load(userInput: userInput) else { return false }
+            isComposingNewTab = false
+            return true
+        }
         guard let tab = TabModel(isPrivate: isPrivate) else { return false }
         guard tab.load(userInput: userInput) else {
             tab.close()

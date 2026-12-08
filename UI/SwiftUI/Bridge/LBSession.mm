@@ -18,12 +18,12 @@
 
 using Ladybird::SessionStore;
 
-// NB: Never destroyed, as the Hub connection: the store writes from a timer of the engine's event loop, which must not
-//     outlive it at exit. Its last writes go out in +markCleanExit.
-static RefPtr<Database::Database> s_database;
-static OwnPtr<SessionStore> s_store;
+// NB: Never destroyed, as the Hub connection: the store and its timers belong to the engine's event loop, and a static
+//     destructor would run at exit(), after that loop is gone, and crash. Their last writes go out in +markCleanExit.
+static Database::Database* s_database;
+static SessionStore* s_store;
 static NSString* s_database_path;
-static RefPtr<Core::Timer> s_flush_timer;
+static Core::Timer* s_flush_timer;
 
 // NB: The store itself writes what changed every 30 seconds. A crash would lose up to that much, so changes go out a
 //     moment after they happen instead.
@@ -34,10 +34,10 @@ static void schedule_flush()
     if (!s_store || !s_store->is_persistent())
         return;
     if (!s_flush_timer) {
-        s_flush_timer = Core::Timer::create_single_shot(AK::Duration::from_milliseconds(FLUSH_DELAY_MILLISECONDS), [] {
+        s_flush_timer = &Core::Timer::create_single_shot(AK::Duration::from_milliseconds(FLUSH_DELAY_MILLISECONDS), [] {
             if (s_store)
                 s_store->flush_dirty_state();
-        });
+        }).leak_ref();
     }
     // NB: Not restarted by later changes, so a page that keeps changing still gets written.
     if (!s_flush_timer->is_active())
@@ -209,17 +209,17 @@ void LBSessionTabHistoryChanged(int64_t session_tab_id, WebView::SessionHistoryS
         auto database = TRY(Database::Database::create(state.data_directory, "Sessions"sv, { .foreign_keys = Database::Database::ForeignKeys::Yes }));
         if (TRY(SessionStore::migrate_schema(database)) != Database::MigrationOutcome::Success)
             return Error::from_string_literal("The Sessions database was made by a newer Ladybird");
-        s_database = database;
+        s_database = &database.leak_ref();
         s_database_path = [WebView::string_to_ns_string(state.data_directory) stringByAppendingPathComponent:@"Sessions.db"];
         // The app brings back every window and tab, as Arc does, rather than only the pinned tabs.
-        return SessionStore::create(*database, Ladybird::SessionLaunchPolicy::Everything);
+        return SessionStore::create(*s_database, Ladybird::SessionLaunchPolicy::Everything);
     }();
     if (store.is_error()) {
         dbgln("SwiftUI: Sessions will not be kept this run: {}", store.error());
-        s_store = SessionStore::create();
+        s_store = SessionStore::create().leak_ptr();
         return;
     }
-    s_store = store.release_value();
+    s_store = store.release_value().leak_ptr();
 }
 
 + (NSArray<LBSessionWindow*>*)takeLaunchPlan
@@ -471,6 +471,8 @@ void LBSessionTabHistoryChanged(int64_t session_tab_id, WebView::SessionHistoryS
 {
     if (!s_store)
         return;
+    if (s_flush_timer)
+        s_flush_timer->stop();
     s_store->flush_dirty_state();
     s_store->mark_clean_exit(SessionStore::AfterExit::KeepEverything);
 }

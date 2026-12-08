@@ -83,7 +83,7 @@ struct BrowserWindowView: View {
         guard window.tabs.isEmpty else { return }
         // Every later window starts with the new tab page.
         guard !Once.done else {
-            window.openNewTab(url: LBHub.newTabPageURL)
+            window.openStartPage()
             return
         }
         Once.done = true

@@ -22,7 +22,8 @@
 // The main thread's Core::EventLoop. It never runs exec(): AppKit runs the main run loop, and the loop's timers,
 // notifiers and deferred work are sources on that run loop.
 static OwnPtr<Core::EventLoop> s_main_event_loop;
-static RefPtr<Core::Timer> s_heartbeat_timer;
+// NB: A raw pointer, so no static destructor stops it at exit(), once the event loop may be gone.
+static Core::Timer* s_heartbeat_timer;
 
 static NSString* to_ns_string(ByteString const& string)
 {
@@ -53,9 +54,13 @@ static ByteString to_byte_string(NSString* string)
 {
     VERIFY(s_main_event_loop);
     auto milliseconds = static_cast<i64>(interval * 1000);
-    s_heartbeat_timer = Core::Timer::create_repeating(AK::Duration::from_milliseconds(milliseconds), [handler, count = static_cast<NSInteger>(0)]() mutable {
+    if (s_heartbeat_timer) {
+        s_heartbeat_timer->stop();
+        s_heartbeat_timer->unref();
+    }
+    s_heartbeat_timer = &Core::Timer::create_repeating(AK::Duration::from_milliseconds(milliseconds), [handler, count = static_cast<NSInteger>(0)]() mutable {
         handler(++count);
-    });
+    }).leak_ref();
     s_heartbeat_timer->start();
 }
 
