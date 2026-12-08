@@ -10,7 +10,7 @@
 #include <LibWebView/URL.h>
 #include <UI/SwiftUI/Engine/View.h>
 
-#import "LadybirdBridge.h"
+#import "LBTabInternal.h"
 
 static NSURL* ns_url(URL::URL const& url)
 {
@@ -163,6 +163,11 @@ static NSImage* ns_image(Gfx::Bitmap const& bitmap)
 {
     if (_view)
         _view->reset_zoom();
+}
+
+- (nullable Ladybird::SwiftUIView*)engineView
+{
+    return _view.ptr();
 }
 
 - (void)close

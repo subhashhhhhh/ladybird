@@ -80,6 +80,22 @@ void SwiftUIHubConnection::view_favicon_change(u64 view_id, Optional<Gfx::Sharea
     view->did_change_favicon(move(bitmap));
 }
 
+void SwiftUIHubConnection::view_set_remote_layer(u64 view_id, Compositing::RemoteLayerHostHandle host_handle)
+{
+    auto* view = SwiftUIView::find(view_id);
+    if (!view)
+        return;
+    // NB: On macOS the Hub hands out CoreAnimation contexts. Any other kind can't be hosted here.
+    auto context_id = host_handle.kind == Compositing::RemoteLayerHostKind::CoreAnimationContext ? static_cast<u32>(host_handle.id) : 0;
+    view->did_set_remote_layer(context_id);
+}
+
+void SwiftUIHubConnection::view_did_present_frame_in_remote_layer(u64 view_id, Gfx::IntSize size, double device_pixel_ratio)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_present_frame_in_remote_layer(size, device_pixel_ratio);
+}
+
 void SwiftUIHubConnection::die()
 {
     // NB: A Hub that ends before answering initialize() has just found that there is nothing for us to do.

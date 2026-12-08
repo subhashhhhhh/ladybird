@@ -115,4 +115,25 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 
 @end
 
+// Shows a tab's page: the frames the engine's GPU process draws, hosted from its CoreAnimation context. It sends the
+// tab its size (in device pixels), its window's size and whether it can be seen, and clips the page to its rounded
+// corners. A resize waits for a frame of the new size, so the page and the window change together.
+@interface LBPageView : NSView
+
+// The tab whose page this shows, or nil to show nothing.
+@property (nonatomic, nullable) LBTab* tab;
+@property (nonatomic) CGFloat cornerRadius;
+
+// Whether a frame of the engine's has been shown in the view since the tab was set. Only says pixels arrived: the first
+// frame of a page can come before the page finished loading, and be blank.
+@property (nonatomic, readonly) BOOL hasPresentedFrame;
+// The size, in device pixels, of the last frame shown, or NSZeroSize before any.
+@property (nonatomic, readonly) NSSize presentedFrameSize;
+// The viewport this view last sent the tab, in device pixels.
+@property (nonatomic, readonly) NSSize viewportSize;
+// Called on the main thread when the three properties above change.
+@property (nonatomic, copy, nullable) void (^onFrameChange)(void);
+
+@end
+
 NS_ASSUME_NONNULL_END

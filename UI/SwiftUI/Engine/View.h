@@ -7,6 +7,7 @@
 #pragma once
 
 #include <AK/Function.h>
+#include <AK/Time.h>
 #include <AK/Optional.h>
 #include <AK/RefPtr.h>
 #include <AK/Utf16String.h>
@@ -58,12 +59,39 @@ public:
     // Called after any change to what state() or favicon() return.
     Function<void()> on_change;
 
+    // Showing the page. The GPU process draws it into a CoreAnimation context, which the UI shows with a CALayerHost.
+
+    // Asks the Hub to draw this view's frames into a CoreAnimation context that the UI hosts (see on_remote_layer_change).
+    void request_remote_layer();
+    // The ID of that context, or 0 while there is none.
+    u32 remote_layer_context_id() const { return m_remote_layer_context_id; }
+    Function<void()> on_remote_layer_change;
+    // The size, in device pixels, of the last frame shown in the remote layer.
+    Optional<Gfx::IntSize> presented_frame_size() const { return m_presented_frame_size; }
+    Function<void()> on_frame_presented;
+
+    // The page's viewport, in device pixels, and how many device pixels make a CSS pixel at 100% zoom.
+    void set_viewport(Gfx::IntSize device_pixel_size, double device_pixel_ratio);
+    // The window's size, in points, which pages see as window.outerWidth and outerHeight.
+    void set_window_size(Gfx::IntSize);
+    void set_visible(bool);
+
+    // A synchronized resize: the window's commit waits for a frame laid out at the new size, so that the two show
+    // together. See the Qt frontend's WebContentView::synchronize_resize_with_remote_layer for the handshake.
+    void begin_synchronized_resize(u64 token);
+    // Asks for a frame of the given size, and waits until the Hub holds one, or the timeout. False on timeout.
+    bool await_synchronized_resize_frame(u64 token, Gfx::IntSize device_pixel_size, AK::Duration timeout);
+    // Lets the held frame go with the window's commit, and waits until it went, or the timeout.
+    void commit_synchronized_resize(u64 token, AK::Duration timeout);
+
     // From the Hub, through SwiftUIHubConnection.
     void did_change_state(Hub::ViewState);
     void did_change_title(Utf16String);
     void did_change_url(URL::URL);
     void did_change_loading_state(bool is_loading);
     void did_change_favicon(RefPtr<Gfx::Bitmap const>);
+    void did_set_remote_layer(u32 context_id);
+    void did_present_frame_in_remote_layer(Gfx::IntSize, double device_pixel_ratio);
 
 private:
     SwiftUIView(u64 view_id, Hub::ViewState);
@@ -73,6 +101,8 @@ private:
     u64 m_view_id { 0 };
     Hub::ViewState m_state;
     RefPtr<Gfx::Bitmap const> m_favicon;
+    u32 m_remote_layer_context_id { 0 };
+    Optional<Gfx::IntSize> m_presented_frame_size;
 };
 
 }

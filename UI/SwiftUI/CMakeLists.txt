@@ -42,6 +42,7 @@ add_custom_command(
 add_library(ladybird_swiftui_bridge STATIC
     Bridge/EventLoopImplementationMacOS.mm
     Bridge/LadybirdBridge.mm
+    Bridge/LBPageView.mm
     Bridge/LBTab.mm
     Engine/HubConnection.cpp
     Engine/HubLauncher.mm
@@ -52,7 +53,7 @@ add_library(ladybird_swiftui_bridge STATIC
 #     calls still apply.
 target_compile_options(ladybird_swiftui_bridge PRIVATE -fobjc-arc)
 target_include_directories(ladybird_swiftui_bridge PRIVATE ${LADYBIRD_SOURCE_DIR} ${LADYBIRD_SOURCE_DIR}/Services)
-target_link_libraries(ladybird_swiftui_bridge PUBLIC AK LibCore LibIPC LibWebCommon ladybird_swiftui_shared hubipc "-framework Foundation" "-framework AppKit")
+target_link_libraries(ladybird_swiftui_bridge PUBLIC AK LibCore LibIPC LibWebCommon ladybird_swiftui_shared hubipc "-framework Foundation" "-framework AppKit" "-framework QuartzCore")
 
 # LAD-6: Qt-free files of the Qt frontend, compiled where they are rather than moved, so upstream's fixes to them reach us
 # with no merge conflicts. Qt is not on this library's include path, so a file that starts using Qt fails here, loudly.
@@ -95,6 +96,7 @@ add_executable(ladybird_swiftui
     App/LadybirdApp.swift
     App/BrowserWindowView.swift
     App/TabModel.swift
+    App/PageView.swift
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES

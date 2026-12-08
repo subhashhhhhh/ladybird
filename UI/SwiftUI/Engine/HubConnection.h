@@ -41,6 +41,12 @@ private:
     virtual void view_url_change(u64 view_id, URL::URL url) override;
     virtual void view_loading_state_change(u64 view_id, bool is_loading) override;
     virtual void view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon) override;
+    virtual void view_set_remote_layer(u64 view_id, Compositing::RemoteLayerHostHandle host_handle) override;
+    virtual void view_did_present_frame_in_remote_layer(u64 view_id, Gfx::IntSize size, double device_pixel_ratio) override;
+    // NB: The synchronized resize awaits these itself (SwiftUIView::await_synchronized_resize_frame). One that arrives
+    //     after its wait gave up has nothing left to do.
+    virtual void view_did_hold_synchronized_resize_frame(u64, u64) override { }
+    virtual void view_did_commit_synchronized_resize(u64, u64) override { }
 
     // ^IPC::ConnectionBase
     virtual void die() override;

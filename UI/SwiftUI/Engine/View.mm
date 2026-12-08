@@ -5,6 +5,7 @@
  */
 
 #include <AK/HashMap.h>
+#include <AK/Time.h>
 #include <LibCore/Resource.h>
 #include <LibGfx/Palette.h>
 #include <LibGfx/SystemTheme.h>
@@ -115,6 +116,82 @@ void SwiftUIView::reset_zoom()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_reset_zoom(m_view_id);
+}
+
+void SwiftUIView::request_remote_layer()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_hosts_remote_layer(m_view_id, true);
+}
+
+void SwiftUIView::set_viewport(Gfx::IntSize device_pixel_size, double device_pixel_ratio)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_viewport(m_view_id, device_pixel_size.to_type<Web::DevicePixels>(), device_pixel_ratio);
+}
+
+void SwiftUIView::set_window_size(Gfx::IntSize size)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_window_size(m_view_id, size);
+}
+
+void SwiftUIView::set_visible(bool visible)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_system_visibility_state(m_view_id, visible ? Web::HTML::VisibilityState::Visible : Web::HTML::VisibilityState::Hidden);
+}
+
+void SwiftUIView::begin_synchronized_resize(u64 token)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_begin_synchronized_resize(m_view_id, token);
+}
+
+bool SwiftUIView::await_synchronized_resize_frame(u64 token, Gfx::IntSize device_pixel_size, AK::Duration timeout)
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub)
+        return false;
+    hub->async_view_await_synchronized_resize_frame(m_view_id, token, device_pixel_size);
+
+    auto deadline = MonotonicTime::now() + timeout;
+    for (;;) {
+        auto message = hub->wait_for_specific_endpoint_message_until<Messages::HubClient::ViewDidHoldSynchronizedResizeFrame>(deadline);
+        if (!message)
+            return false;
+        if (message->view_id() == m_view_id && message->token() == token)
+            return true;
+    }
+}
+
+void SwiftUIView::commit_synchronized_resize(u64 token, AK::Duration timeout)
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub)
+        return;
+    hub->async_view_commit_synchronized_resize(m_view_id, token);
+
+    auto deadline = MonotonicTime::now() + timeout;
+    for (;;) {
+        auto message = hub->wait_for_specific_endpoint_message_until<Messages::HubClient::ViewDidCommitSynchronizedResize>(deadline);
+        if (!message || (message->view_id() == m_view_id && message->token() == token))
+            return;
+    }
+}
+
+void SwiftUIView::did_set_remote_layer(u32 context_id)
+{
+    m_remote_layer_context_id = context_id;
+    if (on_remote_layer_change)
+        on_remote_layer_change();
+}
+
+void SwiftUIView::did_present_frame_in_remote_layer(Gfx::IntSize size, double)
+{
+    m_presented_frame_size = size;
+    if (on_frame_presented)
+        on_frame_presented();
 }
 
 void SwiftUIView::did_change_state(Hub::ViewState state)

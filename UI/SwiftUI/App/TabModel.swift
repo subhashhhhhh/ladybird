@@ -25,6 +25,8 @@ final class TabModel {
 
     let viewID: UInt64
     private let tab: LBTab
+    // For the page view, which shows this tab's page.
+    var bridgeTab: LBTab? { tab.isClosed ? nil : tab }
 
     // Nil if the Hub isn't connected.
     init?() {

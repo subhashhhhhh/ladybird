@@ -7,52 +7,28 @@
 import LadybirdBridge
 import SwiftUI
 
-// The window's layout: a sidebar on the left, and the page as an inset card with rounded corners. For now the card shows
-// whether the app can find the engine's helper processes, which is what the app target (LAD-7) has to prove. The page
-// itself comes with LAD-11.
+// The window's layout: a sidebar on the left, and the page as an inset card with rounded corners. The bottom of the
+// sidebar shows the engine's state, for development and the tester's checks.
 struct BrowserWindowView: View {
-    private let helperStatus = HelperStatus.current()
     @State private var heartbeat = 0
     // The window's one tab for now (LAD-10). Tabs and Spaces come with the sidebar (LAD-13).
     @State private var tab: TabModel?
+    @State private var frameModel = PageFrameModel()
 
     var body: some View {
         HStack(spacing: 0) {
-            SidebarView(tab: tab)
+            SidebarView(tab: tab, heartbeat: heartbeat, frameModel: frameModel)
                 .frame(width: 240)
 
-            PageCard {
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Ladybird SwiftUI")
-                        .font(.title2.weight(.semibold))
-                    ForEach(helperStatus) { helper in
-                        Label {
-                            Text(helper.name).font(.body.monospaced())
-                            Text(helper.path ?? "not found").foregroundStyle(.secondary)
-                        } icon: {
-                            Image(systemName: helper.path == nil ? "xmark.circle.fill" : "checkmark.circle.fill")
-                                .foregroundStyle(helper.path == nil ? .red : .green)
-                        }
-                    }
-                    Text("Resources: \(LBEnvironment.resourceRoot)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                    // Counts up once a second from a timer of the engine's own event loop (LAD-8). If it stops, the
-                    // engine's event loop is not running inside SwiftUI's.
-                    Label("Engine event loop: \(heartbeat) ticks", systemImage: heartbeat > 0 ? "waveform.path.ecg" : "hourglass")
-                        .font(.callout.monospacedDigit())
-                        .accessibilityIdentifier("engine-heartbeat")
-                    // Whether the app started the Hub and connected to it (LAD-9). Read again on every tick, as the
-                    // Hub's messages keep arriving.
-                    HubStatusView(tick: heartbeat)
-                    if let tab {
-                        TabStatusView(tab: tab)
-                    }
+            PageView(tab: tab, frameModel: frameModel, cornerRadius: 10)
+                // NB: The page view clips itself to its rounded corners. The shadow goes on a shape behind it, as a
+                //     shadow of the page view would be clipped with it.
+                .background {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(nsColor: .windowBackgroundColor))
+                        .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
                 }
-                .padding(24)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            }
-            .padding([.top, .bottom, .trailing], 8)
+                .padding([.top, .bottom, .trailing], 8)
         }
         .background(Color(red: 0.16, green: 0.35, blue: 0.27))
         .ignoresSafeArea()
@@ -82,6 +58,8 @@ struct BrowserWindowView: View {
 
 private struct SidebarView: View {
     let tab: TabModel?
+    let heartbeat: Int
+    let frameModel: PageFrameModel
     @State private var address = ""
     @FocusState private var addressIsFocused: Bool
 
@@ -138,6 +116,9 @@ private struct SidebarView: View {
                 .disabled(tab == nil)
 
             Spacer()
+
+            EngineStatusPanel(tab: tab, heartbeat: heartbeat, frameModel: frameModel)
+                .padding(.bottom, 10)
         }
         .padding(.horizontal, 10)
     }
@@ -145,17 +126,6 @@ private struct SidebarView: View {
     private func showTabURLUnlessEditing() {
         guard !addressIsFocused else { return }
         address = tab?.url?.absoluteString ?? ""
-    }
-}
-
-private struct PageCard<Content: View>: View {
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        content
-            .background(Color(nsColor: .windowBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
     }
 }
 
@@ -177,17 +147,14 @@ private struct HubStatusView: View {
     let tick: Int
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 3) {
             Label(summary, systemImage: LBHub.state == .connected ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(LBHub.state == .connected ? Color.green : Color.orange)
                 .accessibilityIdentifier("hub-status")
             if LBHub.state == .connected {
                 Text("Profile: \(LBHub.configDirectory ?? "?")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .help(LBHub.configDirectory ?? "?")
                 Text("Hub messages with no handler yet: \(LBHub.unhandledMessageNames.count)")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
                     .accessibilityIdentifier("hub-unhandled-messages")
             }
         }
@@ -211,30 +178,67 @@ private struct HubStatusView: View {
     }
 }
 
-// What the tab reports, until the page itself shows in the card (LAD-11).
+// The engine's state, small, at the bottom of the sidebar. Each line keeps its full text for accessibility and in its
+// tooltip, however it is truncated on screen.
+private struct EngineStatusPanel: View {
+    private let helperStatus = HelperStatus.current()
+    let tab: TabModel?
+    let heartbeat: Int
+    let frameModel: PageFrameModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ForEach(helperStatus) { helper in
+                Label {
+                    Text("\(helper.name) \(helper.path ?? "not found")")
+                } icon: {
+                    Image(systemName: helper.path == nil ? "xmark.circle.fill" : "checkmark.circle.fill")
+                        .foregroundStyle(helper.path == nil ? .red : .green)
+                }
+                .help(helper.path ?? "not found")
+            }
+            Text("Resources: \(LBEnvironment.resourceRoot)")
+                .help(LBEnvironment.resourceRoot)
+            // Counts up once a second from a timer of the engine's own event loop (LAD-8). If it stops, the engine's event
+            // loop is not running inside SwiftUI's.
+            Label("Engine event loop: \(heartbeat) ticks", systemImage: heartbeat > 0 ? "waveform.path.ecg" : "hourglass")
+                .accessibilityIdentifier("engine-heartbeat")
+            // Whether the app started the Hub and connected to it (LAD-9). Read again on every tick.
+            HubStatusView(tick: heartbeat)
+            if let tab {
+                TabStatusView(tab: tab)
+            }
+            // What the page view shows (LAD-11), in device pixels.
+            Text(frameModel.hasPresentedFrame
+                ? "frame \(Int(frameModel.presentedFrameSize.width))×\(Int(frameModel.presentedFrameSize.height)) · viewport \(Int(frameModel.viewportSize.width))×\(Int(frameModel.viewportSize.height))"
+                : "no frame yet · viewport \(Int(frameModel.viewportSize.width))×\(Int(frameModel.viewportSize.height))")
+                .accessibilityIdentifier("page-frame")
+        }
+        .font(.system(size: 9).monospacedDigit())
+        .foregroundStyle(.white.opacity(0.6))
+        .lineLimit(1)
+        .truncationMode(.middle)
+    }
+}
+
+// What the tab reports.
 private struct TabStatusView: View {
     let tab: TabModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 4) {
                 if let favicon = tab.favicon {
-                    Image(nsImage: favicon).resizable().frame(width: 16, height: 16)
+                    Image(nsImage: favicon).resizable().frame(width: 10, height: 10)
                         .accessibilityIdentifier("tab-favicon")
                 }
                 Text(tab.title.isEmpty ? "(no title)" : tab.title)
-                    .font(.headline)
                     .accessibilityIdentifier("tab-title")
             }
             Text(tab.url?.absoluteString ?? "(nothing loaded)")
-                .font(.caption.monospaced())
-                .foregroundStyle(.secondary)
                 .accessibilityIdentifier("tab-url")
             Text("view \(tab.viewID) · \(tab.isLoading ? "loading" : "idle") · back \(tab.canGoBack ? "yes" : "no") · forward \(tab.canGoForward ? "yes" : "no") · zoom \(Int((tab.zoomLevel * 100).rounded()))% · \(tab.changeCount) changes")
-                .font(.caption.monospacedDigit())
-                .foregroundStyle(.secondary)
                 .accessibilityIdentifier("tab-state")
         }
-        .padding(.top, 8)
     }
 }
