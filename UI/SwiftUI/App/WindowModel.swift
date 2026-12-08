@@ -234,6 +234,19 @@ final class WindowModel {
 
     // MARK: Switching tabs
 
+    // The bookmark editor sheet on this window, while it shows (LAD-31).
+    var bookmarkEditor: BookmarkEditorRequest?
+
+    // ⌘D and the address field's star: a new bookmark of the page, or its bookmark to edit.
+    func toggleBookmarkEditor() {
+        guard let tab = selectedTab, let url = tab.url else { return }
+        if let bookmark = LBBookmarks.bookmark(for: url) {
+            bookmarkEditor = BookmarkEditorRequest(kind: .editBookmark(bookmark))
+        } else {
+            bookmarkEditor = BookmarkEditorRequest(kind: .addPage(tab))
+        }
+    }
+
     // Gives the keyboard to the page shown, as after the find bar closes.
     func focusPage() {
         guard let nsWindow, let contentView = nsWindow.contentView else { return }

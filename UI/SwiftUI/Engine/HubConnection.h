@@ -175,6 +175,9 @@ private:
     HashMap<u64, Function<void(RequestResponse)>> m_requests;
     u64 m_next_request_id { 1 };
     HashMap<u64, String> m_favicon_hashes;
+
+public:
+    Optional<String> favicon_hash(u64 view_id) const { return m_favicon_hashes.get(view_id).copy(); }
 };
 
 }

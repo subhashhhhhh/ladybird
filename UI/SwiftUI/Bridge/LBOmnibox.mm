@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <LibWebView/AutocompleteRanker.h>
 #include <LibWebView/Omnibox.h>
 #include <LibWebView/StringConversionsMacOS.h>
 #include <UI/SwiftUI/Engine/BrowserData.h>
@@ -13,9 +14,32 @@
 
 namespace Ladybird {
 
-// The address field's suggestions, from the history and the search engine, as the Qt frontend's SuggestionProvider
-// makes them.
-// FIXME: Suggest bookmarks too, once the app keeps them (LAD-31).
+// The bookmarks, as the omnibox ranks them: each with the path of folders it's in, as the Qt frontend's Bookmarks.
+static void append_autocomplete_bookmarks(Ladybird::BookmarkStore const& store, Vector<WebView::AutocompleteBookmark>& bookmarks, ReadonlySpan<Ladybird::BookmarkItem> items, Optional<String> const& parent_folder)
+{
+    for (auto const& item : items) {
+        if (item.is_bookmark()) {
+            auto const& bookmark = item.bookmark();
+            bookmarks.append({
+                .url = bookmark.url.serialize(URL::ExcludeFragment::Yes),
+                .title = bookmark.title,
+                .folder = parent_folder,
+                .favicon_png = bookmark.favicon_hash.has_value() ? store.favicon_png(*bookmark.favicon_hash) : OptionalNone {},
+            });
+            continue;
+        }
+        auto folder = parent_folder;
+        if (item.folder().title.has_value() && !item.folder().title->is_empty()) {
+            folder = parent_folder.has_value()
+                ? MUST(String::formatted("{} / {}", *parent_folder, *item.folder().title))
+                : *item.folder().title;
+        }
+        append_autocomplete_bookmarks(store, bookmarks, item.folder().children, folder);
+    }
+}
+
+// The address field's suggestions, from the bookmarks, the history and the search engine, as the Qt frontend's
+// SuggestionProvider makes them.
 class SwiftUISuggestionProvider final : public WebView::OmniboxSuggestionProvider {
 public:
     AK_ALLOC_WITH_KMALLOC;
@@ -31,7 +55,14 @@ public:
 
     virtual void query(WebView::AutocompleteQueryID query_id, String query, size_t max_suggestions) override
     {
-        m_autocomplete.query_autocomplete_engine(query_id, move(query), max_suggestions);
+        Vector<WebView::AutocompleteSuggestion> bookmarks;
+        if (auto* data = Ladybird::BrowserData::the()) {
+            Vector<WebView::AutocompleteBookmark> all_bookmarks;
+            auto const& store = data->bookmark_store();
+            append_autocomplete_bookmarks(store, all_bookmarks, store.root_items(), {});
+            bookmarks = WebView::rank_bookmark_suggestions(query.bytes_as_string_view().trim_whitespace(), all_bookmarks, WebView::autocomplete_preliminary_limit(max_suggestions));
+        }
+        m_autocomplete.query_autocomplete_engine(query_id, move(query), max_suggestions, move(bookmarks));
     }
 
     virtual void cancel() override { m_autocomplete.cancel_pending_query(); }

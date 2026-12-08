@@ -65,6 +65,8 @@ struct DownloadsButton: View {
                         .font(.system(size: 10, weight: .bold))
                 }
                 .frame(width: 18, height: 18)
+                // NB: The label goes on what the button shows, too: SwiftUI otherwise gave the button no AX description.
+                .accessibilityLabel("Downloads")
                 .frame(width: 26, height: 26)
                 .contentShape(Rectangle())
             }
@@ -72,7 +74,7 @@ struct DownloadsButton: View {
             .foregroundStyle(.white.opacity(0.7))
             .help(summary.tooltip.isEmpty ? "Downloads" : summary.tooltip)
             .accessibilityLabel("Downloads")
-            .accessibilityValue(summary.tooltip)
+            .accessibilityValue(summary.activeCount > 0 ? summary.tooltip : "")
             .accessibilityIdentifier("downloads-button")
         }
     }

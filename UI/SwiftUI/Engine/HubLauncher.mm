@@ -171,7 +171,7 @@ ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)
 
     connection->did_initialize();
     connection->did_change_settings(state_or_error.value().settings_json);
-    BrowserData::create(state_or_error.value().data_directory, state_or_error.value().uses_sql_database);
+    BrowserData::create(state_or_error.value().data_directory, state_or_error.value().config_directory, state_or_error.value().uses_sql_database);
     SwiftUIDownloads::the().set_downloads(state_or_error.value().downloads);
     // NB: Before any window opens, so the first page can be one of them.
     WebUIPages::the().register_pages();

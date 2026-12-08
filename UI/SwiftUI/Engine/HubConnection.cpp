@@ -115,6 +115,8 @@ void SwiftUIHubConnection::view_favicon_change(u64 view_id, Optional<Gfx::Sharea
                 if (auto hash = data->favicon_store().add_favicon(png.release_value()); hash.has_value()) {
                     m_favicon_hashes.set(view_id, *hash);
                     data->history_store().update_favicon(view->state().url, *hash);
+                    // A bookmark of the page shows its newest favicon, as in the Qt frontend.
+                    data->bookmark_store().update_favicon(view->state().url, *hash);
                 }
             }
         }
@@ -499,8 +501,10 @@ void SwiftUIHubConnection::view_load_finish(u64 view_id, URL::URL url)
     auto* data = BrowserData::the();
     if (!view || !data || view->is_private())
         return;
-    if (auto hash = m_favicon_hashes.get(view_id); hash.has_value())
+    if (auto hash = m_favicon_hashes.get(view_id); hash.has_value()) {
         data->history_store().update_favicon(url, *hash);
+        data->bookmark_store().update_favicon(url, *hash);
+    }
 }
 
 void SwiftUIHubConnection::view_visited_page_title_change(u64 view_id, URL::URL url, String title)

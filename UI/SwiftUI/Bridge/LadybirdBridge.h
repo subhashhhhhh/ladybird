@@ -77,6 +77,48 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 @end
 
 // The browser's Hub process, which the app starts and talks to over IPC.
+// A bookmark, or a folder of them (LAD-31), as the browser's bookmark store keeps them: a snapshot, which the store's
+// changes replace.
+@interface LBBookmarkItem : NSObject
+@property (readonly, copy) NSString* identifier;
+@property (readonly) BOOL isFolder;
+// The title, or nil for none (a bookmark then shows its URL, a folder "Untitled").
+@property (readonly, copy, nullable) NSString* title;
+@property (readonly, copy, nullable) NSURL* url;
+@property (readonly, copy) NSArray<LBBookmarkItem*>* children;
+@property (readonly, nullable) NSImage* favicon;
+// The title, or for a bookmark without one its URL.
+@property (readonly, copy) NSString* displayTitle;
+@end
+
+// What about:bookmarks asks of the app, which shows it: a menu for an item, or for a folder's empty space.
+@protocol LBBookmarksPageDelegate
+// The item is nil for the empty space of the folder shown, whose ID is nil for the top level.
+- (void)bookmarksPageShowMenuForItem:(nullable LBBookmarkItem*)item folderID:(nullable NSString*)folderID parentFolderID:(nullable NSString*)parentFolderID;
+- (void)bookmarksPageNewFolderIn:(nullable NSString*)folderID;
+@end
+
+// The browser's bookmarks. Folder IDs of nil mean the top level.
+@interface LBBookmarks : NSObject
+@property (class, readonly, copy) NSArray<LBBookmarkItem*>* rootItems;
++ (nullable LBBookmarkItem*)itemWithID:(NSString*)identifier;
++ (nullable LBBookmarkItem*)bookmarkForURL:(NSURL*)url;
++ (BOOL)isBookmarked:(NSURL*)url;
+// A bookmark of the tab's page, with its title and favicon.
++ (void)addBookmarkForTab:(LBTab*)tab title:(nullable NSString*)title inFolder:(nullable NSString*)folderID;
++ (void)addBookmarkWithURL:(NSURL*)url title:(nullable NSString*)title inFolder:(nullable NSString*)folderID;
++ (NSString*)addFolderWithTitle:(nullable NSString*)title inFolder:(nullable NSString*)folderID;
++ (void)editBookmark:(NSString*)identifier url:(NSURL*)url title:(nullable NSString*)title;
++ (void)editFolder:(NSString*)identifier title:(nullable NSString*)title;
++ (void)moveItem:(NSString*)identifier toFolder:(nullable NSString*)folderID atIndex:(NSInteger)index;
++ (void)removeItem:(NSString*)identifier;
+// The folder an item is in, or nil for the top level.
++ (nullable NSString*)parentFolderIDOfItem:(NSString*)identifier;
+// Called on each change to the bookmarks.
+@property (class, copy, nullable) void (^onChange)(void);
+@property (class, weak, nullable) id<LBBookmarksPageDelegate> pageDelegate;
+@end
+
 // The downloads of the normal or the private session, for the sidebar's downloads button.
 @interface LBDownloadsSummary : NSObject
 @property (readonly) BOOL hasDownloads;

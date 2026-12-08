@@ -16,10 +16,11 @@ namespace Ladybird {
 // NB: Never destroyed, as the other objects the app keeps for its whole life.
 static BrowserData* s_the;
 
-void BrowserData::create(ByteString const& data_directory, bool uses_sql_database)
+void BrowserData::create(ByteString const& data_directory, ByteString const& config_directory, bool uses_sql_database)
 {
     VERIFY(!s_the);
     s_the = new BrowserData(data_directory, uses_sql_database);
+    s_the->m_bookmark_store = make<BookmarkStore>(BookmarkStore::create(LexicalPath::join(config_directory, "Bookmarks.json"sv).string(), *s_the->m_favicon_store));
 }
 
 BrowserData* BrowserData::the()

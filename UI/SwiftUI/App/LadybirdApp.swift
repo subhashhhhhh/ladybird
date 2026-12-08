@@ -143,6 +143,17 @@ private struct TabCommands: Commands {
             Button("Clear Browsing Data…") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:settings#clearBrowsingData")!) }
                 .keyboardShortcut(.delete, modifiers: [.command, .shift])
         }
+        CommandMenu("Bookmarks") {
+            Button(window.flatMap { w in w.selectedTab?.url.map { BookmarksModel.shared.isBookmarked($0) } } == true ? "Edit Bookmark…" : "Bookmark This Page…") {
+                window?.toggleBookmarkEditor()
+            }
+            .keyboardShortcut("d")
+            .disabled(window?.selectedTab?.url == nil)
+            Button("Show All Bookmarks") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:bookmarks")!) }
+                .keyboardShortcut("b", modifiers: [.command, .option])
+            Divider()
+            BookmarkMenuItems(items: BookmarksModel.shared.rootItems)
+        }
         CommandGroup(before: .windowList) {
             Button("Downloads") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:downloads")!) }
                 .keyboardShortcut("l", modifiers: [.command, .option])

@@ -56,6 +56,9 @@ struct BrowserWindowView: View {
                 .id(spaceID)
             }
         }
+        .sheet(item: Binding(get: { window.bookmarkEditor }, set: { window.bookmarkEditor = $0 })) { request in
+            BookmarkEditor(request: request) { window.bookmarkEditor = nil }
+        }
         .alert(
             "Delete “\(window.spaces.first { $0.id == window.spacePendingDeletion }?.name ?? "")”?",
             isPresented: Binding(get: { window.spacePendingDeletion != nil }, set: { if !$0 { window.spacePendingDeletion = nil } })
@@ -347,6 +350,9 @@ private struct SidebarView: View {
                         guard addressIsFocused, text != addressSetByApp, !addressIsComposing else { return }
                         suggestions.textEdited(text, cursorAtEnd: addressCursorIsAtEnd)
                     }
+                if !window.isComposingNewTab, !addressIsFocused {
+                    BookmarkStar(window: window, tab: tab)
+                }
             }
             .padding(.horizontal, 10)
             .frame(height: 32)
@@ -435,6 +441,14 @@ private struct SidebarView: View {
 
             if !window.isPrivate {
                 SpaceSwitcher(window: window)
+            } else {
+                // NB: A private window has no Spaces, but its bookmarks and downloads.
+                HStack(spacing: 4) {
+                    Spacer(minLength: 0)
+                    BookmarksButton(window: window)
+                    DownloadsButton(window: window)
+                }
+                .frame(height: 30)
             }
 
             // For development and the tester's checks: launch with -LadybirdShowEngineStatus YES to show it.
@@ -713,6 +727,7 @@ private struct SpaceSwitcher: View {
             .accessibilityLabel("New Space")
             .accessibilityIdentifier("new-space-button")
             Spacer(minLength: 0)
+            BookmarksButton(window: window)
             DownloadsButton(window: window)
         }
         .frame(height: 30)

@@ -11,6 +11,7 @@
 #include <LibWebView/AutocompleteService.h>
 #include <LibWebView/FaviconStore.h>
 #include <LibWebView/HistoryStore.h>
+#include <UI/Qt/BookmarkStore.h>
 
 namespace Ladybird {
 
@@ -21,11 +22,13 @@ class BrowserData final : public WebView::AutocompleteHost {
 public:
     AK_ALLOC_WITH_KMALLOC;
 
-    static void create(ByteString const& data_directory, bool uses_sql_database);
+    // The bookmarks are in the config directory, as Bookmarks.json, as the Qt frontend keeps them.
+    static void create(ByteString const& data_directory, ByteString const& config_directory, bool uses_sql_database);
     static BrowserData* the();
 
     WebView::HistoryStore& history_store() { return *m_history_store; }
     WebView::FaviconStore& favicon_store() { return *m_favicon_store; }
+    BookmarkStore& bookmark_store() { return *m_bookmark_store; }
 
     virtual WebView::AutocompleteService& autocomplete_service() override { return *m_autocomplete_service; }
     virtual WebView::Settings& autocomplete_settings() override;
@@ -38,6 +41,7 @@ private:
     OwnPtr<WebView::FaviconStore> m_favicon_store;
     OwnPtr<WebView::HistoryStore> m_history_store;
     OwnPtr<WebView::AutocompleteService> m_autocomplete_service;
+    OwnPtr<BookmarkStore> m_bookmark_store;
 };
 
 }

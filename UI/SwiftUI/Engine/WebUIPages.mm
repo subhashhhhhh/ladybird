@@ -20,6 +20,7 @@
 #include <UI/SwiftUI/Engine/WebUIPages.h>
 
 #import <AppKit/AppKit.h>
+#import <UI/SwiftUI/Bridge/LadybirdBridge.h>
 
 namespace Ladybird {
 
@@ -345,9 +346,9 @@ private:
         auto* browser_data = BrowserData::the();
         if (m_is_private == WebView::IsPrivate::Yes || !url.has_value() || !browser_data)
             return;
-        // FIXME: What was typed to reach a bookmarked page stays, so the omnibox keeps offering it, once there are
-        //        bookmarks (LAD-31).
-        browser_data->history_store().remove_entry_for_url(*url, WebView::RemoveHistoryEntryEngagements::Yes);
+        // NB: What was typed to reach a bookmarked page stays, so the omnibox keeps offering it.
+        auto remove_engagements = browser_data->bookmark_store().is_bookmarked(*url) ? WebView::RemoveHistoryEntryEngagements::No : WebView::RemoveHistoryEntryEngagements::Yes;
+        browser_data->history_store().remove_entry_for_url(*url, remove_engagements);
     }
 
     void forget_history_site(JsonValue const& data)
@@ -503,6 +504,113 @@ private:
     Vector<u64> m_sent_ids;
 };
 
+// MARK: about:bookmarks, as the Qt frontend's BookmarksPage
+
+static NSString* _Nullable ns_string_or_nil(Optional<String const&> string)
+{
+    return string.has_value() ? ns_string(*string) : nil;
+}
+
+class BookmarksPage final
+    : public WebUIPage
+    , public BookmarkStoreObserver {
+public:
+    BookmarksPage(u64 web_ui_id, BookmarkStore& store)
+        : WebUIPage(web_ui_id)
+        , BookmarkStoreObserver(store)
+        , m_store(store)
+    {
+    }
+
+    virtual void received_message(String const& name, JsonValue const& data) override
+    {
+        if (name == "loadBookmarks"sv)
+            load_bookmarks();
+        else if (name == "moveItem"sv)
+            move_item(data);
+        else if (name == "newFolder"sv)
+            new_folder(data);
+        else if (name == "showContextMenu"sv)
+            show_context_menu(data);
+        else if (name == "importBookmarks"sv && data.is_array())
+            m_store.import_items(data.as_array());
+        else if (name == "exportBookmarks"sv && data.is_string())
+            export_bookmarks(data.as_string());
+    }
+
+private:
+    virtual void bookmarks_changed() override { load_bookmarks(); }
+
+    void load_bookmarks()
+    {
+        auto items = m_store.serialize_items([this](String const& favicon_hash) {
+            return m_store.favicon_png(favicon_hash);
+        });
+        send_message("loadBookmarks"_string, move(items));
+    }
+
+    void move_item(JsonValue const& data)
+    {
+        if (!data.is_object())
+            return;
+        auto const& object = data.as_object();
+        auto id = object.get_string("id"sv);
+        auto index = object.get_integer<size_t>("index"sv);
+        if (!id.has_value() || !index.has_value())
+            return;
+        auto target_folder_id = object.get_string("targetFolderId"sv);
+        m_store.move_item(*id, target_folder_id, *index);
+    }
+
+    void new_folder(JsonValue const& data)
+    {
+        Optional<String const&> target_folder_id;
+        if (data.is_object())
+            target_folder_id = data.as_object().get_string("targetFolderId"sv);
+        [LBBookmarks.pageDelegate bookmarksPageNewFolderIn:ns_string_or_nil(target_folder_id)];
+    }
+
+    // NB: The menu shows at the pointer, where the user right-clicked in the page.
+    void show_context_menu(JsonValue const& data)
+    {
+        if (!data.is_object())
+            return;
+        auto const& object = data.as_object();
+        auto target_folder_id = object.get_string("targetFolderId"sv);
+        LBBookmarkItem* item = nil;
+        if (auto id = object.get_string("id"sv); id.has_value())
+            item = [LBBookmarks itemWithID:ns_string(*id)];
+        [LBBookmarks.pageDelegate bookmarksPageShowMenuForItem:item
+                                                      folderID:ns_string_or_nil(target_folder_id)
+                                                parentFolderID:ns_string_or_nil(object.get_string("parentFolderId"sv))];
+    }
+
+    void export_bookmarks(String const& html)
+    {
+        auto* panel = [NSSavePanel savePanel];
+        panel.title = @"Select save location";
+        panel.nameFieldStringValue = @"bookmarks.html";
+        panel.directoryURL = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory inDomains:NSUserDomainMask].firstObject;
+        auto* contents = [[NSData alloc] initWithBytes:html.bytes().data() length:html.bytes().size()];
+        auto handler = ^(NSModalResponse response) {
+            if (response != NSModalResponseOK || !panel.URL)
+                return;
+            NSError* error = nil;
+            if (![contents writeToURL:panel.URL options:NSDataWritingAtomic error:&error]) {
+                auto* alert = [[NSAlert alloc] init];
+                alert.messageText = [NSString stringWithFormat:@"Unable to export bookmarks: %@", error.localizedDescription];
+                [alert runModal];
+            }
+        };
+        if (auto* window = NSApp.keyWindow ?: NSApp.mainWindow)
+            [panel beginSheetModalForWindow:window completionHandler:handler];
+        else
+            [panel beginWithCompletionHandler:handler];
+    }
+
+    BookmarkStore& m_store;
+};
+
 // MARK: about:version, as the Qt frontend's VersionPage
 
 class VersionPage final : public WebUIPage {
@@ -550,9 +658,11 @@ void WebUIPages::register_page(String host, String title, Factory factory)
     m_factories.set(move(host), move(factory));
 }
 
-// FIXME: about:bookmarks, with bookmarks (LAD-31).
 void WebUIPages::register_pages()
 {
+    register_page("bookmarks"_string, "Bookmarks"_string, [](u64 web_ui_id, WebView::IsPrivate) -> NonnullOwnPtr<WebUIPage> {
+        return make<BookmarksPage>(web_ui_id, BrowserData::the()->bookmark_store());
+    });
     register_page("history"_string, "History"_string, [](u64 web_ui_id, WebView::IsPrivate is_private) -> NonnullOwnPtr<WebUIPage> {
         return make<HistoryPage>(web_ui_id, is_private);
     });
