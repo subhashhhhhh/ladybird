@@ -225,6 +225,13 @@ in_tree() { tree; grep -q -E "^ *$1( .*)? \"$(sed 's/[][\.*^$/]/\\&/g' <<<"$2")\
 not_in_tree() { tree; ! grep -q -F "\"$1\"" "$WORK/tree.txt"; }
 tree_dump() { tree; head -40 "$WORK/tree.txt" | sed 's/^ */&/' | tr '\n' ';' | cut -c1-900; }
 
+KNOWN=0
+# known <name> <detail> <command...>: a gap that isn't the app's; reported, not counted, and passes once fixed.
+known() {
+    local name="$1" detail="$2"; shift 2
+    if "$@" >/dev/null 2>&1; then pass "$name (was a known gap: now fixed)"; else KNOWN=$((KNOWN + 1)); printf '  \033[33mKNOWN\033[0m %s\n       %s\n' "$name" "$detail"; fi
+}
+
 section "1. The page's tree"
 
 relaunch "$B/a11y.html" || fail "app-starts"
@@ -239,6 +246,10 @@ expect "a-labelled-field" "tree: $(tree_dump)" in_tree AXTextField "Name field"
 expect "a-checkbox-named-by-its-label" "tree: $(tree_dump)" bash -c "grep -q -E '^ *AXCheckBox.*Agree' '$WORK/tree.txt'"
 expect "an-image-named-by-its-alt" "tree: $(tree_dump)" in_tree AXImage "Red square"
 expect "a-list" "tree: $(tree_dump)" bash -c "grep -q -E '^ *AXList' '$WORK/tree.txt' && grep -q 'First item' '$WORK/tree.txt'"
+# NB: The engine exposes <input type=checkbox switch> as an unnamed AXGroup without a press action (an engine gap,
+#     not the app's), so assistive apps can't name or toggle it.
+known "a-switch-is-a-named-checkbox" "tree: $(grep -n -i -E 'switch|AXGroup$' "$WORK/tree.txt" | head -3 | tr '\n' ';')" \
+    bash -c "grep -q -E '^ *AX(CheckBox|Switch).*Dark switch' '$WORK/tree.txt'"
 expect "css-hidden-stays-out" "tree has it" not_in_tree "Hidden by CSS"
 expect "aria-hidden-stays-out" "tree has it" not_in_tree "Hidden by ARIA"
 expect "the-heading-comes-before-the-button" "order: $(grep -n -E 'Hello heading|Press me' "$WORK/tree.txt" | cut -d: -f1 | paste -sd ' ' -)" \
@@ -268,7 +279,7 @@ sleep 5 # ReportCrash takes a few seconds to write a report.
 new_reports="$(comm -13 <(echo "$CRASH_REPORTS_BEFORE") <(crash_reports) | paste -sd ' ' -)"
 expect "the-app-never-crashed" "new crash reports in ~/Library/Logs/DiagnosticReports: $new_reports" test -z "$new_reports"
 
-printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
+printf '\n%d passed, %d failed, %d known gaps\n' "$PASSED" "$FAILED" "$KNOWN"
 if [[ $FAILED -gt 0 ]]; then
     printf 'Failed:\n'
     printf '  %s\n' "${FAILED_NAMES[@]}"

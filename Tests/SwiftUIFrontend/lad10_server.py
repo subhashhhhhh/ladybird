@@ -289,6 +289,7 @@ A11Y_PAGE = """<!DOCTYPE html><html lang=en><head><meta charset=utf-8><title>Acc
 <h1>Hello heading</h1><p>Some text here.</p><a href="/b.html">A link</a>
 <button id=b onclick="this.textContent = 'Done'; fetch('/event?kind=click&id=b&v=1'); document.getElementById('live').textContent = 'Saved now'">Press me</button>
 <input aria-label="Name field"><label><input type=checkbox> Agree</label>
+<label><input type=checkbox switch onchange="fetch('/event?kind=switch&id=s&v=' + this.checked)"> Dark switch</label>
 <img src="/red.png" alt="Red square" width=20 height=20>
 <ul><li>First item</li><li>Second item</li></ul>
 <div style="display:none">Hidden by CSS</div><div aria-hidden="true">Hidden by ARIA</div>
