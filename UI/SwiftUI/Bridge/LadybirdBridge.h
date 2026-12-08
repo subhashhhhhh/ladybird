@@ -166,7 +166,11 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)goBack;
 - (void)goForward;
 - (void)reload;
+- (void)reloadBypassingCache;
 - (void)stopLoading;
+// The page's source, in a new tab.
+- (void)viewSource;
+@property (readonly) BOOL canViewSource;
 - (void)zoomIn;
 - (void)zoomOut;
 - (void)resetZoom;
@@ -187,6 +191,8 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (readonly, copy, nullable) NSString* siteForDisplay;
 @property (readonly) BOOL isLoading;
 @property (readonly) BOOL canGoBack;
+@property (readonly) BOOL canUndo;
+@property (readonly) BOOL canRedo;
 @property (readonly) BOOL canGoForward;
 // 1 is 100%.
 @property (readonly) double zoomLevel;

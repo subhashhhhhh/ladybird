@@ -573,6 +573,33 @@ static Color color_from_ns_color(NSColor* color)
         _view->reload();
 }
 
+- (void)reloadBypassingCache
+{
+    if (_view)
+        _view->reload_bypassing_cache();
+}
+
+- (void)viewSource
+{
+    if (_view)
+        _view->view_source();
+}
+
+- (BOOL)canViewSource
+{
+    return _view && _view->state().can_view_source;
+}
+
+- (BOOL)canUndo
+{
+    return _view && _view->state().can_undo;
+}
+
+- (BOOL)canRedo
+{
+    return _view && _view->state().can_redo;
+}
+
 - (void)stopLoading
 {
     if (_view)

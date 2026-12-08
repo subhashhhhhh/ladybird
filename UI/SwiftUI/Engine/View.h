@@ -76,7 +76,19 @@ public:
     void go_back();
     void go_forward();
     void reload();
+    void reload_bypassing_cache();
     void stop_loading();
+    // The page's source, which the Hub opens in a new tab.
+    void view_source();
+    // Editing in the page, as the Edit menu's items do. The page's text selection, which comes back through the
+    // callback (empty for none), is what Copy puts on the clipboard.
+    void undo();
+    void redo();
+    void cut_selection();
+    void paste(bool plain_text_only);
+    void select_all();
+    void request_selected_text(Function<void(Optional<ByteString>)>);
+    void did_get_selected_text(u64 request_id, Optional<ByteString>);
     void zoom_in();
     void zoom_out();
     void reset_zoom();
@@ -215,6 +227,8 @@ private:
 
     u64 m_view_id { 0 };
     bool m_is_private { false };
+    HashMap<u64, Function<void(Optional<ByteString>)>> m_pending_selected_text;
+    u64 m_next_selected_text_request_id { 1 };
     bool m_is_closed { false };
     Hub::ViewState m_state;
     RefPtr<Gfx::Bitmap const> m_favicon;

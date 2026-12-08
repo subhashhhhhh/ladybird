@@ -193,6 +193,66 @@ void SwiftUIView::reload()
         hub->async_view_reload(m_view_id, WebView::BypassCache::No);
 }
 
+void SwiftUIView::reload_bypassing_cache()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_reload(m_view_id, WebView::BypassCache::Yes);
+}
+
+void SwiftUIView::view_source()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_get_source(m_view_id);
+}
+
+void SwiftUIView::undo()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_undo(m_view_id);
+}
+
+void SwiftUIView::redo()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_redo(m_view_id);
+}
+
+void SwiftUIView::cut_selection()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_cut_selection(m_view_id);
+}
+
+void SwiftUIView::paste(bool plain_text_only)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_paste(m_view_id, plain_text_only ? Web::Clipboard::PasteMode::PlainTextOnly : Web::Clipboard::PasteMode::AllMimeTypes);
+}
+
+void SwiftUIView::select_all()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_select_all(m_view_id);
+}
+
+void SwiftUIView::request_selected_text(Function<void(Optional<ByteString>)> on_text)
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub) {
+        on_text({});
+        return;
+    }
+    auto request_id = m_next_selected_text_request_id++;
+    m_pending_selected_text.set(request_id, move(on_text));
+    hub->async_view_request_selected_text(m_view_id, request_id);
+}
+
+void SwiftUIView::did_get_selected_text(u64 request_id, Optional<ByteString> text)
+{
+    if (auto on_text = m_pending_selected_text.take(request_id); on_text.has_value())
+        (*on_text)(move(text));
+}
+
 void SwiftUIView::stop_loading()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())

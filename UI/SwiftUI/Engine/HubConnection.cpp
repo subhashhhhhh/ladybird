@@ -424,6 +424,12 @@ void SwiftUIHubConnection::view_visited_page(u64 view_id, URL::URL url, Optional
     data->history_store().record_visit(url, title, UnixDateTime::now(), transition);
 }
 
+void SwiftUIHubConnection::view_selected_text(u64 view_id, u64 request_id, Optional<ByteString> text)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_get_selected_text(request_id, move(text));
+}
+
 // A page's favicon can come before its load ends, so the history gets it again then, for the page it ended at.
 void SwiftUIHubConnection::view_load_finish(u64 view_id, URL::URL url)
 {

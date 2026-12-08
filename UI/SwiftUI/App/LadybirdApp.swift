@@ -85,6 +85,9 @@ private struct TabCommands: Commands {
             Button("Reload Page") { window?.selectedTab?.reload() }
                 .keyboardShortcut("r")
                 .disabled(window?.selectedTab == nil)
+            Button("Reload Page Without Cache") { window?.selectedTab?.reloadBypassingCache() }
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+                .disabled(window?.selectedTab == nil)
             Button("Stop Loading") { window?.selectedTab?.stopLoading() }
                 .keyboardShortcut(".")
                 .disabled(!(window?.selectedTab?.isLoading ?? false))
@@ -95,6 +98,36 @@ private struct TabCommands: Commands {
             Button("Forward") { window?.selectedTab?.goForward() }
                 .keyboardShortcut("]")
                 .disabled(!(window?.selectedTab?.canGoForward ?? false))
+            Divider()
+            // NB: ⌘=, as + needs Shift on most keyboards.
+            Button("Zoom In") { window?.selectedTab?.zoomIn() }
+                .keyboardShortcut("=")
+                .disabled(window?.selectedTab == nil)
+            Button("Zoom Out") { window?.selectedTab?.zoomOut() }
+                .keyboardShortcut("-")
+                .disabled(window?.selectedTab == nil)
+            Button("Actual Size") { window?.selectedTab?.resetZoom() }
+                .keyboardShortcut("0")
+                .disabled(window?.selectedTab == nil)
+            Divider()
+            Button("View Page Source") { window?.selectedTab?.viewSource() }
+                .keyboardShortcut("u", modifiers: [.command, .option])
+                .disabled(!(window?.selectedTab?.canViewSource ?? false))
+            Divider()
+        }
+        CommandGroup(replacing: .appSettings) {
+            Button("Settings…") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:settings")!) }
+                .keyboardShortcut(",")
+        }
+        CommandMenu("History") {
+            Button("Show All History") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:history")!) }
+                .keyboardShortcut("y")
+            Button("Clear Browsing Data…") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:settings#clearBrowsingData")!) }
+                .keyboardShortcut(.delete, modifiers: [.command, .shift])
+        }
+        CommandGroup(before: .windowList) {
+            Button("Downloads") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:downloads")!) }
+                .keyboardShortcut("l", modifiers: [.command, .option])
             Divider()
         }
         CommandMenu("Tabs") {

@@ -322,6 +322,14 @@ final class TabModel: Identifiable {
         tab.reload()
     }
 
+    func reloadBypassingCache() {
+        leavePage()
+        tab.reloadBypassingCache()
+    }
+
+    func viewSource() { tab.viewSource() }
+    var canViewSource: Bool { tab.canViewSource }
+
     // The user navigates the page themselves, which answers what it asked as cancelled first, so that the page has its
     // answer before it goes. (The Hub tells of the navigation too, through onBrowserInitiatedNavigation, but only once
     // it has started.)

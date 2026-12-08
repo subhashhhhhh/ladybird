@@ -887,6 +887,70 @@ static NSString* plain_string(id string)
     return NSNotFound;
 }
 
+// The Edit menu's items, for the page. Their shortcuts reach the page as keys instead (see performKeyEquivalent:), as a
+// page may handle them itself.
+- (void)copy:(id)sender
+{
+    auto* view = _tab.engineView;
+    if (!view)
+        return;
+    view->request_selected_text([](Optional<ByteString> text) {
+        if (!text.has_value() || text->is_empty())
+            return;
+        auto* pasteboard = NSPasteboard.generalPasteboard;
+        [pasteboard clearContents];
+        [pasteboard setString:[NSString stringWithUTF8String:text->characters()] forType:NSPasteboardTypeString];
+    });
+}
+
+- (void)cut:(id)sender
+{
+    if (auto* view = _tab.engineView)
+        view->cut_selection();
+}
+
+- (void)paste:(id)sender
+{
+    if (auto* view = _tab.engineView)
+        view->paste(false);
+}
+
+- (void)pasteAsPlainText:(id)sender
+{
+    if (auto* view = _tab.engineView)
+        view->paste(true);
+}
+
+- (void)selectAll:(id)sender
+{
+    if (auto* view = _tab.engineView)
+        view->select_all();
+}
+
+- (void)undo:(id)sender
+{
+    if (auto* view = _tab.engineView)
+        view->undo();
+}
+
+- (void)redo:(id)sender
+{
+    if (auto* view = _tab.engineView)
+        view->redo();
+}
+
+- (BOOL)validateMenuItem:(NSMenuItem*)item
+{
+    auto* view = _tab.engineView;
+    if (!view)
+        return NO;
+    if (item.action == @selector(undo:))
+        return view->state().can_undo;
+    if (item.action == @selector(redo:))
+        return view->state().can_redo;
+    return YES;
+}
+
 - (void)doCommandBySelector:(SEL)selector
 {
     // NB: The page runs the command itself from the key event (and ⌃ bindings come with it: see key_event_from_ns).
