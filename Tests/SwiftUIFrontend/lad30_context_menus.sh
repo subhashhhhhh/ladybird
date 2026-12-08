@@ -8,7 +8,7 @@
 # All of it right-clicks, so it takes over the mouse and keyboard and runs only with FOCUS_OK=1, given the user's OK.
 # Menu items are picked by typing their names, then Return. It saves the clipboard first and puts it back after.
 #
-# Not tested: media menus (the test server has no media), and the items that wait for other issues (Save … As,
+# Not tested: media menus (the test server has no media), the dictionary popover itself (another process's window), and the items that wait for other issues (Save … As,
 # Download Linked File, Inspect Element).
 #
 # Usage: Tests/SwiftUIFrontend/lad30_context_menus.sh [build-dir]
@@ -260,6 +260,16 @@ else
     expect "view-page-source-opens-a-tab" "rows $r0 then $(rows)" until_ 5 bash -c "[[ \$('$D' $P count tab-row) -eq $((r0 + 1)) ]]"
     k 1 cmd; sleep 0.5; wait_for 5 tab-title "Context"
 
+    # A word: Look Up first, with no separator after it (as in Qt). ⌃⌘D looks up the word under the pointer.
+    menu_at 130 30
+    expect "a-word-menu-starts-with-look-up" "items '$(items)'" items_are "Look Up|Back(off)|Forward(off)|Reload|-|View Page Source"
+    pick "Look Up"; sleep 1
+    expect "look-up-does-not-crash" "pid $P gone" kill -0 "$P"
+    k escape; front
+    "$X" move "$P" $((px + 130)) $((py + 30)); k d cmd,ctrl; sleep 1
+    expect "control-command-d-does-not-crash" "pid $P gone" kill -0 "$P"
+    k escape; front
+
     # Links.
     menu_at 30 70
     expect "link-menu" "items '$(items)'" items_are "Open Link in New Tab|Open Link in New Window|Open Link in Private Window|-|Copy Link"
@@ -313,7 +323,7 @@ else
     load_ "$B/context.html?sel" "Context"
     sleep 0.5
     menu_at 40 30
-    expect "selected-text-menu-starts-with-copy" "items '$(items)'" items_start "Copy"
+    expect "selected-text-menu-starts-with-look-up-then-copy" "items '$(items)'" items_start "Look Up|Copy"
     pick "Copy"
     expect "copy-copies-the-selection" "clipboard '$(clip)'" until_ 2 is "selectable" clip
 
