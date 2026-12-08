@@ -4,10 +4,13 @@
 # gets the Translate button in the address row, an English page doesn't, and editing the field hides it. The
 # builder must not edit this file. If a check is wrong, message the tester.
 #
-# It works through accessibility in the background. It never picks a download (that opens System Settings) or a
+# It works through accessibility in the background, except the screenshot overlay (FOCUS_OK=1): its captures go to
+# ~/Downloads, and it deletes the ones it makes. It never picks a download (that opens System Settings) or a
 # translation (that may download).
 #
-# Not tested: the menu (it blocks the app while open), a translation itself, Show Original (they need languages the
+# It also checks LAD-43's screenshots: the View item, the overlay, Close, Escape, a visible capture, a dragged area.
+#
+# Not tested: the Translate menu (it blocks the app while open), a translation itself, Show Original (they need languages the
 # user installs).
 #
 # Usage: Tests/SwiftUIFrontend/lad43_translate.sh [build-dir]
@@ -243,6 +246,55 @@ load_ "$B/en.html" "English page"
 expect "leaving-for-an-english-page-hides-it" "translate-button still there" until_ 5 no_tbutton
 
 # The menu is left to a focused run: while an NSMenu tracks, the app answers neither AX nor quit.
+
+section "2. Screenshots"
+
+"$D" "$P" menu-items View 2>/dev/null >"$WORK/view.txt"
+expect "view-has-take-screenshot-after-page-source" "View: $(cut -f1 "$WORK/view.txt" | paste -sd ';' -)" \
+    bash -c "cut -f1 '$WORK/view.txt' | grep -A1 -x 'View Page Source' | tail -1 | grep -q -x 'Take Screenshot…'"
+expect "no-screenshot-overlay-at-first" "screenshot-selection is there" bash -c "! '$D' $P exists screenshot-selection"
+
+if [[ "${FOCUS_OK:-}" != 1 ]]; then
+    echo "  NOT RUN (focused screenshots): opening the overlay needs the app in front. Run with FOCUS_OK=1, with the user's OK."
+else
+    X="$WORK/inputposter"
+    xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/InputPoster.swift" -o "$X" >/dev/null 2>&1 || fail "inputposter-compiles"
+    SHOTS_BEFORE="$(ls "$HOME/Downloads" | grep '^screenshot-.*\.png$' | sort)"
+    new_shots() { comm -13 <(echo "$SHOTS_BEFORE") <(ls "$HOME/Downloads" | grep '^screenshot-.*\.png$' | sort); }
+    trap 'for f in $(new_shots); do rm -f "$HOME/Downloads/$f"; done; cleanup' EXIT
+    "$X" activate "$P" >/dev/null 2>&1; for _ in $(seq 1 40); do [[ "$("$X" frontmost)" == "$P" ]] && break; "$X" activate "$P" >/dev/null 2>&1; sleep 0.25; done
+    overlay() { has screenshot-selection; }
+    no_overlay() { ! has screenshot-selection; }
+    "$D" "$P" menu View "Take Screenshot…" >/dev/null 2>&1
+    expect "take-screenshot-shows-the-overlay" "no screenshot-selection" until_ 3 overlay
+    expect "it-says-what-to-do" "instructions '$(read_ screenshot-instructions)'" is "Drag to select the part of the page to save." read_ screenshot-instructions
+    "$D" "$P" press screenshot-close-button >/dev/null 2>&1
+    expect "close-ends-it" "overlay still up" until_ 3 no_overlay
+    sleep 1
+    expect "close-saves-nothing" "new: $(new_shots | paste -sd ' ' -)" test -z "$(new_shots)"
+    "$D" "$P" menu View "Take Screenshot…" >/dev/null 2>&1; until_ 3 overlay
+    "$X" key "$P" escape; sleep 0.5
+    expect "escape-ends-it" "overlay still up" until_ 3 no_overlay
+    "$D" "$P" menu View "Take Screenshot…" >/dev/null 2>&1; until_ 3 overlay
+    "$D" "$P" press screenshot-visible-button >/dev/null 2>&1
+    expect "capture-visible-saves-a-png" "new: $(new_shots | paste -sd ' ' -)" until_ 10 bash -c "[[ -n \$(comm -13 <(echo \"$SHOTS_BEFORE\") <(ls '$HOME/Downloads' | grep '^screenshot-.*\\.png\$' | sort)) ]]"
+    shot="$(new_shots | head -1)"
+    read -r _ _ pw ph <<<"$(frame page-view)"
+    expect "the-visible-capture-is-the-page-size" "$(sips -g pixelWidth -g pixelHeight "$HOME/Downloads/$shot" 2>/dev/null | tail -2 | tr -s ' ' | paste -sd ' ' -), page ${pw}x${ph} pt" \
+        bash -c "w=\$(sips -g pixelWidth '$HOME/Downloads/$shot' | awk '/pixelWidth/ {print \$2}'); [[ \$w == $pw || \$w == $((pw * 2)) ]]"
+    expect "the-overlay-ends-after-saving" "overlay still up" until_ 3 no_overlay
+    n_shots="$(new_shots | wc -l)"
+    "$D" "$P" menu View "Take Screenshot…" >/dev/null 2>&1; until_ 3 overlay
+    read -r px py _ _ <<<"$(frame page-view)"
+    "$X" drag "$P" $((px + 50)) $((py + 50)) $((px + 250)) $((py + 150)) 20
+    expect "a-drag-saves-that-area" "new: $(new_shots | paste -sd ' ' -)" until_ 10 bash -c "[[ \$(comm -13 <(echo \"$SHOTS_BEFORE\") <(ls '$HOME/Downloads' | grep '^screenshot-.*\\.png\$' | sort) | wc -l) -gt $n_shots ]]"
+    shot2="$(new_shots | tail -1)"
+    expect "the-area-is-the-dragged-size" "$(sips -g pixelWidth -g pixelHeight "$HOME/Downloads/$shot2" 2>/dev/null | tail -2 | tr -s ' ' | paste -sd ' ' -), dragged 200x100 pt" \
+        bash -c "w=\$(sips -g pixelWidth '$HOME/Downloads/$shot2' | awk '/pixelWidth/ {print \$2}'); [[ \$w -ge 196 && \$w -le 204 || \$w -ge 392 && \$w -le 408 ]]"
+    "$D" "$P" menu View "Take Screenshot…" >/dev/null 2>&1; until_ 3 overlay
+    load_ "$B/en.html" "English page"
+    expect "navigating-ends-the-overlay" "overlay still up" until_ 3 no_overlay
+fi
 
 expect "never-crashes" "pid $P gone" kill -0 "$P"
 pid="$P"; quit_
