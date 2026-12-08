@@ -1205,8 +1205,8 @@ final class BrowserController: NSObject, LBTabOpener {
     }
 
     private var windowCloseObserver: NSObjectProtocol?
-    private var windowMainObserver: NSObjectProtocol?
-    // The browser windows that were main, the latest last, so that the one used last is main again after another closes.
+    private var windowMainObservers: [NSObjectProtocol] = []
+    // The browser windows that were main or key, the latest last, so that the one used last is main again after another closes.
     private var recentMainWindows: [WeakWindow] = []
 
     private struct WeakWindow {
@@ -1220,9 +1220,12 @@ final class BrowserController: NSObject, LBTabOpener {
     func install() {
         LBHub.tabOpener = self
         // Whichever window closes, a browser window is the app's main window after it, if one is left.
-        windowMainObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main) { notification in
-            guard let window = notification.object as? NSWindow else { return }
-            MainActor.assumeIsolated { BrowserController.shared.windowDidBecomeMain(window) }
+        // NB: In the background, a new window becomes key but not main, so both count as using it.
+        windowMainObservers = [NSWindow.didBecomeMainNotification, NSWindow.didBecomeKeyNotification].map { name in
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { notification in
+                guard let window = notification.object as? NSWindow else { return }
+                MainActor.assumeIsolated { BrowserController.shared.windowWasUsed(window) }
+            }
         }
         windowCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { notification in
             let closing = notification.object as? NSWindow
@@ -1280,7 +1283,7 @@ final class BrowserController: NSObject, LBTabOpener {
     }
 
     // The frontmost browser window left, as AppKit orders them, is made main.
-    private func windowDidBecomeMain(_ window: NSWindow) {
+    private func windowWasUsed(_ window: NSWindow) {
         guard allWindows.contains(where: { $0.nsWindow === window }) else { return }
         recentMainWindows.removeAll { $0.window == nil || $0.window === window }
         recentMainWindows.append(WeakWindow(window: window))
