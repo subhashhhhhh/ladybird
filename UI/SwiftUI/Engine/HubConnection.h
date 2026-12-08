@@ -6,10 +6,12 @@
 
 #pragma once
 
+#include <AK/HashMap.h>
 #include <AK/HashTable.h>
 #include <AK/OwnPtr.h>
 #include <AK/Vector.h>
 #include <LibWebView/Settings.h>
+#include <LibWebView/SpellChecker.h>
 #include <UI/SwiftUI/HubClientDefaults.h>
 
 namespace Ladybird {
@@ -47,6 +49,9 @@ public:
     Function<void(Vector<URL::URL>, WebView::IsPrivate)> on_open_new_window;
     Function<void(Web::HTML::PreparedNavigationDescriptor, WebView::IsPrivate)> on_open_navigation_in_new_window;
 
+    // The system's spell checker, which the Hub asks to check the text of the page's editable fields.
+    static WebView::SpellChecker& spell_checker();
+
     // The names of the messages that arrived with no handler, in the order they first arrived.
     Vector<StringView> const& ignored_message_names() const { return m_ignored_message_names; }
 
@@ -68,6 +73,7 @@ private:
     virtual void view_cursor_change(u64 view_id, Gfx::Cursor cursor) override;
     virtual void view_enter_tooltip_area(u64 view_id, ByteString tooltip) override;
     virtual void view_leave_tooltip_area(u64 view_id) override;
+    virtual void view_input_method_state_change(u64 view_id) override;
 
     // ^HubClientEndpoint: the system clipboard, which pages copy to and paste from (Engine/Clipboard.mm).
     virtual void app_set_clipboard_text(String text, WebView::Application::ClipboardType type) override;
@@ -110,6 +116,16 @@ private:
     virtual void view_activate_tab(u64 view_id) override;
     virtual void view_close(u64 view_id) override;
 
+    // ^HubClientEndpoint: spell checking, which the Hub asks for each document by a tag of its own.
+    virtual void spell_checker_close_document(i64 document_tag) override;
+    virtual void spell_checker_check(u64 request_id, i64 document_tag, Utf16String text) override;
+    virtual void spell_checker_guesses(u64 request_id, i64 document_tag, Utf16String word) override;
+    virtual void spell_checker_ignore(i64 document_tag, Utf16String word) override;
+    virtual void spell_checker_learn(i64 document_tag, Utf16String word) override;
+    virtual void spell_checker_suggest(u64 request_id, i64 document_tag, Utf16String text, u32 caret_offset) override;
+    virtual void spell_checker_find_text_replacement(u64 request_id, i64 document_tag, Utf16String text) override;
+    WebView::SpellChecker::DocumentTag spell_document_tag(i64 document_tag);
+
     // ^HubClientEndpoint: the settings, as they change.
     // FIXME: The UI changes no settings yet. Once it does, keep its changes that the Hub has not applied yet, as the Qt
     //        frontend's HubConnection::settings_changed does.
@@ -122,6 +138,7 @@ private:
     OwnPtr<WebView::Settings> m_settings;
     HashTable<StringView> m_ignored_messages;
     Vector<StringView> m_ignored_message_names;
+    HashMap<i64, WebView::SpellChecker::DocumentTag> m_spell_document_tags;
 };
 
 }

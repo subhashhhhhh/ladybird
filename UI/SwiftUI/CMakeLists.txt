@@ -72,6 +72,7 @@ set(ladybird_swiftui_shared_qt_files
     Conversions.mm
     ExternalURLHandler.mm
     ScrollbarPreferencesMac.mm
+    SpellCheckerMac.mm
 )
 list(TRANSFORM ladybird_swiftui_shared_qt_files PREPEND "${LADYBIRD_SOURCE_DIR}/UI/Qt/")
 add_library(ladybird_swiftui_shared STATIC ${ladybird_swiftui_shared_qt_files})

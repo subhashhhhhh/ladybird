@@ -15,6 +15,7 @@
 #include <LibWebCommon/WebView/Utilities.h>
 #include <UI/Qt/LaunchURLsMacOS.h>
 #include <UI/Qt/ScrollbarPreferencesMac.h>
+#include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/HubLauncher.h>
 
 #import <AppKit/AppKit.h>
@@ -72,9 +73,11 @@ Hub::UIInfo current_ui_info()
     info.supports_picture_in_picture = false;
     info.has_location_source = false;
     info.has_translator = false;
-    info.has_spell_checker = false;
-    info.spell_checker_learns_for_every_tag = false;
-    info.spell_checker_can_suggest = false;
+    // The system's spell checker (Engine/HubConnection.cpp), which marks misspelled words in the page's text fields.
+    auto& spell_checker = SwiftUIHubConnection::spell_checker();
+    info.has_spell_checker = true;
+    info.spell_checker_learns_for_every_tag = spell_checker.learns_for_every_tag();
+    info.spell_checker_can_suggest = spell_checker.can_suggest();
     info.supports_selection_clipboard = false;
     info.supports_system_menu_bar = true;
     info.supports_vertical_tabs = true;

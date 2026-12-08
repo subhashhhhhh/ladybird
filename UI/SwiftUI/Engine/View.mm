@@ -149,6 +149,7 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_unhandled_key_event = nullptr;
     view->on_cursor_change = nullptr;
     view->on_tooltip_change = nullptr;
+    view->on_input_method_state_change = nullptr;
     view->on_session_history_changed = nullptr;
 
     auto* leaked = view.leak_ptr();
@@ -250,6 +251,18 @@ void SwiftUIView::request_close_preflight(Function<void(bool may_close)> on_comp
     auto request_id = m_next_request_id++;
     m_pending_close_preflights.set(request_id, move(on_complete));
     hub->async_view_request_close_preflight(m_view_id, request_id);
+}
+
+void SwiftUIView::set_marked_text_from_input_method(Utf16String const& text)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
+        hub->async_view_set_marked_text_from_input_method(m_view_id, text);
+}
+
+void SwiftUIView::commit_text_from_input_method(Utf16String const& text, i32 replacement_start, i32 replacement_length)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
+        hub->async_view_commit_text_from_input_method(m_view_id, text, replacement_start, replacement_length);
 }
 
 void SwiftUIView::alert_closed()

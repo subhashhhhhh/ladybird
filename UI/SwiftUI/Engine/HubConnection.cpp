@@ -7,6 +7,7 @@
 #include <AK/Format.h>
 #include <AK/JsonValue.h>
 #include <LibCore/Process.h>
+#include <UI/Qt/SpellCheckerMac.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
 
@@ -214,6 +215,13 @@ void SwiftUIHubConnection::view_request_before_unload(u64 view_id, u64 answer_id
     });
 }
 
+void SwiftUIHubConnection::view_input_method_state_change(u64 view_id)
+{
+    // NB: The Hub sends the view's state, with the new input method state, before this.
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_input_method_state_change)
+        view->on_input_method_state_change();
+}
+
 void SwiftUIHubConnection::view_request_alert(u64 view_id, Utf16String message)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_request_alert)
@@ -316,6 +324,69 @@ void SwiftUIHubConnection::view_close(u64 view_id)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_close_request)
         view->on_close_request();
+}
+
+WebView::SpellChecker& SwiftUIHubConnection::spell_checker()
+{
+    // NB: Leaked, as the app's other static engine objects are, so that it isn't destroyed after the event loop at exit.
+    static WebView::SpellChecker* s_spell_checker = create_platform_spell_checker().leak_ptr();
+    return *s_spell_checker;
+}
+
+// As in the Qt frontend's HubConnection: the Hub picks its own tag for each document, and the system gets a tag of its
+// own the first time one is used.
+WebView::SpellChecker::DocumentTag SwiftUIHubConnection::spell_document_tag(i64 document_tag)
+{
+    return m_spell_document_tags.ensure(document_tag, [] { return spell_checker().create_document_tag(); });
+}
+
+void SwiftUIHubConnection::spell_checker_close_document(i64 document_tag)
+{
+    if (auto native_tag = m_spell_document_tags.take(document_tag); native_tag.has_value())
+        spell_checker().close_document_tag(*native_tag);
+}
+
+// NB: Each answer goes to the connection that is open when it comes, as the system can answer after a reconnect.
+void SwiftUIHubConnection::spell_checker_check(u64 request_id, i64 document_tag, Utf16String text)
+{
+    spell_checker().check(spell_document_tag(document_tag), text, [request_id](Vector<Web::SpellingError> errors) {
+        if (auto* hub = the_if_connected())
+            hub->async_spell_checker_checked(request_id, errors);
+    });
+}
+
+void SwiftUIHubConnection::spell_checker_guesses(u64 request_id, i64 document_tag, Utf16String word)
+{
+    spell_checker().guesses(spell_document_tag(document_tag), word, [request_id](Vector<Utf16String> guesses) {
+        if (auto* hub = the_if_connected())
+            hub->async_spell_checker_guessed(request_id, guesses);
+    });
+}
+
+void SwiftUIHubConnection::spell_checker_ignore(i64 document_tag, Utf16String word)
+{
+    spell_checker().ignore(spell_document_tag(document_tag), word);
+}
+
+void SwiftUIHubConnection::spell_checker_learn(i64 document_tag, Utf16String word)
+{
+    spell_checker().learn(spell_document_tag(document_tag), word);
+}
+
+void SwiftUIHubConnection::spell_checker_suggest(u64 request_id, i64 document_tag, Utf16String text, u32 caret_offset)
+{
+    spell_checker().suggest(spell_document_tag(document_tag), text, caret_offset, [request_id](Optional<Web::WritingSuggestion> suggestion) {
+        if (auto* hub = the_if_connected())
+            hub->async_spell_checker_suggested(request_id, suggestion);
+    });
+}
+
+void SwiftUIHubConnection::spell_checker_find_text_replacement(u64 request_id, i64 document_tag, Utf16String text)
+{
+    spell_checker().find_text_replacement(spell_document_tag(document_tag), text, [request_id](Optional<Web::TextReplacement> replacement) {
+        if (auto* hub = the_if_connected())
+            hub->async_spell_checker_found_text_replacement(request_id, replacement);
+    });
 }
 
 void SwiftUIHubConnection::did_change_settings(StringView settings_json)

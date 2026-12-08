@@ -169,6 +169,15 @@ public:
     // responder. A page shows a caret and focus rings only while it does.
     void set_has_system_focus(bool);
 
+    // Typing through an input method (Chinese, Japanese and Korean, dead keys, the emoji picker, dictation). Marked text
+    // is the composition the input method shows in the page until it commits; committed text replaces it, and may
+    // replace text around the caret too, from replacement_start code units after where the composition starts (or the
+    // caret, without one). The page's editable field, its caret and the text around it are in state().input_method_state,
+    // which on_input_method_state_change tells of.
+    void set_marked_text_from_input_method(Utf16String const&);
+    void commit_text_from_input_method(Utf16String const&, i32 replacement_start, i32 replacement_length);
+    Function<void()> on_input_method_state_change;
+
     // What the pointer should look like over the page, and the tooltip of what is under it.
     Gfx::Cursor const& cursor() const { return m_cursor; }
     Function<void()> on_cursor_change;

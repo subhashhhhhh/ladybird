@@ -9,8 +9,14 @@
 
 #import <QuartzCore/QuartzCore.h>
 
+#include <LibWebView/StringConversionsMacOS.h>
+
 #import "InputEvents.h"
 #import "LBTabInternal.h"
+
+// The page takes typing through the system's input methods, as a text view does.
+@interface LBPageView () <NSTextInputClient>
+@end
 
 // A CALayerHost shows the layer tree that another process commits into a CoreAnimation context, given the context's ID.
 // It is not public API, so the class is looked up and checked before use (as in UI/Qt/WebContentViewMac.mm).
@@ -68,6 +74,17 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     u64 _resizeToken;
     BOOL _pageLagsBehindResize;
     Optional<Core::ElapsedTimer> _sinceLastResize;
+
+    // The input method's composition, shown in the page until it commits, and where it starts in the text around the
+    // caret (see -textAroundCaret).
+    NSString* _markedText;
+    NSRange _markedSelectedRange;
+    NSUInteger _markedTextStart;
+    // While the input method handles a key: the key, and what it did with it.
+    NSEvent* _keyBeingInterpreted;
+    BOOL _keyInsertedItsOwnText;
+    BOOL _keyRanACommand;
+    BOOL _keyWasTakenByInputMethod;
 }
 
 - (instancetype)initWithFrame:(NSRect)frame
@@ -180,6 +197,9 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     view->on_tooltip_change = [weak_self] {
         [weak_self updateTooltip];
     };
+    view->on_input_method_state_change = [weak_self] {
+        [weak_self inputMethodStateChanged];
+    };
     view->request_remote_layer();
     view->update_screen_rects();
     view->set_current_tab_of_window(true);
@@ -205,6 +225,7 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
 
 - (void)detachFromTab
 {
+    [self finishComposition];
     if (_tab.pageView == self)
         _tab.pageView = nil;
     if (auto* view = _tab.engineView) {
@@ -213,6 +234,7 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
         view->on_unhandled_key_event = nullptr;
         view->on_cursor_change = nullptr;
         view->on_tooltip_change = nullptr;
+        view->on_input_method_state_change = nullptr;
         // The tab goes to the background: hidden, and without the keyboard.
         if (_visible)
             view->set_visible(false);
@@ -518,6 +540,8 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
 - (BOOL)resignFirstResponder
 {
     BOOL resigned = [super resignFirstResponder];
+    if (resigned)
+        [self finishComposition];
     // NB: The first responder changes after this returns.
     dispatch_async(dispatch_get_main_queue(), ^{
         [self updateSystemFocus];
@@ -573,12 +597,35 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     }
     auto key_event = Ladybird::key_event_from_ns(Web::KeyEvent::Type::KeyDown, event);
     // Escape stops a page that is loading, as in the Qt frontend.
-    if (key_event.key == Web::UIEvents::KeyCode::Key_Escape && key_event.modifiers == Web::UIEvents::Mod_None && _tab.isLoading) {
+    // NB: Not while composing, which Escape cancels.
+    if (key_event.key == Web::UIEvents::KeyCode::Key_Escape && key_event.modifiers == Web::UIEvents::Mod_None && _tab.isLoading && !self.hasMarkedText) {
         [_tab stopLoading];
         return;
     }
-    // FIXME: Typing through input methods, such as for CJK, emoji and dead keys (M3).
+    // In a text field, the key goes through the input method first, which can take it for its composition (as for
+    // Japanese, a dead key or a held key's accents). A key it lets through, typing itself or running a command such as
+    // moving the caret, goes to the page as a key event, so that the page sees its keydown.
+    if ([self keyGoesThroughInputMethod:event]) {
+        BOOL was_composing = self.hasMarkedText;
+        _keyBeingInterpreted = event;
+        _keyInsertedItsOwnText = NO;
+        _keyRanACommand = NO;
+        _keyWasTakenByInputMethod = NO;
+        [self.inputContext handleEvent:event];
+        _keyBeingInterpreted = nil;
+        if (was_composing || _keyWasTakenByInputMethod || (!_keyInsertedItsOwnText && !_keyRanACommand))
+            return;
+    }
     view->enqueue_key_event(move(key_event));
+}
+
+- (BOOL)keyGoesThroughInputMethod:(NSEvent*)event
+{
+    auto* view = _tab.engineView;
+    if (!view || !view->state().input_method_state.is_enabled || !self.inputContext)
+        return NO;
+    // NB: ⌘ shortcuts are the page's or the browser's, never the input method's.
+    return !(event.modifierFlags & NSEventModifierFlagCommand);
 }
 
 - (void)keyUp:(NSEvent*)event
@@ -611,6 +658,179 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
         view->enqueue_key_event(Ladybird::key_event_from_ns(is_down ? Web::KeyEvent::Type::KeyDown : Web::KeyEvent::Type::KeyUp, event));
     }
     _modifierFlags = event.modifierFlags;
+}
+
+#pragma mark - Input methods
+
+- (void)inputMethodStateChanged
+{
+    auto* view = _tab.engineView;
+    if (!view)
+        return;
+    // The caret moved, so the input method's window moves with it. Leaving the text field ends the composition.
+    if (!view->state().input_method_state.is_enabled && self.hasMarkedText) {
+        _markedText = nil;
+        [self.inputContext discardMarkedText];
+    }
+    [self.inputContext invalidateCharacterCoordinates];
+}
+
+// Commits the composition as it stands, as the page loses the keyboard.
+- (void)finishComposition
+{
+    if (!self.hasMarkedText)
+        return;
+    [self unmarkText];
+    [self.inputContext discardMarkedText];
+}
+
+// The text of the field around the caret, as the engine reports it, and where the caret is in it. Ranges the input
+// method asks about count in this text, in UTF-16 code units, as NSString does.
+- (NSString*)textAroundCaret:(NSUInteger*)caret
+{
+    auto* view = _tab.engineView;
+    if (!view) {
+        *caret = 0;
+        return @"";
+    }
+    auto const& state = view->state().input_method_state;
+    auto* before = WebView::utf16_string_to_ns_string(state.text_before_cursor);
+    *caret = before.length;
+    return [before stringByAppendingString:WebView::utf16_string_to_ns_string(state.text_after_cursor)];
+}
+
+static Utf16String utf16_from_ns(NSString* string)
+{
+    // NB: WebView::ns_string_to_utf16_string() can't take an empty string.
+    if (string.length == 0)
+        return {};
+    return WebView::ns_string_to_utf16_string(string);
+}
+
+static NSString* plain_string(id string)
+{
+    return [string isKindOfClass:NSAttributedString.class] ? [(NSAttributedString*)string string] : (NSString*)string;
+}
+
+- (void)insertText:(id)string replacementRange:(NSRange)replacementRange
+{
+    auto* view = _tab.engineView;
+    if (!view)
+        return;
+    auto* text = plain_string(string);
+    // A key that types its own text, as most do, goes to the page as the key event that it is.
+    if (_keyBeingInterpreted && !self.hasMarkedText && replacementRange.location == NSNotFound && [text isEqualToString:_keyBeingInterpreted.characters]) {
+        _keyInsertedItsOwnText = YES;
+        return;
+    }
+    i32 replacement_start = 0;
+    i32 replacement_length = 0;
+    if (replacementRange.location != NSNotFound) {
+        NSUInteger caret = 0;
+        [self textAroundCaret:&caret];
+        auto start = self.hasMarkedText ? _markedTextStart : caret;
+        replacement_start = static_cast<i32>(static_cast<i64>(replacementRange.location) - static_cast<i64>(start));
+        replacement_length = static_cast<i32>(replacementRange.length);
+    }
+    _markedText = nil;
+    view->commit_text_from_input_method(utf16_from_ns(text), replacement_start, replacement_length);
+    if (_keyBeingInterpreted)
+        _keyWasTakenByInputMethod = YES;
+}
+
+- (void)setMarkedText:(id)string selectedRange:(NSRange)selectedRange replacementRange:(NSRange)replacementRange
+{
+    auto* view = _tab.engineView;
+    if (!view)
+        return;
+    auto* text = plain_string(string);
+    if (!self.hasMarkedText) {
+        NSUInteger caret = 0;
+        [self textAroundCaret:&caret];
+        _markedTextStart = caret;
+    }
+    _markedText = text.length > 0 ? [text copy] : nil;
+    _markedSelectedRange = selectedRange;
+    view->set_marked_text_from_input_method(utf16_from_ns(text));
+    if (_keyBeingInterpreted)
+        _keyWasTakenByInputMethod = YES;
+}
+
+- (void)unmarkText
+{
+    auto* view = _tab.engineView;
+    auto* text = _markedText;
+    _markedText = nil;
+    if (view && text)
+        view->commit_text_from_input_method(utf16_from_ns(text), 0, 0);
+}
+
+- (BOOL)hasMarkedText
+{
+    return _markedText.length > 0;
+}
+
+- (NSRange)markedRange
+{
+    if (!self.hasMarkedText)
+        return NSMakeRange(NSNotFound, 0);
+    return NSMakeRange(_markedTextStart, _markedText.length);
+}
+
+- (NSRange)selectedRange
+{
+    if (self.hasMarkedText)
+        return NSMakeRange(_markedTextStart + _markedSelectedRange.location, _markedSelectedRange.length);
+    NSUInteger caret = 0;
+    [self textAroundCaret:&caret];
+    return NSMakeRange(caret, 0);
+}
+
+- (NSArray<NSAttributedStringKey>*)validAttributesForMarkedText
+{
+    return @[];
+}
+
+- (nullable NSAttributedString*)attributedSubstringForProposedRange:(NSRange)range actualRange:(nullable NSRangePointer)actualRange
+{
+    NSUInteger caret = 0;
+    auto* text = [self textAroundCaret:&caret];
+    auto clipped = NSIntersectionRange(range, NSMakeRange(0, text.length));
+    if (clipped.length == 0 && range.location != text.length)
+        return nil;
+    if (actualRange)
+        *actualRange = clipped;
+    return [[NSAttributedString alloc] initWithString:[text substringWithRange:clipped]];
+}
+
+// Where the input method shows its window: at the caret, on screen.
+- (NSRect)firstRectForCharacterRange:(NSRange)range actualRange:(nullable NSRangePointer)actualRange
+{
+    if (actualRange)
+        *actualRange = range;
+    auto* view = _tab.engineView;
+    auto rect = NSMakeRect(0, 0, 1, 1);
+    if (view) {
+        if (auto const& caret = view->state().input_method_state.caret_rect; caret.has_value()) {
+            auto scale = _devicePixelRatio > 0 ? _devicePixelRatio : 1;
+            rect = NSMakeRect(caret->x().value() / scale, caret->y().value() / scale, max(caret->width().value() / scale, 1.0), max(caret->height().value() / scale, 1.0));
+        }
+    }
+    if (!self.window)
+        return NSZeroRect;
+    return [self.window convertRectToScreen:[self convertRect:rect toView:nil]];
+}
+
+- (NSUInteger)characterIndexForPoint:(NSPoint)point
+{
+    return NSNotFound;
+}
+
+- (void)doCommandBySelector:(SEL)selector
+{
+    // NB: The page runs the command itself from the key event (and ⌃ bindings come with it: see key_event_from_ns).
+    if (_keyBeingInterpreted)
+        _keyRanACommand = YES;
 }
 
 - (void)redispatchUnhandledKeyEvent:(Web::KeyEvent&)key_event
