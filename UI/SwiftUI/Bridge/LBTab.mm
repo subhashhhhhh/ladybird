@@ -9,7 +9,9 @@
 #include <LibURL/Parser.h>
 #include <LibWebView/StringConversionsMacOS.h>
 #include <LibWebView/URL.h>
+#include <LibWebView/ExternalURLHandler.h>
 #include <LibWebView/Utilities.h>
+#include <UI/Qt/ExternalURLHandler.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
 
@@ -816,13 +818,63 @@ struct PendingPermissionPrompt {
     Optional<WebView::SearchEngine> search_engine;
     if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected(); hub && hub->settings())
         search_engine = hub->settings()->search_engine_settings().engine;
-    auto url = WebView::sanitize_url(WebView::ns_string_to_string(input), search_engine, WebView::AppendTLD::No);
+    auto input_string = WebView::ns_string_to_string(input);
+    auto url = WebView::sanitize_url(input_string, search_engine, WebView::AppendTLD::No);
+    // A link for another app, as mailto: or facetime:, goes to that app, as in the Qt frontend's RemoteView (LAD-42).
+    if (auto classified = WebView::classify_user_input(input_string); classified.classification == WebView::UserInputClassification::ExternalURL && classified.url.has_value()) {
+        [self openExternalURLFromUserInput:classified.url.release_value() fallbackURL:url];
+        return YES;
+    }
     if (!url.has_value())
         return NO;
     // NB: As the Qt frontend's Tab::location_edit_return_pressed: the history counts it as a typed visit.
     _view->set_next_history_visit_transition(WebView::HistoryVisitTransition::Omnibox);
     _view->load(*url);
     return YES;
+}
+
+// The app the system has for the link opens it: mailto: at once, as in other browsers, anything else once the user
+// agrees. Without such an app (or with only this browser), what was typed loads as it would otherwise.
+- (void)openExternalURLFromUserInput:(URL::URL)url fallbackURL:(Optional<URL::URL>)fallback_url
+{
+    if (WebView::ExternalURLRequestPolicy::is_denied_scheme(url.scheme()))
+        return;
+    __weak LBTab* weak_self = self;
+    Ladybird::resolve_external_url_handler(url, [weak_self, url, fallback_url](RefPtr<WebView::ExternalURLHandler> handler) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self || !strong_self->_view)
+            return;
+        if (!handler || handler->is_ladybird()) {
+            if (fallback_url.has_value())
+                strong_self->_view->load(*fallback_url);
+            return;
+        }
+        auto application_name = handler->application_name();
+        auto launch = [handler = handler.release_nonnull(), url] {
+            handler->launch(url, [](bool) { });
+        };
+        if (url.scheme() == "mailto"sv) {
+            launch();
+            return;
+        }
+        if (!strong_self.onExternalURLConfirmationRequest)
+            return;
+        auto* application = WebView::string_to_ns_string(application_name);
+        auto* initiator = strong_self->_view->state().url.origin().is_opaque() ? @"This page" : WebView::string_to_ns_string(strong_self->_view->state().url.origin().serialize());
+        auto* title = application.length ? [NSString stringWithFormat:@"Open %@?", application] : @"Open external application?";
+        if (!application.length)
+            application = @"another application";
+        auto* message = [NSString stringWithFormat:@"%@ wants to open a %@ link with %@.", initiator, WebView::string_to_ns_string(url.scheme()), application];
+        auto* open_title = [title isEqualToString:@"Open external application?"] ? @"Open" : [NSString stringWithFormat:@"Open %@", application];
+        auto shared_launch = make_ref_counted<RefCountedAnswer>([launch = move(launch)](bool accepted) {
+            if (accepted)
+                launch();
+        },
+            false);
+        strong_self.onExternalURLConfirmationRequest(title, message, WebView::string_to_ns_string(url.serialize()), open_title, ^(BOOL accepted) {
+            shared_launch->answer(accepted);
+        });
+    });
 }
 
 - (void)goBack
