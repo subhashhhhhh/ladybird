@@ -47,6 +47,7 @@ add_library(ladybird_swiftui_bridge STATIC
     Bridge/LBSession.mm
     Bridge/LBOmnibox.mm
     Bridge/PageContextMenu.mm
+    Engine/WebUIPages.mm
     Bridge/LBTab.mm
     Engine/Clipboard.mm
     Engine/BrowserData.cpp
@@ -74,6 +75,7 @@ set(ladybird_swiftui_shared_qt_files
     # NB: These are built without ARC, as in UI/Qt.
     Conversions.mm
     DictionaryLookup.mm
+    DownloadPresentation.cpp
     ExternalURLHandler.mm
     ScrollbarPreferencesMac.mm
     # NB: This one is built with ARC, as in UI/Qt (see the set_source_files_properties below).
@@ -114,6 +116,7 @@ add_executable(ladybird_swiftui
     App/PageDialogs.swift
     App/AddressSuggestions.swift
     App/FindBar.swift
+    App/DownloadsButton.swift
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES

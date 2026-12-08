@@ -16,6 +16,8 @@
 #include <LibWebView/Settings.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/HubLauncher.h>
+#include <UI/SwiftUI/Engine/WebUIPages.h>
+#include <UI/Qt/DownloadPresentation.h>
 
 #import "LBTabInternal.h"
 #import "LadybirdBridge.h"
@@ -124,6 +126,21 @@ Hub::InitialState const* LBHubInitialState()
         return nullptr;
     return &*s_hub_launch->initial_state;
 }
+
+@implementation LBDownloadsSummary
+
+- (instancetype)initWithState:(Ladybird::DownloadsButtonState const&)state
+{
+    if (!(self = [super init]))
+        return nil;
+    _hasDownloads = state.has_downloads;
+    _activeCount = static_cast<NSInteger>(state.active_download_count);
+    _progress = state.active_download_progress.value_or(-1);
+    _tooltip = [[NSString alloc] initWithBytes:state.tooltip.bytes().data() length:state.tooltip.bytes().size() encoding:NSUTF8StringEncoding] ?: @"";
+    return self;
+}
+
+@end
 
 @implementation LBHub
 
@@ -335,6 +352,32 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
     auto const* hub = Ladybird::SwiftUIHubConnection::the_if_connected();
     auto const& url = hub && hub->settings() ? hub->settings()->new_tab_page_url() : WebView::Settings::default_new_tab_page_url();
     return [NSURL URLWithString:to_ns_string(url.serialize().to_byte_string())] ?: [NSURL URLWithString:@"about:newtab"];
+}
+
++ (LBDownloadsSummary*)downloadsSummaryForPrivate:(BOOL)isPrivate
+{
+    auto downloads = Ladybird::SwiftUIDownloads::the().downloads_of_session(isPrivate ? WebView::IsPrivate::Yes : WebView::IsPrivate::No);
+    auto state = Ladybird::downloads_button_state(downloads);
+    return [[LBDownloadsSummary alloc] initWithState:state];
+}
+
+static void (^s_on_downloads_change)(void);
+static u64 s_downloads_observer_id;
+
++ (void (^)(void))onDownloadsChange
+{
+    return s_on_downloads_change;
+}
+
++ (void)setOnDownloadsChange:(void (^)(void))onDownloadsChange
+{
+    s_on_downloads_change = [onDownloadsChange copy];
+    if (s_downloads_observer_id == 0) {
+        s_downloads_observer_id = Ladybird::SwiftUIDownloads::the().add_observer([](auto const*, auto, auto) {
+            if (s_on_downloads_change)
+                s_on_downloads_change();
+        });
+    }
 }
 
 + (NSArray<NSString*>*)unhandledMessageNames

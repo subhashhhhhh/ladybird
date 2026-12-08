@@ -713,6 +713,7 @@ private struct SpaceSwitcher: View {
             .accessibilityLabel("New Space")
             .accessibilityIdentifier("new-space-button")
             Spacer(minLength: 0)
+            DownloadsButton(window: window)
         }
         .frame(height: 30)
         .accessibilityElement(children: .contain)
@@ -1358,6 +1359,7 @@ private struct HubStatusView: View {
                 Text(verbatim: "Profile: \(LBHub.configDirectory ?? "?")")
                     .help(LBHub.configDirectory ?? "?")
                 Text(verbatim: "Hub messages with no handler yet: \(LBHub.unhandledMessageNames.count)")
+                    .help(LBHub.unhandledMessageNames.joined(separator: ", "))
                     .accessibilityIdentifier("hub-unhandled-messages")
             }
         }

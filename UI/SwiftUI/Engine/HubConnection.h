@@ -141,6 +141,14 @@ private:
     virtual void view_selected_text(u64 view_id, u64 request_id, Optional<ByteString> text) override;
     virtual void view_find_in_page(u64 view_id, size_t current_match_index, Optional<size_t> total_match_count) override;
     virtual void view_request_context_menu(u64 view_id, WebView::ContextMenuRequest request) override;
+    virtual void download_added(Hub::DownloadState download) override;
+    virtual void download_updated(Hub::DownloadState download) override;
+    virtual void download_removed(u64 id, WebView::IsPrivate is_private) override;
+    virtual void app_ask_user_for_download_path(u64 request_id, ByteString file) override;
+    virtual void app_display_download_confirmation_dialog(String download_name, ByteString path) override;
+    virtual void web_ui_opened(u64 web_ui_id, String host, WebView::IsPrivate is_private) override;
+    virtual void web_ui_message(u64 web_ui_id, String name, JsonValue data) override;
+    virtual void web_ui_closed(u64 web_ui_id) override;
     virtual void view_request_dictionary_lookup(u64 view_id, WebView::DictionaryLookup lookup, Gfx::IntPoint position) override;
     virtual void view_visited_page_title_change(u64 view_id, URL::URL url, String title) override;
 

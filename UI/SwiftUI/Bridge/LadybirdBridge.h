@@ -77,6 +77,15 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 @end
 
 // The browser's Hub process, which the app starts and talks to over IPC.
+// The downloads of the normal or the private session, for the sidebar's downloads button.
+@interface LBDownloadsSummary : NSObject
+@property (readonly) BOOL hasDownloads;
+@property (readonly) NSInteger activeCount;
+// From 0 to 1 over the downloads in progress whose size is known, or -1 for none.
+@property (readonly) double progress;
+@property (readonly, copy) NSString* tooltip;
+@end
+
 @interface LBHub : NSObject
 
 // Starts ladybird-hub with the app's command-line arguments (without AppKit's own -NS/-Apple options), and waits for
@@ -114,6 +123,9 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 @property (class, readonly, copy) NSArray<NSString*>* unhandledMessageNames;
 // Opens the tabs the engine asks for. Without one, they close at once.
 @property (class, weak, nullable) id<LBTabOpener> tabOpener;
++ (LBDownloadsSummary*)downloadsSummaryForPrivate:(BOOL)isPrivate;
+// Called on each change to a download.
+@property (class, copy, nullable) void (^onDownloadsChange)(void);
 
 @end
 

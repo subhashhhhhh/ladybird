@@ -10,6 +10,7 @@
 #include <LibCore/Process.h>
 #include <UI/Qt/SpellCheckerMac.h>
 #include <UI/SwiftUI/Engine/BrowserData.h>
+#include <UI/SwiftUI/Engine/WebUIPages.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
 
@@ -446,6 +447,49 @@ void SwiftUIHubConnection::view_request_dictionary_lookup(u64 view_id, WebView::
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_request_dictionary_lookup)
         view->on_request_dictionary_lookup(lookup, position);
+}
+
+void SwiftUIHubConnection::download_added(Hub::DownloadState download)
+{
+    SwiftUIDownloads::the().did_add(download);
+}
+
+void SwiftUIHubConnection::download_updated(Hub::DownloadState download)
+{
+    SwiftUIDownloads::the().did_update(download);
+}
+
+void SwiftUIHubConnection::download_removed(u64 id, WebView::IsPrivate is_private)
+{
+    SwiftUIDownloads::the().did_remove(id, is_private);
+}
+
+void SwiftUIHubConnection::app_ask_user_for_download_path(u64 request_id, ByteString file)
+{
+    ask_user_for_download_path(file, [request_id](Optional<ByteString> path) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_answer_download_path(request_id, move(path));
+    });
+}
+
+void SwiftUIHubConnection::app_display_download_confirmation_dialog(String download_name, ByteString path)
+{
+    display_download_confirmation(download_name, path);
+}
+
+void SwiftUIHubConnection::web_ui_opened(u64 web_ui_id, String host, WebView::IsPrivate is_private)
+{
+    WebUIPages::the().page_opened(web_ui_id, host, is_private);
+}
+
+void SwiftUIHubConnection::web_ui_message(u64 web_ui_id, String name, JsonValue data)
+{
+    WebUIPages::the().page_received_message(web_ui_id, name, data);
+}
+
+void SwiftUIHubConnection::web_ui_closed(u64 web_ui_id)
+{
+    WebUIPages::the().page_closed(web_ui_id);
 }
 
 // A page's favicon can come before its load ends, so the history gets it again then, for the page it ended at.

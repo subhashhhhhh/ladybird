@@ -128,7 +128,14 @@ static void add_open_url_items(NSMenu* menu, u64 view_id, bool is_private, URL::
     });
 }
 
-// FIXME: Download Linked File and Save Link As…, once the app shows downloads (LAD-32).
+static void add_download_item(NSMenu* menu, u64 view_id, NSString* title, URL::URL const& url, bool prompt_for_path, Optional<String> image_mime_type = {})
+{
+    add_item(menu, title, ^{
+        if (auto* connection = hub())
+            connection->async_view_download_url(view_id, url, prompt_for_path, image_mime_type);
+    });
+}
+
 static void add_link_items(NSMenu* menu, u64 view_id, bool is_private, Web::HTML::PreparedNavigationDescriptor const& navigation)
 {
     auto const& url = navigation.url;
@@ -146,6 +153,8 @@ static void add_link_items(NSMenu* menu, u64 view_id, bool is_private, Web::HTML
     add_open_url_items(menu, view_id, is_private, url, navigation);
     add_separator(menu);
     add_copy_url_item(menu, copy_title, url);
+    add_download_item(menu, view_id, @"Download Linked File", url, false);
+    add_download_item(menu, view_id, @"Save Link As…", url, true);
 }
 
 // Text can be edited only in a field, and copied only where there is some.
@@ -287,7 +296,6 @@ static NSMenu* create_selected_text_link_menu(u64 view_id, bool is_private, Cont
     return menu;
 }
 
-// FIXME: Save Image As…, once the app shows downloads (LAD-32).
 static NSMenu* create_image_menu(u64 view_id, bool is_private, ContextMenuRequest const& request)
 {
     auto* menu = [[NSMenu alloc] initWithTitle:@"Image"];
@@ -307,6 +315,7 @@ static NSMenu* create_image_menu(u64 view_id, bool is_private, ContextMenuReques
             connection->async_view_copy_context_menu_image(view_id);
     }, request.image_can_be_copied);
     add_copy_url_item(menu, @"Copy Image Address", navigation.url);
+    add_download_item(menu, view_id, @"Save Image As…", navigation.url, true, request.image_mime_type);
     return menu;
 }
 
