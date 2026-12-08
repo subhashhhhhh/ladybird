@@ -87,6 +87,10 @@ public:
     static WebView::SpellChecker& spell_checker();
     // The system's camera and microphone authorization, as the Qt frontend's CaptureAuthorizerMacOS asks for it.
     static WebView::CaptureAuthorizer& capture_authorizer();
+    static WebView::DefaultBrowser& default_browser();
+    // Whether this is the default browser, as the system says, which the Hub hears of (LAD-42). The app reads it again as
+    // it becomes active, since the user can change it in System Settings at any time.
+    static void refresh_default_browser_status();
     // Tells the Hub the camera's and microphone's authorization again, as when the app becomes active: the user can
     // change them in System Settings at any time.
     void send_capture_authorizations();
@@ -167,6 +171,14 @@ private:
     virtual void capture_request_authorization(WebView::CaptureDevice) override;
     virtual void view_fullscreen_window(u64 view_id) override;
     virtual void app_did_enable_devtools(u16 port) override;
+    virtual void default_browser_make_default() override;
+    virtual void external_url_resolve_handler(u64 request_id, URL::URL url) override;
+    virtual void external_url_launch(u64 handler_id, u64 request_id, URL::URL url) override;
+    virtual void external_url_release_handler(u64 handler_id) override;
+    virtual void view_request_external_url_confirmation(u64 view_id, u64 answer_id, URL::URL url, URL::Origin initiator_origin, String application_name) override;
+    // The apps that open links such as mailto:, by the id the Hub knows them by (LAD-42).
+    HashMap<u64, NonnullRefPtr<WebView::ExternalURLHandler>> m_external_url_handlers;
+    u64 m_next_external_url_handler_id { 1 };
     virtual void app_did_disable_devtools() override;
     virtual void app_gpu_painting_changed(bool gpu_painting_enabled) override;
     virtual void view_web_content_crashed(u64 view_id, WebView::ViewImplementation::WebContentCrashReason) override;

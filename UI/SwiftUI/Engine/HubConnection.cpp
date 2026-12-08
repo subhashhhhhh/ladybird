@@ -9,6 +9,8 @@
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibCore/Process.h>
 #include <LibWebView/MediaSessionPlatformBackendMacOS.h>
+#include <UI/Qt/DefaultBrowserMacOS.h>
+#include <UI/Qt/ExternalURLHandler.h>
 #include <LibWebView/NotificationBackendMacOS.h>
 #include <UI/Qt/CaptureAuthorizerMacOS.h>
 #include <UI/Qt/SpellCheckerMac.h>
@@ -533,6 +535,82 @@ void SwiftUIHubConnection::view_crash_overlay_state_change(u64 view_id, bool)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_change)
         view->on_change();
+}
+
+WebView::DefaultBrowser& SwiftUIHubConnection::default_browser()
+{
+    static auto* default_browser = [] {
+        auto* browser = new DefaultBrowserMacOS;
+        browser->on_status_change = [browser] {
+            if (auto* hub = SwiftUIHubConnection::the_if_connected())
+                hub->async_default_browser_status_changed(browser->status());
+        };
+        return browser;
+    }();
+    return *default_browser;
+}
+
+void SwiftUIHubConnection::refresh_default_browser_status()
+{
+    default_browser().refresh();
+}
+
+// Links such as mailto: and facetime: go to the app the system has for them, as in the Qt frontend (LAD-42).
+void SwiftUIHubConnection::external_url_resolve_handler(u64 request_id, URL::URL url)
+{
+    Ladybird::resolve_external_url_handler(url, [request_id](RefPtr<WebView::ExternalURLHandler> handler) {
+        auto* hub = SwiftUIHubConnection::the_if_connected();
+        if (!hub)
+            return;
+        if (!handler) {
+            hub->async_external_url_handler_resolved(request_id, Optional<u64> {}, String {}, false);
+            return;
+        }
+        auto handler_id = hub->m_next_external_url_handler_id++;
+        auto application_name = handler->application_name();
+        auto is_ladybird = handler->is_ladybird();
+        hub->m_external_url_handlers.set(handler_id, handler.release_nonnull());
+        hub->async_external_url_handler_resolved(request_id, handler_id, move(application_name), is_ladybird);
+    });
+}
+
+void SwiftUIHubConnection::external_url_launch(u64 handler_id, u64 request_id, URL::URL url)
+{
+    auto handler = m_external_url_handlers.get(handler_id);
+    if (!handler.has_value()) {
+        async_external_url_launched(request_id, false);
+        return;
+    }
+    (*handler)->launch(url, [request_id](bool launched) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_external_url_launched(request_id, launched);
+    });
+}
+
+void SwiftUIHubConnection::external_url_release_handler(u64 handler_id)
+{
+    m_external_url_handlers.remove(handler_id);
+}
+
+void SwiftUIHubConnection::view_request_external_url_confirmation(u64 view_id, u64 answer_id, URL::URL url, URL::Origin initiator_origin, String application_name)
+{
+    auto* view = SwiftUIView::find(view_id);
+    if (!view || !view->on_request_external_url_confirmation) {
+        async_view_answer(view_id, answer_id, false);
+        return;
+    }
+    view->on_request_external_url_confirmation(url, initiator_origin, application_name, [view_id, answer_id](bool answer) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_view_answer(view_id, answer_id, answer);
+    });
+}
+
+void SwiftUIHubConnection::default_browser_make_default()
+{
+    default_browser().make_default([](WebView::MakeDefaultBrowserResult const& result) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_default_browser_make_default_finished(result.failed, result.system_message);
+    });
 }
 
 void SwiftUIHubConnection::app_did_enable_devtools(u16 port)

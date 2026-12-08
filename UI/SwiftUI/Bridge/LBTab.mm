@@ -63,17 +63,19 @@ NSImage* LBImageFromBitmap(Gfx::Bitmap const& bitmap)
     return ns_image;
 }
 
-// The answer to a page's beforeunload, which a block can share. It is given once; a second answer is dropped.
+// An answer to the page, which a block can share. It is given once; a second answer is dropped.
 class RefCountedAnswer : public RefCounted<RefCountedAnswer> {
 public:
-    explicit RefCountedAnswer(Function<void(bool)> answer)
+    // An answer the UI never gave is the one given here, so that the page isn't stuck waiting: for beforeunload,
+    // leaving the page, and for opening a link in another app, not opening it.
+    explicit RefCountedAnswer(Function<void(bool)> answer, bool answer_if_never_given = true)
         : m_answer(move(answer))
+        , m_answer_if_never_given(answer_if_never_given)
     {
     }
     ~RefCountedAnswer()
     {
-        // An answer the UI never gave leaves the page, so that the page isn't stuck waiting.
-        answer(true);
+        answer(m_answer_if_never_given);
     }
     void answer(bool leave)
     {
@@ -83,6 +85,7 @@ public:
 
 private:
     Function<void(bool)> m_answer;
+    bool m_answer_if_never_given { true };
 };
 
 @implementation LBWindowPlacement
@@ -657,6 +660,22 @@ struct PendingPermissionPrompt {
         strong_self->_permissionPrompts.append({ request, move(on_outcome) });
         if (strong_self->_permissionPrompts.size() == 1)
             [strong_self permissionPromptsDidChange];
+    };
+    _view->on_request_external_url_confirmation = [weak_self](URL::URL const& url, URL::Origin const& initiator_origin, String const& handler_name, Function<void(bool)> on_complete) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self || !strong_self.onExternalURLConfirmationRequest) {
+            on_complete(false);
+            return;
+        }
+        auto* initiator = initiator_origin.is_opaque() ? @"This page" : WebView::string_to_ns_string(initiator_origin.serialize());
+        auto* application = handler_name.is_empty() ? @"another application" : WebView::string_to_ns_string(handler_name);
+        auto* title = handler_name.is_empty() ? @"Open external application?" : [NSString stringWithFormat:@"Open %@?", application];
+        auto* message = [NSString stringWithFormat:@"%@ wants to open a %@ link with %@.", initiator, WebView::string_to_ns_string(url.scheme()), application];
+        auto* open_title = handler_name.is_empty() ? @"Open" : [NSString stringWithFormat:@"Open %@", application];
+        auto shared_answer = make_ref_counted<RefCountedAnswer>(move(on_complete), false);
+        strong_self.onExternalURLConfirmationRequest(title, message, WebView::string_to_ns_string(url.serialize()), open_title, ^(BOOL accepted) {
+            shared_answer->answer(accepted);
+        });
     };
     _view->on_cancel_permission_prompt = [weak_self](WebView::PermissionPromptRequest const& request) {
         LBTab* strong_self = weak_self;

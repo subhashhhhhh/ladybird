@@ -209,6 +209,12 @@ private struct PageCard: View {
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
             if let tab, !tab.showsCrashScreen {
+                if let confirmation = tab.externalURLConfirmation {
+                    ExternalURLConfirmationCard(tab: tab, confirmation: confirmation)
+                        .id(confirmation.id)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .zIndex(2)
+                }
                 if let prompt = tab.permissionPrompt {
                     PermissionPromptCard(tab: tab, prompt: prompt)
                         .id(ObjectIdentifier(prompt))

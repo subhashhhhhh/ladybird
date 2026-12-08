@@ -173,6 +173,7 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_find_in_page_result = nullptr;
     view->on_request_context_menu = nullptr;
     view->on_request_permission = nullptr;
+    view->on_request_external_url_confirmation = nullptr;
     view->on_finish_handling_mouse_event = nullptr;
     view->on_fullscreen_window = nullptr;
     view->on_exit_fullscreen_window = nullptr;

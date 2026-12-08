@@ -283,3 +283,43 @@ final class NotificationBarsModel {
         showsCPUPaintingBar = false
     }
 }
+
+// A page asks to open a link in another app, as mailto: (LAD-42), as the Qt frontend's question: Cancel is the default,
+// as a page could otherwise open apps with a stray Return.
+struct ExternalURLConfirmationCard: View {
+    let tab: TabModel
+    let confirmation: TabModel.ExternalURLConfirmation
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(verbatim: confirmation.title)
+                .font(.headline)
+                .accessibilityIdentifier("external-url-title")
+            Text(verbatim: confirmation.message)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("external-url-message")
+            Text(verbatim: confirmation.url)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .truncationMode(.middle)
+                .accessibilityIdentifier("external-url-link")
+            HStack {
+                Spacer()
+                Button(confirmation.openTitle) { tab.answerExternalURLConfirmation(true) }
+                    .accessibilityIdentifier("external-url-open-button")
+                Button("Cancel") { tab.answerExternalURLConfirmation(false) }
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("external-url-cancel-button")
+            }
+        }
+        .padding(16)
+        .frame(width: 380)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+        .padding(.top, 24)
+        .onExitCommand { tab.answerExternalURLConfirmation(false) }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("external-url-confirmation")
+    }
+}

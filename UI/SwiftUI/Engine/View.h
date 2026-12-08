@@ -109,6 +109,8 @@ public:
     Function<void(WebView::PermissionPromptRequest const&, Function<void(Web::Permissions::PromptOutcome)>)> on_request_permission;
     // The page no longer asks, as when it navigated away: the prompt for this request goes, unanswered.
     Function<void(WebView::PermissionPromptRequest const&)> on_cancel_permission_prompt;
+    // A page asks to open a link in another app (as mailto:). The answer says whether the user agreed (LAD-42).
+    Function<void(URL::URL const&, URL::Origin const&, String const& application_name, Function<void(bool)>)> on_request_external_url_confirmation;
     void did_show_permission_prompt(WebView::PermissionPromptRequest const&);
     void did_choose_permission_prompt_device(WebView::PermissionPromptRequest const&, ByteString const& device_id);
     // The site settings: a choice for the page's origin, or none to ask again; or all of them reset.

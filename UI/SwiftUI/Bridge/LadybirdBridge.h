@@ -382,6 +382,10 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)exitPointerLock;
 // The text selected in the page, or nil for none.
 - (void)requestSelectedText:(void (^)(NSString* _Nullable text))completion;
+// A page asks to open a link in another app, as mailto: (LAD-42), as the Qt frontend words it: the title ("Open Mail?"),
+// the message ("example.com wants to open a mailto link with Mail."), the link, and the Open button's title. The answer
+// says whether the user agreed. Without a handler set, the answer is no.
+@property (copy, nullable) void (^onExternalURLConfirmationRequest)(NSString* title, NSString* message, NSString* url, NSString* openTitle, void (^answer)(BOOL));
 // The site's permission prompt to show, the first of those waiting, or nil. Changes call onPermissionPromptChange.
 @property (readonly, nullable) LBPermissionPrompt* permissionPrompt;
 @property (copy, nullable) void (^onPermissionPromptChange)(void);

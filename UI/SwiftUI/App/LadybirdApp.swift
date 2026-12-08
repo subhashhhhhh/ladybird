@@ -222,6 +222,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         LBHub.applicationDidBecomeActive()
     }
 
+    // NB: The links and files the browser was launched with went to the Hub before AppKit started (HubLauncher), so
+    //     these are only the ones opened while it runs.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        MainActor.assumeIsolated {
+            BrowserController.shared.openExternalURLs(urls)
+        }
+    }
+
         func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
             let controller = BrowserController.shared

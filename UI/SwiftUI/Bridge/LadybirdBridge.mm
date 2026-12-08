@@ -289,12 +289,15 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
         return;
     // NB: Messages to the Hub arrive in order, so this comes after whatever the windows have asked to show.
     s_hub_launch->connection->async_ui_did_start();
+    Ladybird::SwiftUIHubConnection::refresh_default_browser_status();
 }
 
 + (void)applicationDidBecomeActive
 {
-    if (s_hub_state == LBHubStateConnected)
+    if (s_hub_state == LBHubStateConnected) {
         s_hub_launch->connection->send_capture_authorizations();
+        Ladybird::SwiftUIHubConnection::refresh_default_browser_status();
+    }
 }
 
 + (void)resetPrivateBrowsingSession

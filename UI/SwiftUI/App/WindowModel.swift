@@ -1393,6 +1393,27 @@ final class BrowserController: NSObject, LBTabOpener {
         }
     }
 
+    // Links and files other apps and Finder open with the browser while it runs (LAD-42), as the Qt frontend's
+    // on_open_file: a tab of the normal window used last, in front, or a new window.
+    func openExternalURLs(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        guard let window = lastActiveWindow(isPrivate: false) else {
+            let tabs = urls.compactMap { url -> TabModel? in
+                guard let tab = TabModel(isPrivate: false) else { return nil }
+                tab.load(url)
+                return tab
+            }
+            openWindow(with: tabs, isPrivate: false)
+            NSApp.activate()
+            return
+        }
+        for url in urls {
+            window.openNewTab(url: url)
+        }
+        NSApp.activate()
+        window.nsWindow?.makeKeyAndOrderFront(nil)
+    }
+
     // NB: The site opens in the notification's own session: a private notification never lands in a normal window.
     nonisolated func openURL(fromNotification url: URL, viewID: UInt64, isPrivate: Bool) {
         MainActor.assumeIsolated {

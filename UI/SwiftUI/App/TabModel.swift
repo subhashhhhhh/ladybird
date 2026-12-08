@@ -111,6 +111,16 @@ final class TabModel: Identifiable {
     // "No matches" (nil while there is no query, or the page hasn't answered).
     // The site's permission prompt shown over the page, if any (LAD-35).
     private(set) var permissionPrompt: LBPermissionPrompt?
+    // A page asks to open a link in another app (LAD-42). One at a time: another while one shows is turned down.
+    struct ExternalURLConfirmation: Identifiable {
+        let id = UUID()
+        let title: String
+        let message: String
+        let url: String
+        let openTitle: String
+        let answer: (Bool) -> Void
+    }
+    private(set) var externalURLConfirmation: ExternalURLConfirmation?
     // The page's site, and its permissions, for the site settings popover.
     private(set) var permissionSite: String?
     private(set) var sitePermissions: [LBSitePermission] = []
@@ -207,6 +217,15 @@ final class TabModel: Identifiable {
                 guard let self else { return }
                 self.pointerLockHost = self.tab.pointerLockHost
                 self.onPointerLockChange?()
+            }
+        }
+        tab.onExternalURLConfirmationRequest = { [weak self] title, message, url, openTitle, answer in
+            MainActor.assumeIsolated {
+                guard let self, self.externalURLConfirmation == nil else {
+                    answer(false)
+                    return
+                }
+                self.externalURLConfirmation = ExternalURLConfirmation(title: title, message: message, url: url, openTitle: openTitle, answer: answer)
             }
         }
         tab.onPermissionPromptChange = { [weak self] in
@@ -425,6 +444,12 @@ final class TabModel: Identifiable {
     func findPrevious() {
         guard isFindBarOpen, !findQuery.isEmpty else { return openFindBar() }
         tab.findPreviousMatch()
+    }
+
+    func answerExternalURLConfirmation(_ accepted: Bool) {
+        guard let confirmation = externalURLConfirmation else { return }
+        externalURLConfirmation = nil
+        confirmation.answer(accepted)
     }
 
     func setIsFullscreen(_ isFullscreen: Bool) {
