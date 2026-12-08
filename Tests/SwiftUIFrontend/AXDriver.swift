@@ -54,6 +54,8 @@
 //   AXDriver <pid> window-ids                  prints each window's AXIdentifier, one per line (steady, unlike titles)
 //   AXDriver <pid> cg-windows                  prints the app's on-screen windows from the window server: "layer x y w h
 //                                              name" (menus are layer 101), whatever accessibility shows
+//   AXDriver <pid> screens                     prints each screen's visible frame (no menu bar or Dock) in the same
+//                                              top-left coordinates as frames: "x y w h" (any pid will do)
 //   AXDriver <pid> window-titles               prints each window's title, one per line
 //   AXDriver <pid> app-children                prints the role and title of each of the app's own children (open
 //                                              menus show here), and their items
@@ -411,6 +413,12 @@ case "cg-windows":
         let b = w[kCGWindowBounds as String] as? [String: Any] ?? [:]
         func n(_ k: String) -> Int { Int((b[k] as? Double) ?? Double((b[k] as? Int) ?? 0)) }
         print("\(w[kCGWindowLayer as String] as? Int ?? -1) \(n("X")) \(n("Y")) \(n("Width")) \(n("Height")) \(w[kCGWindowName as String] as? String ?? "")")
+    }
+case "screens":
+    let mainHeight = NSScreen.screens.first?.frame.height ?? 0
+    for screen in NSScreen.screens {
+        let f = screen.visibleFrame
+        print("\(Int(f.minX)) \(Int(mainHeight - f.maxY)) \(Int(f.width)) \(Int(f.height))")
     }
 case "window-titles":
     for window in windows() { print(attribute(window, kAXTitleAttribute) as? String ?? "") }
