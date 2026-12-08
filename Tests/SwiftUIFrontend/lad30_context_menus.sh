@@ -8,8 +8,7 @@
 # All of it right-clicks, so it takes over the mouse and keyboard and runs only with FOCUS_OK=1, given the user's OK.
 # Menu items are picked by typing their names, then Return. It saves the clipboard first and puts it back after.
 #
-# Not tested: media menus (the test server has no media), the dictionary popover itself (another process's window), and the items that wait for other issues (Save … As,
-# Download Linked File, Inspect Element).
+# Not tested: media menus (the test server has no media), the dictionary popover itself (another process's window), and Inspect Element (LAD-45). Downloading is LAD-32's suite.
 #
 # Usage: Tests/SwiftUIFrontend/lad30_context_menus.sh [build-dir]
 
@@ -272,7 +271,7 @@ else
 
     # Links.
     menu_at 30 70
-    expect "link-menu" "items '$(items)'" items_are "Open Link in New Tab|Open Link in New Window|Open Link in Private Window|-|Copy Link"
+    expect "link-menu" "items '$(items)'" items_are "Open Link in New Tab|Open Link in New Window|Open Link in Private Window|-|Copy Link|Download Linked File|Save Link As…"
     pick "Copy Link"
     expect "copy-link-copies-the-address" "clipboard '$(clip)'" until_ 2 is "$B/b.html" clip
     r0="$(rows)"
@@ -296,14 +295,14 @@ else
 
     # Images.
     menu_at 40 200
-    expect "image-menu" "items '$(items)'" items_are "Open Image in New Tab|Open Image|-|Copy Image|Copy Image Address"
+    expect "image-menu" "items '$(items)'" items_are "Open Image in New Tab|Open Image|-|Copy Image|Copy Image Address|Save Image As…"
     pick "Copy Image Address"
     expect "copy-image-address" "clipboard '$(clip)'" until_ 2 is "$B/red.png" clip
     menu_at 40 200; pick "Copy Image"
     expect "copy-image-puts-an-image-on-the-clipboard" "types: $("$X" clipboard-types)" bash -c "'$X' clipboard-types | grep -q -E 'png|tiff'"
     menu_at 120 200
     expect "a-linked-image-has-link-items-first" "items '$(items)'" items_start "Open Link in New Tab|"
-    expect "and-image-items-after" "items '$(items)'" bash -c "[[ \$0 == *'Copy Image Address' ]]" "$(items)"
+    expect "and-image-items-after" "items '$(items)'" bash -c "[[ \$0 == *'Copy Image Address|Save Image As…' ]]" "$(items)"
     close_menu
 
     # A field, and spelling.

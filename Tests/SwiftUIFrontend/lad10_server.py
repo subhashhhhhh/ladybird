@@ -336,6 +336,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # /w/<name>.html: a page titled "<Name> page", for history and suggestions.
             name = path[len("/w/"):-len(".html")]
             return self.send(200, page(f"{name.capitalize()} page", f"<p>{name}</p>"))
+        if path.startswith("/dl/") or path.startswith("/dl-slow/"):
+            # /dl/<name>: 200,000 bytes to download. /dl-slow/<name>: the same, sent over about 4 seconds.
+            body = bytes(i % 251 for i in range(200_000))
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            step = 10_000 if path.startswith("/dl-slow/") else len(body)
+            try:
+                for i in range(0, len(body), step):
+                    self.wfile.write(body[i:i + step]); self.wfile.flush()
+                    if step != len(body): time.sleep(0.2)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
         if path == "/pushed-by-script":
             return self.send(200, page("Pushed (loaded directly)"))
         if path in PAGES and PAGES[path] is not None:
