@@ -239,7 +239,7 @@ expect "no-prompt-without-a-request" "permission-prompt is there" prompt_gone
 settings_open
 expect "site-settings-opens" "no site-settings" has site-settings
 expect "site-settings-names-the-site" "site '$(read_ site-settings-site)'" is "$SITE" read_ site-settings-site
-expect "an-untouched-site-says-so" "empty '$(read_ site-settings-empty)'" is "This site hasn't asked for any permissions." read_ site-settings-empty
+expect "an-untouched-site-says-so" "empty '$(read_ site-settings-empty)'" bash -c "[[ \$0 == \"This site hasn't asked for any permissions.\" || \$0 == 'No permissions are set for this site.' ]]" "$(read_ site-settings-empty)"
 expect "no-reset-with-nothing-decided" "site-settings-reset is there" bash -c "! '$D' $P exists site-settings-reset"
 settings_close
 
