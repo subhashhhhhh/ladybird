@@ -15,6 +15,31 @@ namespace Ladybird {
 
 static SwiftUIHubConnection* s_the;
 
+// For the tester's checks: the last picker requests the UI got, and what spell checking found.
+static Vector<ByteString> s_picker_requests;
+static u64 s_spell_checks;
+static u64 s_spell_checks_answered;
+static u64 s_spelling_errors;
+
+static void note_picker_request(StringView name, bool handled)
+{
+    if (s_picker_requests.size() == 4)
+        s_picker_requests.remove(0);
+    s_picker_requests.append(ByteString::formatted("{}{}", name, handled ? "" : " (no handler, cancelled)"));
+}
+
+ByteString SwiftUIHubConnection::picker_request_log()
+{
+    if (s_picker_requests.is_empty())
+        return "none";
+    return ByteString::join(", "sv, s_picker_requests);
+}
+
+ByteString SwiftUIHubConnection::spell_check_summary()
+{
+    return ByteString::formatted("{} checks, {} answered, {} misspelled", s_spell_checks, s_spell_checks_answered, s_spelling_errors);
+}
+
 SwiftUIHubConnection::SwiftUIHubConnection(NonnullOwnPtr<IPC::Transport> transport)
     : HubClientDefaults(move(transport))
 {
@@ -272,7 +297,9 @@ void SwiftUIHubConnection::view_request_dismiss_dialog(u64 view_id)
 
 void SwiftUIHubConnection::view_request_select_dropdown(u64 view_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)
 {
-    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_select_dropdown)
+    auto* view = SwiftUIView::find(view_id);
+    note_picker_request("select dropdown"sv, view && view->on_request_select_dropdown);
+    if (view && view->on_request_select_dropdown)
         view->on_request_select_dropdown(content_position, minimum_width, move(items));
     else
         async_view_select_dropdown_closed(view_id, {});
@@ -280,7 +307,9 @@ void SwiftUIHubConnection::view_request_select_dropdown(u64 view_id, Gfx::IntPoi
 
 void SwiftUIHubConnection::view_request_file_picker(u64 view_id, Web::HTML::FileFilter accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files)
 {
-    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_file_picker)
+    auto* view = SwiftUIView::find(view_id);
+    note_picker_request("file picker"sv, view && view->on_request_file_picker);
+    if (view && view->on_request_file_picker)
         view->on_request_file_picker(accepted_file_types, allow_multiple_files);
     else
         async_view_file_picker_closed(view_id, {});
@@ -288,7 +317,9 @@ void SwiftUIHubConnection::view_request_file_picker(u64 view_id, Web::HTML::File
 
 void SwiftUIHubConnection::view_request_color_picker(u64 view_id, Color current_color)
 {
-    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_color_picker)
+    auto* view = SwiftUIView::find(view_id);
+    note_picker_request("color picker"sv, view && view->on_request_color_picker);
+    if (view && view->on_request_color_picker)
         view->on_request_color_picker(current_color);
     else
         async_view_color_picker_update(view_id, {}, Web::HTML::ColorPickerUpdateState::Closed);
@@ -296,7 +327,9 @@ void SwiftUIHubConnection::view_request_color_picker(u64 view_id, Color current_
 
 void SwiftUIHubConnection::view_request_date_picker(u64 view_id, Utf16String input_type, Utf16String value, Utf16String minimum, Utf16String maximum)
 {
-    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_date_picker)
+    auto* view = SwiftUIView::find(view_id);
+    note_picker_request("date picker"sv, view && view->on_request_date_picker);
+    if (view && view->on_request_date_picker)
         view->on_request_date_picker(input_type, value, minimum, maximum);
     else
         async_view_date_picker_closed(view_id, {});
@@ -349,7 +382,10 @@ void SwiftUIHubConnection::spell_checker_close_document(i64 document_tag)
 // NB: Each answer goes to the connection that is open when it comes, as the system can answer after a reconnect.
 void SwiftUIHubConnection::spell_checker_check(u64 request_id, i64 document_tag, Utf16String text)
 {
+    ++s_spell_checks;
     spell_checker().check(spell_document_tag(document_tag), text, [request_id](Vector<Web::SpellingError> errors) {
+        ++s_spell_checks_answered;
+        s_spelling_errors += errors.size();
         if (auto* hub = the_if_connected())
             hub->async_spell_checker_checked(request_id, errors);
     });

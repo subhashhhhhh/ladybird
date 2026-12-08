@@ -1343,6 +1343,13 @@ private struct EngineStatusPanel: View {
             // loop is not running inside SwiftUI's.
             Label { Text(verbatim: "Engine event loop: \(heartbeat) ticks") } icon: { Image(systemName: heartbeat > 0 ? "waveform.path.ecg" : "hourglass") }
                 .accessibilityIdentifier("engine-heartbeat")
+            // NB: Read again on every tick, like the heartbeat.
+            Text(verbatim: "picker requests: \(LBHub.pickerRequestLog)")
+                .accessibilityIdentifier("picker-requests")
+            Text(verbatim: "spelling: \(LBHub.spellCheckSummary)")
+                .accessibilityIdentifier("spell-state")
+            Text(verbatim: "keys: \(LBPageView.keyLog)")
+                .accessibilityIdentifier("key-log")
             // Whether the app started the Hub and connected to it (LAD-9). Read again on every tick.
             HubStatusView(tick: heartbeat)
             // Where the session store keeps the windows and tabs for the next launch (LAD-17).

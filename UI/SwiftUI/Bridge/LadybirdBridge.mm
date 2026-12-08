@@ -127,6 +127,16 @@ Hub::InitialState const* LBHubInitialState()
 
 @implementation LBHub
 
++ (NSString*)pickerRequestLog
+{
+    return [NSString stringWithUTF8String:Ladybird::SwiftUIHubConnection::picker_request_log().characters()];
+}
+
++ (NSString*)spellCheckSummary
+{
+    return [NSString stringWithUTF8String:Ladybird::SwiftUIHubConnection::spell_check_summary().characters()];
+}
+
 static __weak id<LBTabOpener> s_tab_opener;
 
 static NSURL* to_ns_url(URL::URL const& url)

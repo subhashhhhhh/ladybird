@@ -89,6 +89,9 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 // Ends the private browsing session: the next private tab starts a new one, without the cookies and storage of the
 // last. Call once no private window is left.
 + (void)resetPrivateBrowsingSession;
+// For the tester's checks: the last picker requests the engine sent, and what spell checking found.
+@property (class, nonatomic, readonly) NSString* pickerRequestLog;
+@property (class, nonatomic, readonly) NSString* spellCheckSummary;
 
 @property (class, readonly) LBHubState state;
 // When the state is LBHubStateEnded, how the Hub ended. Otherwise 0.
@@ -241,6 +244,8 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 // tab its size (in device pixels), its window's size and whether it can be seen, and clips the page to its rounded
 // corners. A resize waits for a frame of the new size, so the page and the window change together.
 @interface LBPageView : NSView
+// For the tester's checks: what happened to the last few keys typed into pages.
+@property (class, nonatomic, readonly) NSString* keyLog;
 
 // The tab whose page this shows, or nil to show nothing.
 @property (nonatomic, nullable) LBTab* tab;

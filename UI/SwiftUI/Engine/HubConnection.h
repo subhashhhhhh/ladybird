@@ -24,6 +24,9 @@ class SwiftUIHubConnection final : public HubClientDefaults {
     C_OBJECT_ABSTRACT(SwiftUIHubConnection)
 
 public:
+    static ByteString picker_request_log();
+    static ByteString spell_check_summary();
+
     explicit SwiftUIHubConnection(NonnullOwnPtr<IPC::Transport>);
     virtual ~SwiftUIHubConnection() override;
 

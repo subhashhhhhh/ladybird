@@ -54,6 +54,20 @@ static Class core_animation_layer_host_class()
 static constexpr auto held_frame_release_wait_limit = AK::Duration::from_milliseconds(50);
 static constexpr int frames_without_resize_that_end_a_resize = 4;
 
+// For the tester's checks: what happened to the last few keys typed into pages.
+static NSMutableArray<NSString*>* s_key_log;
+
+static void note_key(NSEvent* event, NSString* route)
+{
+    if (!s_key_log)
+        s_key_log = [[NSMutableArray alloc] init];
+    auto flags = event.modifierFlags;
+    auto* name = [NSString stringWithFormat:@"%@%@%@%@%@", (flags & NSEventModifierFlagControl) ? @"⌃" : @"", (flags & NSEventModifierFlagOption) ? @"⌥" : @"", (flags & NSEventModifierFlagShift) ? @"⇧" : @"", (flags & NSEventModifierFlagCommand) ? @"⌘" : @"", event.keyCode == 53 ? @"esc" : event.charactersIgnoringModifiers];
+    [s_key_log addObject:[NSString stringWithFormat:@"%@ %@", name, route]];
+    while (s_key_log.count > 5)
+        [s_key_log removeObjectAtIndex:0];
+}
+
 @implementation LBPageView {
     CALayer<LBCoreAnimationLayerHost>* _hostLayer;
     NSSize _viewportSize;
@@ -85,6 +99,12 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     BOOL _keyInsertedItsOwnText;
     BOOL _keyRanACommand;
     BOOL _keyWasTakenByInputMethod;
+    NSString* _lastCommand;
+}
+
++ (NSString*)keyLog
+{
+    return s_key_log.count ? [s_key_log componentsJoinedByString:@"; "] : @"none";
 }
 
 - (instancetype)initWithFrame:(NSRect)frame
@@ -605,6 +625,15 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     // In a text field, the key goes through the input method first, which can take it for its composition (as for
     // Japanese, a dead key or a held key's accents). A key it lets through, typing itself or running a command such as
     // moving the caret, goes to the page as a key event, so that the page sees its keydown.
+    // Escape cancels a composition: what was marked goes, and nothing is typed in its place.
+    // NB: AppKit's own answer to Escape can be to commit what was marked, as it does for a dead key's accent.
+    if (key_event.key == Web::UIEvents::KeyCode::Key_Escape && self.hasMarkedText) {
+        _markedText = nil;
+        [self.inputContext discardMarkedText];
+        view->set_marked_text_from_input_method({});
+        note_key(event, @"canceled the composition");
+        return;
+    }
     if ([self keyGoesThroughInputMethod:event]) {
         BOOL was_composing = self.hasMarkedText;
         _keyBeingInterpreted = event;
@@ -613,8 +642,13 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
         _keyWasTakenByInputMethod = NO;
         [self.inputContext handleEvent:event];
         _keyBeingInterpreted = nil;
-        if (was_composing || _keyWasTakenByInputMethod || (!_keyInsertedItsOwnText && !_keyRanACommand))
+        if (was_composing || _keyWasTakenByInputMethod || (!_keyInsertedItsOwnText && !_keyRanACommand)) {
+            note_key(event, was_composing ? @"went to the composition" : _keyWasTakenByInputMethod ? @"taken by the input method" : @"dropped: no text, no command");
             return;
+        }
+        note_key(event, _keyRanACommand ? [NSString stringWithFormat:@"sent, command %@", _lastCommand] : @"sent, own text");
+    } else {
+        note_key(event, @"sent, past the input method");
     }
     view->enqueue_key_event(move(key_event));
 }
@@ -829,8 +863,10 @@ static NSString* plain_string(id string)
 - (void)doCommandBySelector:(SEL)selector
 {
     // NB: The page runs the command itself from the key event (and ⌃ bindings come with it: see key_event_from_ns).
-    if (_keyBeingInterpreted)
+    if (_keyBeingInterpreted) {
         _keyRanACommand = YES;
+        _lastCommand = NSStringFromSelector(selector);
+    }
 }
 
 - (void)redispatchUnhandledKeyEvent:(Web::KeyEvent&)key_event
