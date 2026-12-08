@@ -403,7 +403,7 @@ else
     "$X" key "$P" $(( $(tiles) + 1 )) cmd
     expect "the-number-after-the-tiles-shows-the-first-row" "tile selected '$(tile_sel)', row '$(sel)'" until_ 3 is 1 sel
     "$X" key "$P" tab ctrl,shift
-    expect "control-shift-tab-from-the-first-row-goes-to-the-last-tile" "tile selected '$(tile_sel)'" until_ 3 is "$(tiles)" tile_sel
+    expect "control-shift-tab-from-the-first-row-goes-to-the-last-tile" "tile selected '$(tile_sel)' of $(tiles), row '$(sel)' of $(rows), url '$(read_ tab-url)'" until_ 3 is "$(tiles)" tile_sel
     # ⌘W on a tile away from home sends it home, and keeps it.
     show_tile "$first_tile"; page_click
     home="$(pinned_line)"; home="${home#pinned }"
@@ -415,10 +415,10 @@ else
     show_tile "$first_tile"
     expect "command-w-on-a-tile-sends-it-home" "url '$(read_ tab-url)', home $home" until_ 10 is "$home" read_ tab-url
     # The Tabs menu item follows the shown tab.
-    "$D" "$P" menu-items Tabs >"$WORK/tabs-menu.txt"
+    sleep 1; "$D" "$P" menu-items Tabs >"$WORK/tabs-menu.txt"
     expect "tabs-menu-says-unpin-on-a-tile" "$(grep -i pin "$WORK/tabs-menu.txt")" grep -q "^Unpin Tab" "$WORK/tabs-menu.txt"
     show_row "$("$D" "$P" read-all tab-row | head -1)"
-    "$D" "$P" menu-items Tabs >"$WORK/tabs-menu.txt"
+    sleep 1; "$D" "$P" menu-items Tabs >"$WORK/tabs-menu.txt"
     expect "tabs-menu-says-pin-on-a-row" "$(grep -i pin "$WORK/tabs-menu.txt")" grep -q "^Pin Tab" "$WORK/tabs-menu.txt"
     # A private window's tiles are never stored.
     "$X" key "$P" n cmd,shift
