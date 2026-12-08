@@ -109,6 +109,10 @@ static constexpr CGFloat swipe_indicator_travel = 16;
     u64 _scrollGesture;
     NSEvent* _latestFingerScrollEvent;
     CAShapeLayer* _swipeIndicator;
+    // While the page holds the pointer: where it was locked, in the view's device pixels and on the screen.
+    BOOL _pointerLocked;
+    Web::DevicePixelPoint _pointerLockPosition;
+    Web::DevicePixelPoint _pointerLockScreenPosition;
     CALayer<LBCoreAnimationLayerHost>* _hostLayer;
     NSSize _viewportSize;
     NSSize _windowSize;
@@ -303,6 +307,11 @@ static constexpr CGFloat swipe_indicator_travel = 16;
         view->on_tooltip_change = nullptr;
         view->on_input_method_state_change = nullptr;
         view->on_finish_handling_mouse_event = nullptr;
+        // A tab that goes to the background lets go of the pointer.
+        if (_pointerLocked) {
+            [self pointerLockDidChange:NO];
+            [_tab exitPointerLock];
+        }
         // The tab goes to the background: hidden, and without the keyboard.
         if (_visible)
             view->set_visible(false);
@@ -1014,8 +1023,65 @@ static NSString* plain_string(id string)
 
 - (void)sendMouseEvent:(NSEvent*)event type:(Web::MouseEvent::Type)type button:(Web::UIEvents::MouseButton)button
 {
-    if (auto* view = _tab.engineView)
-        view->enqueue_mouse_event(Ladybird::mouse_event_from_ns(type, event, self, button));
+    auto* view = _tab.engineView;
+    if (!view)
+        return;
+    auto mouse_event = Ladybird::mouse_event_from_ns(type, event, self, button);
+    if (_pointerLocked) {
+        // NB: A locked pointer stays where it was locked, and its events tell how far the mouse moved, as in the Qt
+        //     frontend. AppKit's deltas are in points, top-down.
+        auto ratio = self.window.backingScaleFactor ?: 1;
+        mouse_event.position = _pointerLockPosition;
+        mouse_event.screen_position = _pointerLockScreenPosition;
+        auto moves = type == Web::MouseEvent::Type::MouseMove;
+        mouse_event.locked_pointer_movement = Gfx::FloatPoint { static_cast<float>(moves ? event.deltaX * ratio : 0), static_cast<float>(moves ? event.deltaY * ratio : 0) };
+    }
+    view->enqueue_mouse_event(move(mouse_event));
+}
+
+#pragma mark - Pointer lock
+
+- (void)pointerLockDidChange:(BOOL)locked
+{
+    if (locked == _pointerLocked)
+        return;
+    // Only the window in front, with the keyboard, can hold the pointer.
+    if (locked && !self.window.isKeyWindow) {
+        [_tab exitPointerLock];
+        return;
+    }
+    _pointerLocked = locked;
+    if (locked) {
+        auto* current = NSApp.currentEvent;
+        auto location = current && current.window == self.window ? [self convertPoint:current.locationInWindow fromView:nil] : [self convertPoint:[self.window mouseLocationOutsideOfEventStream] fromView:nil];
+        auto ratio = self.window.backingScaleFactor ?: 1;
+        _pointerLockPosition = { location.x * ratio, location.y * ratio };
+        auto screen_point = NSEvent.mouseLocation;
+        auto screen_height = NSScreen.screens.firstObject.frame.size.height;
+        _pointerLockScreenPosition = { screen_point.x * ratio, (screen_height - screen_point.y) * ratio };
+        CGAssociateMouseAndMouseCursorPosition(false);
+        CGDisplayHideCursor(kCGDirectMainDisplay);
+    } else {
+        CGAssociateMouseAndMouseCursorPosition(true);
+        CGDisplayShowCursor(kCGDirectMainDisplay);
+    }
+}
+
+- (void)viewWillMoveToWindow:(NSWindow*)newWindow
+{
+    [super viewWillMoveToWindow:newWindow];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSWindowDidResignKeyNotification object:nil];
+    if (newWindow)
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowDidResignKey:) name:NSWindowDidResignKeyNotification object:newWindow];
+}
+
+// A window that loses the keyboard lets go of the pointer at once, and the page hears of it later.
+- (void)windowDidResignKey:(NSNotification*)notification
+{
+    if (!_pointerLocked)
+        return;
+    [self pointerLockDidChange:NO];
+    [_tab exitPointerLock];
 }
 
 - (void)mouseDownWithEvent:(NSEvent*)event

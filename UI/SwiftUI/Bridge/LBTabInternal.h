@@ -23,6 +23,11 @@
 @property (nonatomic) int64_t sessionTabID;
 @end
 
+@interface LBPageView (Internal)
+// The page locked the pointer, or let it go: the cursor hides and stays put, and the mouse's moves go to the page.
+- (void)pointerLockDidChange:(BOOL)locked;
+@end
+
 // What the Hub answered at launch, or null if it isn't connected.
 Hub::InitialState const* _Nullable LBHubInitialState();
 // A tab's history changed: the session store keeps it for the tab's row.

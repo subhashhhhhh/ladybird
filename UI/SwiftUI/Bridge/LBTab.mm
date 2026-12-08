@@ -346,6 +346,7 @@ struct PendingPermissionPrompt {
 };
 
 @implementation LBTab {
+    NSString* _pointerLockHost;
     // The sites' permission prompts, the first shown (LAD-35). Each is answered once.
     Vector<PendingPermissionPrompt> _permissionPrompts;
     LBPermissionPrompt* _permissionPrompt;
@@ -666,6 +667,27 @@ struct PendingPermissionPrompt {
         if (was_shown)
             [strong_self permissionPromptsDidChange];
     };
+    _view->on_fullscreen_window = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self.onFullscreenRequest)
+            strong_self.onFullscreenRequest();
+        else
+            [strong_self denyFullscreen];
+    };
+    _view->on_exit_fullscreen_window = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self.onExitFullscreenRequest)
+            strong_self.onExitFullscreenRequest();
+    };
+    _view->on_pointer_lock_change = [weak_self](bool locked, String const& host) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self)
+            return;
+        strong_self->_pointerLockHost = locked ? (host.is_empty() ? @"This page" : WebView::string_to_ns_string(host)) : nil;
+        [strong_self.pageView pointerLockDidChange:locked];
+        if (strong_self.onPointerLockChange)
+            strong_self.onPointerLockChange();
+    };
     _view->on_request_context_menu = [weak_self](WebView::ContextMenuRequest const& request) {
         LBTab* strong_self = weak_self;
         if (!strong_self || !strong_self->_view)
@@ -800,6 +822,30 @@ struct PendingPermissionPrompt {
 {
     if (_view)
         _view->reload();
+}
+
+- (void)setIsFullscreen:(BOOL)isFullscreen
+{
+    if (_view)
+        _view->set_is_fullscreen(isFullscreen);
+}
+
+- (void)denyFullscreen
+{
+    if (_view)
+        _view->deny_fullscreen_window();
+}
+
+- (void)exitFullscreen
+{
+    if (_view)
+        _view->exit_fullscreen();
+}
+
+- (void)exitPointerLock
+{
+    if (_view && _pointerLockHost)
+        _view->exit_pointer_lock();
 }
 
 - (void)permissionPromptsDidChange

@@ -17,10 +17,80 @@ final class WindowModel {
     private(set) var selectedTabID: UInt64? {
         didSet {
             // A <select>'s dropdown belongs to the page it opened over, and closes when the page isn't shown.
+            // Only the tab on display is full screen: showing another ends it.
+            if oldValue != selectedTabID, fullscreenTabID != nil {
+                exitPageFullscreen(byUser: true)
+            }
             guard oldValue != selectedTabID, let oldValue, let previous = tabs.first(where: { $0.id == oldValue }) else { return }
             previous.closeSelectDropdown(itemID: nil, reason: "tab hidden")
         }
     }
+    // MARK: Full screen (LAD-39)
+
+    // The tab whose page made the window full screen, as the Qt frontend's FullscreenMode. The window comes back as it
+    // was: one the user had made full screen stays so.
+    private(set) var fullscreenTabID: UInt64?
+    private var windowWasFullScreenBeforePage = false
+    var isPageFullscreen: Bool { fullscreenTabID != nil }
+    // Counts the times the notice of full screen or of a locked pointer is to show again.
+    private(set) var accessNoticeCount = 0
+
+    func enterPageFullscreen(_ tab: TabModel) {
+        // NB: Only the tab on display goes full screen. A request from another tab came after the user moved on.
+        guard tab.id == selectedTabID, let nsWindow else {
+            tab.denyFullscreen()
+            return
+        }
+        // Another request from the tab that holds full screen, as from another of its frames.
+        if fullscreenTabID == tab.id {
+            if nsWindow.styleMask.contains(.fullScreen) {
+                windowDidEnterFullScreen()
+            }
+            return
+        }
+        if fullscreenTabID != nil {
+            exitPageFullscreen(byUser: true)
+        }
+        fullscreenTabID = tab.id
+        windowWasFullScreenBeforePage = nsWindow.styleMask.contains(.fullScreen)
+        if windowWasFullScreenBeforePage {
+            windowDidEnterFullScreen()
+        } else {
+            nsWindow.toggleFullScreen(nil)
+        }
+    }
+
+    // The page is told once the window is full screen, so it lays out at the screen's size.
+    func windowDidEnterFullScreen() {
+        guard let id = fullscreenTabID, let tab = tabs.first(where: { $0.id == id }) else { return }
+        tab.setIsFullscreen(true)
+        accessNoticeCount += 1
+    }
+
+    // The page left full screen (as on Escape), or the user did (byUser), as with the window's button or another tab.
+    func exitPageFullscreen(byUser: Bool, requestingTab: TabModel? = nil) {
+        guard let id = fullscreenTabID else { return }
+        if let requestingTab, requestingTab.id != id { return }
+        fullscreenTabID = nil
+        if let tab = tabs.first(where: { $0.id == id }) {
+            if byUser {
+                tab.exitFullscreen()
+            }
+            tab.setIsFullscreen(false)
+        }
+        if !windowWasFullScreenBeforePage, let nsWindow, nsWindow.styleMask.contains(.fullScreen) {
+            nsWindow.toggleFullScreen(nil)
+        }
+    }
+
+    func windowDidExitFullScreen() {
+        // NB: The page is let go of first above, so the window leaving full screen for it ends nothing a second time.
+        if fullscreenTabID != nil {
+            windowWasFullScreenBeforePage = true
+            exitPageFullscreen(byUser: true)
+        }
+    }
+
     // A private window holds only private tabs, and opens only private ones. Set before it has any tab.
     var isPrivate = false
     // A popup's window shows only its page, under a strip with the site, and is as small as the page asks.
@@ -186,6 +256,17 @@ final class WindowModel {
         tab.onCloseRequest = { [weak self, weak tab] in
             guard let self, let tab else { return }
             self.close(tab)
+        }
+        tab.onFullscreenRequest = { [weak self, weak tab] in
+            guard let self, let tab else { return }
+            self.enterPageFullscreen(tab)
+        }
+        tab.onExitFullscreenRequest = { [weak self, weak tab] in
+            guard let self, let tab else { return }
+            self.exitPageFullscreen(byUser: false, requestingTab: tab)
+        }
+        tab.onPointerLockChange = { [weak self] in
+            self?.accessNoticeCount += 1
         }
         tab.onFilePickerRequest = { [weak self, weak tab] allowsMultipleFiles, types in
             guard let self, let tab else { return }

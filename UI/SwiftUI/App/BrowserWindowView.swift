@@ -24,13 +24,19 @@ struct BrowserWindowView: View {
                     .frame(minWidth: 100, minHeight: 100)
             } else {
                 HStack(spacing: 0) {
-                    SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
-                        .frame(width: 240)
+                    // A page that went full screen fills the screen, without the sidebar.
+                    if !window.isPageFullscreen {
+                        SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
+                            .frame(width: 240)
+                    }
 
-                    PageCard(tab: window.selectedTab, window: window, frameModel: frameModel)
-                        .padding([.top, .bottom, .trailing], 8)
+                    PageCard(tab: window.selectedTab, window: window, frameModel: frameModel, cornerRadius: window.isPageFullscreen ? 0 : 10)
+                        .padding([.top, .bottom, .trailing], window.isPageFullscreen ? 0 : 8)
                 }
                 .frame(minWidth: 640, minHeight: 400)
+                .overlay(alignment: .top) {
+                    ExclusiveAccessNotice(window: window)
+                }
             }
         }
         // NB: A private window is purple, so it can't be taken for a normal one.
@@ -186,6 +192,7 @@ private struct PageCard: View {
     let tab: TabModel?
     let window: WindowModel
     let frameModel: PageFrameModel
+    var cornerRadius: CGFloat = 10
 
     var body: some View {
         ZStack {
@@ -194,7 +201,7 @@ private struct PageCard: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("no-tab-hint")
             }
-            PageView(tab: tab, frameModel: frameModel, cornerRadius: 10)
+            PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius)
                 .opacity(tab == nil ? 0 : 1)
             // What the page asks of the user shows over it, and only while its tab is shown.
             if let tab {
@@ -210,16 +217,71 @@ private struct PageCard: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
                 }
                 PageOverlay(tab: tab, window: window)
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // NB: The page view clips itself to its rounded corners. The shadow goes on a shape behind it, as a shadow of
         //     the page view would be clipped with it.
         .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
+            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                 .fill(Color(nsColor: .windowBackgroundColor))
                 .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+        }
+    }
+}
+
+// Says what the site has as it goes full screen or takes the pointer, and how to get it back, as the Qt frontend's
+// ExclusiveAccessToast, for a few seconds.
+private struct ExclusiveAccessNotice: View {
+    let window: WindowModel
+    @State private var isShown = false
+    @State private var hideTask: Task<Void, Never>?
+
+    private var host: String? {
+        if let host = window.selectedTab?.pointerLockHost { return host }
+        guard window.isPageFullscreen else { return nil }
+        return window.selectedTab?.url?.host()
+    }
+
+    private var hasPointer: Bool { window.selectedTab?.pointerLockHost != nil }
+
+    private var message: String {
+        switch (window.isPageFullscreen, hasPointer) {
+        case (true, true): host.map { "\($0) is full screen and has control of your pointer" } ?? "This page is full screen and has control of your pointer"
+        case (false, true): host.map { "\($0) has control of your pointer" } ?? "This page has control of your pointer"
+        default: host.map { "\($0) is now full screen" } ?? "Full screen"
+        }
+    }
+
+    var body: some View {
+        Group {
+            if isShown && (window.isPageFullscreen || hasPointer) {
+                HStack(spacing: 10) {
+                    Text(verbatim: message)
+                    Divider().frame(height: 14)
+                    Text(hasPointer && !window.isPageFullscreen ? "Press Esc to show your cursor" : "Press Esc to exit")
+                        .foregroundStyle(.secondary)
+                }
+                .font(.system(size: 13))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .shadow(radius: 8)
+                .padding(.top, 24)
+                .transition(.move(edge: .top).combined(with: .opacity))
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("exclusive-access-notice")
+            }
+        }
+        .animation(.easeInOut(duration: 0.25), value: isShown)
+        .onChange(of: window.accessNoticeCount) {
+            isShown = true
+            hideTask?.cancel()
+            hideTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(4))
+                if !Task.isCancelled { isShown = false }
+            }
         }
     }
 }
@@ -243,6 +305,7 @@ private struct WindowActivityObserver: NSViewRepresentable {
         weak var model: WindowModel?
         private var observer: NSObjectProtocol?
         private var geometryObservers: [NSObjectProtocol] = []
+        private var fullScreenObservers: [NSObjectProtocol] = []
 
         @objc func closeButtonPressed(_ sender: Any?) {
             model?.requestWindowClose()
@@ -264,6 +327,14 @@ private struct WindowActivityObserver: NSViewRepresentable {
                 closeButton.target = self
                 closeButton.action = #selector(closeButtonPressed(_:))
             }
+            fullScreenObservers = [
+                NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.model?.windowDidEnterFullScreen() }
+                },
+                NotificationCenter.default.addObserver(forName: NSWindow.didExitFullScreenNotification, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.model?.windowDidExitFullScreen() }
+                },
+            ]
             observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let model = self?.model else { return }

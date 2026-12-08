@@ -47,6 +47,7 @@ add_library(ladybird_swiftui_bridge STATIC
     Bridge/LBSession.mm
     Bridge/LBOmnibox.mm
     Bridge/PageContextMenu.mm
+    Bridge/PictureInPicture.mm
     Bridge/LBBookmarks.mm
     Engine/WebUIPages.mm
     Bridge/LBTab.mm

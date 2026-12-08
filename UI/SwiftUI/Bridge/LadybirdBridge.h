@@ -352,6 +352,19 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)findPreviousMatch;
 - (void)endFindInPage;
 @property (copy, nullable) void (^onFindResult)(NSInteger currentMatchIndex, NSInteger totalMatchCount);
+
+// Full screen (LAD-39): the page asks to go full screen, or to leave it. The window answers the first with
+// setIsFullscreen: once it is, or with denyFullscreen. exitFullscreen is the user leaving it, as with the window's button.
+@property (copy, nullable) void (^onFullscreenRequest)(void);
+@property (copy, nullable) void (^onExitFullscreenRequest)(void);
+- (void)setIsFullscreen:(BOOL)isFullscreen;
+- (void)denyFullscreen;
+- (void)exitFullscreen;
+// The site that locked the pointer, while it is locked, for the notice that Escape shows the cursor. Changes call
+// onPointerLockChange.
+@property (readonly, copy, nullable) NSString* pointerLockHost;
+@property (copy, nullable) void (^onPointerLockChange)(void);
+- (void)exitPointerLock;
 // The text selected in the page, or nil for none.
 - (void)requestSelectedText:(void (^)(NSString* _Nullable text))completion;
 // The site's permission prompt to show, the first of those waiting, or nil. Changes call onPermissionPromptChange.

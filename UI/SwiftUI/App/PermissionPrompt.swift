@@ -112,7 +112,7 @@ struct SiteSettingsView: View {
                     .font(.headline)
                     .accessibilityIdentifier("site-settings-site")
                 if tab.sitePermissions.isEmpty {
-                    Text("This site hasn't asked for any permissions.")
+                    Text("No permissions are set for this site.")
                         .font(.system(size: 12))
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("site-settings-empty")

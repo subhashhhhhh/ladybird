@@ -50,6 +50,12 @@ final class TabModel: Identifiable {
 
     // What the page asks of its tab's window: to show the tab, or to close it (window.close()).
     var onActivateRequest: (() -> Void)?
+    // The page asks to go full screen, or to leave it (LAD-39).
+    var onFullscreenRequest: (() -> Void)?
+    var onExitFullscreenRequest: (() -> Void)?
+    // The site holding the pointer, while it does.
+    private(set) var pointerLockHost: String?
+    var onPointerLockChange: (() -> Void)?
     var onCloseRequest: (() -> Void)?
     // The page asks whether to leave it (beforeunload). The window asks the user and answers once: true to leave.
     var onBeforeUnloadRequest: ((@escaping (Bool) -> Void) -> Void)?
@@ -177,6 +183,26 @@ final class TabModel: Identifiable {
                 self.selectDropdown = SelectDropdown(position: position, minimumWidth: minimumWidth, items: items)
                 self.dropdownsOpened += 1
                 self.dropdownLog = "opened \(self.dropdownsOpened), closed \(self.dropdownsClosed)"
+            }
+        }
+        tab.onFullscreenRequest = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if let request = self.onFullscreenRequest {
+                    request()
+                } else {
+                    self.tab.denyFullscreen()
+                }
+            }
+        }
+        tab.onExitFullscreenRequest = { [weak self] in
+            MainActor.assumeIsolated { self?.onExitFullscreenRequest?() }
+        }
+        tab.onPointerLockChange = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.pointerLockHost = self.tab.pointerLockHost
+                self.onPointerLockChange?()
             }
         }
         tab.onPermissionPromptChange = { [weak self] in
@@ -395,6 +421,18 @@ final class TabModel: Identifiable {
     func findPrevious() {
         guard isFindBarOpen, !findQuery.isEmpty else { return openFindBar() }
         tab.findPreviousMatch()
+    }
+
+    func setIsFullscreen(_ isFullscreen: Bool) {
+        tab.setIsFullscreen(isFullscreen)
+    }
+
+    func denyFullscreen() {
+        tab.denyFullscreen()
+    }
+
+    func exitFullscreen() {
+        tab.exitFullscreen()
     }
 
     func answerPermissionPrompt(_ outcome: LBPermissionOutcome, deviceIndex: Int) {

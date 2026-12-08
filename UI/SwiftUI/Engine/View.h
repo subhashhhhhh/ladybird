@@ -26,6 +26,8 @@
 #include <LibWebCommon/HTML/SelectedFile.h>
 #include <LibWebCommon/HTML/WebViewHints.h>
 #include <LibWebCommon/Page/InputEvent.h>
+#include <LibWebCommon/Page/ViewportIsFullscreen.h>
+#include <LibCompositing/PictureInPictureControls.h>
 #include <LibURL/URL.h>
 #include <LibWebView/SessionHistory.h>
 
@@ -245,6 +247,23 @@ public:
     // The page is done with a mouse event, with what the browser kept of it: a scroll with nothing to scroll can swipe.
     Function<void(Web::MouseEvent const&, Web::EventResult)> on_finish_handling_mouse_event;
     void enqueue_pinch_event(Web::PinchEvent);
+
+    // The page asks to go full screen, or to leave it (as on Escape) (LAD-39). The window answers with
+    // set_is_fullscreen once it is, or with deny_fullscreen_window.
+    Function<void()> on_fullscreen_window;
+    Function<void()> on_exit_fullscreen_window;
+    void set_is_fullscreen(bool);
+    void deny_fullscreen_window();
+    // The user left full screen, rather than the page.
+    void exit_fullscreen();
+    // The page locked the pointer, or let it go. The browser gives it up with exit_pointer_lock.
+    Function<void(bool locked, String const& host)> on_pointer_lock_change;
+    void exit_pointer_lock();
+
+    // A Picture-in-Picture window's view (LAD-39): it scales its frames to fit, and the compositor draws its controls.
+    void set_scales_frames_to_fit(bool);
+    void enable_picture_in_picture_controls();
+    Function<void(Compositing::PictureInPictureControl)> on_picture_in_picture_control_activated;
     void release_input(u64 input_id);
     void did_change_cursor(Gfx::Cursor);
     void did_change_tooltip(Optional<ByteString>);

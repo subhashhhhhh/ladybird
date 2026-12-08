@@ -72,7 +72,7 @@ Hub::UIInfo current_ui_info()
     info.interface_color_scheme = is_dark ? Web::CSS::PreferredColorScheme::Dark : Web::CSS::PreferredColorScheme::Light;
 
     // FIXME: Say yes to each of these once the SwiftUI app has it.
-    info.supports_picture_in_picture = false;
+    info.supports_picture_in_picture = true;
     info.has_location_source = Core::GeolocationProvider::is_available();
     // NB: The Hub reads this before it first asks for a position, long before a provider made later could tell it.
     if (info.has_location_source) {

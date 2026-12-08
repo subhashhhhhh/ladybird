@@ -476,6 +476,60 @@ void SwiftUIHubConnection::capture_request_authorization(WebView::CaptureDevice 
     });
 }
 
+void SwiftUIHubConnection::view_picture_in_picture_control_activated(u64 view_id, Compositing::PictureInPictureControl control)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_picture_in_picture_control_activated)
+        view->on_picture_in_picture_control_activated(control);
+}
+
+// The Picture-in-Picture windows are the bridge's (Bridge/PictureInPicture.mm).
+void SwiftUIHubConnection::pip_open(u64 view_id, u64 owner_view_id, Gfx::IntSize video_size)
+{
+    if (!open_picture_in_picture_window(view_id, owner_view_id, video_size))
+        async_pip_did_close(view_id, false);
+}
+
+void SwiftUIHubConnection::pip_hide(u64 view_id)
+{
+    hide_picture_in_picture_window(view_id);
+}
+
+void SwiftUIHubConnection::pip_set_video_size(u64 view_id, Gfx::IntSize video_size)
+{
+    set_picture_in_picture_video_size(view_id, video_size);
+}
+
+void SwiftUIHubConnection::pip_close(u64 view_id)
+{
+    // NB: A window holds the view, which lets the Hub's view go as it goes. With no window, nothing here ever held it.
+    if (!close_picture_in_picture_window(view_id))
+        async_destroy_view(view_id);
+}
+
+void SwiftUIHubConnection::view_fullscreen_window(u64 view_id)
+{
+    auto* view = SwiftUIView::find(view_id);
+    if (view && view->on_fullscreen_window)
+        view->on_fullscreen_window();
+    else
+        async_view_deny_fullscreen_window(view_id);
+}
+
+void SwiftUIHubConnection::view_exit_fullscreen_window(u64 view_id)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_exit_fullscreen_window)
+        view->on_exit_fullscreen_window();
+}
+
+void SwiftUIHubConnection::view_pointer_lock_change(u64 view_id, bool locked, String host)
+{
+    auto* view = SwiftUIView::find(view_id);
+    if (view && view->on_pointer_lock_change)
+        view->on_pointer_lock_change(locked, host);
+    else if (locked)
+        async_view_exit_pointer_lock(view_id);
+}
+
 void SwiftUIHubConnection::view_request_permission(u64 view_id, u64 answer_id, WebView::PermissionPromptRequest request)
 {
     auto* view = SwiftUIView::find(view_id);

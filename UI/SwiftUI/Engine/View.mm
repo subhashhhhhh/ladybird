@@ -150,6 +150,10 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_request_context_menu = nullptr;
     view->on_request_permission = nullptr;
     view->on_finish_handling_mouse_event = nullptr;
+    view->on_fullscreen_window = nullptr;
+    view->on_exit_fullscreen_window = nullptr;
+    view->on_pointer_lock_change = nullptr;
+    view->on_picture_in_picture_control_activated = nullptr;
     view->on_cancel_permission_prompt = nullptr;
     view->on_request_dictionary_lookup = nullptr;
     view->on_unhandled_key_event = nullptr;
@@ -576,6 +580,42 @@ void SwiftUIView::did_finish_handling_mouse_event(u64 input_id, Web::MouseEvent 
         event.browser_data = browser_data.release_value();
     if (on_finish_handling_mouse_event)
         on_finish_handling_mouse_event(event, result);
+}
+
+void SwiftUIView::set_is_fullscreen(bool is_fullscreen)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_is_fullscreen(m_view_id, is_fullscreen ? Web::ViewportIsFullscreen::Yes : Web::ViewportIsFullscreen::No);
+}
+
+void SwiftUIView::deny_fullscreen_window()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_deny_fullscreen_window(m_view_id);
+}
+
+void SwiftUIView::exit_fullscreen()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_exit_fullscreen(m_view_id);
+}
+
+void SwiftUIView::set_scales_frames_to_fit(bool scales_frames_to_fit)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_scales_frames_to_fit(m_view_id, scales_frames_to_fit);
+}
+
+void SwiftUIView::enable_picture_in_picture_controls()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_enable_picture_in_picture_controls(m_view_id);
+}
+
+void SwiftUIView::exit_pointer_lock()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_exit_pointer_lock(m_view_id);
 }
 
 void SwiftUIView::enqueue_pinch_event(Web::PinchEvent event)

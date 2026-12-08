@@ -24,6 +24,12 @@ namespace Ladybird {
 //
 // Unlike the Qt frontend's HubConnection (UI/Qt/HubConnection.cpp), which hands each message to Qt's windows and tabs,
 // this one starts from HubClientDefaults: every message is logged once and ignored until a feature here handles it.
+// The Picture-in-Picture windows (Bridge/PictureInPicture.mm). Each says whether it had (or opened) the window.
+bool open_picture_in_picture_window(u64 view_id, u64 owner_view_id, Gfx::IntSize video_size);
+void hide_picture_in_picture_window(u64 view_id);
+void set_picture_in_picture_video_size(u64 view_id, Gfx::IntSize video_size);
+bool close_picture_in_picture_window(u64 view_id);
+
 class SwiftUIHubConnection final : public HubClientDefaults {
     C_OBJECT_ABSTRACT(SwiftUIHubConnection)
 
@@ -152,6 +158,14 @@ private:
     virtual void view_find_in_page(u64 view_id, size_t current_match_index, Optional<size_t> total_match_count) override;
     virtual void view_request_context_menu(u64 view_id, WebView::ContextMenuRequest request) override;
     virtual void capture_request_authorization(WebView::CaptureDevice) override;
+    virtual void view_fullscreen_window(u64 view_id) override;
+    virtual void view_picture_in_picture_control_activated(u64 view_id, Compositing::PictureInPictureControl) override;
+    virtual void pip_open(u64 view_id, u64 owner_view_id, Gfx::IntSize video_size) override;
+    virtual void pip_hide(u64 view_id) override;
+    virtual void pip_set_video_size(u64 view_id, Gfx::IntSize video_size) override;
+    virtual void pip_close(u64 view_id) override;
+    virtual void view_exit_fullscreen_window(u64 view_id) override;
+    virtual void view_pointer_lock_change(u64 view_id, bool locked, String host) override;
     virtual void view_request_permission(u64 view_id, u64 answer_id, WebView::PermissionPromptRequest request) override;
     virtual void view_cancel_permission_prompt(u64 view_id, WebView::PermissionPromptRequest request) override;
     virtual void app_focus_view_from_notification(u64 view_id) override;
