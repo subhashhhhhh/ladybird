@@ -489,7 +489,8 @@ else
     "$X" key "$P" w cmd; until_ 5 has leave-page-button
     press_ leave-page-button
     expect "leave-closes-the-tab" "rows: $(row_titles)" until_ 5 is "$((n_rows - 1))" rows
-    # <select>.
+    # <select>. (The dialogs above ran in the first tab, which Leave closed: open a tab to switch to.)
+    new_tab "$B/a.html"; until_ 10 is "Page A" read_ tab-title
     new_tab "$B/select.html"; until_ 10 is "Select" read_ tab-title
     click_css 120 35
     expect "a-select-opens-a-dropdown" "no select-dropdown" until_ 5 dropdown
@@ -520,11 +521,17 @@ else
     click_css 120 $(( $(page_h) - 19 )); until_ 5 dropdown
     expect "a-dropdown-at-the-bottom-stays-inside-the-page" "$(frames select-dropdown)" inside select-dropdown
     "$X" key "$P" escape; dropdown_gone
+    expect "unselected-rows-keep-their-names" "rows: $(row_titles)" until_ 5 bash -c "'$D' $P read-all tab-row | grep -q -x 'Page A'"
+    a_row="$(( $(rows) - 1 ))" # Page A, opened just before Select. NB: By place, in case its name reads empty.
     click_css 120 35; until_ 5 dropdown
-    show_row "Page A"
+    echo "       before switching: $(read_ dropdown-log); url $(read_ tab-url); rows $(row_titles); Page A at row $a_row"
+    "$D" "$P" nth tab-row "$a_row" press >/dev/null 2>&1; sleep 0.5
+    echo "       after switching: $(read_ dropdown-log); url $(read_ tab-url)"
     expect "switching-tabs-closes-the-dropdown" "dropdown still up" dropdown_gone
     show_row "Select"; sleep 0.5
     expect "the-dropdown-does-not-come-back" "dropdown up again" bash -c "! '$D' $P exists select-dropdown"
+    # Whatever the checks above left, no dropdown is up from here on.
+    "$X" key "$P" escape; sleep 0.3; dropdown && { click_css 600 400; sleep 0.3; }
     # Dates and times.
     submit "$B/date.html" >/dev/null 2>&1; until_ 10 is "Dates" read_ tab-title
     click_css 120 35

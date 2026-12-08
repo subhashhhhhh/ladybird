@@ -270,7 +270,7 @@ else
     clear_field 220 35
     "$X" hold "$P" a 1800; sleep 0.5
     "$X" key "$P" 2; sleep 0.5
-    expect "press-and-hold-picks-an-accent" "value '$(value_of i)'" until_ 3 is "à" value_of i
+    expect "press-and-hold-picks-an-accent" "value '$(value_of i)'" until_ 3 is "á" value_of i # The popup for a: 1 à, 2 á, 3 â, ...
     # Caret keys, as before.
     clear_field 220 35
     "$X" type "$P" "one two"
