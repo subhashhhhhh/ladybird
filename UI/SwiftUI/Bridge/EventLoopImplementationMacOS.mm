@@ -7,6 +7,7 @@
 
 #include <AK/Assertions.h>
 #include <AK/HashMap.h>
+#include <AK/HashTable.h>
 #include <AK/IDAllocator.h>
 #include <AK/NumericLimits.h>
 #include <AK/RWLock.h>
@@ -16,12 +17,14 @@
 #include <LibCore/Event.h>
 #include <LibCore/Notifier.h>
 #include <LibCore/ThreadEventQueue.h>
+#include <AK/Mutex.h>
 
 #include "EventLoopImplementationMacOS.h"
 
 #import <Cocoa/Cocoa.h>
 #import <CoreFoundation/CoreFoundation.h>
 
+#include <pthread.h>
 #include <sys/event.h>
 #include <sys/time.h>
 #include <sys/types.h>
@@ -135,7 +138,9 @@ SignalHandlers::SignalHandlers(int signal_number, CFFileDescriptorCallBack handl
     CFFileDescriptorRef kq_ref = CFFileDescriptorCreate(kCFAllocatorDefault, m_kevent_fd, FALSE, handle_signal, &context);
 
     m_source = CFFileDescriptorCreateRunLoopSource(kCFAllocatorDefault, kq_ref, 0);
-    CFRunLoopAddSource(CFRunLoopGetMain(), m_source, kCFRunLoopDefaultMode);
+    // NB: In the common modes, so signals such as SIGCHLD (how WebView::ProcessMonitor learns a helper died) are handled
+    //     while the user drags, resizes a window, holds a menu open or has a modal panel up.
+    CFRunLoopAddSource(CFRunLoopGetMain(), m_source, kCFRunLoopCommonModes);
 
     CFFileDescriptorEnableCallBacks(kq_ref, kCFFileDescriptorReadCallBack);
     CFRelease(kq_ref);
@@ -143,7 +148,7 @@ SignalHandlers::SignalHandlers(int signal_number, CFFileDescriptorCallBack handl
 
 SignalHandlers::~SignalHandlers()
 {
-    CFRunLoopRemoveSource(CFRunLoopGetMain(), m_source, kCFRunLoopDefaultMode);
+    CFRunLoopRemoveSource(CFRunLoopGetMain(), m_source, kCFRunLoopCommonModes);
     CFRelease(m_source);
     (void)::signal(m_signal_number, m_original_handler);
     ::close(m_kevent_fd);
@@ -228,6 +233,35 @@ static void post_application_event()
     [NSApp postEvent:event atStart:NO];
 }
 
+// How many pump() calls on this thread are inside their wait right now.
+static thread_local int s_pump_wait_depth = 0;
+
+// A CFRunLoopTimer or a source's perform callback does not end a wait in pump() by itself: on the main thread pump()
+// waits for an NSEvent, and elsewhere CFRunLoopRunInMode's returnAfterSourceHandled counts sources, not timers. So after
+// such a callback runs during a wait, end the wait, so callers like spin_until() can check their condition again.
+static void end_pump_wait_after_callback()
+{
+    if (s_pump_wait_depth == 0)
+        return;
+    if (pthread_main_np())
+        post_application_event();
+    else
+        CFRunLoopStop(CFRunLoopGetCurrent());
+}
+
+// NB: Never destroyed, so loops that outlive static destruction (e.g. the main loop) can still unregister.
+static HashTable<EventLoopImplementationMacOS::Impl*>& live_impls()
+{
+    static auto* impls = new HashTable<EventLoopImplementationMacOS::Impl*>;
+    return *impls;
+}
+
+static Mutex& live_impls_mutex()
+{
+    static auto* mutex = new Mutex;
+    return *mutex;
+}
+
 struct EventLoopImplementationMacOS::Impl {
     AK_ALLOC_WITH_KMALLOC;
 
@@ -239,15 +273,23 @@ struct EventLoopImplementationMacOS::Impl {
         context.perform = [](void* info) {
             auto& self = *static_cast<EventLoopImplementationMacOS*>(info);
             self.m_impl->deferred_source_pending = false;
-            self.m_thread_event_queue.process();
+            if (self.m_thread_event_queue.process() > 0 && pthread_main_np())
+                end_pump_wait_after_callback();
         };
 
         deferred_source = CFRunLoopSourceCreate(kCFAllocatorDefault, 0, &context);
         CFRunLoopAddSource(run_loop, deferred_source, kCFRunLoopCommonModes);
+
+        MutexLocker locker(live_impls_mutex());
+        live_impls().set(this);
     }
 
     ~Impl()
     {
+        {
+            MutexLocker locker(live_impls_mutex());
+            live_impls().remove(this);
+        }
         CFRunLoopRemoveSource(run_loop, deferred_source, kCFRunLoopCommonModes);
         CFRelease(deferred_source);
     }
@@ -290,6 +332,7 @@ intptr_t EventLoopManagerMacOS::register_timer(Core::EventReceiver& receiver, AK
 
             Core::TimerEvent event { timer_generation };
             receiver->dispatch_event(event);
+            end_pump_wait_after_callback();
         });
 
     // NB: In the common modes, so timers keep firing while the user drags, resizes a window or holds a menu open.
@@ -400,7 +443,14 @@ void EventLoopManagerMacOS::unregister_notifier(Core::Notifier& notifier)
 
 void EventLoopManagerMacOS::did_post_event()
 {
-    CFRunLoopWakeUp(CFRunLoopGetCurrent());
+    // Events may be posted to another thread's queue, and this hook does not say which queue got the event. So signal
+    // every live loop's deferred source, which processes its thread's queue. Both calls below are thread-safe, and a loop
+    // whose queue is empty processes nothing.
+    MutexLocker locker(live_impls_mutex());
+    for (auto* impl : live_impls()) {
+        CFRunLoopSourceSignal(impl->deferred_source);
+        CFRunLoopWakeUp(impl->run_loop);
+    }
 }
 
 static void handle_signal(CFFileDescriptorRef f, CFOptionFlags callback_types, void* info)
@@ -460,6 +510,7 @@ int EventLoopImplementationMacOS::exec()
         return exit_code.release_value();
 
     if (m_main_loop) {
+        m_saw_app_running = true;
         [NSApp run];
         if (auto exit_code = exit_code_if_requested(); exit_code.has_value())
             return exit_code.release_value();
@@ -478,16 +529,23 @@ size_t EventLoopImplementationMacOS::pump(PumpMode mode)
     if (!m_main_loop) {
         auto result = m_thread_event_queue.process();
         auto duration = mode == PumpMode::WaitForEvents && result == 0 ? NumericLimits<double>::max() : 0;
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, duration, true);
+        {
+            TemporaryChange depth(s_pump_wait_depth, s_pump_wait_depth + 1);
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, duration, true);
+        }
         return result + m_thread_event_queue.process();
     }
 
     auto* wait_until = mode == PumpMode::WaitForEvents ? [NSDate distantFuture] : [NSDate distantPast];
 
-    auto* event = [NSApp nextEventMatchingMask:NSEventMaskAny
-                                     untilDate:wait_until
-                                        inMode:NSDefaultRunLoopMode
-                                       dequeue:YES];
+    NSEvent* event = nil;
+    {
+        TemporaryChange depth(s_pump_wait_depth, s_pump_wait_depth + 1);
+        event = [NSApp nextEventMatchingMask:NSEventMaskAny
+                                   untilDate:wait_until
+                                      inMode:NSDefaultRunLoopMode
+                                     dequeue:YES];
+    }
 
     while (event) {
         [NSApp sendEvent:event];
@@ -506,6 +564,8 @@ void EventLoopImplementationMacOS::quit(int exit_code)
     request_exit(exit_code);
     if (m_main_loop) {
         [NSApp stop:nil];
+        // NB: -stop: only takes effect once AppKit handles its next event, and a timer or deferred callback is not one.
+        post_application_event();
     } else {
         CFRunLoopSourceSignal(m_impl->deferred_source);
         CFRunLoopWakeUp(m_impl->run_loop);
@@ -530,7 +590,15 @@ bool EventLoopImplementationMacOS::was_exit_requested() const
 {
     if (Core::EventLoopImplementation::was_exit_requested())
         return true;
-    return m_main_loop && ![NSApp isRunning];
+    if (!m_main_loop)
+        return false;
+    // NB: NSApp is not running before AppKit's run loop starts (e.g. while SwiftUI's App.init runs), and that is not a
+    //     request to exit. Only a stop after this loop has seen AppKit running counts.
+    if ([NSApp isRunning]) {
+        m_saw_app_running = true;
+        return false;
+    }
+    return m_saw_app_running;
 }
 
 void EventLoopImplementationMacOS::set_main_loop()

@@ -55,13 +55,16 @@ public:
 
     virtual ~EventLoopImplementationMacOS() override;
 
+    // Public only so the manager's registry of live loops can name it; defined in the .mm.
+    struct Impl;
+
 private:
     EventLoopImplementationMacOS();
 
-    struct Impl;
     NonnullOwnPtr<Impl> m_impl;
 
     bool m_main_loop { false };
+    mutable bool m_saw_app_running { false };
 };
 
 }
