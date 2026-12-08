@@ -184,6 +184,9 @@ switch command {
 case "read":
     guard args.count == 4 else { fail("read <identifier>", 2) }
     print(text(element(args[3])))
+case "help":
+    guard args.count == 4 else { fail("help <identifier>", 2) }
+    print(attribute(element(args[3]), kAXHelpAttribute) as? String ?? "")
 case "enabled":
     guard args.count == 4 else { fail("enabled <identifier>", 2) }
     print((attribute(element(args[3]), kAXEnabledAttribute) as? Bool ?? false) ? "yes" : "no")
@@ -335,6 +338,8 @@ case "nth":
     let actionNames = (names as? [String]) ?? []
     switch args[5] {
     case "read": print(text(target))
+    case "help": print(attribute(target, kAXHelpAttribute) as? String ?? "")
+    case "enabled": print((attribute(target, kAXEnabledAttribute) as? Bool ?? false) ? "yes" : "no")
     case "exists": exit(0)
     case "frame":
         guard let p = attribute(target, kAXPositionAttribute), let z = attribute(target, kAXSizeAttribute) else { fail("no frame") }

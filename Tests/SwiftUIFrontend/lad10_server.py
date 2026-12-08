@@ -107,6 +107,77 @@ addEventListener('hashchange', () => send('hash', { hash: location.hash }));
 setInterval(() => send('state', { focus: document.hasFocus(), active: document.activeElement ? (document.activeElement.id || document.activeElement.tagName) : '', sy: scrollY, sx: scrollX }), 500);
 </script></body></html>"""
 
+# /dialog.html?kind=alert|confirm|prompt&msg=<text>&def=<prompt default>&n=<dialogs in a row>&name=<tag>&auto=<ms>:
+# titled "Dialog <name>"; asks on a click anywhere, or by itself <ms> after loading with auto. Each answer goes to
+# /event?kind=answer&name=<name>&i=<which>&v=closed|true|false|null|str:<text>&ms=<how long it was up>.
+DIALOG_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Dialog</title><style>
+html, body { margin: 0; height: 100%; } #go { position: fixed; left: 0; top: 0; width: 100%; height: 100%; font-size: 40px; }
+</style></head><body><button id=go>ask</button><script>
+const p = new URLSearchParams(location.search);
+const kind = p.get('kind') || 'alert', msg = p.has('msg') ? p.get('msg') : 'Hello', def = p.get('def') || '';
+const n = +(p.get('n') || 1), name = p.get('name') || kind;
+document.title = 'Dialog ' + name;
+const send = o => fetch('/event?' + new URLSearchParams(Object.assign({ kind: 'answer', name }, o)));
+function ask() {
+    for (let i = 1; i <= n; i++) {
+        const t0 = Date.now();
+        let v;
+        if (kind == 'alert') { alert(msg); v = 'closed'; }
+        else if (kind == 'confirm') v = String(confirm(msg));
+        else { const r = prompt(msg, def); v = r === null ? 'null' : 'str:' + r; }
+        send({ i, v, ms: Date.now() - t0 });
+    }
+}
+document.getElementById('go').onclick = ask;
+if (p.has('auto')) setTimeout(ask, +(p.get('auto') || 100));
+</script></body></html>"""
+
+REPORT_INPUTS = """<script>
+for (const e of document.querySelectorAll('input, select'))
+    for (const type of ['input', 'change', 'cancel'])
+        e.addEventListener(type, () => fetch('/event?' + new URLSearchParams({ kind: type, id: e.id,
+            v: e.type == 'file' ? [...e.files].map(f => f.name).join('|') : e.value, n: e.files ? e.files.length : 0 })));
+</script>"""
+
+# /select.html: #top (20,20, 200 wide) with groups, a disabled option and Apple selected; #wide (20,80) asks for 4000 px;
+# #low sits at the bottom edge with 40 items.
+SELECT_PAGE = ("""<!DOCTYPE html><html><head><meta charset=utf-8><title>Select</title><style>
+html, body { margin: 0; height: 100%; } select { position: fixed; font-size: 16px; height: 30px; }
+</style></head><body>
+<select id=top style="left:20px;top:20px;width:200px"><optgroup label="Fruit"><option value=apple>Apple</option>
+<option value=banana disabled>Banana</option><option value=cherry>Cherry</option></optgroup>
+<optgroup label="Veg"><option value=daikon>Daikon</option></optgroup></select>
+<select id=wide style="left:20px;top:80px;width:4000px"><option value=w1>Wide one</option><option value=w2>Wide two</option></select>
+<select id=low style="left:20px;bottom:4px;width:200px">"""
+               + "".join(f"<option value=i{i}>Item {i}</option>" for i in range(1, 41))
+               + "</select>" + REPORT_INPUTS + "</body></html>")
+
+# /date.html: one input of each kind, 50 px apart from (20,20), each 200x30, with values; #d has min and max.
+DATE_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Dates</title><style>
+html, body { margin: 0; } input { position: fixed; left: 20px; width: 200px; height: 30px; font-size: 16px; }
+</style></head><body>
+<input id=d type=date value=2026-12-08 min=2026-01-01 max=2026-12-31 style="top:20px">
+<input id=t type=time value=13:45 style="top:70px">
+<input id=dt type=datetime-local value=2026-12-08T13:45 style="top:120px">
+<input id=m type=month value=2026-12 style="top:170px">
+<input id=w type=week value=2026-W50 style="top:220px">
+""" + REPORT_INPUTS + "</body></html>"
+
+# /file.html: #f (20,20), #fm multiple (20,80), #fa accepting PNG only (20,140); each 300x40.
+FILE_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Files</title><style>
+html, body { margin: 0; } input { position: fixed; left: 20px; width: 300px; height: 40px; }
+</style></head><body>
+<input id=f type=file style="top:20px"><input id=fm type=file multiple style="top:80px">
+<input id=fa type=file accept=".png,image/png" style="top:140px">
+""" + REPORT_INPUTS + "</body></html>"
+
+# /color.html: #c (20,20, 100x40), green to start.
+COLOR_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Color</title><style>
+html, body { margin: 0; } input { position: fixed; left: 20px; top: 20px; width: 100px; height: 40px; }
+</style></head><body><input id=c type=color value=#00ff00>
+""" + REPORT_INPUTS + "</body></html>"
+
+
 PAGES = {
     "/a.html": page("Page A", "<p>A</p>"),
     "/b.html": page("Page B", "<p>B</p>"),
@@ -152,6 +223,12 @@ PAGES = {
     # told apart in the request log.
     "/named-ticker.html": page("Ticker", "<script>const n = location.search.slice(1); document.title = 'Ticker ' + n; "
                                          "setInterval(() => fetch('/tick-' + n + '?' + Date.now()), 200)</script>"),
+    # LAD-34. Every page reports what it gets to /event (kind=answer|input|change|cancel), so the request log holds it.
+    "/dialog.html": DIALOG_PAGE,
+    "/select.html": SELECT_PAGE,
+    "/date.html": DATE_PAGE,
+    "/file.html": FILE_PAGE,
+    "/color.html": COLOR_PAGE,
 }
 RELOAD_COUNT = {"n": 0}
 
