@@ -1,6 +1,11 @@
 # The SwiftUI frontend for macOS. It builds next to the Qt frontend, into its own app bundle, so the Qt browser keeps
 # building and running unchanged.
 
+# NB: With CMP0157 NEW, Ninja compiles Swift in its own edges and links in another. Under OLD, one edge both compiles and
+#     links, and reads the bridge library; swiftc leaves unchanged objects untouched, so that edge stayed dirty and the
+#     app relinked on every build.
+cmake_policy(SET CMP0157 NEW)
+
 include(CheckLanguage)
 check_language(Swift)
 if (NOT CMAKE_Swift_COMPILER)
@@ -33,9 +38,21 @@ target_link_libraries(ladybird_swiftui_bridge PUBLIC AK LibCore LibWebCommon "-f
 
 set(ladybird_swiftui_bundle_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Ladybird SwiftUI.app")
 
+# Swift reads the bridge through its module map, but Ninja doesn't track those headers for Swift sources (and CMake
+# ignores OBJECT_DEPENDS for Swift). So an empty generated source, rewritten whenever the bridge's interface changes, is
+# an input of the Swift compile and makes it rerun.
+set(ladybird_swiftui_bridge_stamp "${CMAKE_CURRENT_BINARY_DIR}/BridgeInterface.swift")
+add_custom_command(
+    OUTPUT "${ladybird_swiftui_bridge_stamp}"
+    COMMAND "${CMAKE_COMMAND}" -E echo "// Generated: rewritten when Bridge/LadybirdBridge.h or Bridge/module.modulemap changes." > "${ladybird_swiftui_bridge_stamp}"
+    DEPENDS Bridge/LadybirdBridge.h Bridge/module.modulemap
+    VERBATIM
+)
+
 add_executable(ladybird_swiftui
     App/LadybirdApp.swift
     App/BrowserWindowView.swift
+    "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES
     OUTPUT_NAME "ladybird-swiftui"

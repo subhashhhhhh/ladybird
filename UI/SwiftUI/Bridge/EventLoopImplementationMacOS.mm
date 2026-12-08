@@ -267,6 +267,7 @@ struct EventLoopImplementationMacOS::Impl {
 
     Impl(EventLoopImplementationMacOS& event_loop_implementation)
         : run_loop(CFRunLoopGetCurrent())
+        , thread_event_queue(event_loop_implementation.m_thread_event_queue)
     {
         CFRunLoopSourceContext context {};
         context.info = &event_loop_implementation;
@@ -295,6 +296,7 @@ struct EventLoopImplementationMacOS::Impl {
     }
 
     CFRunLoopRef run_loop { nullptr };
+    Core::ThreadEventQueue& thread_event_queue;
     CFRunLoopSourceRef deferred_source { nullptr };
     Atomic<bool> deferred_source_pending { false };
 };
@@ -443,11 +445,13 @@ void EventLoopManagerMacOS::unregister_notifier(Core::Notifier& notifier)
 
 void EventLoopManagerMacOS::did_post_event()
 {
-    // Events may be posted to another thread's queue, and this hook does not say which queue got the event. So signal
-    // every live loop's deferred source, which processes its thread's queue. Both calls below are thread-safe, and a loop
-    // whose queue is empty processes nothing.
+    // Events may be posted to another thread's queue, and this hook does not say which queue got the event. So signal the
+    // deferred source, which processes its thread's queue, of each live loop whose queue has events waiting. Loops with
+    // nothing to do keep sleeping: this runs for every deferred_invoke, on every thread.
     MutexLocker locker(live_impls_mutex());
     for (auto* impl : live_impls()) {
+        if (!impl->thread_event_queue.has_pending_events())
+            continue;
         CFRunLoopSourceSignal(impl->deferred_source);
         CFRunLoopWakeUp(impl->run_loop);
     }
