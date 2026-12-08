@@ -317,12 +317,17 @@ private struct SidebarView: View {
             }
             .onChange(of: window.addressFieldFocusRequests) { _, _ in
                 addressIsFocused = true
-                address = window.isComposingNewTab ? "" : (tab?.url?.absoluteString ?? "")
+                address = window.isComposingNewTab ? "" : editableURL
+                // ⌘L selects the whole field, even when the keyboard is in it already, so what is typed replaces it.
+                // NB: After SwiftUI has put the text in the field editor.
+                DispatchQueue.main.async {
+                    (window.nsWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+                }
             }
             .onChange(of: addressIsFocused) { _, isFocused in
                 if isFocused {
                     if !window.isComposingNewTab {
-                        address = tab?.url?.absoluteString ?? ""
+                        address = editableURL
                     }
                 } else {
                     window.isComposingNewTab = false
@@ -365,7 +370,17 @@ private struct SidebarView: View {
 
     private func showTabSiteUnlessEditing() {
         guard !addressIsFocused else { return }
-        address = tab?.siteForDisplay ?? ""
+        address = isOnNewTabPage ? "" : (tab?.siteForDisplay ?? "")
+    }
+
+    // The new tab page's own URL never shows in the field, as in Chrome and Safari: it is empty, to type in.
+    private var isOnNewTabPage: Bool {
+        tab?.url?.absoluteString == LBHub.newTabPageURL.absoluteString
+    }
+
+    // What the field holds to be edited: the tab's whole URL.
+    private var editableURL: String {
+        isOnNewTabPage ? "" : (tab?.url?.absoluteString ?? "")
     }
 }
 
