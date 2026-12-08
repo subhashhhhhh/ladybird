@@ -8,7 +8,8 @@
 # All of it right-clicks, so it takes over the mouse and keyboard and runs only with FOCUS_OK=1, given the user's OK.
 # Menu items are picked by typing their names, then Return. It saves the clipboard first and puts it back after.
 #
-# Not tested: media menus (the test server has no media), the dictionary popover itself (another process's window), and Inspect Element (LAD-45). Downloading is LAD-32's suite.
+# Not tested: the media menu's Speed row, Loop, Show Controls, Picture in Picture and Full Screen items (LAD-39's suite covers
+# those features), the dictionary popover itself (another process's window), and Inspect Element (LAD-45). Downloading is LAD-32's suite.
 #
 # Usage: Tests/SwiftUIFrontend/lad30_context_menus.sh [build-dir]
 
@@ -31,6 +32,8 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad30-tests.XXXXXX")"
 crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^ladybird-swiftui-' | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 PROFILE="$WORK/profile"
+export LAD_MEDIA_DIR="$WORK/media"; mkdir -p "$LAD_MEDIA_DIR"
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc=size=320x180:rate=30 -t 5 -c:v libvpx-vp9 -b:v 200k "$LAD_MEDIA_DIR/v.webm" 2>/dev/null
 DEFAULTS_DOMAIN="org.ladybird.Ladybird.Development.SwiftUI"
 defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
 
@@ -342,6 +345,25 @@ else
     expect "back-is-on-with-history" "items '$(items)'" items_start "Back|"
     pick "Back"
     expect "back-goes-back" "$(show)" wait_for 10 tab-title "Context"
+
+    # A video (muted, looping, playing, without controls).
+    load_ "$B/video.html" "Video"
+    until_ 10 bash -c "grep -q '^/event?kind=pip&id=video&v=playing' '$WORK/requests.log'"
+    read -r px py _ _ <<<"$(frame page-view)"
+    menu_at 160 90
+    expect "video-menu-has-the-media-items" "items '$(items)'" bash -c "[[ \$0 == Pause\|Unmute\|Show\ Controls\|Loop* && \$0 == *'Picture in Picture'* && \$0 == *'Full Screen'* ]]" "$(items)"
+    expect "video-menu-ends-with-the-address-items" "items '$(items)'" bash -c "[[ \$0 == *'|-|Open Video in New Tab|Open Video|Copy Video Address' ]]" "$(items)"
+    pick "Copy Video Address"
+    expect "copy-video-address" "clipboard '$(clip)'" until_ 2 is "$B/media/v.webm" clip
+    menu_at 160 90; pick "Pause"
+    expect "pause-pauses" "video events: $(events_of pip video | tail -3 | paste -sd ';' -)" until_ 3 bash -c "[[ \$(grep '^/event?kind=pip&id=video&' '$WORK/requests.log' | tail -1) == *v=paused ]]"
+    menu_at 160 90
+    expect "a-paused-video-offers-play" "items '$(items)'" items_start "Play|"
+    pick "Play"
+    menu_at 160 90; pick "Unmute"
+    expect "unmute-unmutes" "video events: $(events_of pip video | tail -3 | paste -sd ';' -)" until_ 3 bash -c "grep '^/event?kind=pip&id=video&' '$WORK/requests.log' | grep -q 'v=unmuted'"
+    menu_at 160 90; pick "Mute"
+    close_menu
 
     # A private window.
     k n cmd,shift

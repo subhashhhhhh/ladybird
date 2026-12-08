@@ -273,6 +273,9 @@ const v = document.getElementById('v'), report = (id, val) => fetch('/event?' + 
 v.addEventListener('enterpictureinpicture', () => report('state', 'in'));
 v.addEventListener('leavepictureinpicture', () => report('state', 'out'));
 v.addEventListener('playing', () => report('video', 'playing'));
+v.addEventListener('pause', () => report('video', 'paused'));
+v.addEventListener('volumechange', () => report('video', v.muted ? 'muted' : 'unmuted'));
+v.addEventListener('ratechange', () => report('video', 'rate ' + v.playbackRate));
 addEventListener('click', e => {
     if (e.clientY < 200) return;
     (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture())
