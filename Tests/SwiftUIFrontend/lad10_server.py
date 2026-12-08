@@ -228,7 +228,24 @@ if (location.search.includes('sel')) {
 }
 </script></body></html>"""
 
+# /perm.html?kind=geo,notify,camera,mic: asks for each, in order, and reports /event?kind=perm&id=<kind>&v=<result>.
+PERM_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Permissions</title></head><body><p>perm</p><script>
+const report = (id, v) => fetch('/event?' + new URLSearchParams({ kind: 'perm', id, v: String(v) }));
+const ask = {
+    geo: () => new Promise(done => navigator.geolocation.getCurrentPosition(() => done('ok'), e => done('error ' + e.code))),
+    notify: () => Notification.requestPermission(),
+    camera: () => navigator.mediaDevices.getUserMedia({ video: true }).then(() => 'ok', e => e.name),
+    mic: () => navigator.mediaDevices.getUserMedia({ audio: true }).then(() => 'ok', e => e.name),
+};
+(async () => {
+    for (const kind of (new URLSearchParams(location.search).get('kind') || '').split(',').filter(Boolean)) {
+        try { report(kind, await ask[kind]()); } catch (e) { report(kind, 'threw ' + e.name); }
+    }
+})();
+</script></body></html>"""
+
 PAGES = {
+    "/perm.html": PERM_PAGE,
     "/context.html": CONTEXT_PAGE,
     "/find.html": FIND_PAGE,
     "/a.html": page("Page A", "<p>A</p>"),
