@@ -77,7 +77,9 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 @interface LBTab : NSObject
 
 // Opens a new view in the Hub, sized for the main screen. Nil if the Hub isn't connected or refuses.
-- (nullable instancetype)init;
++ (nullable LBTab*)openTab;
+- (instancetype)init NS_UNAVAILABLE;
++ (instancetype)new NS_UNAVAILABLE;
 
 // Loads the URL.
 - (void)loadURL:(NSURL*)url;
@@ -91,7 +93,12 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 - (void)zoomOut;
 - (void)resetZoom;
 
-// The Hub's ID for the view.
+// Closes the page now: the Hub destroys its view, and the page stops running. Calling it again does nothing. Afterwards
+// the commands do nothing and the properties are empty. Freeing the tab closes it too.
+- (void)close;
+@property (readonly) BOOL isClosed;
+
+// The Hub's ID for the view, or 0 once closed.
 @property (readonly) uint64_t viewID;
 @property (readonly, copy) NSString* title;
 // What the tab shows, or nil before anything is.

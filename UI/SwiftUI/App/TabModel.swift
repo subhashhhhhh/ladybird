@@ -28,7 +28,7 @@ final class TabModel {
 
     // Nil if the Hub isn't connected.
     init?() {
-        guard let tab = LBTab() else { return nil }
+        guard let tab = LBTab.open() else { return nil }
         self.tab = tab
         self.viewID = tab.viewID
         refresh()
@@ -44,6 +44,15 @@ final class TabModel {
         tab.loadUserInput(userInput)
     }
 
+    // Closes the page now, so it stops running. The window calls this when it closes: SwiftUI may keep the window's
+    // state, and with it this model, for a while after.
+    func close() {
+        tab.close()
+        refresh()
+    }
+
+    var isClosed: Bool { tab.isClosed }
+
     func load(_ url: URL) { tab.load(url) }
     func goBack() { tab.goBack() }
     func goForward() { tab.goForward() }
@@ -52,6 +61,11 @@ final class TabModel {
     func zoomIn() { tab.zoomIn() }
     func zoomOut() { tab.zoomOut() }
     func resetZoom() { tab.resetZoom() }
+
+    deinit {
+        // NB: Freeing the LBTab would close it too. This only makes the order plain.
+        tab.close()
+    }
 
     private func refresh() {
         title = tab.title

@@ -57,11 +57,20 @@ static NSImage* ns_image(Gfx::Bitmap const& bitmap)
     return ns_image;
 }
 
+@interface LBTab ()
+- (nullable instancetype)initForNewView;
+@end
+
 @implementation LBTab {
     OwnPtr<Ladybird::SwiftUIView> _view;
 }
 
-- (nullable instancetype)init
++ (nullable LBTab*)openTab
+{
+    return [[LBTab alloc] initForNewView];
+}
+
+- (nullable instancetype)initForNewView
 {
     if (!(self = [super init]))
         return nil;
@@ -95,6 +104,8 @@ static NSImage* ns_image(Gfx::Bitmap const& bitmap)
 
 - (void)loadURL:(NSURL*)url
 {
+    if (!_view)
+        return;
     auto parsed = URL::Parser::basic_parse(WebView::ns_string_to_string(url.absoluteString));
     if (parsed.has_value())
         _view->load(*parsed);
@@ -102,6 +113,8 @@ static NSImage* ns_image(Gfx::Bitmap const& bitmap)
 
 - (BOOL)loadUserInput:(NSString*)input
 {
+    if (!_view)
+        return NO;
     // FIXME: Search with the user's search engine when the input isn't a URL, once the app reads the Hub's settings.
     auto url = WebView::sanitize_url(WebView::ns_string_to_string(input), {}, WebView::AppendTLD::No);
     if (!url.has_value())
@@ -112,51 +125,73 @@ static NSImage* ns_image(Gfx::Bitmap const& bitmap)
 
 - (void)goBack
 {
-    _view->go_back();
+    if (_view)
+        _view->go_back();
 }
 
 - (void)goForward
 {
-    _view->go_forward();
+    if (_view)
+        _view->go_forward();
 }
 
 - (void)reload
 {
-    _view->reload();
+    if (_view)
+        _view->reload();
 }
 
 - (void)stopLoading
 {
-    _view->stop_loading();
+    if (_view)
+        _view->stop_loading();
 }
 
 - (void)zoomIn
 {
-    _view->zoom_in();
+    if (_view)
+        _view->zoom_in();
 }
 
 - (void)zoomOut
 {
-    _view->zoom_out();
+    if (_view)
+        _view->zoom_out();
 }
 
 - (void)resetZoom
 {
-    _view->reset_zoom();
+    if (_view)
+        _view->reset_zoom();
+}
+
+- (void)close
+{
+    // NB: Destroying the view tells the Hub to destroy its page, which stops running.
+    _view = nullptr;
+}
+
+- (BOOL)isClosed
+{
+    return !_view;
 }
 
 - (uint64_t)viewID
 {
-    return _view->view_id();
+    return _view ? _view->view_id() : 0;
 }
 
 - (NSString*)title
 {
+    if (!_view)
+        return @"";
     return WebView::utf16_string_to_ns_string(_view->state().title);
 }
 
 - (nullable NSURL*)url
 {
+    if (!_view)
+        return nil;
     auto const& url = _view->state().url;
     // NB: A view that has shown nothing yet has an empty URL.
     if (url.scheme().is_empty())
@@ -166,26 +201,28 @@ static NSImage* ns_image(Gfx::Bitmap const& bitmap)
 
 - (BOOL)isLoading
 {
-    return _view->state().is_loading;
+    return _view && _view->state().is_loading;
 }
 
 - (BOOL)canGoBack
 {
-    return _view->state().can_navigate_back;
+    return _view && _view->state().can_navigate_back;
 }
 
 - (BOOL)canGoForward
 {
-    return _view->state().can_navigate_forward;
+    return _view && _view->state().can_navigate_forward;
 }
 
 - (double)zoomLevel
 {
-    return _view->state().zoom_level;
+    return _view ? _view->state().zoom_level : 1;
 }
 
 - (nullable NSImage*)favicon
 {
+    if (!_view)
+        return nil;
     auto favicon = _view->favicon();
     if (!favicon)
         return nil;

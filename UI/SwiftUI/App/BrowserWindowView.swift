@@ -72,6 +72,11 @@ struct BrowserWindowView: View {
             // NB: Sent once the window shows what it starts out with, as the Qt frontend does after opening its windows.
             LBHub.notifyUIDidStart()
         }
+        .onDisappear {
+            // A closed window's page must stop running, even if SwiftUI holds on to this view's state.
+            tab?.close()
+            tab = nil
+        }
     }
 }
 
@@ -88,9 +93,13 @@ private struct SidebarView: View {
             HStack(spacing: 4) {
                 Button { tab?.goBack() } label: { Image(systemName: "chevron.left") }
                     .disabled(!(tab?.canGoBack ?? false))
+                    .accessibilityLabel("Back")
+                    .help("Back")
                     .accessibilityIdentifier("tab-back")
                 Button { tab?.goForward() } label: { Image(systemName: "chevron.right") }
                     .disabled(!(tab?.canGoForward ?? false))
+                    .accessibilityLabel("Forward")
+                    .help("Forward")
                     .accessibilityIdentifier("tab-forward")
                 Spacer()
                 Button {
@@ -98,6 +107,9 @@ private struct SidebarView: View {
                 } label: {
                     Image(systemName: (tab?.isLoading ?? false) ? "xmark" : "arrow.clockwise")
                 }
+                // NB: Without a label, VoiceOver reads the symbol's name ("Close" for the stop symbol).
+                .accessibilityLabel((tab?.isLoading ?? false) ? "Stop" : "Reload")
+                .help((tab?.isLoading ?? false) ? "Stop" : "Reload")
                 .accessibilityIdentifier("tab-reload")
             }
             .buttonStyle(.borderless)
@@ -117,17 +129,22 @@ private struct SidebarView: View {
                         addressIsFocused = false
                     }
                 }
-                .onChange(of: tab?.url) { _, url in
-                    // NB: What the user is typing is not replaced by the page's URL changing under them.
-                    if !addressIsFocused {
-                        address = url?.absoluteString ?? ""
-                    }
-                }
+                // The field shows the tab's URL whenever the user isn't editing it: when the URL changes, when a load ends
+                // without changing it (as after Stop), and when the user leaves the field without loading what they typed.
+                // NB: What the user is typing is not replaced by the page changing under them.
+                .onChange(of: tab?.url) { _, _ in showTabURLUnlessEditing() }
+                .onChange(of: tab?.isLoading) { _, _ in showTabURLUnlessEditing() }
+                .onChange(of: addressIsFocused) { _, _ in showTabURLUnlessEditing() }
                 .disabled(tab == nil)
 
             Spacer()
         }
         .padding(.horizontal, 10)
+    }
+
+    private func showTabURLUnlessEditing() {
+        guard !addressIsFocused else { return }
+        address = tab?.url?.absoluteString ?? ""
     }
 }
 
