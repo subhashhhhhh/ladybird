@@ -1410,6 +1410,8 @@ private struct TabStatusView: View {
             // What the page waits on the user for (LAD-34).
             Text(verbatim: pageDialogState)
                 .accessibilityIdentifier("page-dialog-state")
+            Text(verbatim: "dropdowns: \(tab.dropdownLog) · showing view \(window.selectedTabID ?? 0)")
+                .accessibilityIdentifier("dropdown-log")
         }
     }
 }

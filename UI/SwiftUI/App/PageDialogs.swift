@@ -40,7 +40,7 @@ struct PageOverlay: View {
                 SelectDropdownView(tab: tab, window: window, dropdown: dropdown)
                     .id(dropdown.id)
                     // NB: A dropdown that goes from the screen, as its tab does, closes with nothing picked.
-                    .onDisappear { tab.closeSelectDropdown(itemID: nil) }
+                    .onDisappear { tab.closeSelectDropdown(itemID: nil, reason: "disappeared") }
             }
         }
         // NB: Each tab's overlay is its own, so that one tab's cards never stand in for another's.
@@ -253,7 +253,7 @@ private struct SelectDropdownView: View {
                 // A click anywhere else closes the dropdown with nothing picked.
                 Color.clear
                     .contentShape(Rectangle())
-                    .onTapGesture { tab.closeSelectDropdown(itemID: nil) }
+                    .onTapGesture { tab.closeSelectDropdown(itemID: nil, reason: "click outside") }
                     .accessibilityHidden(true)
                 list
                     .frame(width: max(width, 0), height: max(height, 0))
@@ -273,7 +273,7 @@ private struct SelectDropdownView: View {
             return .handled
         }
         .onKeyPress(.escape) {
-            tab.closeSelectDropdown(itemID: nil)
+            tab.closeSelectDropdown(itemID: nil, reason: "escape")
             return .handled
         }
         .onAppear {
@@ -347,8 +347,6 @@ private struct SelectDropdownView: View {
             tab.closeSelectDropdown(itemID: option.itemID)
         }
         .id(option.itemID)
-        // NB: A disabled option takes no clicks, and assistive apps see it as disabled.
-        .disabled(option.isDisabled)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(option.label)
         .accessibilityAddTraits(option.isSelected ? [.isSelected, .isButton] : .isButton)
@@ -357,6 +355,9 @@ private struct SelectDropdownView: View {
             tab.closeSelectDropdown(itemID: option.itemID)
         }
         .accessibilityIdentifier("select-option")
+        // NB: A disabled option takes no clicks, and assistive apps see it as disabled. Outermost, so that it applies
+        //     to the element assistive apps see, rather than to what that element hides.
+        .disabled(option.isDisabled)
     }
 
     private func moveHighlight(by offset: Int) {

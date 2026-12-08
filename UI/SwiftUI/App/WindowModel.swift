@@ -18,7 +18,7 @@ final class WindowModel {
         didSet {
             // A <select>'s dropdown belongs to the page it opened over, and closes when the page isn't shown.
             guard oldValue != selectedTabID, let oldValue, let previous = tabs.first(where: { $0.id == oldValue }) else { return }
-            previous.closeSelectDropdown(itemID: nil)
+            previous.closeSelectDropdown(itemID: nil, reason: "tab hidden")
         }
     }
     // A private window holds only private tabs, and opens only private ones. Set before it has any tab.
@@ -237,7 +237,7 @@ final class WindowModel {
     func select(_ tab: TabModel) {
         guard contains(viewID: tab.id) else { return }
         if tab.id != selectedTabID {
-            selectedTab?.closeSelectDropdown(itemID: nil)
+            selectedTab?.closeSelectDropdown(itemID: nil, reason: "tab switch")
         }
         selectedTabID = tab.id
         isComposingNewTab = false
@@ -326,7 +326,7 @@ final class WindowModel {
 
     // Shows a Space: the tab it showed last, or its first; with none, the address field opens for a new tab.
     func switchToSpace(_ spaceID: String, composingIfEmpty: Bool = true) {
-        selectedTab?.closeSelectDropdown(itemID: nil)
+        selectedTab?.closeSelectDropdown(itemID: nil, reason: "space switch")
         guard spaces.contains(where: { $0.id == spaceID }) else { return }
         activeSpaceID = spaceID
         let list = listTabs

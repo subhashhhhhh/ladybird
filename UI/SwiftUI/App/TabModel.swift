@@ -86,6 +86,10 @@ final class TabModel: Identifiable {
         let items: [LBSelectItem]
     }
     var selectDropdown: SelectDropdown?
+    // For the tester's checks: how many dropdowns opened and closed, and how the last closed.
+    private(set) var dropdownLog = "opened 0, closed 0"
+    private var dropdownsOpened = 0
+    private var dropdownsClosed = 0
 
     // An <input> that picks a date, month, week, time or both, as text in the form HTML gives for its type.
     struct DatePicker: Identifiable {
@@ -148,13 +152,16 @@ final class TabModel: Identifiable {
                 //     frontend.
                 self.dialogsAreSuppressedUntilNavigation = true
                 self.answerDialog(accepted: false)
-                self.closeSelectDropdown(itemID: nil)
+                self.closeSelectDropdown(itemID: nil, reason: "navigation")
                 self.closeDatePicker(value: nil)
             }
         }
         tab.onSelectDropdownRequest = { [weak self] position, minimumWidth, items in
             MainActor.assumeIsolated {
-                self?.selectDropdown = SelectDropdown(position: position, minimumWidth: minimumWidth, items: items)
+                guard let self else { return }
+                self.selectDropdown = SelectDropdown(position: position, minimumWidth: minimumWidth, items: items)
+                self.dropdownsOpened += 1
+                self.dropdownLog = "opened \(self.dropdownsOpened), closed \(self.dropdownsClosed)"
             }
         }
         tab.onDatePickerRequest = { [weak self] inputType, value, minimum, maximum in
@@ -242,9 +249,11 @@ final class TabModel: Identifiable {
         tab.answerDialogAccepted(accepted, text: dialog.kind == .prompt ? dialog.text : nil)
     }
 
-    func closeSelectDropdown(itemID: UInt32?) {
+    func closeSelectDropdown(itemID: UInt32?, reason: String = "picked") {
         guard selectDropdown != nil else { return }
         selectDropdown = nil
+        dropdownsClosed += 1
+        dropdownLog = "opened \(dropdownsOpened), closed \(dropdownsClosed) (last: \(itemID.map { "\(reason) \($0)" } ?? "\(reason) nothing"))"
         tab.closeSelectDropdown(withItemID: itemID.map { Int64($0) } ?? -1)
     }
 
@@ -320,7 +329,7 @@ final class TabModel: Identifiable {
         guard pageDialog != nil || selectDropdown != nil || datePicker != nil else { return }
         dialogsAreSuppressedUntilNavigation = true
         answerDialog(accepted: false)
-        closeSelectDropdown(itemID: nil)
+        closeSelectDropdown(itemID: nil, reason: "user navigation")
         closeDatePicker(value: nil)
     }
     func stopLoading() { tab.stopLoading() }
