@@ -199,6 +199,12 @@ void SwiftUIView::reload_bypassing_cache()
         hub->async_view_reload(m_view_id, WebView::BypassCache::Yes);
 }
 
+void SwiftUIView::set_next_history_visit_transition(WebView::HistoryVisitTransition transition)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_next_history_visit_transition(m_view_id, transition);
+}
+
 void SwiftUIView::view_source()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())

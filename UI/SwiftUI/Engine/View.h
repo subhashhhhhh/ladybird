@@ -77,6 +77,9 @@ public:
     void go_forward();
     void reload();
     void reload_bypassing_cache();
+    // How the next page the view visits came to be, for the history: as from the address field, which makes it a typed
+    // visit, as the address field's inline completion wants.
+    void set_next_history_visit_transition(WebView::HistoryVisitTransition);
     void stop_loading();
     // The page's source, which the Hub opens in a new tab.
     void view_source();

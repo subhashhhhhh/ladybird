@@ -551,6 +551,8 @@ static Color color_from_ns_color(NSColor* color)
     auto url = WebView::sanitize_url(WebView::ns_string_to_string(input), search_engine, WebView::AppendTLD::No);
     if (!url.has_value())
         return NO;
+    // NB: As the Qt frontend's Tab::location_edit_return_pressed: the history counts it as a typed visit.
+    _view->set_next_history_visit_transition(WebView::HistoryVisitTransition::Omnibox);
     _view->load(*url);
     return YES;
 }

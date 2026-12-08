@@ -338,7 +338,8 @@ private struct SidebarView: View {
                         addressIsFocused = false
                     }
                     .onChange(of: address) { _, text in
-                        guard addressIsFocused, text != addressSetByApp else { return }
+                        // NB: Not while an input method composes, as after a dead key: the text isn't the user's yet.
+                        guard addressIsFocused, text != addressSetByApp, !addressIsComposing else { return }
                         suggestions.textEdited(text, cursorAtEnd: addressCursorIsAtEnd)
                     }
             }
@@ -355,6 +356,8 @@ private struct SidebarView: View {
             .zIndex(1)
             .onAppear {
                 suggestions.onShowText = { text, selectionStart in
+                    // NB: Setting the text would end a composition the user is in the middle of.
+                    guard !addressIsComposing else { return }
                     setAddress(text)
                     // NB: After SwiftUI has put the text in the field editor.
                     DispatchQueue.main.async {
@@ -452,6 +455,11 @@ private struct SidebarView: View {
     private func setAddress(_ text: String) {
         addressSetByApp = text
         address = text
+    }
+
+    // Whether an input method is composing in the field, as after a dead key.
+    private var addressIsComposing: Bool {
+        (window.nsWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
     }
 
     // Whether the caret is at the end of the field, or what is selected reaches it, as an inline completion does.
