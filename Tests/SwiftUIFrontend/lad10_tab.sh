@@ -370,6 +370,38 @@ else
     fail "close-window-setup" "the app never started"
 fi
 
+# Closing the tab with the window must not close it when the window only goes out of sight: hidden or minimized.
+ticks_in() { local a b; a="$(grep -c '^/tick?' "$WORK/requests.log")"; sleep "$1"; b="$(grep -c '^/tick?' "$WORK/requests.log")"; echo $((b - a)); }
+if launch -ApplePersistenceIgnoreState YES --temporary-profile "$B/c.html"; then
+    for _ in $(seq 1 60); do has tab-state && break; sleep 0.25; done
+    wait_for 15 tab-title "Page C" >/dev/null
+    load_and_wait "$B/ticker.html" "Ticker" >/dev/null
+    view_before="$(read_ tab-state | grep -oE 'view [0-9]+')"
+
+    "$D" "$P" hide
+    sleep 2
+    expect "hidden-app-page-keeps-running" "ticks in 4 s while hidden: $(ticks_in 4)" test "$(ticks_in 4)" -ge 1
+    "$D" "$P" unhide
+    sleep 2
+    expect "unhidden-window-keeps-its-tab" "before: $view_before; now: $(read_ tab-state)" \
+        bash -c "[[ \"\$0\" == '$view_before'* && \"\$1\" == '$B/ticker.html' ]]" "$(read_ tab-state)" "$(read_ tab-url)"
+    expect "unhidden-window-keeps-history" "$(read_ tab-state)" wait_state 3 'back yes'
+
+    launch_loads_before="$(requests /c.html)"
+    "$D" "$P" minimize
+    sleep 2
+    expect "minimized-window-page-keeps-running" "ticks in 4 s while minimized: $(ticks_in 4)" test "$(ticks_in 4)" -ge 1
+    "$D" "$P" unminimize
+    sleep 2
+    expect "unminimized-window-page-keeps-running" "ticks in 4 s after: $(ticks_in 4)" test "$(ticks_in 4)" -ge 1
+    # A tab opened afresh for the window would load the launch URL again.
+    expect "unminimized-window-does-not-open-a-new-tab" "requests for the launch URL went from $launch_loads_before to $(requests /c.html)" \
+        test "$(requests /c.html)" -eq "$launch_loads_before"
+    finish "$P"
+else
+    fail "hide-and-minimize-setup" "the app never started"
+fi
+
 # ---------------------------------------------------------------------------------------------------------------------
 section "9. After the last window closed and the app quit, the next launch still shows a window"
 

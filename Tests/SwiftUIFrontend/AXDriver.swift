@@ -11,6 +11,8 @@
 //   AXDriver <pid> press <identifier>          presses a button
 //   AXDriver <pid> windows                     prints the number of the app's windows
 //   AXDriver <pid> close-window                presses the close button of the app's first window
+//   AXDriver <pid> minimize | unminimize       minimizes the app's first window to the Dock, or brings it back
+//   AXDriver <pid> hide | unhide               hides the app (as Command-H does), or shows it again
 //   AXDriver <pid> reopen                      sends this app (only) the reopen event a Dock click sends
 //   AXDriver <pid> quit                        sends this app (only) the quit event, as Quit in its menu would
 //   AXDriver <pid> dump                        prints every element with an identifier
@@ -139,6 +141,19 @@ case "close-window":
     acting {
         let result = AXUIElementPerformAction(close as! AXUIElement, kAXPressAction as CFString)
         if result != .success { fail("could not press close: \(result.rawValue)") }
+    }
+case "minimize", "unminimize":
+    guard let window = windows().first else { fail("no window") }
+    acting {
+        let value = command == "minimize" ? kCFBooleanTrue : kCFBooleanFalse
+        let result = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, value!)
+        if result != .success { fail("could not \(command): \(result.rawValue)") }
+    }
+case "hide", "unhide":
+    acting {
+        let value = command == "hide" ? kCFBooleanTrue : kCFBooleanFalse
+        let result = AXUIElementSetAttributeValue(app, kAXHiddenAttribute as CFString, value!)
+        if result != .success { fail("could not \(command): \(result.rawValue)") }
     }
 case "reopen", "quit":
     let target = NSAppleEventDescriptor(processIdentifier: pid)
