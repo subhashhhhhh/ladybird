@@ -5,11 +5,7 @@
  */
 
 #include <LibCore/MimeData.h>
-#include <LibJS/HostClassBuilder.h>
-#include <LibJS/Runtime/HostObject.h>
-#include <LibJS/Runtime/Realm.h>
 #include <LibURL/RustIntegration.h>
-#include <LibWeb/Bindings/Intrinsics.h>
 #include <LibWeb/Bindings/PrincipalHostDefined.h>
 #include <LibWeb/Bindings/RustInterface.h>
 #include <LibWeb/Bindings/Wrappable.h>
@@ -51,13 +47,7 @@ namespace Web::Bindings {
 extern "C" {
 Wrappable* web_bindings_wrappable_relevant_global_impl(Wrappable*);
 RustInterfaceCell* web_bindings_wrappable_rust_interface_owner(Wrappable*, u16* interface_name);
-JSObject* web_bindings_create_wrapper(void* realm, Wrappable*);
 HTML::CustomElementDefinition* web_bindings_custom_element_definition_of_custom_element(DOM::Element*);
-}
-
-JS::Object& wrap(JS::Realm& realm, InterfaceName interface_name, RustInterfaceCell& cell)
-{
-    return *web_rust_bindings_wrap(&realm, to_underlying(interface_name), &cell);
 }
 
 Wrappable* web_bindings_wrappable_relevant_global_impl(Wrappable* wrappable)
@@ -71,11 +61,6 @@ RustInterfaceCell* web_bindings_wrappable_rust_interface_owner(Wrappable* wrappa
     auto* owner = wrappable->rust_interface_owner(name);
     *interface_name = to_underlying(name);
     return owner;
-}
-
-JSObject* web_bindings_create_wrapper(void* realm, Wrappable* wrappable)
-{
-    return JS::HostABI::object_to_abi(create_wrapper_for_wrappable(*static_cast<JS::Realm*>(realm), *wrappable).ptr());
 }
 
 HTML::CustomElementDefinition* web_bindings_custom_element_definition_of_custom_element(DOM::Element* element)
@@ -93,12 +78,6 @@ u64 web_bindings_queue_a_global_task(HTML::EnvironmentSettingsObject& global_set
 void web_bindings_remove_tasks(HTML::EnvironmentSettingsObject*, ReadonlySpan<u64> task_ids);
 u64 web_bindings_currently_running_task(HTML::EnvironmentSettingsObject*);
 void web_bindings_spin_until(GC::Cell* cell, bool (*condition)(GC::Cell*));
-WebIDL::CallbackType* web_bindings_create_callback_with_context(JSObject* callable, HTML::EnvironmentSettingsObject* callback_context, bool returns_promise);
-WebIDL::CallbackType* web_bindings_create_callback_with_context(JSObject* callable, HTML::EnvironmentSettingsObject* callback_context, bool returns_promise)
-{
-    return GC::Heap::the().allocate<WebIDL::CallbackType>(*JS::HostABI::object_from_abi(callable), *callback_context, returns_promise ? WebIDL::OperationReturnsPromise::Yes : WebIDL::OperationReturnsPromise::No).ptr();
-}
-
 bool web_bindings_settings_objects_are_same_origin_domain(HTML::EnvironmentSettingsObject*, HTML::EnvironmentSettingsObject*);
 bool web_bindings_is_settings_object_of_inactive_window(HTML::EnvironmentSettingsObject*);
 HTML::CustomElementReactionsStack* web_bindings_push_element_queue();
@@ -697,6 +676,29 @@ bool web_bindings_is_settings_object_of_inactive_window(HTML::EnvironmentSetting
     // Only a Window's settings object has a responsible document: the Window's associated Document.
     auto document = settings_object->responsible_document();
     return document && !document->is_fully_active();
+}
+}
+
+// NB: The Rust bindings read and destroy the sequences of objects that the C++ steps of a [RustBindings] member return,
+//     in Libraries/LibWeb/Bindings/Rust/src/bindings/cpp_steps.rs.
+extern "C" {
+
+size_t web_bindings_cpp_steps_object_sequence_length(CppStepsObjectSequence const*);
+size_t web_bindings_cpp_steps_object_sequence_length(CppStepsObjectSequence const* sequence)
+{
+    return sequence->words.size();
+}
+
+u64 web_bindings_cpp_steps_object_sequence_word(CppStepsObjectSequence const*, size_t index);
+u64 web_bindings_cpp_steps_object_sequence_word(CppStepsObjectSequence const* sequence, size_t index)
+{
+    return sequence->words[index];
+}
+
+void web_bindings_destroy_cpp_steps_object_sequence(CppStepsObjectSequence*);
+void web_bindings_destroy_cpp_steps_object_sequence(CppStepsObjectSequence* sequence)
+{
+    delete sequence;
 }
 }
 

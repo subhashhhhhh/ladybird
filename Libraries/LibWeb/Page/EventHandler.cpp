@@ -249,6 +249,9 @@ void EventHandler::visit_edges(GC::Cell::Visitor& visitor) const
         visitor.visit(m_mouse_selection_target->as_cell());
     visitor.visit(m_selection_origin);
     visitor.visit(m_native_mouse_hover_target);
+    visitor.visit(m_removed_legacy_mouse_target_ancestor);
+    visitor.visit(m_removed_native_mouse_hover_target_ancestor);
+    visitor.visit(m_legacy_mouse_boundary_ancestor_in_dispatch);
     visitor.visit(m_navigable);
     visitor.visit(m_mouse_pointer.touch);
     for (auto const& entry : m_additional_pointers)
@@ -1340,11 +1343,6 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
         return EventResult::Dropped;
     }
 
-    if (modifiers & UIEvents::KeyModifier::Mod_Shift) {
-        swap(wheel_delta_x, wheel_delta_y);
-        swap(wheel_tick_120ths_x, wheel_tick_120ths_y);
-    }
-
     Optional<Target> hit_test_target;
     GC::Ptr<DOM::Node> wheel_event_target_node;
     Layout::Node* wheel_event_target_layout_node = nullptr;
@@ -1619,7 +1617,10 @@ EventResult EventHandler::handle_mousecancel()
 
     // NB: The browser cancels the pointer that presses, so there is a stream to suppress only while a press lasts. The
     //     last pointer event's target is the effective position of the legacy mouse pointer.
+    // NB: Once that target is removed, the pointer is over its nearest connected ancestor.
     GC::Ptr<DOM::Node> target = m_effective_legacy_mouse_pointer_position.ptr();
+    if (!target)
+        target = m_removed_legacy_mouse_target_ancestor;
     if (!m_mousedown_target || !target || !m_mouse_pointer.last_position.has_value())
         return EventResult::Dropped;
 
@@ -2348,9 +2349,11 @@ EventResult EventHandler::handle_keydown(UIEvents::KeyCode key, u32 modifiers, u
 
     GC::Ref<DOM::Document> document = *m_navigable->active_document();
 
-    // NB: A focused list box moves its selection with the arrow, Home and End keys instead of scrolling.
-    if (auto* select = as_if<HTML::HTMLSelectElement>(document->focused_area().ptr()); select && select->renders_as_list_box()) {
-        if (select->handle_list_box_key(key, modifiers & ~UIEvents::Mod_Keypad))
+    if (auto* select = as_if<HTML::HTMLSelectElement>(document->focused_area().ptr())) {
+        if (select->renders_as_list_box() && select->handle_list_box_key(key, modifiers & ~UIEvents::Mod_Keypad))
+            return EventResult::Handled;
+        auto types_a_character = code_point >= ' ' && !(code_point >= 0x7F && code_point <= 0x9F) && !is_unicode_surrogate(code_point);
+        if (types_a_character && !should_ignore_keydown_event(code_point, modifiers, should_insert_text) && select->type_ahead(code_point))
             return EventResult::Handled;
     }
 
@@ -2362,6 +2365,11 @@ EventResult EventHandler::handle_keydown(UIEvents::KeyCode key, u32 modifiers, u
 
     // AD-HOC: Like in other engines, the arrow and page keys step the value of a range input.
     if (auto* input = as_if<HTML::HTMLInputElement>(document->focused_area().ptr()); input && input == focused_area_before_keydown.ptr() && input->handle_range_key(key, modifiers & ~UIEvents::Mod_Keypad))
+        return EventResult::Handled;
+
+    // AD-HOC: The spec leaves keyboard navigation within a radio button group to platform conventions. The arrow keys
+    //         move the focus within the group, and check the radio button they move it to.
+    if (auto* input = as_if<HTML::HTMLInputElement>(document->focused_area().ptr()); input && input == focused_area_before_keydown.ptr() && input->handle_radio_button_key(key, modifiers & ~UIEvents::Mod_Keypad))
         return EventResult::Handled;
 
     if (!(modifiers & UIEvents::KeyModifier::Mod_Ctrl)) {
@@ -4127,6 +4135,16 @@ Optional<Painting::CaretPosition> EventHandler::prepare_mouse_selection(DOM::Doc
         HTML::run_focusing_steps(&document);
     }
 
+    // https://html.spec.whatwg.org/multipage/interaction.html#sequential-focus-navigation-starting-point
+    // The user agent may set it when the user indicates that it should be moved. For example, the user agent could set
+    // it to the position of the user's click if the user clicks on the document contents.
+    // INTEROP: Other engines move it to the node under a press that leaves the focus on the viewport, so that sequential
+    //          navigation goes on from there. When an area has the focus, sequential navigation goes on from that area.
+    // NB: The focus is checked after the focusing steps, since a blur handler may have focused another area.
+    auto focused_area = document.focused_area();
+    auto focus_is_on_viewport = !focused_area || is<DOM::Document>(*focused_area);
+    document.move_sequential_focus_navigation_starting_point_to(focus_is_on_viewport ? editable_hit_node_before_focus : nullptr);
+
     return caret_position_for_mouse_selection(read, document, visual_viewport_position, editable_hit_node_before_focus, editing_host_before_focus);
 }
 
@@ -5402,13 +5420,23 @@ GC::Ref<DOM::Event> EventHandler::create_pointer_event(PointerState& pointer, DO
 void EventHandler::update_pointer_hover(Layout::BegunRead const& read, PointerState& pointer, GC::Ptr<DOM::Node> target, MouseEventCoordinates const& coordinates, CSSPixelPoint screen_position)
 {
     GC::Ptr<DOM::Node> previous = pointer.hovered_node.ptr();
-    if (previous == target)
+    // NB: A removed hovered node leaves the pointer over its nearest connected ancestor, which gets no out event, and
+    //     whose ancestors get no enter events, see did_remove_nodes_from().
+    GC::Ptr<DOM::Node> removed_previous_ancestor = pointer.removed_hovered_node_ancestor.ptr();
+    if (previous == target && !removed_previous_ancestor)
+        return;
+    // NB: The target of a hit test from before the listeners of the pointer event removed it is gone.
+    if (target && !target->is_connected())
         return;
     pointer.hovered_node = target;
+    pointer.removed_hovered_node_ancestor = nullptr;
+    if (target)
+        target->document().note_pointer_boundary_target();
+    auto left_node = previous ? previous : removed_previous_ancestor;
 
     // INTEROP: Traverse the flat tree like Blink and Gecko do for mouse boundary events.
     GC::RootHashTable<DOM::Node*> previous_ancestors;
-    for (auto* node = previous.ptr(); node; node = node->flat_tree_parent())
+    for (auto* node = left_node.ptr(); node; node = node->flat_tree_parent())
         previous_ancestors.set(node);
     DOM::Node* common_ancestor = nullptr;
     for (auto* node = target.ptr(); node; node = node->flat_tree_parent()) {
@@ -5431,7 +5459,7 @@ void EventHandler::update_pointer_hover(Layout::BegunRead const& read, PointerSt
     };
     GC::RootVector<BoundaryTarget> left;
     GC::RootVector<BoundaryTarget> entered;
-    for (auto* node = previous.ptr(); node && node != common_ancestor; node = node->flat_tree_parent())
+    for (auto* node = left_node.ptr(); node && node != common_ancestor; node = node->flat_tree_parent())
         left.append(make_target(*node));
     for (auto* node = target.ptr(); node && node != common_ancestor; node = node->flat_tree_parent())
         entered.append(make_target(*node));
@@ -5444,12 +5472,12 @@ void EventHandler::update_pointer_hover(Layout::BegunRead const& read, PointerSt
         event->set_composed(bubbles);
         boundary.node->dispatch_event(event);
     };
-    if (!left.is_empty())
-        dispatch(left.first(), UIEvents::EventNames::pointerout, target, true);
+    if (previous && previous != target)
+        dispatch(left.is_empty() ? make_target(*previous) : left.first(), UIEvents::EventNames::pointerout, target, true);
     for (auto const& boundary : left)
         dispatch(boundary, UIEvents::EventNames::pointerleave, target, false);
-    if (!entered.is_empty())
-        dispatch(entered.first(), UIEvents::EventNames::pointerover, previous, true);
+    if (target && target != previous)
+        dispatch(make_target(*target), UIEvents::EventNames::pointerover, previous, true);
     for (auto const& boundary : entered.in_reverse())
         dispatch(boundary, UIEvents::EventNames::pointerenter, previous, false);
 }
@@ -5704,8 +5732,12 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
     document->update_layout(DOM::UpdateLayoutReason::EventHandlerPointerCaptureEvents);
     GC::Ptr<DOM::Node> capture_target = pointer.capture_target.ptr();
     GC::Ptr<DOM::Node> target = capture_target ? capture_target : hit_target;
-    if (cancelled)
+    if (cancelled) {
+        // NB: Once the hovered node is removed, the pointer is over its nearest connected ancestor.
         target = capture_target ? capture_target : pointer.hovered_node.ptr();
+        if (!target)
+            target = pointer.removed_hovered_node_ancestor.ptr();
+    }
     if (input.type == Web::MouseEvent::Type::MouseLeave && !capture_target)
         target = nullptr;
     if (target && !cancelled) {
@@ -5759,8 +5791,7 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
                 .modifiers = pointer.modifiers,
             };
             m_effective_legacy_mouse_pointer_type = pointer.properties.pointer_type;
-            document->dispatch_boundary_events(m_effective_legacy_mouse_pointer_position.ptr(), nullptr, hover_data, DOM::Document::BoundaryEventTypes::Mouse);
-            m_effective_legacy_mouse_pointer_position = nullptr;
+            move_effective_legacy_mouse_pointer_position(*document, nullptr, hover_data);
             if (m_navigable->active_document() != document)
                 return EventResult::Handled;
         }
@@ -5825,8 +5856,12 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
             .modifiers = pointer.modifiers,
         };
         m_effective_legacy_mouse_pointer_type = pointer.properties.pointer_type;
-        document->dispatch_boundary_events(m_effective_legacy_mouse_pointer_position.ptr(), target, hover_data, DOM::Document::BoundaryEventTypes::Mouse);
-        m_effective_legacy_mouse_pointer_position = target;
+        // NB: A listener of the boundary events may have removed the target, which leaves the pointer over the ancestor
+        //     it was removed from, see did_remove_nodes_from().
+        GC::Ptr<DOM::Node> legacy_mouse_target = target;
+        if (!target->is_connected() && pointer.removed_hovered_node_ancestor)
+            legacy_mouse_target = pointer.removed_hovered_node_ancestor.ptr();
+        move_effective_legacy_mouse_pointer_position(*document, legacy_mouse_target, hover_data);
         if (m_navigable->active_document() != document)
             return EventResult::Handled;
     }
@@ -5883,6 +5918,12 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
     if (pointer.is_primary && !cancelled) {
         GC::Ptr<DOM::Node> mouse_target = target;
         auto mouse_coordinates = coordinates;
+        // NB: The offsets of a mouse event are relative to its target.
+        auto update_mouse_coordinates_for_new_target = [&] {
+            document->update_layout(DOM::UpdateLayoutReason::EventHandlerHandleMouseMove);
+            if (auto* mouse_layout = mouse_target->layout_node(read))
+                mouse_coordinates = compute_mouse_event_coordinates(visual_viewport_position, viewport_position, *mouse_layout);
+        };
         if (is_touch && name == UIEvents::EventNames::pointerup && !pointer.suppress_click) {
             // INTEROP: Touch compatibility mouse events use the element at the contact position, independent of
             //          pointer capture. The PointerEvent click below still follows the captured pointerup target.
@@ -5898,6 +5939,32 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
             }
         }
         auto fire_mouse = [&](Utf16FlyString const& mouse_name, unsigned buttons, int detail) {
+            // NB: A removed target leaves the mouse event to its nearest connected ancestor, see dispatch_pointer_event(),
+            //     which the mouse moves over first. The listeners of those boundary events may remove the ancestor as well,
+            //     so this goes up until it settles, a few times at most.
+            static constexpr size_t MAX_REMOVED_MOUSE_TARGET_FALLBACKS = 4;
+            for (size_t fallback = 0; fallback < MAX_REMOVED_MOUSE_TARGET_FALLBACKS && mouse_target && !mouse_target->is_connected(); ++fallback) {
+                // NB: The legacy mouse pointer may have been over the removed target, or the pointer's own boundary
+                //     events may have moved it to the ancestor already, see dispatch_pointer_event().
+                GC::Ptr<DOM::Node> ancestor = m_removed_legacy_mouse_target_ancestor ? m_removed_legacy_mouse_target_ancestor.ptr() : pointer.removed_hovered_node_ancestor.ptr();
+                if (!ancestor)
+                    break;
+                // NB: The rest of the sequence goes there as well.
+                mouse_target = ancestor;
+                update_mouse_coordinates_for_new_target();
+                if (m_effective_legacy_mouse_pointer_position.ptr() == mouse_target)
+                    continue;
+                move_effective_legacy_mouse_pointer_position(*document, mouse_target, DOM::HoverEventData {
+                                                                                          .screen_position = screen_position,
+                                                                                          .page_offset = mouse_coordinates.page_offset,
+                                                                                          .viewport_position = mouse_coordinates.viewport_position,
+                                                                                          .offset = mouse_coordinates.offset,
+                                                                                          .buttons = buttons,
+                                                                                          .modifiers = pointer.modifiers,
+                                                                                      });
+                if (m_navigable->active_document() != document)
+                    return false;
+            }
             auto mouse_event = UIEvents::create_mouse_event_from_platform_event(HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(*document)), m_navigable->active_window_proxy(), mouse_name,
                 screen_position, mouse_coordinates.page_offset, mouse_coordinates.viewport_position, mouse_coordinates.offset, {},
                 to_underlying(input.button), buttons, pointer.modifiers, detail);
@@ -5919,8 +5986,7 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
                 .modifiers = pointer.modifiers,
             };
             m_effective_legacy_mouse_pointer_type = pointer.properties.pointer_type;
-            document->dispatch_boundary_events(m_effective_legacy_mouse_pointer_position.ptr(), mouse_target, hover_data, DOM::Document::BoundaryEventTypes::Mouse);
-            m_effective_legacy_mouse_pointer_position = mouse_target;
+            move_effective_legacy_mouse_pointer_position(*document, mouse_target, hover_data);
             if (m_navigable->active_document() != document)
                 return EventResult::Handled;
             if (!pointer.prevent_mouse_event) {
@@ -5984,6 +6050,7 @@ EventResult EventHandler::handle_pointer_event(Web::MouseEvent const& input, CSS
                             continue;
                         document->dispatch_boundary_events(ancestor, ancestor, {}, DOM::Document::BoundaryEventTypes::Mouse);
                         m_effective_legacy_mouse_pointer_position = ancestor;
+                        m_removed_legacy_mouse_target_ancestor = nullptr;
                         break;
                     }
                 }
@@ -6113,6 +6180,14 @@ EventHandler::PointerCaptureEventsFired EventHandler::process_pending_pointer_ca
     if (pointer_capture_target_override && pointer_capture_target_override != pending_pointer_capture_target_override) {
         fire_pointer_capture_event(read, pointer, UIEvents::EventNames::lostpointercapture, *pointer_capture_target_override);
         events_fired = PointerCaptureEventsFired::Yes;
+
+        // NB: A listener of the event may have removed the pending pointer capture target override, which is then
+        //     cleared, as above.
+        if (pending_pointer_capture_target_override && !pending_pointer_capture_target_override->is_connected()) {
+            if (pointer.pending_capture_target.ptr() == pending_pointer_capture_target_override)
+                pointer.pending_capture_target = nullptr;
+            pending_pointer_capture_target_override = nullptr;
+        }
     }
 
     // 2. If the pending pointer capture target override for this pointer is set and is not equal to the pointer
@@ -6204,6 +6279,16 @@ EventHandler::DispatchedPointerEvent EventHandler::dispatch_a_pointer_event_for_
 {
     auto& document = *m_navigable->active_document();
     auto& relevant_settings_object = HTML::relevant_settings_object(document);
+
+    // INTEROP: Other engines fire lostpointercapture at an element that loses the capture to another before the pointer
+    //          moves onto the other, so a listener of the event can still take the capture away from it.
+    if (GC::Ptr<DOM::Node> capture_target = m_mouse_pointer.capture_target.ptr(); capture_target && capture_target->is_connected() && capture_target != m_mouse_pointer.pending_capture_target.ptr()) {
+        m_mouse_pointer.capture_target = nullptr;
+        fire_pointer_capture_event(read, m_mouse_pointer, UIEvents::EventNames::lostpointercapture, *capture_target);
+        // NB: Dispatching an event may have disturbed the world.
+        if (m_navigable->active_document().ptr() != &document)
+            return { PointerEventDispatchResult::CancelledByPage, {} };
+    }
 
     // INTEROP: Other engines move the pointer onto an element that is about to capture it before the element gets the
     //          capture, so the boundary events toward it come before gotpointercapture.
@@ -6366,6 +6451,19 @@ EventHandler::DispatchedPointerEvent EventHandler::dispatch_a_pointer_event_for_
     auto result = PointerEventDispatchResult::MouseEventPrevented;
     if (!m_mouse_pointer.prevent_mouse_event) {
         GC::Ptr<DOM::EventTarget> mouse_event_target = node;
+        // https://w3c.github.io/pointerevents/#compatibility-mapping-with-mouse-events
+        // [T]he target of any mapped mouse event SHOULD be the same target as the respective pointer event unless the
+        // target is no longer participating in its ownerDocument's tree. In this case, the mouse event should be fired
+        // at the original target's nearest ancestor node (at the time it was removed from the tree) that still
+        // participates in its ownerDocument's tree.
+        auto mouse_coordinates = coordinates;
+        if (!node->is_connected() && m_removed_legacy_mouse_target_ancestor && !pointer_capture_target) {
+            mouse_event_target = m_removed_legacy_mouse_target_ancestor;
+            // NB: The offsets of a mouse event are relative to its target.
+            node->document().update_layout(DOM::UpdateLayoutReason::EventHandlerHandleMouseMove);
+            if (auto* layout_node = m_removed_legacy_mouse_target_ancestor->layout_node(read))
+                mouse_coordinates = compute_mouse_event_coordinates(coordinates.visual_viewport_position, coordinates.viewport_position, *layout_node);
+        }
         auto mouse_event_name = [&] {
             switch (type) {
             // - pointerdown, then fire a mousedown event.
@@ -6384,8 +6482,8 @@ EventHandler::DispatchedPointerEvent EventHandler::dispatch_a_pointer_event_for_
             }
             VERIFY_NOT_REACHED();
         }();
-        auto run_default_activation_behavior = mouse_event_target->dispatch_event(UIEvents::create_mouse_event_from_platform_event(HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(*node)), m_navigable->active_window_proxy(), mouse_event_name, screen_position, coordinates.page_offset, coordinates.viewport_position, coordinates.offset, movement, button, buttons, modifiers, click_count));
-        m_mouse_pointer.handle_slider_mouse_event(mouse_event_name, coordinates.viewport_position, button);
+        auto run_default_activation_behavior = mouse_event_target->dispatch_event(UIEvents::create_mouse_event_from_platform_event(HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(*node)), m_navigable->active_window_proxy(), mouse_event_name, screen_position, mouse_coordinates.page_offset, mouse_coordinates.viewport_position, mouse_coordinates.offset, movement, button, buttons, modifiers, click_count));
+        m_mouse_pointer.handle_slider_mouse_event(mouse_event_name, mouse_coordinates.viewport_position, button);
         result = run_default_activation_behavior ? PointerEventDispatchResult::RunDefaultActions : PointerEventDispatchResult::CancelledByPage;
     }
 
@@ -6419,7 +6517,7 @@ void EventHandler::track_the_effective_position_of_the_legacy_mouse_pointer(GC::
     // NB: A primary touch or pen pointer can move the effective legacy mouse pointer position away from the native
     //     mouse pointer's boundary target, so the native pointer's boundary events also need to reach T.
     auto previous_pointer_target = m_native_mouse_hover_target;
-    if (m_effective_legacy_mouse_pointer_position == target && previous_pointer_target == target) {
+    if (m_effective_legacy_mouse_pointer_position == target && previous_pointer_target == target && !m_removed_legacy_mouse_target_ancestor && !m_removed_native_mouse_hover_target_ancestor) {
         // AD-HOC: A hover of the render clock may have told the client of the link in the frame on screen, which may
         //         not be what is under the pointer here. Nothing else would tell the client so, as the target did not
         //         change.
@@ -6427,21 +6525,82 @@ void EventHandler::track_the_effective_position_of_the_legacy_mouse_pointer(GC::
         return;
     }
 
-    // 3. Dispatch mouseover, mouseout, mouseenter and mouseleave events as per [UIEVENTS] for a mouse moving from the
-    //    current effective legacy mouse pointer position to T. Consider an unset value of either current effective
-    //    legacy mouse pointer position or T as an out-of-window mouse position.
-    if (m_effective_legacy_mouse_pointer_position == previous_pointer_target) {
-        document.set_hovered_node(target, hover_event_data);
-    } else {
-        document.dispatch_boundary_events(previous_pointer_target, target, hover_event_data, DOM::Document::BoundaryEventTypes::Pointer);
-        document.dispatch_boundary_events(m_effective_legacy_mouse_pointer_position.ptr(), target, hover_event_data, DOM::Document::BoundaryEventTypes::Mouse);
-    }
+    GC::Ptr<DOM::Node> previous_mouse_target = m_effective_legacy_mouse_pointer_position.ptr();
+    // NB: A listener of the pointer boundary events may remove the ancestor the mouse boundary events leave from, which
+    //     the removal then moves up, see did_remove_nodes_from().
+    m_legacy_mouse_boundary_ancestor_in_dispatch = exchange(m_removed_legacy_mouse_target_ancestor, nullptr);
+    auto removed_pointer_target_ancestor = exchange(m_removed_native_mouse_hover_target_ancestor, nullptr);
 
     // 4. Set effective legacy mouse pointer position to T.
+    // NB: This is done before the events of step 3, so that a listener that removes T leaves the pointer over the
+    //     nearest connected ancestor of T, see did_remove_nodes_from().
     m_effective_legacy_mouse_pointer_position = target;
     m_native_mouse_hover_target = target;
 
+    // 3. Dispatch mouseover, mouseout, mouseenter and mouseleave events as per [UIEVENTS] for a mouse moving from the
+    //    current effective legacy mouse pointer position to T. Consider an unset value of either current effective
+    //    legacy mouse pointer position or T as an out-of-window mouse position.
+    if (previous_mouse_target == previous_pointer_target && !m_legacy_mouse_boundary_ancestor_in_dispatch && !removed_pointer_target_ancestor) {
+        document.set_hovered_node(target, hover_event_data);
+    } else {
+        document.dispatch_boundary_events(previous_pointer_target, target, hover_event_data, DOM::Document::BoundaryEventTypes::Pointer, removed_pointer_target_ancestor);
+        document.dispatch_boundary_events(previous_mouse_target, target, hover_event_data, DOM::Document::BoundaryEventTypes::Mouse, exchange(m_legacy_mouse_boundary_ancestor_in_dispatch, nullptr));
+    }
+
     report_hovered_node_to_client(target);
+}
+
+void EventHandler::move_effective_legacy_mouse_pointer_position(DOM::Document& document, GC::Ptr<DOM::Node> target, DOM::HoverEventData const& hover_event_data)
+{
+    GC::Ptr<DOM::Node> previous_target = m_effective_legacy_mouse_pointer_position.ptr();
+    auto removed_target_ancestor = exchange(m_removed_legacy_mouse_target_ancestor, nullptr);
+    m_effective_legacy_mouse_pointer_position = target;
+    document.dispatch_boundary_events(previous_target, target, hover_event_data, DOM::Document::BoundaryEventTypes::Mouse, removed_target_ancestor);
+}
+
+// https://w3c.github.io/pointerevents/#firing-events-using-the-pointerevent-interface
+// If the previousTarget at any point will no longer be connected, update the previousTarget to the nearest still
+// connected parent following the event path corresponding to dispatching events to the previousTarget, and set the
+// needsOverEvent flag to true.
+void EventHandler::did_remove_nodes_from(DOM::Node& parent)
+{
+    // NB: The nodes left a connected parent, so a target that is no longer connected was among them or under them.
+    auto is_removed = [](GC::Ptr<DOM::Node> node) { return node && !node->is_connected(); };
+    auto additional_pointer_hover_was_removed = [&] {
+        for (auto const& entry : m_additional_pointers) {
+            auto const& pointer = entry.value->state;
+            if (is_removed(pointer.hovered_node.ptr()) || is_removed(pointer.removed_hovered_node_ancestor.ptr()))
+                return true;
+        }
+        return false;
+    };
+    if (!is_removed(m_effective_legacy_mouse_pointer_position.ptr()) && !is_removed(m_native_mouse_hover_target.ptr())
+        && !is_removed(m_removed_legacy_mouse_target_ancestor.ptr()) && !is_removed(m_removed_native_mouse_hover_target_ancestor.ptr())
+        && !is_removed(m_legacy_mouse_boundary_ancestor_in_dispatch.ptr()) && !additional_pointer_hover_was_removed())
+        return;
+
+    // NB: The event path of a child of a shadow root goes on to its host.
+    GC::Ref<DOM::Node> ancestor = parent;
+    if (auto* shadow_root = as_if<DOM::ShadowRoot>(parent); shadow_root && shadow_root->host())
+        ancestor = *shadow_root->host();
+
+    if (is_removed(m_effective_legacy_mouse_pointer_position.ptr()) || is_removed(m_removed_legacy_mouse_target_ancestor.ptr())) {
+        m_effective_legacy_mouse_pointer_position = nullptr;
+        m_removed_legacy_mouse_target_ancestor = ancestor;
+    }
+    if (is_removed(m_native_mouse_hover_target.ptr()) || is_removed(m_removed_native_mouse_hover_target_ancestor.ptr())) {
+        m_native_mouse_hover_target = nullptr;
+        m_removed_native_mouse_hover_target_ancestor = ancestor;
+    }
+    if (is_removed(m_legacy_mouse_boundary_ancestor_in_dispatch.ptr()))
+        m_legacy_mouse_boundary_ancestor_in_dispatch = ancestor;
+    for (auto const& entry : m_additional_pointers) {
+        auto& pointer = entry.value->state;
+        if (is_removed(pointer.hovered_node.ptr()) || is_removed(pointer.removed_hovered_node_ancestor.ptr())) {
+            pointer.hovered_node = nullptr;
+            pointer.removed_hovered_node_ancestor = ancestor;
+        }
+    }
 }
 
 // AD-HOC: Notify the WebView client about hovered text/links.
@@ -6517,6 +6676,8 @@ void EventHandler::reset_hover_for_document_replacement(Badge<HTML::LocalNavigab
     m_effective_legacy_mouse_pointer_position = nullptr;
     m_effective_legacy_mouse_pointer_type = PointerType::Mouse;
     m_native_mouse_hover_target = nullptr;
+    m_removed_legacy_mouse_target_ancestor = nullptr;
+    m_removed_native_mouse_hover_target_ancestor = nullptr;
     m_wheel_event_target_latch.clear();
     // A capture in the outgoing document ends with it, with no lostpointercapture event into that document.
     m_mouse_pointer.pending_capture_target = nullptr;
@@ -6586,6 +6747,21 @@ static Gfx::Cursor resolve_cursor(Layout::NodeWithStyle const& layout_node, Layo
     return Gfx::StandardCursor::None;
 }
 
+// https://drafts.csswg.org/css-ui/#valdef-cursor-auto
+// The UA determines the cursor to display based on the current context: auto behaves as text over selectable text or
+// editable elements, and default otherwise.
+// NB: All of a text control is the text that can be edited, including any part of it its value doesn't reach, and the
+//     parts of its shadow tree.
+static bool is_over_text_control(DOM::Node const& node)
+{
+    DOM::Node const* control = &node;
+    if (auto shadow_root = node.containing_shadow_root(); shadow_root && shadow_root->is_user_agent_internal())
+        control = shadow_root->host();
+    if (auto const* input = as_if<HTML::HTMLInputElement>(control))
+        return input->has_selectable_text();
+    return is<HTML::HTMLTextAreaElement>(control);
+}
+
 void EventHandler::update_cursor(Layout::BegunRead const& read, Layout::Node const* layout_node, GC::Ptr<DOM::Node> host_element,
     Layout::Node const* dispatch_layout_node, RefPtr<Painting::ChromeWidget> chrome_widget, bool hit_text_fragment)
 {
@@ -6611,7 +6787,7 @@ void EventHandler::update_cursor(Layout::BegunRead const& read, Layout::Node con
                 && host_layout_node
                 && host_layout_node->user_select_used_value() != CSS::UserSelect::None;
 
-            if (is_selectable_text_fragment || host_element->is_editable_or_editing_host()) {
+            if (is_selectable_text_fragment || host_element->is_editable_or_editing_host() || is_over_text_control(*host_element)) {
                 if (host_node_with_style)
                     return resolve_cursor(*host_node_with_style, cursor_values_owner, cursor_data, Gfx::StandardCursor::IBeam);
                 return resolve_cursor(*node_with_style.parent(), cursor_values_owner, cursor_data, Gfx::StandardCursor::IBeam);
@@ -6690,6 +6866,8 @@ void EventHandler::clear_per_test_input_state()
     m_effective_legacy_mouse_pointer_position = nullptr;
     m_effective_legacy_mouse_pointer_type = PointerType::Mouse;
     m_native_mouse_hover_target = nullptr;
+    m_removed_legacy_mouse_target_ancestor = nullptr;
+    m_removed_native_mouse_hover_target_ancestor = nullptr;
     m_drag_and_drop_event_handler->reset();
     m_mousemove_previous_screen_position.clear();
     m_visual_animation_sample_time_nanoseconds.clear();

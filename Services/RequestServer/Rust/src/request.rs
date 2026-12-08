@@ -8,6 +8,7 @@
 
 use core::ffi::{c_char, c_int, c_long, c_void};
 use std::cell::{Cell, RefCell};
+use std::net::IpAddr;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
@@ -488,6 +489,32 @@ pub fn can_pin_host_in_curl_resolve_list(host: &str) -> bool {
     !host.is_empty() && !host.starts_with('-') && !host.starts_with('+')
 }
 
+/// The addresses that a request connects to for a host that resolved to the given addresses.
+///
+/// NB: A connection to an unspecified address (0.0.0.0, ::, or ::ffff:0.0.0.0) reaches a service on this machine.
+///     Resolvers that block names answer with these addresses, which would then make the request reach whatever
+///     listens on this machine instead of failing. So a name never connects to them, but an IP address given as the
+///     host still does.
+pub fn addresses_to_connect_to(host: &str, addresses: Vec<IpAddr>) -> Vec<String> {
+    let host_is_ip_address = host
+        .strip_prefix('[')
+        .and_then(|host| host.strip_suffix(']'))
+        .unwrap_or(host)
+        .parse::<IpAddr>()
+        .is_ok();
+    let is_unspecified = |address: &IpAddr| match address {
+        IpAddr::V4(address) => address.is_unspecified(),
+        IpAddr::V6(address) => {
+            address.is_unspecified() || address.to_ipv4_mapped().is_some_and(|address| address.is_unspecified())
+        }
+    };
+    addresses
+        .into_iter()
+        .filter(|address| host_is_ip_address || !is_unspecified(address))
+        .map(|address| address.to_string())
+        .collect()
+}
+
 pub fn build_curl_resolve_list(addresses: &[String], host: &str, port: u16) -> String {
     let resolve_list = format!("{host}:{port}:{}", addresses.join(","));
     if REQUESTSERVER_DEBUG {
@@ -635,6 +662,9 @@ unsafe extern "C" fn on_header_received(
         if let (Some(http_version), Some(_status_code)) = (parts.next(), parts.next()) {
             // NB: Observers need the HTTP version before the response body finishes.
             request.http_version = http_version.to_ascii_lowercase();
+            if request.http_version == b"http/2" {
+                request.note_http2_connection();
+            }
 
             // We need to extract the HTTP reason phrase since it can be a custom value. Fetching infrastructure needs
             // this value for setting the status message.
@@ -1607,18 +1637,7 @@ impl Request {
         // Furthermore, if the connection to the alternative service fails or is unresponsive, the client MAY fall back
         // to using the origin or another alternative service.
         if self.should_retry_without_alternative_service(result_code) {
-            if let (Some(alternative_service), Some(host)) =
-                (self.alternative_service.take(), self.url.serialized_host())
-            {
-                self.server.alternative_services.borrow_mut().mark_broken(
-                    self.client.is_private,
-                    host,
-                    port_or_default(&self.url),
-                    &alternative_service,
-                    HttpTime::now(),
-                );
-            }
-            self.alternative_services_disabled = true;
+            self.give_up_on_alternative_service();
             self.resolved_addresses = None;
             // The origin may present another certificate than the alternative service did.
             if let Some(aia_collector) = &self.aia_collector {
@@ -1759,6 +1778,18 @@ impl Request {
             self.transfer_headers_to_client_if_needed();
         }
         false
+    }
+
+    /// Notes the connection of the request, which is an HTTP/2 connection, as one to the origin of the request, unless
+    /// it is to an alternative service or to a proxy.
+    fn note_http2_connection(&self) {
+        if self.alternative_service.is_some() || self.proxy.is_some() {
+            return;
+        }
+        let (Some(easy), Some(host)) = (&self.easy, self.url.serialized_host()) else {
+            return;
+        };
+        self.multi.note_http2_connection(easy, host, port_or_default(&self.url));
     }
 
     fn update_alternative_services(&mut self) {
@@ -2429,6 +2460,17 @@ impl Request {
             if self.alternative_service.is_some() && !can_pin_host_in_curl_resolve_list(self.connect_host()) {
                 self.alternative_service = None;
             }
+            // NB: A request that must reach an alternative service cannot reuse an open HTTP/2 connection to the
+            //     origin. It would wait for a new connection instead, or for the timeout of an alternative that is
+            //     unreachable, so it only goes to the alternative while there is no such connection.
+            if self.alternative_service.is_some()
+                && self.multi.has_http2_connection(
+                    self.url.serialized_host().unwrap_or_default(),
+                    port_or_default(&self.url),
+                )
+            {
+                self.alternative_service = None;
+            }
         }
 
         // Use our resolver so alternatives receive the same DNSSEC validation as the origin.
@@ -2447,7 +2489,20 @@ impl Request {
             }
             match result {
                 Ok(result) if result.has_addresses() => {
-                    let addresses = result.addresses().iter().map(ToString::to_string).collect();
+                    let addresses = addresses_to_connect_to(&host, result.addresses());
+                    if addresses.is_empty() {
+                        ak::warnln!(
+                            "Request::handle_dns_lookup_state: '{host}' resolves only to unspecified addresses"
+                        );
+                        // https://www.rfc-editor.org/rfc/rfc7838#section-2.4
+                        // Furthermore, if the connection to the alternative service fails or is unresponsive, the
+                        // client MAY fall back to using the origin or another alternative service.
+                        if request.alternative_service.is_some() {
+                            request.give_up_on_alternative_service();
+                            return request.transition_to_state(State::DnsLookup);
+                        }
+                        return request.fail_with(Requests_NetworkError::UnableToConnect);
+                    }
                     request.resolved_addresses = Some(addresses);
                     request.continue_after_dns_lookup();
                 }
@@ -2461,6 +2516,21 @@ impl Request {
                 }
             }
         });
+    }
+
+    /// Marks the alternative service of the request as broken, so later requests to the origin skip it, and makes the
+    /// request go to the origin.
+    fn give_up_on_alternative_service(&mut self) {
+        if let (Some(alternative_service), Some(host)) = (self.alternative_service.take(), self.url.serialized_host()) {
+            self.server.alternative_services.borrow_mut().mark_broken(
+                self.client.is_private,
+                host,
+                port_or_default(&self.url),
+                &alternative_service,
+                HttpTime::now(),
+            );
+        }
+        self.alternative_services_disabled = true;
     }
 
     fn continue_after_dns_lookup(&mut self) {
@@ -3365,6 +3435,7 @@ impl Request {
         let connect_end_time = get_timing_info(CURLINFO_CONNECT_TIME_T);
         let secure_connect_end_time = get_timing_info(CURLINFO_APPCONNECT_TIME_T);
         let request_start_time = get_timing_info(CURLINFO_PRETRANSFER_TIME_T);
+        let request_end_time = get_timing_info(CURLINFO_POSTTRANSFER_TIME_T);
         let response_start_time = get_timing_info(CURLINFO_STARTTRANSFER_TIME_T);
         let response_end_time = get_timing_info(CURLINFO_TOTAL_TIME_T);
         let encoded_body_size = get_timing_info(CURLINFO_SIZE_DOWNLOAD_T);
@@ -3393,6 +3464,7 @@ impl Request {
             },
             secure_connect_start_microseconds: if used_tls { connect_end_time } else { 0 },
             request_start_microseconds: request_start_time,
+            request_end_microseconds: request_end_time,
             response_start_microseconds: response_start_time,
             response_end_microseconds: response_end_time,
             encoded_body_size,

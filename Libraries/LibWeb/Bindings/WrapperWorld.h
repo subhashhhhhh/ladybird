@@ -44,8 +44,6 @@ private:
     [[maybe_unused]] u64 m_padding_for_a_free_cell { 0 };
 };
 
-WEB_API WrapperWorld& host_defined_wrapper_world(JS::Realm&);
-
 // NB: Whether the cell is of the principal realm of the window: the realm itself, or an object whose shape has it.
 WEB_API bool is_of_principal_realm_of_window(GC::Cell const&, HTML::Window const&);
 // NB: Whether the cell is an object that holds the other cell as its host data, as the wrapper of an object that is

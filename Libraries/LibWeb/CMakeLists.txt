@@ -14,6 +14,7 @@ set(SOURCES
     Bindings/PlatformObject.cpp
     Bindings/RustBindingsServices.cpp
     Bindings/RustEventTarget.cpp
+    Bindings/Testing.cpp
     Bindings/PrincipalHostDefined.cpp
     Bindings/Wrappable.cpp
     Bindings/WrapperWorld.cpp
@@ -206,7 +207,6 @@ set(SOURCES
     DOM/Utils.cpp
     DOM/XMLDocument.cpp
     DOMURL/DOMURL.cpp
-    DOMURL/URLSearchParams.cpp
     Dump.cpp
     Editing/CommandNames.cpp
     Editing/Commands.cpp
@@ -239,7 +239,6 @@ set(SOURCES
     Editing/VisiblePosition.cpp
     Editing/ReplaceSelection.cpp
     EventTiming/EventTiming.cpp
-    Fetch/BodyInit.cpp
     Fetch/Fetching/AgentFetching.cpp
     Fetch/Fetching/BodyStreamPullSource.cpp
     Fetch/Fetching/ClientContextSnapshots.cpp
@@ -403,7 +402,6 @@ set(SOURCES
     HTML/Scripting/ClassicScript.cpp
     HTML/Scripting/ConsoleInputCompletion.cpp
     HTML/Scripting/DevToolsConsole.cpp
-    HTML/Scripting/DevToolsLoggedObjects.cpp
     HTML/Scripting/DevToolsObjectTable.cpp
     HTML/Scripting/Environments.cpp
     HTML/Scripting/FetchClient.cpp
@@ -717,8 +715,6 @@ set(SOURCES
     WebRTC/RTCRtpSender.cpp
     WebRTC/RTCRtpTransceiver.cpp
     WebRTC/RTCSessionDescription.cpp
-    WebRTC/RTCSFrameReceiverTransform.cpp
-    WebRTC/RTCSFrameSenderTransform.cpp
     WebRTC/RTCTransformEvent.cpp
     WebRTC/WebRTCAgent.cpp
     WebSockets/WebSocket.cpp

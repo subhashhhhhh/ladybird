@@ -94,6 +94,9 @@ pub enum WhyListIsOneLayer {
     RootIsolationEffectIsNotPlainGroup,
     CompositedEffectsNestTooDeep,
     PlanHoldsMoreThanCompositorDecodes,
+    /// What an effect that replays into a layer of its own applies to is not one stretch of the list: other content is
+    /// painted in between, or a depth sort replays some of it.
+    EffectIsEnteredTwice,
     /// The frame draws the list otherwise than a plan of its layers is made for, as through a raster transform or a
     /// visual viewport transform the plan does not know.
     FrameIsNotDrawnAsPlanned,
@@ -118,6 +121,7 @@ impl std::fmt::Display for WhyListIsOneLayer {
             WhyListIsOneLayer::PlanHoldsMoreThanCompositorDecodes => {
                 "plan holds more nodes or run spans than the compositor decodes"
             }
+            WhyListIsOneLayer::EffectIsEnteredTwice => "an effect is entered twice",
             WhyListIsOneLayer::FrameIsNotDrawnAsPlanned => "frame is not drawn as the plan was made for",
             WhyListIsOneLayer::PlanShowsTooManyTiles => "plan shows more tiles than a frame holds",
             WhyListIsOneLayer::PlanFailsChecksOfCompositor => "plan fails the checks of the compositor",
@@ -313,7 +317,6 @@ struct LeafLookup {
 struct GroupLookup {
     address: NodeAddress,
     identity: CompositingIdentity,
-    ordinal: u32,
     first_layer: usize,
     end_layer: usize,
     reads_below: bool,
@@ -328,7 +331,6 @@ pub struct EffectGroup<'a> {
     pub parent: Option<GroupIndex>,
     pub group_index: GroupIndex,
     pub identity: CompositingIdentity,
-    pub ordinal: u32,
     pub first_layer: LayerIndex,
     pub reads_what_is_composited_below_it: bool,
     pub filter_spreads_what_it_composites: bool,
@@ -732,17 +734,14 @@ impl LayerStack {
                 CompositingNode::EffectGroup { effect, children, .. } => {
                     let child = *children;
                     let identity = identity_of_composited_node(identity, *effect);
-                    let ordinal = ordinals.entry(identity).or_default();
                     let (reads_below, spreads) = effect_reads(*effect);
                     self.group_lookup[child.0] = GroupLookup {
                         address,
                         identity,
-                        ordinal: *ordinal,
                         reads_below,
                         spreads,
                         ..Default::default()
                     };
-                    *ordinal += 1;
                     self.index_children(child, ordinals, effect_reads);
                     continue;
                 }
@@ -800,7 +799,6 @@ impl LayerStack {
             parent: (address.group.0 != 0).then_some(address.group),
             group_index: index,
             identity: info.identity,
-            ordinal: info.ordinal,
             first_layer: LayerIndex(info.first_layer),
             reads_what_is_composited_below_it: info.reads_below,
             filter_spreads_what_it_composites: info.spreads,

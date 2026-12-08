@@ -274,7 +274,10 @@ struct StackNode {
 
 fn requires_element_popped_callback(node: &StackNode) -> bool {
     node.local_name == tag_name!("style")
-        || (node.namespace_ == RustFfiHtmlNamespace::Html && node.local_name == tag_name!("option"))
+        || (node.namespace_ == RustFfiHtmlNamespace::Html
+            && (node.local_name == tag_name!("option")
+                || node.local_name == tag_name!("video")
+                || node.local_name == tag_name!("audio")))
 }
 
 trait HtmlNameMatcher {
@@ -4811,7 +4814,8 @@ impl TreeBuilder {
                 // 5. If node is not in the list of active formatting elements,
                 let Some(active_index) = active_index else {
                     // then remove node from the stack of open elements and continue.
-                    self.stack_of_open_elements.remove(node_index);
+                    let node = self.stack_of_open_elements.remove(node_index);
+                    self.handle_element_popped(&node);
                     continue;
                 };
 
