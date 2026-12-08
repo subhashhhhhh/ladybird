@@ -189,6 +189,18 @@ void LBSessionTabHistoryChanged(int64_t session_tab_id, WebView::SessionHistoryS
     return _unit.has_value() ? to_ns_geometry(_unit->geometry) : nil;
 }
 
+- (int64_t)unitID
+{
+    return _unit.has_value() ? _unit->id : 0;
+}
+
+- (int64_t)tabIDAtIndex:(NSInteger)index
+{
+    if (!_unit.has_value() || index < 0 || static_cast<size_t>(index) >= _unit->tabs.size())
+        return 0;
+    return _unit->tabs[index].tab_id.value_or(0);
+}
+
 @end
 
 @implementation LBSession

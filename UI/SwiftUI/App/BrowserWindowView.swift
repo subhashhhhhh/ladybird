@@ -34,7 +34,9 @@ struct BrowserWindowView: View {
             }
         }
         // NB: A private window is purple, so it can't be taken for a normal one.
-        .background(window.isPrivate ? Color(red: 0.25, green: 0.15, blue: 0.38) : Color(red: 0.16, green: 0.35, blue: 0.27))
+        // A Space colours the window with its theme.
+        .background(window.isPrivate ? Color(red: 0.25, green: 0.15, blue: 0.38) : window.activeSpace.theme.color)
+        .animation(.easeInOut(duration: 0.2), value: window.activeSpaceID)
         .ignoresSafeArea()
         // The title bar is hidden, but the Window menu, Mission Control and the Dock still show the window's title.
         .navigationTitle(windowTitle)
@@ -51,6 +53,36 @@ struct BrowserWindowView: View {
                 .accessibilityIdentifier("stay-on-page-button")
         } message: { _ in
             Text("Changes you made may not be saved.")
+        }
+        // NB: A card in the window rather than a sheet, which is a window of its own that assistive apps don't reach
+        //     while the app is in the background.
+        .overlay {
+            if let spaceID = window.editingSpaceID, let space = window.spaces.first(where: { $0.id == spaceID }) {
+                ZStack {
+                    Color.black.opacity(0.3)
+                        .onTapGesture { window.finishEditingSpace() }
+                    SpaceEditor(window: window, space: space)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .shadow(radius: 20)
+                }
+                .id(spaceID)
+            }
+        }
+        .alert(
+            "Delete “\(window.spaces.first { $0.id == window.spacePendingDeletion }?.name ?? "")”?",
+            isPresented: Binding(get: { window.spacePendingDeletion != nil }, set: { if !$0 { window.spacePendingDeletion = nil } })
+        ) {
+            Button("Delete", role: .destructive) {
+                if let spaceID = window.spacePendingDeletion {
+                    window.deleteSpace(spaceID)
+                }
+            }
+            .accessibilityIdentifier("delete-space-confirm-button")
+            Button("Cancel", role: .cancel) { window.spacePendingDeletion = nil }
+                .accessibilityIdentifier("delete-space-cancel-button")
+        } message: {
+            let count = window.spacePendingDeletion.map { window.tabs(inSpace: $0).count } ?? 0
+            Text("Its \(count == 1 ? "tab closes" : "\(count) tabs close"). Reopen Closed Tab brings them back.")
         }
         .onAppear {
             LBEnvironment.startHeartbeat(withInterval: 1) { count in
@@ -94,6 +126,7 @@ struct BrowserWindowView: View {
         // The windows the last run left open come back (LAD-17). They replace the start page, so only URLs the launch was
         // given open with them, in the frontmost. A private first window stays as asked, and they open beside it.
         let plan = LBSession.takeLaunchPlan()
+        SidebarStore.shared.launchRestores(windowIDs: plan.map(\.sessionWindowID), tabIDs: plan.flatMap { $0.tabs.map(\.sessionTabID) })
         if !plan.isEmpty {
             // NB: The Welcome page the Hub puts first until the first run is complete is among the restored tabs already.
             let givenURLs = !window.isPrivate && LBHub.initialURLsWereGiven ? urls.filter { $0.absoluteString != "about:welcome" } : []
@@ -358,13 +391,21 @@ private struct SidebarView: View {
 
             TabListView(window: window)
 
+            if !window.isPrivate {
+                SpaceSwitcher(window: window)
+            }
+
             // For development and the tester's checks: launch with -LadybirdShowEngineStatus YES to show it.
             if UserDefaults.standard.bool(forKey: "LadybirdShowEngineStatus") {
-                EngineStatusPanel(tab: tab, heartbeat: heartbeat, frameModel: frameModel)
+                EngineStatusPanel(tab: tab, window: window, heartbeat: heartbeat, frameModel: frameModel)
                     .padding(.bottom, 10)
             }
         }
         .padding(.horizontal, 10)
+        .background(SidebarSwipeView { offset in
+            guard !window.isPrivate else { return }
+            window.switchToAdjacentSpace(by: offset)
+        })
     }
 
     private func submitAddress() {
@@ -432,6 +473,13 @@ private struct TabListView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
+                if !window.isPrivate {
+                    Text(window.activeSpace.name)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .lineLimit(1)
+                        .accessibilityIdentifier("space-title")
+                }
                 Rectangle()
                     .fill(.white.opacity(0.15))
                     .frame(height: 1)
@@ -462,7 +510,7 @@ private struct TabListView: View {
             ScrollViewReader { proxy in
                 List {
                     ForEach(window.listTabs) { tab in
-                        TabRow(tab: tab, isSelected: tab.id == window.selectedTabID, select: { window.select(tab) }, close: { window.closeAskingPage(tab) }, pin: { window.pin(tab) })
+                        TabRow(tab: tab, isSelected: tab.id == window.selectedTabID, otherSpaces: window.spaces.filter { $0.id != tab.spaceID }, select: { window.select(tab) }, close: { window.closeAskingPage(tab) }, pin: { window.pin(tab) }, moveToSpace: { window.move(tab, toSpace: $0) })
                             .itemProvider { TabDragItem.itemProvider(for: tab) }
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
@@ -497,9 +545,11 @@ private struct TabListView: View {
 private struct TabRow: View {
     let tab: TabModel
     let isSelected: Bool
+    let otherSpaces: [Space]
     let select: () -> Void
     let close: () -> Void
     let pin: () -> Void
+    let moveToSpace: (String) -> Void
     @State private var isHovered = false
 
     var body: some View {
@@ -535,6 +585,9 @@ private struct TabRow: View {
         .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: [
             .init(title: "Pin Tab", action: pin),
             .init(title: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) },
+        ] + (otherSpaces.isEmpty ? [] : [.separator] + otherSpaces.map { space in
+            .init(title: "Move to \(space.name)") { moveToSpace(space.id) }
+        }) + [
             .separator,
             .init(title: "Close Tab", action: close),
         ]))
@@ -549,7 +602,212 @@ private struct TabRow: View {
         //     actions of the row.
         .accessibilityAction(named: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) }
         .accessibilityAction(named: "Pin Tab", pin)
+        .accessibilityActions {
+            ForEach(otherSpaces) { space in
+                Button("Move to \(space.name)") { moveToSpace(space.id) }
+            }
+        }
         .accessibilityIdentifier("tab-row")
+    }
+}
+
+// The Spaces of the window, at the bottom of the sidebar: one button each, and + for a new one. A tab dropped on a
+// Space's button moves there.
+private struct SpaceSwitcher: View {
+    let window: WindowModel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            ForEach(window.spaces) { space in
+                SpaceButton(window: window, space: space)
+            }
+            Button {
+                window.addSpace()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 11, weight: .semibold))
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.white.opacity(0.7))
+            .help("New Space")
+            .accessibilityLabel("New Space")
+            .accessibilityIdentifier("new-space-button")
+            Spacer(minLength: 0)
+        }
+        .frame(height: 30)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Spaces")
+        .accessibilityIdentifier("space-switcher")
+    }
+}
+
+private struct SpaceButton: View {
+    let window: WindowModel
+    let space: Space
+    @State private var isHovered = false
+    @State private var isTargeted = false
+
+    private var isActive: Bool { space.id == window.activeSpaceID }
+
+    var body: some View {
+        Text(space.badge)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white.opacity(isActive ? 1 : 0.7))
+            .frame(width: 26, height: 26)
+            .background(Circle().fill(.white.opacity(isActive ? 0.28 : (isHovered || isTargeted ? 0.16 : 0.08))))
+            .overlay(Circle().strokeBorder(space.theme.color.opacity(0.9), lineWidth: isActive ? 0 : 2))
+            .contentShape(Circle())
+            .onTapGesture { window.switchToSpace(space.id) }
+            .onDrop(of: [.plainText], isTargeted: $isTargeted) { providers in
+                TabDragItem.receive(providers, into: window, at: .space(space.id))
+                return true
+            }
+            .help(space.name)
+            .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: menuItems))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(space.name)
+            .accessibilityAddTraits(isActive ? [.isSelected, .isButton] : .isButton)
+            .accessibilityAction(.default) { window.switchToSpace(space.id) }
+            .accessibilityAction(named: "Edit Space") { window.editingSpaceID = space.id }
+            .accessibilityActions {
+                if window.spaces.count > 1 {
+                    Button("Delete Space") { window.requestDeleteSpace(space.id) }
+                }
+            }
+            .accessibilityIdentifier("space-button")
+    }
+
+    private var menuItems: [RowMouseView.MenuItem] {
+        var items: [RowMouseView.MenuItem] = [.init(title: "Edit Space…") { window.editingSpaceID = space.id }]
+        if window.spaces.count > 1 {
+            items.append(.init(title: "Delete Space") { window.requestDeleteSpace(space.id) })
+        }
+        return items
+    }
+}
+
+// A Space's name, icon and theme. Done is off while the name is empty or another Space's.
+private struct SpaceEditor: View {
+    let window: WindowModel
+    let space: Space
+    @State private var name: String
+    @State private var icon: String
+    @State private var theme: SpaceTheme
+    @FocusState private var nameIsFocused: Bool
+
+    init(window: WindowModel, space: Space) {
+        self.window = window
+        self.space = space
+        _name = State(initialValue: space.name)
+        _icon = State(initialValue: space.icon)
+        _theme = State(initialValue: space.theme)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Edit Space").font(.headline)
+            TextField("Name", text: $name)
+                .focused($nameIsFocused)
+                .onAppear { nameIsFocused = true }
+                .accessibilityIdentifier("space-name-field")
+            TextField("Icon (an emoji or a letter)", text: $icon)
+                .accessibilityIdentifier("space-icon-field")
+            HStack(spacing: 8) {
+                ForEach(SpaceTheme.allCases) { option in
+                    Circle()
+                        .fill(option.color)
+                        .frame(width: 24, height: 24)
+                        .overlay(Circle().strokeBorder(.primary, lineWidth: option == theme ? 2 : 0))
+                        .contentShape(Circle())
+                        .onTapGesture { theme = option }
+                        .help(option.name)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(option.name)
+                        .accessibilityAddTraits(option == theme ? [.isSelected, .isButton] : .isButton)
+                        .accessibilityAction(.default) { theme = option }
+                        .accessibilityIdentifier("space-theme-button")
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") {
+                    window.finishEditingSpace()
+                }
+                .keyboardShortcut(.cancelAction)
+                .accessibilityIdentifier("space-editor-cancel-button")
+                Button("Done") {
+                    window.updateSpace(space.id, name: name, icon: icon, theme: theme)
+                    window.finishEditingSpace()
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(!window.isSpaceNameAvailable(name, for: space.id))
+                .accessibilityIdentifier("space-editor-done-button")
+            }
+        }
+        .padding(20)
+        .frame(width: 320)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("space-editor")
+    }
+}
+
+// A sideways two-finger swipe over the sidebar goes to the next or the previous Space, once per swipe.
+private struct SidebarSwipeView: NSViewRepresentable {
+    let onSwipe: (Int) -> Void
+
+    func makeNSView(context: Context) -> SwipeView {
+        let view = SwipeView()
+        view.onSwipe = onSwipe
+        return view
+    }
+
+    func updateNSView(_ view: SwipeView, context: Context) {
+        view.onSwipe = onSwipe
+    }
+
+    final class SwipeView: NSView {
+        var onSwipe: ((Int) -> Void)?
+        private var monitor: Any?
+        private var travel: CGFloat = 0
+        private var hasSwiped = false
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let monitor {
+                NSEvent.removeMonitor(monitor)
+                self.monitor = nil
+            }
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+                MainActor.assumeIsolated { self?.handle(event) }
+                return event
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        private func handle(_ event: NSEvent) {
+            guard event.window === window, event.hasPreciseScrollingDeltas else { return }
+            let point = convert(event.locationInWindow, from: nil)
+            if event.phase == .began {
+                travel = 0
+                hasSwiped = false
+            }
+            guard bounds.contains(point) || event.phase != .began else { return }
+            if event.phase == .changed, !hasSwiped, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
+                travel += event.scrollingDeltaX
+                if abs(travel) > 60 {
+                    hasSwiped = true
+                    // NB: Fingers moving left bring in the Space on the right, as pages swiped.
+                    onSwipe?(travel < 0 ? 1 : -1)
+                }
+            }
+            if event.phase == .ended || event.phase == .cancelled {
+                travel = 0
+            }
+        }
     }
 }
 
@@ -845,6 +1103,7 @@ enum TabDragItem {
     enum Destination {
         case list(Int)
         case tiles
+        case space(String)
     }
 
     static func receive(_ providers: [NSItemProvider], into window: WindowModel, at destination: Destination) {
@@ -876,11 +1135,20 @@ enum TabDragItem {
                 if tab.isPinned, let source = BrowserController.shared.window(containingTab: tab) {
                     source.unpin(tab)
                 }
-                BrowserController.shared.move(tab, to: window, at: index + window.pinnedCount)
+                BrowserController.shared.move(tab, to: window, at: index)
             case .tiles:
                 // A tab dragged onto the tiles is pinned, from whichever window it was in.
                 BrowserController.shared.move(tab, to: window)
                 window.pin(tab)
+            case .space(let spaceID):
+                // A tab dragged onto a Space's button goes in that Space.
+                if tab.isPinned, let source = BrowserController.shared.window(containingTab: tab) {
+                    source.unpin(tab)
+                }
+                if BrowserController.shared.window(containingTab: tab) !== window {
+                    BrowserController.shared.move(tab, to: window)
+                }
+                window.move(tab, toSpace: spaceID)
             }
             return
         }
@@ -893,9 +1161,11 @@ enum TabDragItem {
         guard let tab = window.openNewTab(url: url, activate: true) else { return }
         switch destination {
         case .list(let index):
-            window.moveTab(tab, toIndex: index + window.pinnedCount)
+            window.moveTab(tab, toListIndex: index)
         case .tiles:
             window.pin(tab)
+        case .space(let spaceID):
+            window.move(tab, toSpace: spaceID)
         }
     }
 }
@@ -965,8 +1235,15 @@ private struct HubStatusView: View {
 private struct EngineStatusPanel: View {
     private let helperStatus = HelperStatus.current()
     let tab: TabModel?
+    let window: WindowModel
     let heartbeat: Int
     let frameModel: PageFrameModel
+
+    private var spaceState: String {
+        let index = (window.spaces.firstIndex { $0.id == window.activeSpaceID } ?? 0) + 1
+        let count = window.listTabs.count
+        return "space \(index) of \(window.spaces.count): \(window.activeSpace.name) · \(count) \(count == 1 ? "tab" : "tabs")"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 3) {
@@ -991,6 +1268,9 @@ private struct EngineStatusPanel: View {
             Text(verbatim: "Sessions: \(LBSession.databasePath ?? "in memory only")")
                 .help(LBSession.databasePath ?? "in memory only")
                 .accessibilityIdentifier("session-store")
+            // The Space the window shows (LAD-47), and how many tabs its list has.
+            Text(verbatim: spaceState)
+                .accessibilityIdentifier("space-state")
             if let tab {
                 TabStatusView(tab: tab)
             }
@@ -1000,6 +1280,7 @@ private struct EngineStatusPanel: View {
                 .accessibilityIdentifier("page-frame")
         }
         .font(.system(size: 9).monospacedDigit())
+        .frame(maxWidth: .infinity, alignment: .leading)
         .foregroundStyle(.white.opacity(0.6))
         .lineLimit(1)
         .truncationMode(.middle)

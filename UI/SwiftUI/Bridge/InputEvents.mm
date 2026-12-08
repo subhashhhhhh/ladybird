@@ -493,6 +493,13 @@ bool is_browser_reserved_key_equivalent(NSEvent* event)
         return true;
     if (modifiers == NSEventModifierFlagCommand && character >= '1' && character <= '9')
         return true;
+    // Spaces: ⌃1 to ⌃9, ⌘⌥← and ⌘⌥→, and ⌃⇧N for a new one.
+    if (modifiers == NSEventModifierFlagControl && character >= '1' && character <= '9')
+        return true;
+    if (modifiers == (NSEventModifierFlagCommand | NSEventModifierFlagOption) && (character == NSLeftArrowFunctionKey || character == NSRightArrowFunctionKey))
+        return true;
+    if (modifiers == (NSEventModifierFlagControl | NSEventModifierFlagShift) && character == 'n')
+        return true;
     if (modifiers == (NSEventModifierFlagCommand | NSEventModifierFlagShift))
         return character == 'n' || character == 't';
     if (modifiers != NSEventModifierFlagCommand)

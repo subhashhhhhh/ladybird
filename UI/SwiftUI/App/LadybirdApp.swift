@@ -48,6 +48,8 @@ struct LadybirdApp: App {
 private struct TabCommands: Commands {
     @FocusedValue(\.browserWindow) private var window
 
+    private var hasSpaces: Bool { window.map { !$0.isPrivate } ?? false }
+
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             Button("New Tab") { window?.composeNewTab() }
@@ -123,6 +125,30 @@ private struct TabCommands: Commands {
             .disabled(window?.selectedTab == nil)
             Button("Clear Tabs") { window?.closeUnpinnedTabs() }
                 .disabled(window?.listTabs.isEmpty ?? true)
+            Divider()
+            // Spaces (LAD-47). A private window has one only.
+            Button("Next Space") { window?.switchToAdjacentSpace(by: 1) }
+                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+                .disabled(!hasSpaces)
+            Button("Previous Space") { window?.switchToAdjacentSpace(by: -1) }
+                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+                .disabled(!hasSpaces)
+            ForEach(1...9, id: \.self) { number in
+                Button("Show Space \(number)") { window?.switchToSpace(number: number) }
+                    .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .control)
+                    .disabled(!hasSpaces)
+            }
+            Button("New Space") { window?.addSpace() }
+                .keyboardShortcut("n", modifiers: [.control, .shift])
+                .disabled(!hasSpaces)
+            Button("Edit Space…") { window?.editingSpaceID = window?.activeSpaceID }
+                .disabled(!hasSpaces)
+            Button("Delete Space") {
+                if let window {
+                    window.requestDeleteSpace(window.activeSpaceID)
+                }
+            }
+            .disabled(!hasSpaces || (window?.spaces.count ?? 0) < 2)
         }
     }
 }
@@ -135,12 +161,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let controller = BrowserController.shared
             // The windows stay open in the session store as they close, for the next launch.
             LBSession.applicationQuitting()
+            controller.isQuitting = true
             guard controller.anyPageNeedsBeforeUnloadCheck else {
                 return closePagesAndTerminate(controller)
             }
             controller.runQuitPreflight { approved in
                 guard approved else {
                     LBSession.applicationQuitAborted()
+                    controller.isQuitting = false
                     NSApp.reply(toApplicationShouldTerminate: false)
                     return
                 }
@@ -156,6 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             LBSession.markCleanExit()
+            SidebarStore.shared.saveNow()
         }
     }
 

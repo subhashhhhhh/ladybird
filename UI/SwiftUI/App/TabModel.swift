@@ -35,6 +35,8 @@ final class TabModel: Identifiable {
     // The window the session store has the tab in, 0 if it doesn't keep the tab (as a private one).
     var sessionWindowID: Int64 = 0
 
+    // The Space of the window the tab is listed in. Nil for a tile, which every Space shows.
+    var spaceID: String?
     // A pinned tile's address: the URL it had when it was pinned, which it can go back to. Nil for a tab in the list.
     var pinnedURL: URL?
     var isPinned: Bool { pinnedURL != nil }

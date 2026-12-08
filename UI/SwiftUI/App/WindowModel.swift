@@ -69,12 +69,36 @@ final class WindowModel {
     // The windows the last run left open when it ended unexpectedly, which this window offers to restore.
     var unexpectedlyClosedUnitIDs: [Int64] = []
 
-    // The pinned tiles come first in the list, in the grid's order; the tabs of the sidebar's list follow.
+    // The window's Spaces (LAD-47): named sets of tabs, of which the sidebar lists one. A private window has one only.
+    private(set) var spaces: [Space]
+    private(set) var activeSpaceID: String
+    // The tab each Space showed last, which shows again when the user comes back to it.
+    private var lastShownInSpace: [String: UInt64] = [:]
+    // The Space whose editor is open, and the Space the user asked to delete, until they confirm.
+    var editingSpaceID: String?
+    var spacePendingDeletion: String?
+
+    init() {
+        let personal = Space.personal()
+        spaces = [personal]
+        activeSpaceID = personal.id
+    }
+
+    var activeSpace: Space { spaces.first { $0.id == activeSpaceID } ?? spaces[0] }
+
+    // The pinned tiles come first in the list, in the grid's order, shared by every Space; the tabs of the Spaces' lists
+    // follow. The sidebar's list shows the active Space's.
     var pinnedTabs: [TabModel] { Array(tabs.prefix { $0.isPinned }) }
-    var listTabs: [TabModel] { Array(tabs.drop { $0.isPinned }) }
+    var listTabs: [TabModel] { tabs.filter { !$0.isPinned && $0.spaceID == activeSpaceID } }
     var pinnedCount: Int { tabs.prefix { $0.isPinned }.count }
+    // What ⌘1–9 and ⌃Tab go through: the tiles, then the active Space's list.
+    var visibleTabs: [TabModel] { pinnedTabs + listTabs }
     // The tab of the list shown last, which shows again when a tile is closed.
     private var lastListTabID: UInt64?
+
+    func tabs(inSpace spaceID: String) -> [TabModel] {
+        tabs.filter { !$0.isPinned && $0.spaceID == spaceID }
+    }
 
     var selectedTab: TabModel? {
         guard let selectedTabID else { return nil }
@@ -166,6 +190,11 @@ final class WindowModel {
             self.beforeUnloadPrompts.append(BeforeUnloadPrompt(tabID: tab.id, answer: answer))
         }
 
+        // A tab of the list goes in the Space of the tab that opened it, or else in the active one.
+        if !tab.isPinned, !spaces.contains(where: { $0.id == tab.spaceID }) {
+            tab.spaceID = previous.flatMap { $0.isPinned ? nil : $0.spaceID } ?? activeSpaceID
+        }
+
         var index = tabs.endIndex
         if let previous, let previousIndex = tabs.firstIndex(where: { $0.id == previous.id }) {
             // NB: Tabs a tab opens go after it, and after the tabs it opened before them, as in other browsers.
@@ -179,6 +208,7 @@ final class WindowModel {
         if shows {
             select(tab)
         }
+        saveSidebar()
     }
 
     // Puts a tab at a place in the list, as a reopened tab goes back where it was.
@@ -193,8 +223,12 @@ final class WindowModel {
         guard contains(viewID: tab.id) else { return }
         selectedTabID = tab.id
         isComposingNewTab = false
-        if !tab.isPinned {
+        if !tab.isPinned, let spaceID = tab.spaceID {
+            // NB: Showing a tab of another Space (as a page asking to be shown) shows that Space.
+            activeSpaceID = spaceID
             lastListTabID = tab.id
+            lastShownInSpace[spaceID] = tab.id
+            saveSidebar()
         }
         if tab.sessionWindowID != 0 {
             LBSession.activeTabChanged(tab.sessionTab)
@@ -202,29 +236,61 @@ final class WindowModel {
     }
 
     // ⌘1 to ⌘8 show the tab of that number, and ⌘9 the last one, as in other browsers.
+    // Over the tiles, then the active Space's list.
     func selectTab(number: Int) {
-        guard !tabs.isEmpty else { return }
-        let index = number >= 9 ? tabs.count - 1 : number - 1
-        guard tabs.indices.contains(index) else { return }
-        select(tabs[index])
+        let visible = visibleTabs
+        guard !visible.isEmpty else { return }
+        let index = number >= 9 ? visible.count - 1 : number - 1
+        guard visible.indices.contains(index) else { return }
+        select(visible[index])
     }
 
-    // ⌃Tab and ⌃⇧Tab, around the list.
+    // ⌃Tab and ⌃⇧Tab, around the tiles and the active Space's list.
     func selectNextTab(by offset: Int) {
-        guard !tabs.isEmpty else { return }
-        guard let selectedTabID, let index = tabs.firstIndex(where: { $0.id == selectedTabID }) else {
-            select(tabs[0])
+        let visible = visibleTabs
+        guard !visible.isEmpty else { return }
+        guard let selectedTabID, let index = visible.firstIndex(where: { $0.id == selectedTabID }) else {
+            select(visible[0])
             return
         }
-        let count = tabs.count
-        select(tabs[((index + offset) % count + count) % count])
+        let count = visible.count
+        select(visible[((index + offset) % count + count) % count])
     }
 
-    // Reorders the sidebar's list, by places in the list (after the tiles).
+    // Reorders the sidebar's list, by places in the active Space's list.
     func moveListTabs(fromOffsets source: IndexSet, toOffset destination: Int) {
-        let offset = pinnedCount
-        tabs.move(fromOffsets: IndexSet(source.map { $0 + offset }), toOffset: destination + offset)
+        var list = listTabs
+        list.move(fromOffsets: source, toOffset: destination)
+        reorderList(list)
+    }
+
+    // Puts a tab of the active Space's list at a place in that list.
+    func moveTab(_ tab: TabModel, toListIndex destination: Int) {
+        var list = listTabs
+        guard let index = list.firstIndex(where: { $0.id == tab.id }) else { return }
+        list.remove(at: index)
+        list.insert(tab, at: min(max(destination, 0), list.count))
+        reorderList(list)
+    }
+
+    // The active Space's tabs take the places in the window's list that they had, in the new order.
+    private func reorderList(_ list: [TabModel]) {
+        let places = tabs.indices.filter { !tabs[$0].isPinned && tabs[$0].spaceID == activeSpaceID }
+        for (place, tab) in zip(places, list) {
+            tabs[place] = tab
+        }
         recordTabOrder()
+    }
+
+    // The tab the window shows once the tab it showed leaves the active Space's list (closed, moved): the one that
+    // took its place, or the one above if it was the last. With none left, nothing.
+    private func showNeighbour(after list: [TabModel], removed: TabModel) {
+        guard let index = list.firstIndex(where: { $0.id == removed.id }) else { return }
+        selectedTabID = nil
+        let remaining = listTabs
+        if !remaining.isEmpty {
+            select(remaining[min(index, remaining.count - 1)])
+        }
     }
 
     // Puts a tab that is in this window at another place, counted over tiles and list. A tile stays among the tiles,
@@ -238,6 +304,165 @@ final class WindowModel {
         recordTabOrder()
     }
 
+    // MARK: Spaces
+
+    // Shows a Space: the tab it showed last, or its first; with none, the address field opens for a new tab.
+    func switchToSpace(_ spaceID: String) {
+        guard spaces.contains(where: { $0.id == spaceID }) else { return }
+        activeSpaceID = spaceID
+        let list = listTabs
+        if let tab = list.first(where: { $0.id == lastShownInSpace[spaceID] }) ?? list.first {
+            select(tab)
+        } else {
+            selectedTabID = nil
+            composeNewTab()
+        }
+        saveSidebar()
+    }
+
+    // ⌃1 to ⌃9.
+    func switchToSpace(number: Int) {
+        guard spaces.indices.contains(number - 1) else { return }
+        switchToSpace(spaces[number - 1].id)
+    }
+
+    // ⌘⌥→ and ⌘⌥←, and a swipe on the sidebar. It stops at the first and the last, as pages swiped do.
+    func switchToAdjacentSpace(by offset: Int) {
+        guard let index = spaces.firstIndex(where: { $0.id == activeSpaceID }) else { return }
+        let next = index + offset
+        guard spaces.indices.contains(next) else { return }
+        switchToSpace(spaces[next].id)
+    }
+
+    // A new Space, "Space N" with the first N free, and a theme of its own. The window shows it, and its editor opens.
+    func addSpace() {
+        guard !isPrivate else { return }
+        var number = spaces.count + 1
+        while !isSpaceNameAvailable("Space \(number)", for: nil) {
+            number += 1
+        }
+        let space = Space(name: "Space \(number)", theme: SpaceTheme.next(after: spaces.map(\.theme)))
+        spaces.append(space)
+        switchToSpace(space.id)
+        editingSpaceID = space.id
+    }
+
+    // The editor closes. An empty Space then has the keyboard in the address field, for its first tab.
+    func finishEditingSpace() {
+        editingSpaceID = nil
+        if selectedTabID == nil {
+            composeNewTab()
+        }
+    }
+
+    // Names are unique in a window, case ignored, so that "Move to <name>" names one Space.
+    func isSpaceNameAvailable(_ name: String, for spaceID: String?) -> Bool {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        return !spaces.contains { $0.id != spaceID && $0.name.compare(trimmed, options: .caseInsensitive) == .orderedSame }
+    }
+
+    func updateSpace(_ spaceID: String, name: String, icon: String, theme: SpaceTheme) {
+        guard let index = spaces.firstIndex(where: { $0.id == spaceID }), isSpaceNameAvailable(name, for: spaceID) else { return }
+        spaces[index].name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        spaces[index].icon = String(icon.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
+        spaces[index].theme = theme
+        saveSidebar()
+    }
+
+    // Delete Space: a Space with tabs asks first. The last Space stays.
+    func requestDeleteSpace(_ spaceID: String) {
+        guard spaces.count > 1 else { return }
+        if tabs(inSpace: spaceID).isEmpty {
+            deleteSpace(spaceID)
+        } else {
+            spacePendingDeletion = spaceID
+        }
+    }
+
+    // Its tabs close, and ⇧⌘T can bring them back (into the active Space, as their own is gone).
+    func deleteSpace(_ spaceID: String) {
+        spacePendingDeletion = nil
+        guard spaces.count > 1, let index = spaces.firstIndex(where: { $0.id == spaceID }) else { return }
+        if spaceID == activeSpaceID {
+            switchToSpace(spaces[index == 0 ? 1 : index - 1].id)
+        }
+        for tab in tabs(inSpace: spaceID) {
+            close(tab)
+        }
+        spaces.remove(at: index)
+        lastShownInSpace.removeValue(forKey: spaceID)
+        saveSidebar()
+    }
+
+    // Moves a tab of the list to another Space of the window. The window stays on its Space; if it showed the tab, it
+    // shows the next one.
+    func move(_ tab: TabModel, toSpace spaceID: String) {
+        guard !tab.isPinned, tab.spaceID != spaceID, spaces.contains(where: { $0.id == spaceID }) else { return }
+        let wasShown = tab.id == selectedTabID
+        let list = listTabs
+        tab.spaceID = spaceID
+        if wasShown {
+            selectedTabID = nil
+            showNeighbour(after: list, removed: tab)
+            if selectedTabID == nil {
+                composeNewTab()
+            }
+        }
+        saveSidebar()
+    }
+
+    // Takes the Spaces a stored window had: a Space this window has by name already takes its tabs. Returns each stored
+    // Space's ID in this window. The stored window's active Space becomes the active one.
+    private func adoptSpaces(of record: SidebarStore.WindowRecord?) -> [String: String] {
+        guard let record, !isPrivate else { return [:] }
+        var ids: [String: String] = [:]
+        for stored in record.spaces {
+            if let existing = spaces.first(where: { $0.name.compare(stored.name, options: .caseInsensitive) == .orderedSame }) {
+                ids[stored.id] = existing.id
+            } else {
+                var space = Space(record: stored)
+                if spaces.contains(where: { $0.id == space.id }) {
+                    space.id = UUID().uuidString
+                }
+                spaces.append(space)
+                ids[stored.id] = space.id
+            }
+        }
+        if let active = ids[record.activeSpace] {
+            activeSpaceID = active
+        }
+        return ids
+    }
+
+    // What Sidebar.json keeps of this window: its Spaces, and the Space of each tab.
+    private func saveSidebar() {
+        guard sessionWindowID != 0, !isPrivate else { return }
+        var record = SidebarStore.WindowRecord()
+        record.spaces = spaces.map(\.record)
+        record.activeSpace = activeSpaceID
+        for tab in tabs where !tab.isPinned && tab.sessionWindowID == sessionWindowID {
+            let tabID = LBSession.sessionTabID(of: tab.sessionTab)
+            guard tabID != 0, let spaceID = tab.spaceID else { continue }
+            record.tabSpaces[String(tabID)] = spaceID
+        }
+        for (spaceID, viewID) in lastShownInSpace {
+            guard let tab = tabs.first(where: { $0.id == viewID }), tab.sessionWindowID == sessionWindowID else { continue }
+            let tabID = LBSession.sessionTabID(of: tab.sessionTab)
+            if tabID != 0 {
+                record.lastShown[spaceID] = tabID
+            }
+        }
+        SidebarStore.shared.setWindow(record, for: sessionWindowID)
+    }
+
+    private func recordClosed(_ tab: TabModel, keepForReopening: Bool) {
+        guard tab.sessionWindowID != 0 else { return }
+        SidebarStore.shared.tabClosed(LBSession.sessionTabID(of: tab.sessionTab), space: tab.spaceID, keepForReopening: keepForReopening)
+        LBSession.tabClosed(tab.sessionTab, keepForReopening: keepForReopening)
+        tab.sessionWindowID = 0
+    }
+
     // MARK: Pinned tiles
 
     // The tab becomes a tile, after the others, pinned at the address it is on.
@@ -245,8 +470,10 @@ final class WindowModel {
         guard !tab.isPinned, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs.remove(at: index)
         tab.pinnedURL = tab.url ?? LBHub.newTabPageURL
+        tab.spaceID = nil
         tabs.insert(tab, at: pinnedCount)
         recordPinned(tab)
+        saveSidebar()
     }
 
     // The tile becomes a tab again, at the top of the list.
@@ -254,9 +481,14 @@ final class WindowModel {
         guard tab.isPinned, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs.remove(at: index)
         tab.pinnedURL = nil
+        tab.spaceID = activeSpaceID
         tabs.insert(tab, at: pinnedCount)
-        lastListTabID = tab.id == selectedTabID ? tab.id : lastListTabID
+        if tab.id == selectedTabID {
+            lastListTabID = tab.id
+            lastShownInSpace[activeSpaceID] = tab.id
+        }
         recordPinned(tab)
+        saveSidebar()
     }
 
     // The tile's page goes back to the address it was pinned at, in the same tab, after what it shows now.
@@ -288,6 +520,7 @@ final class WindowModel {
     func detach(_ tab: TabModel) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         let wasSelected = tab.id == selectedTabID
+        let list = listTabs
         tabs.remove(at: index)
         beforeUnloadPrompts.removeAll { prompt in
             guard prompt.tabID == tab.id else { return false }
@@ -296,10 +529,9 @@ final class WindowModel {
         }
         if wasSelected {
             selectedTabID = nil
-            if !tabs.isEmpty {
-                select(tabs[min(index, tabs.count - 1)])
-            }
+            showNeighbour(after: list, removed: tab)
         }
+        saveSidebar()
         if tabs.isEmpty {
             nsWindow?.close()
         }
@@ -315,19 +547,17 @@ final class WindowModel {
         }
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         let wasSelected = tab.id == selectedTabID
+        let list = listTabs
         tabs.remove(at: index)
-        // NB: ⇧⌘T opens it again, with its history.
-        if tab.sessionWindowID != 0 {
-            LBSession.tabClosed(tab.sessionTab, keepForReopening: keepForReopening)
-            tab.sessionWindowID = 0
-        }
+        // NB: ⇧⌘T opens it again, with its history, in its Space.
+        recordClosed(tab, keepForReopening: keepForReopening)
         tab.close()
         if wasSelected {
             selectedTabID = nil
-            if !tabs.isEmpty {
-                select(tabs[min(index, tabs.count - 1)])
-            }
-        }        // A popup's window goes with its page.
+            showNeighbour(after: list, removed: tab)
+        }
+        saveSidebar()
+        // A popup's window goes with its page.
         if isPopup && tabs.isEmpty {
             nsWindow?.close()
         }
@@ -474,22 +704,35 @@ final class WindowModel {
         sessionWindowID = saved.sessionWindowID
         pendingSessionGeometry = saved.geometry
         applyPendingSessionGeometry()
+        let record = SidebarStore.shared.window(saved.sessionWindowID) ?? SidebarStore.shared.takeClosedWindow(saved.sessionWindowID)
+        let spaceIDs = adoptSpaces(of: record)
         var shown: TabModel?
+        var lastShown: [String: UInt64] = [:]
         for (index, savedTab) in saved.tabs.enumerated() {
             guard let tab = TabModel() else { continue }
             LBSession.restore(tab.sessionTab, from: savedTab)
             tab.sessionWindowID = sessionWindowID
+            let key = String(savedTab.sessionTabID)
             if savedTab.pinned {
                 tab.pinnedURL = SidebarStore.shared.pinnedURL(forSessionTab: savedTab.sessionTabID) ?? savedTab.url
+            } else {
+                tab.spaceID = record?.tabSpaces[key].flatMap { spaceIDs[$0] }
             }
             insert(tab, after: tabs.last, activate: false)
+            for (space, tabID) in record?.lastShown ?? [:] where tabID == savedTab.sessionTabID {
+                if let spaceID = spaceIDs[space] {
+                    lastShown[spaceID] = tab.id
+                }
+            }
             if index == saved.activeTabIndex {
                 shown = tab
             }
         }
+        lastShownInSpace.merge(lastShown) { $1 }
         if let shown {
             select(shown)
         }
+        saveSidebar()
     }
 
     // Opens the tabs of a closed tab or window from the session store, from a place in the list.
@@ -499,12 +742,21 @@ final class WindowModel {
             pendingSessionGeometry = geometry
             applyPendingSessionGeometry()
         }
+        // A closed window brings back its Spaces; a closed tab goes back in its Space, if the window still has it.
+        let record = unit.wasWindow ? SidebarStore.shared.takeClosedWindow(unit.unitID) : nil
+        let spaceIDs = adoptSpaces(of: record)
         var index = min(max(startIndex, 0), tabs.count)
         var shown: TabModel?
         for unitIndex in 0..<unit.tabCount {
             guard let bridgeTab = LBSession.openTab(unitIndex, of: unit, inWindow: windowID, at: index) else { continue }
             let tab = TabModel(tab: bridgeTab)
             tab.sessionWindowID = windowID
+            let originalID = unit.tabID(at: unitIndex)
+            if let record {
+                tab.spaceID = record.tabSpaces[String(originalID)].flatMap { spaceIDs[$0] }
+            } else {
+                tab.spaceID = SidebarStore.shared.takeClosedTabSpace(originalID)
+            }
             insert(tab, at: index, activate: false)
             if unitIndex == unit.activeTabIndex || shown == nil {
                 shown = tab
@@ -582,11 +834,12 @@ final class WindowModel {
     // FIXME: Keep pinned tabs, once there are any (LAD-48).
     func closeUnpinnedTabs() {
         let closing = listTabs
-        for tab in closing where tab.sessionWindowID != 0 {
-            LBSession.tabClosed(tab.sessionTab, keepForReopening: true)
-            tab.sessionWindowID = 0
+        for tab in closing {
+            recordClosed(tab, keepForReopening: true)
         }
-        tabs.removeAll { !$0.isPinned }
+        let closingIDs = Set(closing.map(\.id))
+        tabs.removeAll { closingIDs.contains($0.id) }
+        saveSidebar()
         if !contains(viewID: selectedTabID ?? 0) {
             selectedTabID = nil
             if let tile = tabs.first {
@@ -608,6 +861,10 @@ final class WindowModel {
         }
         if sessionWindowID != 0 {
             LBSession.windowClosing(sessionWindowID, activeTabIndex: tabs.firstIndex { $0.id == selectedTabID } ?? 0)
+            // NB: As the app quits, the window stays open for the next launch, Spaces and all.
+            if !BrowserController.shared.isQuitting {
+                SidebarStore.shared.windowClosed(sessionWindowID)
+            }
             sessionWindowID = 0
         }
         closeAllTabs()
@@ -639,6 +896,8 @@ final class BrowserController: NSObject, LBTabOpener {
         var setUp: ((WindowModel) -> Void)?
     }
     private var pendingWindows: [PendingWindow] = []
+    // The app is quitting: windows that close stay open in the stores for the next launch.
+    var isQuitting = false
     // Opens a window, from SwiftUI's environment, once a window has given it.
     var openWindow: (() -> Void)?
 
@@ -735,13 +994,13 @@ final class BrowserController: NSObject, LBTabOpener {
         openWindow?()
     }
 
-    // Moves a tab to another window, at a place in its list (or at the end), and shows it there.
+    // Moves a tab to another window, at a place in its active Space's list (or at the end), and shows it there.
     // A tab only moves between windows of the same kind, private or not.
     func move(_ tab: TabModel, to destination: WindowModel, at index: Int? = nil) {
         guard let source = window(containing: tab.id), tab.isPrivate == destination.isPrivate else { return }
         if source === destination {
             if let index {
-                destination.moveTab(tab, toIndex: index)
+                destination.moveTab(tab, toListIndex: index)
             }
             destination.select(tab)
             return
@@ -753,9 +1012,10 @@ final class BrowserController: NSObject, LBTabOpener {
             tab.sessionWindowID = windowID
         }
         source.detach(tab)
+        // NB: Its Space is the source window's, so it goes in the destination's active Space.
         destination.insert(tab, after: destination.tabs.last, activate: true)
         if let index {
-            destination.moveTab(tab, toIndex: index)
+            destination.moveTab(tab, toListIndex: index)
         }
         destination.nsWindow?.makeKeyAndOrderFront(nil)
     }

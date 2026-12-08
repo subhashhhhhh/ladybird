@@ -8,18 +8,63 @@ import Foundation
 import LadybirdBridge
 
 // What the sidebar keeps beside the session store (Sessions.db), which has no place for it: the address each pinned
-// tile was pinned at, by the tab's ID in the store. In <profile data>/Sidebar.json, or in memory only for a profile
-// that keeps no sessions.
+// tile was pinned at, and each window's Spaces with the Space of each tab, by the IDs the store gives windows and tabs.
+// In <profile data>/Sidebar.json, or in memory only for a profile that keeps no sessions.
+//
+// It keeps no more than the store does: what an open window needs, and for the tabs and windows that ⇧⌘T can still
+// bring back, their Space, as many as the store keeps closed.
 @MainActor
 final class SidebarStore {
     static let shared = SidebarStore()
 
+    struct SpaceRecord: Codable, Equatable {
+        var id: String
+        var name: String
+        var icon: String
+        var theme: String
+    }
+
+    struct WindowRecord: Codable, Equatable {
+        var spaces: [SpaceRecord] = []
+        var activeSpace: String = ""
+        // The tab each Space showed last, by the tab's ID in the store.
+        var lastShown: [String: Int64] = [:]
+        // The Space of each tab of the list, by the tab's ID in the store.
+        var tabSpaces: [String: String] = [:]
+    }
+
+    struct ClosedTabRecord: Codable, Equatable {
+        var tabID: Int64
+        var space: String
+    }
+
     private struct Contents: Codable {
         var pinnedURLs: [String: String] = [:]
+        var windows: [String: WindowRecord] = [:]
+        // Closed windows and tabs ⇧⌘T may bring back, the most recently closed last.
+        var closedWindows: [String: WindowRecord] = [:]
+        var closedWindowOrder: [String] = []
+        var closedTabs: [ClosedTabRecord] = []
+
+        init() {}
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            pinnedURLs = try container.decodeIfPresent([String: String].self, forKey: .pinnedURLs) ?? [:]
+            windows = try container.decodeIfPresent([String: WindowRecord].self, forKey: .windows) ?? [:]
+            closedWindows = try container.decodeIfPresent([String: WindowRecord].self, forKey: .closedWindows) ?? [:]
+            closedWindowOrder = try container.decodeIfPresent([String].self, forKey: .closedWindowOrder) ?? []
+            closedTabs = try container.decodeIfPresent([ClosedTabRecord].self, forKey: .closedTabs) ?? []
+        }
     }
+
+    // As many as the store keeps (MAX_CLOSED_TABS and MAX_CLOSED_WINDOWS in UI/Qt/SessionStore.cpp).
+    private static let maximumClosedTabs = 25
+    private static let maximumClosedWindows = 5
 
     private var contents = Contents()
     private var isLoaded = false
+    private var saveIsScheduled = false
 
     private var fileURL: URL? {
         LBSession.dataDirectory.map { URL(fileURLWithPath: $0).appendingPathComponent("Sidebar.json") }
@@ -32,13 +77,41 @@ final class SidebarStore {
         contents = (try? JSONDecoder().decode(Contents.self, from: data)) ?? Contents()
     }
 
-    private func save() {
+    // NB: Changes that come together (a tab moved, then shown) are written once, a moment later.
+    private func scheduleSave() {
+        guard fileURL != nil, !saveIsScheduled else { return }
+        saveIsScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            MainActor.assumeIsolated { self?.saveNow() }
+        }
+    }
+
+    func saveNow() {
+        saveIsScheduled = false
         guard let fileURL else { return }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(contents) else { return }
         try? data.write(to: fileURL, options: .atomic)
     }
+
+    // MARK: Launch
+
+    // The launch keeps only what the windows it restores need; the windows it doesn't restore were left open by a run
+    // that ended unexpectedly, and may still come back from the store's closed windows.
+    func launchRestores(windowIDs: [Int64], tabIDs: [Int64]) {
+        loadIfNeeded()
+        let restored = Set(windowIDs.map(String.init))
+        for (key, record) in contents.windows where !restored.contains(key) {
+            keepClosedWindow(record, key: key)
+        }
+        contents.windows = contents.windows.filter { restored.contains($0.key) }
+        let tabs = Set(tabIDs.map(String.init))
+        contents.pinnedURLs = contents.pinnedURLs.filter { tabs.contains($0.key) }
+        scheduleSave()
+    }
+
+    // MARK: Pinned tiles
 
     func pinnedURL(forSessionTab tabID: Int64) -> URL? {
         guard tabID != 0 else { return nil }
@@ -53,6 +126,76 @@ final class SidebarStore {
         let key = String(tabID)
         guard contents.pinnedURLs[key] != url?.absoluteString else { return }
         contents.pinnedURLs[key] = url?.absoluteString
-        save()
+        scheduleSave()
+    }
+
+    // MARK: Spaces
+
+    func window(_ windowID: Int64) -> WindowRecord? {
+        guard windowID != 0 else { return nil }
+        loadIfNeeded()
+        return contents.windows[String(windowID)]
+    }
+
+    func setWindow(_ record: WindowRecord, for windowID: Int64) {
+        guard windowID != 0 else { return }
+        loadIfNeeded()
+        let key = String(windowID)
+        guard contents.windows[key] != record else { return }
+        contents.windows[key] = record
+        scheduleSave()
+    }
+
+    // The window closed: ⇧⌘T may bring it back as long as the store keeps it, and then its Spaces with it.
+    func windowClosed(_ windowID: Int64) {
+        guard windowID != 0 else { return }
+        loadIfNeeded()
+        let key = String(windowID)
+        if let record = contents.windows.removeValue(forKey: key) {
+            keepClosedWindow(record, key: key)
+        }
+        scheduleSave()
+    }
+
+    private func keepClosedWindow(_ record: WindowRecord, key: String) {
+        contents.closedWindows[key] = record
+        contents.closedWindowOrder.removeAll { $0 == key }
+        contents.closedWindowOrder.append(key)
+        while contents.closedWindowOrder.count > Self.maximumClosedWindows {
+            contents.closedWindows.removeValue(forKey: contents.closedWindowOrder.removeFirst())
+        }
+    }
+
+    // A closed window comes back (⇧⌘T, or the offer after a crash): its Spaces, once.
+    func takeClosedWindow(_ windowID: Int64) -> WindowRecord? {
+        guard windowID != 0 else { return nil }
+        loadIfNeeded()
+        let key = String(windowID)
+        contents.closedWindowOrder.removeAll { $0 == key }
+        defer { scheduleSave() }
+        return contents.closedWindows.removeValue(forKey: key)
+    }
+
+    // A tab closed for ⇧⌘T: its Space is kept while the store may bring it back. A tab closed for good keeps nothing.
+    func tabClosed(_ tabID: Int64, space: String?, keepForReopening: Bool) {
+        guard tabID != 0 else { return }
+        loadIfNeeded()
+        contents.pinnedURLs.removeValue(forKey: String(tabID))
+        contents.closedTabs.removeAll { $0.tabID == tabID }
+        if keepForReopening, let space {
+            contents.closedTabs.append(ClosedTabRecord(tabID: tabID, space: space))
+            if contents.closedTabs.count > Self.maximumClosedTabs {
+                contents.closedTabs.removeFirst(contents.closedTabs.count - Self.maximumClosedTabs)
+            }
+        }
+        scheduleSave()
+    }
+
+    func takeClosedTabSpace(_ tabID: Int64) -> String? {
+        guard tabID != 0 else { return nil }
+        loadIfNeeded()
+        guard let index = contents.closedTabs.lastIndex(where: { $0.tabID == tabID }) else { return nil }
+        defer { scheduleSave() }
+        return contents.closedTabs.remove(at: index).space
     }
 }

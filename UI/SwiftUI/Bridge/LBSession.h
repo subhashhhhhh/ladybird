@@ -49,6 +49,10 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) int64_t sourceWindowID;
 @property (nonatomic, readonly) NSInteger sourceTabIndex;
 @property (nonatomic, readonly, nullable) LBSessionGeometry* geometry;
+// The unit's ID in the store: for a closed window, the ID it had while open.
+@property (nonatomic, readonly) int64_t unitID;
+// The ID one of its tabs had while open, 0 if unknown.
+- (int64_t)tabIDAtIndex:(NSInteger)index;
 @end
 
 @interface LBSession : NSObject
