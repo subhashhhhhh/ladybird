@@ -315,6 +315,8 @@ expect "a-clean-quit-resets-the-crash-count" "rows: $(row_titles); offer shown: 
 # "Not now" dismisses the offer without restoring.
 sleep 3; crash; relaunch; sleep 3; crash; relaunch
 until_ 10 has restore-tabs-button
+until_ 10 bash -c "! '$D' $P read-all tab-row | grep -q -x 'about:blank'" # The start page's title arrives.
+sleep 1
 start_rows="$(row_titles)"
 "$D" "$P" press dismiss-restore-tabs-button >/dev/null 2>&1
 expect "not-now-dismisses-the-offer" "offer still shown" until_ 5 bash -c "! '$D' $P exists restore-tabs-button && ! '$D' $P exists dismiss-restore-tabs-button"
@@ -364,6 +366,7 @@ else
     "$X" key "$P" n cmd
     until_ 5 is 2 "$D" "$P" windows
     sleep 0.5
+    "$X" key "$P" l cmd; sleep 0.4 # ⌘N's own focus is checked in lad15_windows.sh.
     "$X" type "$P" "$B/named-ticker.html?second"; "$X" key "$P" return
     until_ 10 bash -c "'$D' $P window-titles | grep -q -x 'Ticker second'"
     AXDRIVER_WINDOW="Ticker second" "$D" "$P" move 700 200 >/dev/null
@@ -372,8 +375,9 @@ else
     "$X" key "$P" n cmd,shift
     until_ 5 is 3 "$D" "$P" windows
     sleep 0.5
+    "$X" key "$P" l cmd; sleep 0.4
     "$X" type "$P" "$B/named-ticker.html?privatemarker"; "$X" key "$P" return
-    until_ 10 bash -c "'$D' $P window-titles | grep -q 'Ticker privatemarker'"
+    expect "private-page-loads" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 10 bash -c "'$D' $P window-titles | grep -q 'Ticker privatemarker'"
     sleep 4
     expect "private-tabs-never-reach-the-store" "the store mentions privatemarker" bash -c "! grep -q privatemarker <<<\"\$0\"" "$(store_text)"
     quit_
