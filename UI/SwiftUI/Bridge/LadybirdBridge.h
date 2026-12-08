@@ -216,6 +216,16 @@ typedef NS_ENUM(NSInteger, LBSitePermissionDecision) {
 // Called on each change to a download.
 @property (class, copy, nullable) void (^onDownloadsChange)(void);
 
+// The bars over the page (LAD-40): the sandbox is off; pages are painted on the CPU, until dismissed for this run; and
+// DevTools listens on a port, until disabled. Changes to DevTools call onDevToolsChange.
+@property (class, readonly) BOOL sandboxIsDisabled;
+@property (class, readonly) BOOL showsCPUPaintingBar;
++ (void)dismissCPUPaintingBar;
+@property (class, readonly, nullable) NSNumber* devToolsPort;
+@property (class, copy, nullable) void (^onDevToolsChange)(void);
++ (void)disableDevTools;
++ (void)launchDevToolsClient;
+
 @end
 
 // The kinds of dialog a page can show: alert(), confirm() and prompt().
@@ -364,6 +374,11 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 // onPointerLockChange.
 @property (readonly, copy, nullable) NSString* pointerLockHost;
 @property (copy, nullable) void (^onPointerLockChange)(void);
+
+// The page's process crashed, or ran out of memory, and the tab shows its crash screen (LAD-40) until a reload.
+@property (readonly) BOOL showsCrashScreen;
+@property (readonly) BOOL crashWasForMemoryLimit;
+@property (readonly, copy) NSString* crashedURL;
 - (void)exitPointerLock;
 // The text selected in the page, or nil for none.
 - (void)requestSelectedText:(void (^)(NSString* _Nullable text))completion;

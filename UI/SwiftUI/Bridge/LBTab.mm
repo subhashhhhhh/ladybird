@@ -824,6 +824,21 @@ struct PendingPermissionPrompt {
         _view->reload();
 }
 
+- (BOOL)showsCrashScreen
+{
+    return _view && _view->state().crash_overlay_active;
+}
+
+- (BOOL)crashWasForMemoryLimit
+{
+    return _view && _view->state().crash_overlay_is_for_memory_limit;
+}
+
+- (NSString*)crashedURL
+{
+    return _view ? WebView::string_to_ns_string(_view->state().crash_overlay_failed_url) : @"";
+}
+
 - (void)setIsFullscreen:(BOOL)isFullscreen
 {
     if (_view)

@@ -374,6 +374,69 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
     return [[LBDownloadsSummary alloc] initWithState:state];
 }
 
++ (BOOL)sandboxIsDisabled
+{
+    auto const* state = LBHubInitialState();
+    return state && state->sandbox_is_disabled;
+}
+
+static BOOL s_cpu_painting_bar_dismissed;
+
++ (BOOL)showsCPUPaintingBar
+{
+    if (s_cpu_painting_bar_dismissed)
+        return NO;
+    if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected(); hub && hub->gpu_painting_since_launch.has_value())
+        return !*hub->gpu_painting_since_launch;
+    auto const* state = LBHubInitialState();
+    return state && !state->gpu_painting_enabled;
+}
+
++ (void)dismissCPUPaintingBar
+{
+    s_cpu_painting_bar_dismissed = YES;
+}
+
++ (nullable NSNumber*)devToolsPort
+{
+    Optional<u16> port;
+    if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected(); hub && hub->devtools_port_since_launch.has_value())
+        port = *hub->devtools_port_since_launch;
+    else if (auto const* state = LBHubInitialState(); state && state->devtools_enabled)
+        port = state->devtools_port;
+    return port.has_value() ? @(*port) : nil;
+}
+
+static void (^s_on_devtools_change)(void);
+
++ (void (^)(void))onDevToolsChange
+{
+    return s_on_devtools_change;
+}
+
++ (void)setOnDevToolsChange:(void (^)(void))onDevToolsChange
+{
+    s_on_devtools_change = [onDevToolsChange copy];
+    if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected()) {
+        hub->on_devtools_change = [] {
+            if (s_on_devtools_change)
+                s_on_devtools_change();
+        };
+    }
+}
+
++ (void)disableDevTools
+{
+    if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected(); hub && [self devToolsPort])
+        hub->async_toggle_devtools_enabled();
+}
+
++ (void)launchDevToolsClient
+{
+    if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected())
+        hub->async_launch_devtools_client();
+}
+
 static void (^s_on_downloads_change)(void);
 static u64 s_downloads_observer_id;
 

@@ -157,3 +157,129 @@ struct SiteSettingsView: View {
         .accessibilityIdentifier("site-settings")
     }
 }
+
+// What a tab shows once its page's process crashed (LAD-40), as the Qt frontend's crash screen: what happened, the
+// page's address, and Reload, which Return presses.
+struct CrashScreen: View {
+    let tab: TabModel
+
+    var body: some View {
+        ZStack {
+            Color(nsColor: .windowBackgroundColor)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top, spacing: 14) {
+                    Image(systemName: tab.crashWasForMemoryLimit ? "memorychip" : "exclamationmark.triangle")
+                        .font(.system(size: 26))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 40, height: 40)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(tab.crashWasForMemoryLimit ? "This tab ran out of memory" : "This tab crashed")
+                            .font(.system(size: 20, weight: .semibold))
+                            .accessibilityIdentifier("crash-title")
+                        if !tab.crashedURL.isEmpty {
+                            Text(verbatim: tab.crashedURL)
+                                .font(.system(size: 12))
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .textSelection(.enabled)
+                                .accessibilityIdentifier("crash-url")
+                        }
+                        Text(tab.crashWasForMemoryLimit ? "This page used too much memory, so it was stopped." : "Something went wrong while showing this page. Your other tabs are fine.")
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("crash-message")
+                    }
+                }
+                Button("Reload") { tab.reload() }
+                    .keyboardShortcut(.defaultAction)
+                    .controlSize(.large)
+                    .padding(.leading, 54)
+                    .accessibilityIdentifier("crash-reload-button")
+            }
+            .frame(maxWidth: 480, alignment: .leading)
+            .padding(32)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("crash-screen")
+    }
+}
+
+// The bars at the top of the page (LAD-40), as the Qt frontend's NotificationBar and DevToolsBanner: the sandbox is
+// off, pages are painted on the CPU (until closed), and DevTools listens on a port (until disabled).
+struct NotificationBars: View {
+    @State private var model = NotificationBarsModel.shared
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if model.sandboxIsDisabled {
+                bar("The sandbox is off. Websites are less isolated from your computer.", id: "sandbox-off-bar") {}
+            }
+            if model.showsCPUPaintingBar {
+                bar("Pages are painted on the CPU, which can be slow.", id: "cpu-painting-bar") {
+                    Button {
+                        model.dismissCPUPaintingBar()
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Close")
+                    .accessibilityIdentifier("cpu-painting-bar-close")
+                }
+            }
+            if let port = model.devToolsPort {
+                bar("DevTools is enabled on port \(port)", id: "devtools-bar") {
+                    Button("Open client") { LBHub.launchDevToolsClient() }
+                        .accessibilityIdentifier("devtools-open-client")
+                    Button("Disable") { LBHub.disableDevTools() }
+                        .accessibilityIdentifier("devtools-disable")
+                }
+            }
+        }
+    }
+
+    private func bar<Buttons: View>(_ message: String, id: String, @ViewBuilder buttons: () -> Buttons) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "info.circle")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            Text(verbatim: message)
+                .font(.system(size: 12))
+                .accessibilityIdentifier("\(id)-message")
+            Spacer()
+            buttons()
+                .controlSize(.small)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(.bar)
+        .overlay(alignment: .bottom) { Divider() }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(id)
+    }
+}
+
+@Observable
+@MainActor
+final class NotificationBarsModel {
+    static let shared = NotificationBarsModel()
+
+    let sandboxIsDisabled = LBHub.sandboxIsDisabled
+    private(set) var showsCPUPaintingBar = LBHub.showsCPUPaintingBar
+    private(set) var devToolsPort: Int?
+
+    private init() {
+        devToolsPort = LBHub.devToolsPort?.intValue
+        LBHub.onDevToolsChange = {
+            MainActor.assumeIsolated {
+                NotificationBarsModel.shared.devToolsPort = LBHub.devToolsPort?.intValue
+                NotificationBarsModel.shared.showsCPUPaintingBar = LBHub.showsCPUPaintingBar
+            }
+        }
+    }
+
+    func dismissCPUPaintingBar() {
+        LBHub.dismissCPUPaintingBar()
+        showsCPUPaintingBar = false
+    }
+}

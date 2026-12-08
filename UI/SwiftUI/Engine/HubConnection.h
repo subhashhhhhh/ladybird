@@ -34,6 +34,13 @@ class SwiftUIHubConnection final : public HubClientDefaults {
     C_OBJECT_ABSTRACT(SwiftUIHubConnection)
 
 public:
+    // DevTools was turned on (on a port) or off since launch (LAD-40). Before either, the initial state says.
+    Optional<Optional<u16>> devtools_port_since_launch;
+    // Whether pages are painted on the GPU, if the Hub said so since launch.
+    Optional<bool> gpu_painting_since_launch;
+    // Either changed: the bars over the page follow.
+    Function<void()> on_devtools_change;
+
     static ByteString picker_request_log();
     static ByteString spell_check_summary();
 
@@ -159,6 +166,11 @@ private:
     virtual void view_request_context_menu(u64 view_id, WebView::ContextMenuRequest request) override;
     virtual void capture_request_authorization(WebView::CaptureDevice) override;
     virtual void view_fullscreen_window(u64 view_id) override;
+    virtual void app_did_enable_devtools(u16 port) override;
+    virtual void app_did_disable_devtools() override;
+    virtual void app_gpu_painting_changed(bool gpu_painting_enabled) override;
+    virtual void view_web_content_crashed(u64 view_id, WebView::ViewImplementation::WebContentCrashReason) override;
+    virtual void view_crash_overlay_state_change(u64 view_id, bool active) override;
     virtual void media_session_update(Optional<Web::MediaSession::MediaSessionState>) override;
     virtual void view_picture_in_picture_control_activated(u64 view_id, Compositing::PictureInPictureControl) override;
     virtual void pip_open(u64 view_id, u64 owner_view_id, Gfx::IntSize video_size) override;

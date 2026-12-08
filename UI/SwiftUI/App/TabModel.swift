@@ -114,6 +114,10 @@ final class TabModel: Identifiable {
     // The page's site, and its permissions, for the site settings popover.
     private(set) var permissionSite: String?
     private(set) var sitePermissions: [LBSitePermission] = []
+    // The page's process crashed: the tab shows a crash screen with Reload instead of the page (LAD-40).
+    private(set) var showsCrashScreen = false
+    private(set) var crashWasForMemoryLimit = false
+    private(set) var crashedURL = ""
 
     private(set) var isFindBarOpen = false
     private(set) var findQuery = ""
@@ -503,6 +507,9 @@ final class TabModel: Identifiable {
         canGoForward = tab.canGoForward
         zoomLevel = tab.zoomLevel
         favicon = tab.favicon
+        showsCrashScreen = tab.showsCrashScreen
+        crashWasForMemoryLimit = tab.crashWasForMemoryLimit
+        crashedURL = tab.crashedURL
         permissionSite = tab.permissionSite
         sitePermissions = tab.sitePermissions
         // NB: A navigation within the document (to a fragment) keeps its dialog count, as the document stays.

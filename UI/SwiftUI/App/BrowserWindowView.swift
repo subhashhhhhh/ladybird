@@ -204,7 +204,11 @@ private struct PageCard: View {
             PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius)
                 .opacity(tab == nil ? 0 : 1)
             // What the page asks of the user shows over it, and only while its tab is shown.
-            if let tab {
+            if let tab, tab.showsCrashScreen {
+                CrashScreen(tab: tab)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            }
+            if let tab, !tab.showsCrashScreen {
                 if let prompt = tab.permissionPrompt {
                     PermissionPromptCard(tab: tab, prompt: prompt)
                         .id(ObjectIdentifier(prompt))
@@ -221,6 +225,11 @@ private struct PageCard: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The bars at the top of the page take room from it, rather than covering it.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            NotificationBars()
+                .clipShape(UnevenRoundedRectangle(topLeadingRadius: cornerRadius, topTrailingRadius: cornerRadius, style: .continuous))
+        }
         // NB: The page view clips itself to its rounded corners. The shadow goes on a shape behind it, as a shadow of
         //     the page view would be clipped with it.
         .background {

@@ -440,7 +440,8 @@ static NSMenu* create_media_menu(u64 view_id, ContextMenuRequest const& request)
     add_item(menu, media.has_user_agent_controls ? @"Hide Controls" : @"Show Controls", send(ContextMenuMediaAction::ToggleControls));
     add_item(menu, @"Loop", send(ContextMenuMediaAction::ToggleLoop)).state = media.is_looping ? NSControlStateValueOn : NSControlStateValueOff;
     if (media.playback_rate.has_value()) {
-        auto* speed_item = [[NSMenuItem alloc] initWithTitle:@"Speed" action:nil keyEquivalent:@""];
+        // NB: The view covers the title, which names the speed for the menu's log and for assistive apps.
+        auto* speed_item = [[NSMenuItem alloc] initWithTitle:[NSString stringWithFormat:@"Speed %@", format_playback_speed(media.playback_rate.value())] action:nil keyEquivalent:@""];
         speed_item.view = [[LBPlaybackSpeedMenuItemView alloc] initWithPlaybackSpeed:media.playback_rate.value()
                                                                             onChange:^(double speed) {
                                                                                 if (auto* connection = hub())

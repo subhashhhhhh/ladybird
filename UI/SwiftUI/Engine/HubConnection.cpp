@@ -522,6 +522,40 @@ void SwiftUIHubConnection::media_session_update(Optional<Web::MediaSession::Medi
     backend->update(state);
 }
 
+// The crash screen shows from the view's state (crash_overlay_active), which the Hub sends with these (LAD-40).
+void SwiftUIHubConnection::view_web_content_crashed(u64 view_id, WebView::ViewImplementation::WebContentCrashReason)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_change)
+        view->on_change();
+}
+
+void SwiftUIHubConnection::view_crash_overlay_state_change(u64 view_id, bool)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_change)
+        view->on_change();
+}
+
+void SwiftUIHubConnection::app_did_enable_devtools(u16 port)
+{
+    devtools_port_since_launch = Optional<u16> { port };
+    if (on_devtools_change)
+        on_devtools_change();
+}
+
+void SwiftUIHubConnection::app_gpu_painting_changed(bool gpu_painting_enabled)
+{
+    gpu_painting_since_launch = gpu_painting_enabled;
+    if (on_devtools_change)
+        on_devtools_change();
+}
+
+void SwiftUIHubConnection::app_did_disable_devtools()
+{
+    devtools_port_since_launch = Optional<u16> {};
+    if (on_devtools_change)
+        on_devtools_change();
+}
+
 void SwiftUIHubConnection::view_fullscreen_window(u64 view_id)
 {
     auto* view = SwiftUIView::find(view_id);
