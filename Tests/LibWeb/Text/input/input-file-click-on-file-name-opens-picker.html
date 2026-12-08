@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<style>
+    input { position: absolute; left: 0; top: 0; width: 400px; height: 40px; }
+</style>
+<input id="input" type="file" />
+<script src="./include.js"></script>
+<script type="text/javascript">
+    promiseTest(async () => {
+        const input = document.getElementById("input");
+        const picked = new Promise(resolve => input.addEventListener("input", resolve, { once: true }));
+        // NB: Well right of the button, on the text that says no file is selected.
+        internals.click(150, 20);
+        await picked;
+        println(`files picked: ${input.files.length}`);
+    });
+</script>

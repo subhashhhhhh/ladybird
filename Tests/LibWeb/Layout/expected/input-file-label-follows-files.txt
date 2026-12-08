@@ -22,7 +22,7 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
                   frag 0 from TextNode start: 0, length: 14, rect: [17,11 78.65625x14] baseline: 11
                       "Select file..."
                   TextNode <#text> (not painted)
-            InlineNode <label> at [108.65625,11] [0+0+4 53.15625 0+0+0] [0+0+0 14 0+0+0]
+            InlineNode <span> at [108.65625,11] [0+0+4 53.15625 0+0+0] [0+0+0 14 0+0+0]
               frag 0 from TextNode start: 0, length: 9, rect: [108.65625,11 53.15625x14] baseline: 11
                   "first.txt"
               TextNode <#text> (not painted)
@@ -37,7 +37,7 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
                   frag 0 from TextNode start: 0, length: 15, rect: [178.8125,11 86.4375x14] baseline: 11
                       "Select files..."
                   TextNode <#text> (not painted)
-            InlineNode <label> at [278.25,11] [0+0+4 104.828125 0+0+0] [0+0+0 14 0+0+0]
+            InlineNode <span> at [278.25,11] [0+0+4 104.828125 0+0+0] [0+0+0 14 0+0+0]
               frag 0 from TextNode start: 0, length: 17, rect: [278.25,11 104.828125x14] baseline: 11
                   "2 files selected."
               TextNode <#text> (not painted)
@@ -52,7 +52,7 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
                   frag 0 from TextNode start: 0, length: 14, rect: [400.078125,11 78.65625x14] baseline: 11
                       "Select file..."
                   TextNode <#text> (not painted)
-            InlineNode <label> at [491.734375,11] [0+0+4 106.890625 0+0+0] [0+0+0 14 0+0+0]
+            InlineNode <span> at [491.734375,11] [0+0+4 106.890625 0+0+0] [0+0+0 14 0+0+0]
               frag 0 from TextNode start: 0, length: 17, rect: [491.734375,11 106.890625x14] baseline: 11
                   "No file selected."
               TextNode <#text> (not painted)
@@ -67,7 +67,7 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
                   frag 0 from TextNode start: 0, length: 15, rect: [615.625,11 86.4375x14] baseline: 11
                       "Select files..."
                   TextNode <#text> (not painted)
-            InlineNode <label> at [715.0625,11] [0+0+4 51.609375 0+0+0] [0+0+0 14 0+0+0]
+            InlineNode <span> at [715.0625,11] [0+0+4 51.609375 0+0+0] [0+0+0 14 0+0+0]
               frag 0 from TextNode start: 0, length: 9, rect: [715.0625,11 51.609375x14] baseline: 11
                   "final.txt"
               TextNode <#text> (not painted)
@@ -82,7 +82,7 @@ Viewport <#document> at [0,0] [0+0+0 800 0+0+0] [0+0+0 600 0+0+0] [BFC] children
                   frag 0 from TextNode start: 0, length: 14, rect: [17,31 78.65625x14] baseline: 11
                       "Select file..."
                   TextNode <#text> (not painted)
-            InlineNode <label> at [108.65625,31] [0+0+4 106.890625 0+0+0] [0+0+0 14 0+0+0]
+            InlineNode <span> at [108.65625,31] [0+0+4 106.890625 0+0+0] [0+0+0 14 0+0+0]
               frag 0 from TextNode start: 0, length: 17, rect: [108.65625,31 106.890625x14] baseline: 11
                   "No file selected."
               TextNode <#text> (not painted)
