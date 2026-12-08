@@ -173,7 +173,11 @@ struct TaskManagerView: View {
         .searchable(text: $search, placement: .toolbar, prompt: "Search processes")
         .frame(minWidth: 560, minHeight: 300)
         .onAppear { model.start() }
-        .onDisappear { model.stop() }
+        .onDisappear {
+            model.stop()
+            // NB: After AppKit has taken the window away.
+            DispatchQueue.main.async { BrowserController.shared.browserWindowBecomesMainAgain() }
+        }
         .alert("Unable to end process", isPresented: Binding(get: { endFailure != nil }, set: { if !$0 { endFailure = nil } })) {
             Button("OK") { endFailure = nil }
         } message: {
