@@ -339,6 +339,16 @@ case "nth":
     switch args[5] {
     case "read": print(text(target))
     case "help": print(attribute(target, kAXHelpAttribute) as? String ?? "")
+    case "attrs":
+        // Every attribute and its value, to tell a live element from a stale one.
+        var names: CFArray?
+        AXUIElementCopyAttributeNames(target, &names)
+        for name in (names as? [String]) ?? [] {
+            var value: CFTypeRef?
+            let result = AXUIElementCopyAttributeValue(target, name as CFString, &value)
+            let shown = result == .success ? String(describing: value!).replacingOccurrences(of: "\n", with: " ").prefix(120) : "error \(result.rawValue)"
+            print("\(name)\t\(shown)")
+        }
     case "enabled": print((attribute(target, kAXEnabledAttribute) as? Bool ?? false) ? "yes" : "no")
     case "exists": exit(0)
     case "frame":

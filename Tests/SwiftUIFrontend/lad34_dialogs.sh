@@ -521,6 +521,11 @@ else
     click_css 120 $(( $(page_h) - 19 )); until_ 5 dropdown
     expect "a-dropdown-at-the-bottom-stays-inside-the-page" "$(frames select-dropdown)" inside select-dropdown
     "$X" key "$P" escape; dropdown_gone
+    if ! "$D" "$P" read-all tab-row | grep -q -x 'Page A'; then
+        echo "       rows read: '$(row_titles)'; pointer at $("$X" cursor-position 2>/dev/null)"
+        echo "       tab-row 2 attributes: $("$D" "$P" nth tab-row 2 attrs | tr '\t\n' '=;' | head -c 1500)"
+        echo "       tab-row 2 actions: $("$D" "$P" nth tab-row 2 actions | tr '\n' ';')"
+    fi
     expect "unselected-rows-keep-their-names" "rows: $(row_titles)" until_ 5 bash -c "'$D' $P read-all tab-row | grep -q -x 'Page A'"
     a_row="$(( $(rows) - 1 ))" # Page A, opened just before Select. NB: By place, in case its name reads empty.
     click_css 120 35; until_ 5 dropdown
@@ -534,42 +539,42 @@ else
     "$X" key "$P" escape; sleep 0.3; dropdown && { click_css 600 400; sleep 0.3; }
     # Dates and times.
     submit "$B/date.html" >/dev/null 2>&1; until_ 10 is "Dates" read_ tab-title
-    click_css 120 35
-    expect "a-date-input-opens-a-picker" "no date-picker" until_ 5 has date-picker
+    click_css 207 35 # NB: The picker icon at the field's right end opens it; a click on the text edits a part.
+    expect "a-date-input-opens-a-picker" "no date-picker; picker-requests: $(read_ picker-requests)" until_ 5 has date-picker
     expect "the-picker-is-inside-the-page" "$(frames date-picker)" inside date-picker
     expect "the-picker-holds-the-value" "field '$(read_ date-picker-field)'" is 2026-12-08 read_ date-picker-field
     "$D" "$P" type date-picker-field 2026-12-25 >/dev/null 2>&1; press_ date-picker-ok-button
     expect "ok-sets-the-date" "changes: $(events_of change d | paste -sd ' ' -)" until_ 5 is 2026-12-25 bash -c "$(declare -f events_of); WORK='$WORK'; events_of change d | tail -1"
     expect "ok-closes-the-picker" "picker still up" picker_gone
-    click_css 120 35; until_ 5 has date-picker
+    click_css 207 35; until_ 5 has date-picker
     "$D" "$P" type date-picker-field 2027-01-05 >/dev/null 2>&1; press_ date-picker-ok-button; sleep 0.5
     expect "a-date-past-max-is-refused" "picker closed; changes: $(events_of change d | paste -sd ' ' -)" bash -c "'$D' $P exists date-picker && [[ \$(grep -c '^/event?kind=change&id=d&' '$WORK/requests.log') == 1 ]]"
     "$D" "$P" type date-picker-field "not a date" >/dev/null 2>&1; press_ date-picker-ok-button; sleep 0.5
     expect "a-bad-date-is-refused" "picker closed" has date-picker
     press_ date-picker-cancel-button
     expect "cancel-keeps-the-date" "changes: $(events_of change d | paste -sd ' ' -)" bash -c "sleep 0.5; ! '$D' $P exists date-picker && [[ \$(grep -c '^/event?kind=change&id=d&' '$WORK/requests.log') == 1 ]]"
-    click_css 120 35; until_ 5 has date-picker
+    click_css 207 35; until_ 5 has date-picker
     press_ date-picker-clear-button
     expect "clear-empties-the-date" "changes: $(events_of change d | paste -sd ' ' -)" until_ 5 is "" bash -c "$(declare -f events_of); WORK='$WORK'; [[ \$(events_of change d | wc -l) -ge 2 ]] && events_of change d | tail -1"
-    click_css 120 85; until_ 5 has date-picker
+    click_css 207 85; until_ 5 has date-picker
     expect "a-time-picker-holds-the-time" "field '$(read_ date-picker-field)'" is 13:45 read_ date-picker-field
     "$D" "$P" focus date-picker-field >/dev/null 2>&1; "$D" "$P" type date-picker-field 09:30 >/dev/null 2>&1; "$X" key "$P" return
     expect "return-sets-the-time" "changes: $(events_of change t | paste -sd ' ' -)" until_ 5 is 09:30 bash -c "$(declare -f events_of); WORK='$WORK'; events_of change t | tail -1"
-    click_css 120 135; until_ 5 has date-picker
+    click_css 207 135; until_ 5 has date-picker
     expect "a-datetime-picker-holds-both" "field '$(read_ date-picker-field)'" is 2026-12-08T13:45 read_ date-picker-field
     "$X" key "$P" escape
     expect "escape-closes-without-a-change" "changes: $(count_events change dt)" bash -c "sleep 0.5; ! '$D' $P exists date-picker && [[ \$(grep -c '^/event?kind=change&id=dt&' '$WORK/requests.log') == 0 ]]"
-    click_css 120 185; until_ 5 has date-picker
+    click_css 207 185; until_ 5 has date-picker
     expect "a-month-picker-holds-the-month" "field '$(read_ date-picker-field)'" is 2026-12 read_ date-picker-field
     "$X" key "$P" escape; picker_gone
-    click_css 120 235; until_ 5 has date-picker
+    click_css 207 235; until_ 5 has date-picker
     expect "a-week-picker-holds-the-week" "field '$(read_ date-picker-field)'" is 2026-W50 read_ date-picker-field
     "$X" key "$P" escape; picker_gone
     # The real file panel: it opens over the window, and Escape cancels it.
     submit "$B/file.html" >/dev/null 2>&1; until_ 10 is "Files" read_ tab-title
     w_before="$(cg_count)"
     click_css 170 40
-    expect "a-file-input-opens-a-panel" "windows on screen: $(cg_count), were $w_before" until_ 5 bash -c "[[ \$('$D' $P cg-windows | grep -c .) -gt $w_before ]]"
+    expect "a-file-input-opens-a-panel" "windows on screen: $(cg_count), were $w_before; picker-requests: $(read_ picker-requests)" until_ 5 bash -c "[[ \$('$D' $P cg-windows | grep -c .) -gt $w_before ]]"
     "$X" key "$P" escape
     expect "escape-cancels-the-panel" "windows on screen: $(cg_count), were $w_before" until_ 5 is "$w_before" cg_count
     expect "a-cancelled-panel-picks-nothing" "changes: $(events_of change f | paste -sd ' ' -)" bash -c "sleep 0.5; [[ \$(grep -c '^/event?kind=change&id=f&' '$WORK/requests.log') == 0 ]]"

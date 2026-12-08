@@ -265,7 +265,7 @@ else
     clear_field 220 35; mark
     "$X" key "$P" e opt; sleep 0.3; "$X" key "$P" escape; sleep 0.4
     "$X" type "$P" "x"
-    expect "escape-cancels-a-composition" "value '$(value_of i)'" until_ 3 is "x" value_of i
+    expect "escape-cancels-a-composition" "value '$(value_of i)'; key-log: $(read_ key-log)" until_ 3 is "x" value_of i
     # Press and hold.
     clear_field 220 35
     "$X" hold "$P" a 1800; sleep 0.5
@@ -277,7 +277,7 @@ else
     "$X" key "$P" a ctrl; "$X" type "$P" "X"
     expect "control-a-goes-to-the-start" "value '$(value_of i)'" until_ 3 is "Xone two" value_of i
     "$X" key "$P" e ctrl; "$X" type "$P" "Y"
-    expect "control-e-goes-to-the-end" "value '$(value_of i)'" until_ 3 is "Xone twoY" value_of i
+    expect "control-e-goes-to-the-end" "value '$(value_of i)'; key-log: $(read_ key-log)" until_ 3 is "Xone twoY" value_of i
     "$X" key "$P" left opt; "$X" type "$P" "Z"
     expect "option-left-moves-by-word" "value '$(value_of i)'" until_ 3 is "Xone ZtwoY" value_of i
     "$X" key "$P" delete cmd
@@ -297,7 +297,8 @@ else
     r0="$(reds)"
     expect "a-correct-word-has-no-underline" "red pixels: ${r0:-?}" test "${r0:-1}" -le 2
     "$X" type "$P" "teh "
-    expect "a-misspelled-word-gets-the-red-underline" "red pixels: $(reds)" until_ 5 underlined
+    sleep 1
+    expect "a-misspelled-word-gets-the-red-underline" "red pixels: $(reds); spell-state: $(read_ spell-state)" until_ 5 underlined
     quit_
 fi
 
