@@ -1,0 +1,12 @@
+# TESTER-OWNED. Upstream files the fork may change in place, and new files it may add outside its own directories,
+# for engine fixes that upstream should take too. lad7 allows exactly these. Each line: <path> <TAB> <why>.
+# A changed source file still needs a FORK: comment by its change (test expectation files can't hold one).
+# Remove a line once upstream has the change (the weekly sync, LAD-18, checks).
+Libraries/LibWeb/HTML/HTMLInputElement.cpp	b9b3fcfa9c: a click on a file input's file name opens its picker (upstream bug, Qt too)
+Tests/LibWeb/Layout/expected/input-file-after-type-change.txt	b9b3fcfa9c: the file name is a <span>, not a <label>
+Tests/LibWeb/Layout/expected/input-file-label-follows-files.txt	b9b3fcfa9c: the file name is a <span>, not a <label>
+Tests/LibWeb/Layout/expected/input-file-middle-ellipsis.txt	b9b3fcfa9c: the file name is a <span>, not a <label>
+Tests/LibWeb/Layout/expected/input-file.txt	b9b3fcfa9c: the file name is a <span>, not a <label>
+Tests/LibWeb/Layout/expected/tree-builder/input-button-types-box-kinds.txt	b9b3fcfa9c: the file name is a <span>, not a <label>
+Tests/LibWeb/Text/input/input-file-click-on-file-name-opens-picker.html	b9b3fcfa9c: the engine test for the fix
+Tests/LibWeb/Text/expected/input-file-click-on-file-name-opens-picker.txt	b9b3fcfa9c: the engine test for the fix

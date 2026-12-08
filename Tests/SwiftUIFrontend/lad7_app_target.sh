@@ -256,7 +256,19 @@ expect "no-changes-in-UI-Qt" "$(git diff --name-only "$BASE" -- UI/Qt | tr '\n' 
     test -z "$(git diff --name-only "$BASE" -- UI/Qt)"
 # Fork-owned directories may hold anything. Any file that exists upstream may only gain lines, marked FORK:.
 FORK_DIRS='^(UI/SwiftUI/|Tests/SwiftUIFrontend/|Tests/UI/SwiftUI/)'
+# Engine fixes upstream should take too may change upstream files in place, or add files, when listed (with why) in
+# upstream-patches.txt. A listed source file's change still needs a FORK: comment.
+PATCHES="$SOURCE_DIR/Tests/SwiftUIFrontend/upstream-patches.txt"
+listed() { grep -v '^#' "$PATCHES" 2>/dev/null | cut -f1 | grep -q -x -F -- "$1"; }
 for file in $(git diff --name-only "$BASE" | grep -Ev "$FORK_DIRS"); do
+    if listed "$file"; then
+        expect "listed-patch-says-why-$file" "no reason after the tab in upstream-patches.txt" \
+            bash -c "grep -v '^#' '$PATCHES' | awk -F '\t' -v f='$file' '\$1 == f && length(\$2) > 10 { found = 1 } END { exit !found }'"
+        if [[ "$file" =~ \.(cpp|h|mm|swift|py|js|cmake)$ || "$file" == */CMakeLists.txt ]]; then
+            expect "listed-patch-is-marked-$file" "the change carries no FORK: comment" bash -c "git diff '$BASE' -- '$file' | grep -q '^+.*FORK:'"
+        fi
+        continue
+    fi
     if ! git cat-file -e "$BASE:$file" 2>/dev/null; then
         fail "new-file-outside-fork-dirs-$file" "a new file outside the fork's own directories"
         continue
