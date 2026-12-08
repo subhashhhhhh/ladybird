@@ -1509,8 +1509,8 @@ void HTMLInputElement::create_file_input_shadow_tree()
     MUST(shadow_root->append_child(*state.file_button));
     state.file_button->set_associated_shadow_host_pseudo_element(CSS::PseudoElement::FileSelectorButton);
 
-    // NB: Not a label element: a label's own activation behavior would take a click on it, so the click would not
-    //     open the picker as it does anywhere else on the input.
+    // FORK: A <span>, not a <label>: a label's own activation behavior would take a click on it, so the click would not
+    //       open the picker as it does anywhere else on the input (upstream bug). Remove once upstream has it.
     state.file_label = DOM::create_element(document(), HTML::TagNames::span, Namespace::HTML).release_value_but_fixme_should_propagate_errors();
     state.file_label->set_attribute_value(HTML::AttributeNames::style, "padding-left: 4px;"_utf16);
 
