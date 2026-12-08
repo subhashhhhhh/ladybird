@@ -154,6 +154,15 @@ sleep 0.5
 new_title="$("$D" "$P" window-titles | grep -v -x "Ticker m" | head -1)"
 expect "new-window-has-one-tab" "rows in '$new_title': $(In="$new_title" row_titles)" is 1 env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P count tab-row"
 expect "new-window-focuses-the-address-field" "focused: $(In="$new_title" ax focused address-field)" is yes env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P focused address-field"
+# The new tab page's own address stays out of the field: ⌘L there leaves it empty, and what's typed replaces it.
+"$X" key "$P" l cmd
+sleep 0.4
+expect "command-l-on-the-new-tab-page-leaves-the-field-empty" "field: '$(In="$new_title" ax read address-field)'" \
+    is "" env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P read address-field"
+"$X" type "$P" "$B/c.html"
+"$X" key "$P" return
+expect "typing-after-command-n-and-command-l-loads-it" "windows: $(titles)" until_ 10 has_window "Page C"
+new_title="$("$D" "$P" window-titles | grep -v -x "Ticker m" | head -1)"
 expect "new-window-is-in-front" "frontmost window: $("$D" "$P" window-titles | head -1)" is "$new_title" bash -c "'$D' $P window-titles | head -1"
 expect "first-window-keeps-its-tabs" "rows: $(In="Ticker m" row_titles)" is "$first_rows" env In="Ticker m" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P read-all tab-row | paste -sd '|' -"
 "$X" key "$P" w cmd,shift

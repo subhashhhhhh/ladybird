@@ -369,7 +369,6 @@ else
     "$X" key "$P" n cmd
     until_ 5 is 2 "$D" "$P" windows
     sleep 0.5
-    "$X" key "$P" l cmd; sleep 0.4 # ⌘N's own focus is checked in lad15_windows.sh.
     "$X" type "$P" "$B/named-ticker.html?second"; "$X" key "$P" return
     until_ 10 bash -c "'$D' $P window-titles | grep -q -x 'Ticker second'"
     AXDRIVER_WINDOW="Ticker second" "$D" "$P" move 700 200 >/dev/null
@@ -378,7 +377,6 @@ else
     "$X" key "$P" n cmd,shift
     until_ 5 is 3 "$D" "$P" windows
     sleep 0.5
-    "$X" key "$P" l cmd; sleep 0.4
     "$X" type "$P" "$B/named-ticker.html?privatemarker"; "$X" key "$P" return
     expect "private-page-loads" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 10 bash -c "'$D' $P window-titles | grep -q 'Ticker privatemarker'"
     sleep 4
