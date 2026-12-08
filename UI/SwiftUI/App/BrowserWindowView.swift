@@ -1020,27 +1020,42 @@ private struct RowMouseView: NSViewRepresentable {
         //     views of a tile are). A click on the page, or on what SwiftUI keeps alive unseen, doesn't count. Of those
         //     left, the smallest is the one most in front.
         private static func view(under event: NSEvent) -> TrackingView? {
+            let logs = UserDefaults.standard.bool(forKey: "LadybirdLogRightClicks")
             views.removeAll { $0.view == nil }
-            guard let window = event.window, let contentView = window.contentView else { return nil }
+            guard let window = event.window, let contentView = window.contentView else {
+                if logs { NSLog("Ladybird right click: no window (%@)", String(describing: event.window)) }
+                return nil
+            }
             let pointInSuperview = contentView.superview.map { $0.convert(event.locationInWindow, from: nil) } ?? event.locationInWindow
-            guard let hit = contentView.hitTest(pointInSuperview) else { return nil }
+            guard let hit = contentView.hitTest(pointInSuperview) else {
+                if logs { NSLog("Ladybird right click: nothing hit at %@ in window %@", NSStringFromPoint(event.locationInWindow), window.title) }
+                return nil
+            }
+            var chain: [String] = []
             var ancestor: NSView? = hit
             while let current = ancestor {
-                if current is LBPageView { return nil }
+                chain.append(String(describing: type(of: current)))
+                if current is LBPageView {
+                    if logs { NSLog("Ladybird right click: the page at %@, hit %@", NSStringFromPoint(event.locationInWindow), chain.joined(separator: " < ")) }
+                    return nil
+                }
                 ancestor = current.superview
             }
             var best: TrackingView?
+            var candidates = 0
             for entry in views {
                 guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor, let superview = view.superview else { continue }
-                guard view.isDescendant(of: hit) || hit.isDescendant(of: superview) else { continue }
                 let point = view.convert(event.locationInWindow, from: nil)
                 guard view.visibleRect.contains(point) else { continue }
+                candidates += 1
+                guard view.isDescendant(of: hit) || hit.isDescendant(of: superview) else { continue }
                 if best == nil || view.visibleRect.width * view.visibleRect.height < best!.visibleRect.width * best!.visibleRect.height {
                     best = view
                 }
             }
-            if UserDefaults.standard.bool(forKey: "LadybirdLogRightClicks") {
-                NSLog("Ladybird right click: hit %@, menu %@", String(describing: type(of: hit)), best.map { $0.menuItems.map(\.title).joined(separator: ", ") } ?? "none")
+            if logs {
+                NSLog("Ladybird right click at %@: hit %@; %d views under the point; menu %@", NSStringFromPoint(event.locationInWindow), chain.prefix(6).joined(separator: " < "), candidates,
+                    best.map { $0.menuItems.map(\.title).joined(separator: ", ") } ?? "none")
             }
             return best
         }
