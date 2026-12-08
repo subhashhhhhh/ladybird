@@ -413,7 +413,6 @@ private struct TabRow: View {
     let select: () -> Void
     let close: () -> Void
     @State private var isHovered = false
-    @State private var menuController = RowMenuController()
 
     var body: some View {
         HStack(spacing: 8) {
@@ -449,20 +448,17 @@ private struct TabRow: View {
             .init(title: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) },
             .separator,
             .init(title: "Close Tab", action: close),
-        ], controller: menuController))
-        // VoiceOver's Show Menu (AXShowMenu) opens the same menu, which SwiftUI offers for a context menu.
-        // NB: A real right click never reaches this one: the row view's monitor takes it first.
-        .contextMenu {
-            Button("Move to New Window") { BrowserController.shared.moveToNewWindow(tab) }
-            Divider()
-            Button("Close Tab", action: close)
-        }
+        ]))
+
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tab.displayTitle)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction(.default, select)
         // NB: The close button shows only while the pointer is over the row, so assistive apps close a tab this way.
         .accessibilityAction(named: "Close Tab", close)
+        // NB: The row's menu isn't offered to assistive apps (SwiftUI gives a List row no Show Menu), so its items are
+        //     actions of the row.
+        .accessibilityAction(named: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) }
         .accessibilityIdentifier("tab-row")
     }
 }
@@ -495,16 +491,6 @@ private struct PageStatusIcon: View {
     }
 }
 
-// Shows a row's menu from code, as for VoiceOver's Show Menu, at the row.
-@MainActor
-final class RowMenuController {
-    fileprivate weak var view: RowMouseView.TrackingView?
-
-    func showMenu() {
-        view?.showMenuAtCenter()
-    }
-}
-
 // Tells when the pointer enters and leaves its frame, and shows a menu on a right click (or a Control-click) there.
 private struct RowMouseView: NSViewRepresentable {
     struct MenuItem {
@@ -526,7 +512,6 @@ private struct RowMouseView: NSViewRepresentable {
 
     let onHover: (Bool) -> Void
     let menuItems: [MenuItem]
-    var controller: RowMenuController?
 
     func makeNSView(context: Context) -> TrackingView {
         let view = TrackingView()
@@ -537,7 +522,6 @@ private struct RowMouseView: NSViewRepresentable {
     func updateNSView(_ view: TrackingView, context: Context) {
         view.onHover = onHover
         view.menuItems = menuItems
-        controller?.view = view
     }
 
     final class TrackingView: NSView {
@@ -634,10 +618,6 @@ private struct RowMouseView: NSViewRepresentable {
 
         func showMenu(for event: NSEvent) {
             NSMenu.popUpContextMenu(makeMenu(), with: event, for: self)
-        }
-
-        func showMenuAtCenter() {
-            makeMenu().popUp(positioning: nil, at: NSPoint(x: bounds.midX, y: bounds.midY), in: self)
         }
 
         private func makeMenu() -> NSMenu {
