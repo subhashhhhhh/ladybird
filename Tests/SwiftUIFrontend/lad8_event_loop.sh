@@ -126,22 +126,11 @@ fi
 section "3. The engine heartbeat in the running app"
 
 APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
-read_heartbeat() { # pid -> tick count, read from the accessibility tree
-    osascript -l JavaScript - "$1" <<'JS' 2>/dev/null
-function run(argv) {
-    const se = Application("System Events");
-    const proc = se.processes.whose({ unixId: parseInt(argv[0]) })[0];
-    const all = proc.windows[0].entireContents();
-    for (const el of all) {
-        try {
-            const d = el.description() + " " + el.value() + " " + el.name();
-            const m = d.match(/Engine event loop: (\d+) ticks/);
-            if (m) return m[1];
-        } catch (e) {}
-    }
-    return "";
-}
-JS
+# pid -> tick count, read from the accessibility tree with AXDriver (which also finds windows on another Space).
+xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/AXDriver.swift" -o "$WORK/axdriver" >/dev/null 2>&1
+read_heartbeat() {
+    [[ -x "$WORK/axdriver" ]] || return 0
+    "$WORK/axdriver" "$1" read engine-heartbeat 2>/dev/null | grep -oE 'Engine event loop: [0-9]+ ticks' | grep -oE '[0-9]+'
 }
 
 if [[ $LAUNCH == 1 ]]; then

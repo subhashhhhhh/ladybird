@@ -1,0 +1,162 @@
+// TESTER-OWNED. Drives one app's window through the accessibility API, without activating it: the app is never brought
+// to the front and never takes key focus from the user.
+//
+// Usage:
+//   AXDriver <pid> read <identifier>           prints the element's text (AXValue, else AXTitle, else AXDescription)
+//   AXDriver <pid> enabled <identifier>        prints "yes" or "no"
+//   AXDriver <pid> exists <identifier>         exit 0 if there is such an element
+//   AXDriver <pid> submit <identifier> <text>  focuses a text field in its window, sets its value and confirms it, as
+//                                              typing and Return would
+//   AXDriver <pid> type <identifier> <text>    the same without confirming: the field keeps focus and the text
+//   AXDriver <pid> press <identifier>          presses a button
+//   AXDriver <pid> windows                     prints the number of the app's windows
+//   AXDriver <pid> close-window                presses the close button of the app's first window
+//   AXDriver <pid> reopen                      sends this app (only) the reopen event a Dock click sends
+//   AXDriver <pid> quit                        sends this app (only) the quit event, as Quit in its menu would
+//   AXDriver <pid> dump                        prints every element with an identifier
+//
+// Every command that acts checks that the frontmost app is the same before and after, and fails if the app came to the
+// front (exit 3).
+
+import AppKit
+import ApplicationServices
+
+func fail(_ message: String, _ code: Int32 = 1) -> Never {
+    FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
+    exit(code)
+}
+
+let args = CommandLine.arguments
+guard args.count >= 3, let pid = pid_t(args[1]) else { fail("usage: AXDriver <pid> <command> [arguments]", 2) }
+guard AXIsProcessTrusted() else { fail("no Accessibility permission for this process", 4) }
+let command = args[2]
+let app = AXUIElementCreateApplication(pid)
+AXUIElementSetMessagingTimeout(app, 5)
+
+func attribute(_ element: AXUIElement, _ name: String) -> AnyObject? {
+    var value: AnyObject?
+    guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
+    return value
+}
+
+func children(_ element: AXUIElement) -> [AXUIElement] {
+    (attribute(element, kAXChildrenAttribute) as? [AXUIElement]) ?? []
+}
+
+// NB: AXWindows and the app's children leave out windows on another Space, but AXMainWindow and AXFocusedWindow still
+//     name them.
+func windows() -> [AXUIElement] {
+    var result = (attribute(app, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+    for name in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] {
+        if let window = attribute(app, name), CFGetTypeID(window) == AXUIElementGetTypeID() {
+            let window = window as! AXUIElement
+            if !result.contains(where: { CFEqual($0, window) }) { result.append(window) }
+        }
+    }
+    return result
+}
+
+func walk(_ element: AXUIElement, depth: Int = 0, _ visit: (AXUIElement) -> Bool) -> Bool {
+    if visit(element) { return true }
+    guard depth < 40 else { return false }
+    for child in children(element) where walk(child, depth: depth + 1, visit) { return true }
+    return false
+}
+
+func find(_ identifier: String) -> AXUIElement? {
+    var found: AXUIElement?
+    for window in windows() {
+        if walk(window, { element in
+            if (attribute(element, "AXIdentifier") as? String) == identifier { found = element; return true }
+            return false
+        }) { break }
+    }
+    return found
+}
+
+func text(_ element: AXUIElement) -> String {
+    for name in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
+        if let s = attribute(element, name) as? String, !s.isEmpty { return s }
+    }
+    return ""
+}
+
+func frontmost() -> pid_t { NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0 }
+
+func acting(_ body: () -> Void) {
+    let before = frontmost()
+    body()
+    // Give an activation a moment to show.
+    RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+    let after = frontmost()
+    if after == pid && before != pid { fail("the app came to the front (frontmost was pid \(before), now \(after))", 3) }
+}
+
+func element(_ identifier: String) -> AXUIElement {
+    guard let element = find(identifier) else { fail("no element with identifier \(identifier)") }
+    return element
+}
+
+switch command {
+case "read":
+    guard args.count == 4 else { fail("read <identifier>", 2) }
+    print(text(element(args[3])))
+case "enabled":
+    guard args.count == 4 else { fail("enabled <identifier>", 2) }
+    print((attribute(element(args[3]), kAXEnabledAttribute) as? Bool ?? false) ? "yes" : "no")
+case "exists":
+    guard args.count == 4 else { fail("exists <identifier>", 2) }
+    exit(find(args[3]) == nil ? 1 : 0)
+case "submit", "type":
+    guard args.count == 5 else { fail("\(command) <identifier> <text>", 2) }
+    let field = element(args[3])
+    acting {
+        // NB: Focus within the window only; this doesn't activate the app. Without it, SwiftUI's binding doesn't take
+        //     the new value, and the field submits what it had before.
+        let focus = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        if focus != .success { fail("could not focus: \(focus.rawValue)") }
+        // A person takes far longer than this between clicking into the field and pressing Return.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        let set = AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, args[4] as CFString)
+        if set != .success { fail("could not set the value: \(set.rawValue)") }
+        if command == "type" { return }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        let confirm = AXUIElementPerformAction(field, kAXConfirmAction as CFString)
+        if confirm != .success { fail("could not confirm: \(confirm.rawValue)") }
+    }
+case "press":
+    guard args.count == 4 else { fail("press <identifier>", 2) }
+    let button = element(args[3])
+    acting {
+        let result = AXUIElementPerformAction(button, kAXPressAction as CFString)
+        if result != .success { fail("could not press: \(result.rawValue)") }
+    }
+case "windows":
+    print(windows().count)
+case "close-window":
+    guard let window = windows().first else { fail("no window") }
+    guard let close = attribute(window, kAXCloseButtonAttribute) else { fail("the window has no close button") }
+    acting {
+        let result = AXUIElementPerformAction(close as! AXUIElement, kAXPressAction as CFString)
+        if result != .success { fail("could not press close: \(result.rawValue)") }
+    }
+case "reopen", "quit":
+    let target = NSAppleEventDescriptor(processIdentifier: pid)
+    let id = command == "reopen" ? AEEventID(kAEReopenApplication) : AEEventID(kAEQuitApplication)
+    let event = NSAppleEventDescriptor(eventClass: AEEventClass(kCoreEventClass), eventID: id, targetDescriptor: target,
+        returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+    acting {
+        do { _ = try event.sendEvent(options: [.noReply], timeout: 5) } catch { fail("could not send \(command): \(error)") }
+    }
+case "dump":
+    for window in windows() {
+        _ = walk(window) { element in
+            if let id = attribute(element, "AXIdentifier") as? String, !id.isEmpty {
+                print("\(id)\t\(attribute(element, kAXRoleAttribute) as? String ?? "?")\t\(text(element))")
+            }
+            return false
+        }
+    }
+default:
+    fail("unknown command \(command)", 2)
+}
