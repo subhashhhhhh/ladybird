@@ -447,6 +447,8 @@ else
     front() { "$X" activate "$P" 2>/dev/null; until_ 10 is "$P" "$X" frontmost; }
     # css <x> <y>: a point in the page, in CSS pixels (the screens here have a scale of 1), as screen points.
     css() { local x y w h; read -r x y w h <<<"$(frame page-view)"; echo $((x + $1)) $((y + $2)); }
+    # With TRACE_ROWS=1: the rows after each step, to find the one after which rows go stale.
+    trace_rows() { [[ -n "${TRACE_ROWS:-}" ]] && echo "       [rows after $1] count $("$D" "$P" count tab-row 2>/dev/null): $("$D" "$P" read-all tab-row 2>/dev/null | paste -sd '|' -)"; return 0; }
     page_h() { local x y w h; read -r x y w h <<<"$(frame page-view)"; echo "$h"; }
     click_css() { "$X" click "$P" $(css "$1" "$2"); }
     dropdown() { has select-dropdown; }
@@ -457,76 +459,132 @@ else
     # NB: A fresh profile: the sections above leave tabs whose dialogs, restored, would pause 127.0.0.1's process.
     rm -rf "$PROFILE"
     relaunch "$B/a.html"
+    trace_rows "step 1"
     front || fail "app-comes-to-the-front" "frontmost is $("$X" frontmost)"
     # Keys in JS dialogs.
     submit "$(dialog_url 'kind=confirm&name=k1')" >/dev/null 2>&1; until_ 10 is "Dialog k1" read_ tab-title
+    trace_rows "step 2"
     click_css 300 300
+    trace_rows "step 3"
     expect "a-click-in-the-page-can-ask" "no page-dialog" until_ 5 dlg
+    trace_rows "step 4"
     "$X" key "$P" return
+    trace_rows "step 5"
     expect "return-is-ok" "answer '$(answer k1 1)'" until_ 5 is true answer k1 1
+    trace_rows "step 6"
     click_css 300 300; until_ 5 dlg
+    trace_rows "step 7"
     "$X" key "$P" escape
+    trace_rows "step 8"
     expect "escape-is-cancel" "answers: $(grep 'name=k1' "$WORK/requests.log" | tail -1)" until_ 5 bash -c "grep 'name=k1&' '$WORK/requests.log' | tail -1 | grep -q 'v=false'"
+    trace_rows "step 9"
     submit "$(dialog_url 'kind=alert&name=k2')" >/dev/null 2>&1; until_ 10 is "Dialog k2" read_ tab-title
+    trace_rows "step 10"
     click_css 300 300; until_ 5 dlg
+    trace_rows "step 11"
     "$X" key "$P" escape
+    trace_rows "step 12"
     expect "escape-closes-an-alert" "answer '$(answer k2 1)'" until_ 5 is closed answer k2 1
+    trace_rows "step 13"
     submit "$(dialog_url 'kind=prompt&def=default&name=k3')" >/dev/null 2>&1; until_ 10 is "Dialog k3" read_ tab-title
+    trace_rows "step 14"
     click_css 300 300; until_ 5 has page-dialog-field
+    trace_rows "step 15"
     sleep 0.3
     "$X" type "$P" "typed"; "$X" key "$P" return
     expect "typing-replaces-the-selected-default" "answer '$(answer k3 1)'" until_ 5 is "str:typed" answer k3 1
+    trace_rows "step 16"
     # beforeunload in the card.
     submit "$B/beforeunload.html" >/dev/null 2>&1; until_ 10 is "Leave?" read_ tab-title
+    trace_rows "step 17"
     click_css 300 300; sleep 0.3
+    trace_rows "step 18"
     n_rows="$(rows)"
     "$X" key "$P" w cmd
+    trace_rows "step 19"
     expect "beforeunload-asks-in-the-card" "no leave-page-button" until_ 5 has leave-page-button
+    trace_rows "step 20"
     expect "the-leave-card-is-inside-the-page" "$(frames leave-page-button)" bash -c "$(declare -f inside); D='$D' P='$P'; inside leave-page-button && inside stay-on-page-button"
+    trace_rows "step 21"
     expect "panel-says-beforeunload-pending" "page-dialog-state '$(dlg_state)'" is "beforeunload pending" dlg_state
+    trace_rows "step 22"
     press_ stay-on-page-button
+    trace_rows "step 23"
     expect "stay-keeps-the-tab" "rows: $(row_titles)" until_ 3 bash -c "[[ \$('$D' $P count tab-row) == $n_rows ]] && ! '$D' $P exists leave-page-button"
+    trace_rows "step 24"
     "$X" key "$P" w cmd; until_ 5 has leave-page-button
+    trace_rows "step 25"
     press_ leave-page-button
+    trace_rows "step 26"
     expect "leave-closes-the-tab" "rows: $(row_titles)" until_ 5 is "$((n_rows - 1))" rows
+    trace_rows "step 27"
     # <select>. (The dialogs above ran in the first tab, which Leave closed: open a tab to switch to.)
     new_tab "$B/a.html"; until_ 10 is "Page A" read_ tab-title
+    trace_rows "step 28"
     new_tab "$B/select.html"; until_ 10 is "Select" read_ tab-title
+    trace_rows "step 29"
     click_css 120 35
+    trace_rows "step 30"
     expect "a-select-opens-a-dropdown" "no select-dropdown" until_ 5 dropdown
+    trace_rows "step 31"
     expect "the-dropdown-lists-the-options" "options: $("$D" "$P" read-all select-option | paste -sd '|' -)" is "Apple|Banana|Cherry|Daikon" bash -c "'$D' $P read-all select-option | paste -sd '|' -"
+    trace_rows "step 32"
     expect "the-dropdown-shows-the-groups" "groups: $("$D" "$P" read-all select-group | paste -sd '|' -)" is "Fruit|Veg" bash -c "'$D' $P read-all select-group | paste -sd '|' -"
+    trace_rows "step 33"
     expect "the-current-option-is-selected" "selected: '$("$D" "$P" selected select-option)'" is 1 "$D" "$P" selected select-option
+    trace_rows "step 34"
     expect "a-disabled-option-is-disabled" "Banana enabled: $("$D" "$P" nth select-option 2 enabled)" is no "$D" "$P" nth select-option 2 enabled
+    trace_rows "step 35"
     expect "the-dropdown-is-inside-the-page" "$(frames select-dropdown)" inside select-dropdown
+    trace_rows "step 36"
     read -r _ _ dw _ <<<"$(frame select-dropdown)"
     expect "the-dropdown-is-at-least-as-wide-as-the-select" "width ${dw:-?}, select 200" test "${dw:-0}" -ge 198
+    trace_rows "step 37"
     "$D" "$P" nth select-option 3 press >/dev/null 2>&1
     expect "pressing-an-option-picks-it" "changes: $(events_of change top | paste -sd ' ' -)" until_ 5 is cherry bash -c "$(declare -f events_of); WORK='$WORK'; events_of change top | tail -1"
+    trace_rows "step 38"
     expect "picking-closes-the-dropdown" "dropdown still up" dropdown_gone
+    trace_rows "step 39"
     click_css 120 35; until_ 5 dropdown
+    trace_rows "step 40"
     expect "the-new-value-is-selected" "selected: '$("$D" "$P" selected select-option)'" is 3 "$D" "$P" selected select-option
+    trace_rows "step 41"
     "$X" key "$P" down; "$X" key "$P" return
+    trace_rows "step 42"
     expect "down-and-return-pick-the-next" "changes: $(events_of change top | paste -sd ' ' -)" until_ 5 is daikon bash -c "$(declare -f events_of); WORK='$WORK'; events_of change top | tail -1"
+    trace_rows "step 43"
     n_ch="$(count_events change top)"
     click_css 120 35; until_ 5 dropdown
+    trace_rows "step 44"
     "$X" key "$P" up; "$X" key "$P" escape
+    trace_rows "step 45"
     expect "escape-closes-without-a-change" "changes: $(count_events change top), were $n_ch" bash -c "sleep 1; [[ \$(grep -c '^/event?kind=change&id=top&' '$WORK/requests.log') == $n_ch ]] && ! '$D' $P exists select-dropdown"
+    trace_rows "step 46"
     click_css 120 35; until_ 5 dropdown
+    trace_rows "step 47"
     click_css 600 400
+    trace_rows "step 48"
     expect "a-click-outside-closes-without-a-change" "changes: $(count_events change top), were $n_ch" bash -c "sleep 1; [[ \$(grep -c '^/event?kind=change&id=top&' '$WORK/requests.log') == $n_ch ]] && ! '$D' $P exists select-dropdown"
+    trace_rows "step 49"
     click_css 120 95; until_ 5 dropdown
+    trace_rows "step 50"
     expect "a-huge-select-dropdown-stays-inside-the-page" "$(frames select-dropdown)" inside select-dropdown
+    trace_rows "step 51"
     "$X" key "$P" escape; dropdown_gone
+    trace_rows "step 52"
     click_css 120 $(( $(page_h) - 19 )); until_ 5 dropdown
+    trace_rows "step 53"
     expect "a-dropdown-at-the-bottom-stays-inside-the-page" "$(frames select-dropdown)" inside select-dropdown
+    trace_rows "step 54"
     "$X" key "$P" escape; dropdown_gone
+    trace_rows "step 55"
     if ! "$D" "$P" read-all tab-row | grep -q -x 'Page A'; then
         echo "       rows read: '$(row_titles)'; pointer at $("$X" cursor-position 2>/dev/null)"
         echo "       tab-row 2 attributes: $("$D" "$P" nth tab-row 2 attrs | tr '\t\n' '=;' | head -c 1500)"
         echo "       tab-row 2 actions: $("$D" "$P" nth tab-row 2 actions | tr '\n' ';')"
     fi
     expect "unselected-rows-keep-their-names" "rows: $(row_titles)" until_ 5 bash -c "'$D' $P read-all tab-row | grep -q -x 'Page A'"
+    trace_rows "step 56"
     a_row="$(( $(rows) - 1 ))" # Page A, opened just before Select. NB: By place, in case its name reads empty.
     click_css 120 35; until_ 5 dropdown
     echo "       before switching: $(read_ dropdown-log); url $(read_ tab-url); rows $(row_titles); Page A at row $a_row"

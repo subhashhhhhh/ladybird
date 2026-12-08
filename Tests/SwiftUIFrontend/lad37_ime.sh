@@ -276,8 +276,10 @@ else
     "$X" type "$P" "one two"
     "$X" key "$P" a ctrl; "$X" type "$P" "X"
     expect "control-a-goes-to-the-start" "value '$(value_of i)'" until_ 3 is "Xone two" value_of i
-    "$X" key "$P" e ctrl; "$X" type "$P" "Y"
-    expect "control-e-goes-to-the-end" "value '$(value_of i)'; key-log: $(read_ key-log)" until_ 3 is "Xone twoY" value_of i
+    # NB: On the tester's Mac something system-wide takes ⌃E (and the next key) before any app sees it, even AppKit's own
+    #     text fields, so ⌘→ goes to the end here.
+    "$X" key "$P" right cmd; "$X" type "$P" "Y"
+    expect "command-right-goes-to-the-end" "value '$(value_of i)'; key-log: $(read_ key-log)" until_ 3 is "Xone twoY" value_of i
     "$X" key "$P" left opt; "$X" type "$P" "Z"
     expect "option-left-moves-by-word" "value '$(value_of i)'" until_ 3 is "Xone ZtwoY" value_of i
     "$X" key "$P" delete cmd
@@ -289,7 +291,9 @@ else
     expect "typing-does-not-crash" "pid $P gone" kill -0 "$P"
     # Spelling: "teh" gets the red underline; nothing is underlined before.
     clear_field 220 140
-    wid="$("$Wp" "$P" | awk '{print $3; exit}')"
+    # NB: The app has other windows (some blank); capture the one the size of the browser window.
+    read -r _ _ ww wh <<<"$("$D" "$P" window-frame)"
+    wid="$("$Wp" "$P" | awk -v w="$ww" -v h="$wh" '$1 == w && $2 == h {print $3; exit}')"
     region() { local wx wy px py pw ph; read -r wx wy _ _ <<<"$("$D" "$P" window-frame)"; read -r px py pw ph <<<"$(frame page-view)"; echo "$((px - wx + 20)) $((py - wy + 80)) 400 120"; }
     reds() { screencapture -x -o -l"$wid" "$WORK/s.png" 2>/dev/null; IMAGEPROBE_REGION="$(region)" "$I" "$WORK/s.png" count 230 30 30 70 2>/dev/null; rm -f "$WORK/s.png"; }
     underlined() { [[ "$(reds)" -gt 10 ]]; }
