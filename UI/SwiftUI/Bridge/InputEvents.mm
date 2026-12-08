@@ -487,7 +487,9 @@ bool is_browser_reserved_key_equivalent(NSEvent* event)
         return false;
     auto character = [characters characterAtIndex:0];
     // Switching tabs: ⌃Tab and ⌃⇧Tab, and ⌘1 to ⌘9.
-    if (character == '\t' && (modifiers & ~NSEventModifierFlagShift) == NSEventModifierFlagControl)
+    // NB: With Shift, AppKit gives Tab as NSBackTabCharacter. The page would use either to move its focus, and never
+    //     hand them back to the menus.
+    if ((character == '\t' || character == NSBackTabCharacter) && (modifiers & ~NSEventModifierFlagShift) == NSEventModifierFlagControl)
         return true;
     if (modifiers == NSEventModifierFlagCommand && character >= '1' && character <= '9')
         return true;
