@@ -82,6 +82,10 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 // Tells the Hub that the UI has asked for what its windows start out showing.
 + (void)notifyUIDidStart;
 
+// Ends the private browsing session: the next private tab starts a new one, without the cookies and storage of the
+// last. Call once no private window is left.
++ (void)resetPrivateBrowsingSession;
+
 @property (class, readonly) LBHubState state;
 // When the state is LBHubStateEnded, how the Hub ended. Otherwise 0.
 @property (class, readonly) int exitStatus;

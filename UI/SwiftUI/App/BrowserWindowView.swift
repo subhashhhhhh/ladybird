@@ -413,6 +413,7 @@ private struct TabRow: View {
     let select: () -> Void
     let close: () -> Void
     @State private var isHovered = false
+    @State private var menuController = RowMenuController()
 
     var body: some View {
         HStack(spacing: 8) {
@@ -443,12 +444,19 @@ private struct TabRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         // NB: In a List, SwiftUI's own hover and context menu don't see the pointer reliably, so an AppKit view tracks
-        //     both. It takes only right clicks, and lets every other click through to the row.
+        //     both. Every click goes through it to the row.
         .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: [
             .init(title: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) },
             .separator,
             .init(title: "Close Tab", action: close),
-        ]))
+        ], controller: menuController))
+        // VoiceOver's Show Menu (AXShowMenu) opens the same menu, which SwiftUI offers for a context menu.
+        // NB: A real right click never reaches this one: the row view's monitor takes it first.
+        .contextMenu {
+            Button("Move to New Window") { BrowserController.shared.moveToNewWindow(tab) }
+            Divider()
+            Button("Close Tab", action: close)
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tab.displayTitle)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
@@ -487,6 +495,16 @@ private struct PageStatusIcon: View {
     }
 }
 
+// Shows a row's menu from code, as for VoiceOver's Show Menu, at the row.
+@MainActor
+final class RowMenuController {
+    fileprivate weak var view: RowMouseView.TrackingView?
+
+    func showMenu() {
+        view?.showMenuAtCenter()
+    }
+}
+
 // Tells when the pointer enters and leaves its frame, and shows a menu on a right click (or a Control-click) there.
 private struct RowMouseView: NSViewRepresentable {
     struct MenuItem {
@@ -508,17 +526,18 @@ private struct RowMouseView: NSViewRepresentable {
 
     let onHover: (Bool) -> Void
     let menuItems: [MenuItem]
+    var controller: RowMenuController?
 
     func makeNSView(context: Context) -> TrackingView {
         let view = TrackingView()
-        view.onHover = onHover
-        view.menuItems = menuItems
+        updateNSView(view, context: context)
         return view
     }
 
     func updateNSView(_ view: TrackingView, context: Context) {
         view.onHover = onHover
         view.menuItems = menuItems
+        controller?.view = view
     }
 
     final class TrackingView: NSView {
@@ -526,6 +545,54 @@ private struct RowMouseView: NSViewRepresentable {
         var menuItems: [MenuItem] = []
         private var trackingArea: NSTrackingArea?
         private var isInside = false
+
+        // NB: The List's table takes right clicks in its rows for itself, before a view in a row sees them, so one
+        //     monitor for the app finds the row view under a right click instead.
+        private static var views: [WeakView] = []
+        private static var monitor: Any?
+
+        private struct WeakView {
+            weak var view: TrackingView?
+        }
+
+        private static func startMonitoring() {
+            guard monitor == nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
+                let isRightClick = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
+                guard isRightClick else { return event }
+                // NB: AppKit calls local monitors on the main thread.
+                nonisolated(unsafe) let event = event
+                let handled = MainActor.assumeIsolated {
+                    guard let view = view(under: event) else { return false }
+                    view.showMenu(for: event)
+                    return true
+                }
+                return handled ? nil : event
+            }
+        }
+
+        private static func view(under event: NSEvent) -> TrackingView? {
+            views.removeAll { $0.view == nil }
+            for entry in views {
+                guard let view = entry.view, let window = view.window, window === event.window, !view.isHiddenOrHasHiddenAncestor else { continue }
+                let point = view.convert(event.locationInWindow, from: nil)
+                if view.visibleRect.contains(point) {
+                    return view
+                }
+            }
+            return nil
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            Self.views.removeAll { $0.view == nil || $0.view === self }
+            if window == nil {
+                setInside(false)
+                return
+            }
+            Self.views.append(WeakView(view: self))
+            Self.startMonitoring()
+        }
 
         override func updateTrackingAreas() {
             super.updateTrackingAreas()
@@ -538,7 +605,7 @@ private struct RowMouseView: NSViewRepresentable {
             // NB: A row that scrolls or appears under a still pointer gets no enter event, so it asks where the pointer is.
             if let window {
                 let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-                setInside(bounds.contains(point))
+                setInside(visibleRect.contains(point))
             }
         }
 
@@ -550,39 +617,30 @@ private struct RowMouseView: NSViewRepresentable {
             setInside(false)
         }
 
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if window == nil {
-                setInside(false)
-            }
-        }
-
         private func setInside(_ inside: Bool) {
             guard inside != isInside else { return }
             isInside = inside
             onHover?(inside)
         }
 
-        // Only right clicks stop here. Everything else, including the accessibility tree, goes to the row under it.
+        // Clicks go to the row under it, and so does the accessibility tree.
         override func hitTest(_ point: NSPoint) -> NSView? {
-            guard let event = NSApp.currentEvent else { return nil }
-            let isRightClick = event.type == .rightMouseDown || event.type == .rightMouseUp
-                || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
-            return isRightClick && frame.contains(point) ? self : nil
+            nil
         }
 
         override func isAccessibilityElement() -> Bool {
             false
         }
 
-        override func mouseDown(with event: NSEvent) {
-            // A Control-click.
-            if let menu = menu(for: event) {
-                NSMenu.popUpContextMenu(menu, with: event, for: self)
-            }
+        func showMenu(for event: NSEvent) {
+            NSMenu.popUpContextMenu(makeMenu(), with: event, for: self)
         }
 
-        override func menu(for event: NSEvent) -> NSMenu? {
+        func showMenuAtCenter() {
+            makeMenu().popUp(positioning: nil, at: NSPoint(x: bounds.midX, y: bounds.midY), in: self)
+        }
+
+        private func makeMenu() -> NSMenu {
             let menu = NSMenu()
             for item in menuItems {
                 guard let action = item.action else {

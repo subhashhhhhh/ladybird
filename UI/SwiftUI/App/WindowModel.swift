@@ -359,6 +359,11 @@ final class WindowModel {
         }
         closeUnpinnedTabs()
         BrowserController.shared.unregister(self)
+        // The private session ends with the last private window, so the next one starts without its cookies and
+        // storage.
+        if isPrivate && !BrowserController.shared.hasPrivateWindows {
+            LBHub.resetPrivateBrowsingSession()
+        }
     }
 }
 
@@ -396,6 +401,11 @@ final class BrowserController: NSObject, LBTabOpener {
 
     var allWindows: [WindowModel] {
         windows.compactMap(\.model)
+    }
+
+    // Whether a private window is open, or about to open (as for a private tab moved to a new window).
+    var hasPrivateWindows: Bool {
+        allWindows.contains(where: \.isPrivate) || pendingWindows.contains(where: \.isPrivate)
     }
 
     // A window opened. It takes the tabs of the first window that was asked for, if any. True if it got any.

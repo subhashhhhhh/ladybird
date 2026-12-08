@@ -226,6 +226,16 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
     s_hub_launch->connection->async_ui_did_start();
 }
 
++ (void)resetPrivateBrowsingSession
+{
+    if (s_hub_state != LBHubStateConnected)
+        return;
+    // NB: The engine drops a private session once no view holds it, but a closed page can live on for a moment to
+    //     unload. The next private window must not pick up the session, so it is let go of here, as the Qt frontend
+    //     does to start a fresh private session.
+    s_hub_launch->connection->async_reset_private_browsing_session();
+}
+
 + (LBHubState)state
 {
     return s_hub_state;
