@@ -1284,7 +1284,7 @@ final class BrowserController: NSObject, LBTabOpener {
 
     // The frontmost browser window left, as AppKit orders them, is made main.
     private func windowWasUsed(_ window: NSWindow) {
-        guard allWindows.contains(where: { $0.nsWindow === window }) else { return }
+        // NB: Any window: a new browser window becomes key before its model has it. Only browser windows are chosen.
         recentMainWindows.removeAll { $0.window == nil || $0.window === window }
         recentMainWindows.append(WeakWindow(window: window))
     }
