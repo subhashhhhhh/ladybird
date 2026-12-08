@@ -198,6 +198,7 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_exit_fullscreen_window = nullptr;
     view->on_pointer_lock_change = nullptr;
     view->on_request_screenshot = nullptr;
+    view->on_performance_stats = nullptr;
     view->on_accessibility_tree_update = nullptr;
     view->on_accessibility_focus_change = nullptr;
     view->m_pending_frame_snapshots.clear();
@@ -780,6 +781,18 @@ void SwiftUIView::perform_accessibility_action(i64 node_id, String action)
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_perform_accessibility_action(m_view_id, node_id, move(action), {});
+}
+
+void SwiftUIView::debug_request(StringView request, StringView argument)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_debug_request(m_view_id, request, argument);
+}
+
+void SwiftUIView::dump_gc_graph()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_dump_gc_graph(m_view_id);
 }
 
 void SwiftUIView::take_frame_snapshot(Function<void(RefPtr<Gfx::Bitmap const>)> callback)

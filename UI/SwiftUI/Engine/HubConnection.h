@@ -57,6 +57,10 @@ public:
     WebView::Settings const* settings() const { return m_settings.ptr(); }
     // NB: For what observes the settings as they change, as the address field's suggestions do.
     WebView::Settings* mutable_settings() { return m_settings.ptr(); }
+    // Sends what changed in the settings here to the Hub, which keeps them, as the Qt frontend's HubConnection does.
+    void send_settings_changes(JsonValue const& settings);
+    // Called when the Hub sends changed settings, such as from about:settings.
+    Function<void()> on_settings_change;
 
     // Requests the Hub makes for the UI, as for the search engine's suggestions. Each returns an ID for stop_request().
     struct RequestResponse {
@@ -186,6 +190,13 @@ private:
     virtual void translator_translate(u64 request_id, u64 session_id, Web::TranslationUnit unit) override;
     virtual void translator_open_language_download_settings() override;
     HashMap<u64, WebView::Translator::SessionId> m_translator_sessions;
+    struct SettingsChange {
+        u64 id { 0 };
+        JsonObject changes;
+    };
+    JsonObject m_last_known_settings;
+    Vector<SettingsChange> m_unconfirmed_settings_changes;
+    u64 m_next_settings_change_id { 1 };
     virtual void external_url_resolve_handler(u64 request_id, URL::URL url) override;
     virtual void external_url_launch(u64 handler_id, u64 request_id, URL::URL url) override;
     virtual void external_url_release_handler(u64 handler_id) override;
@@ -206,6 +217,7 @@ private:
     virtual void view_exit_fullscreen_window(u64 view_id) override;
     virtual void view_pointer_lock_change(u64 view_id, bool locked, String host) override;
     virtual void view_request_screenshot(u64 view_id) override;
+    virtual void view_performance_stats(u64 view_id, WebView::TabPerformanceStats stats) override;
     virtual void view_did_take_frame_snapshot(u64 view_id, u64 request_id, Optional<Gfx::ShareableBitmap> snapshot) override;
     virtual void view_request_permission(u64 view_id, u64 answer_id, WebView::PermissionPromptRequest request) override;
     virtual void view_cancel_permission_prompt(u64 view_id, WebView::PermissionPromptRequest request) override;

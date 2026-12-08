@@ -129,6 +129,9 @@ final class TabModel: Identifiable {
     private(set) var sitePermissions: [LBSitePermission] = []
     // The page's process crashed: the tab shows a crash screen with Reload instead of the page (LAD-40).
     // Translation (LAD-43): the address field offers it while the Hub does, for the page's language.
+    // The Debug menu's tab performance monitor (LAD-45), while the Hub sends it.
+    private(set) var performanceStatsText: String?
+    private(set) var performanceStatsNote: String?
     private(set) var translationOffered = false
     private(set) var isTranslated = false
     private(set) var isDownloadingTranslationLanguages = false
@@ -218,6 +221,13 @@ final class TabModel: Identifiable {
         }
         tab.onExitFullscreenRequest = { [weak self] in
             MainActor.assumeIsolated { self?.onExitFullscreenRequest?() }
+        }
+        tab.onPerformanceStatsChange = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.performanceStatsText = self.tab.performanceStatsText
+                self.performanceStatsNote = self.tab.performanceStatsNote
+            }
         }
         tab.onScreenshotRequest = { [weak self] in
             MainActor.assumeIsolated { self?.startScreenshot() }

@@ -738,6 +738,12 @@ void SwiftUIHubConnection::view_pointer_lock_change(u64 view_id, bool locked, St
         async_view_exit_pointer_lock(view_id);
 }
 
+void SwiftUIHubConnection::view_performance_stats(u64 view_id, WebView::TabPerformanceStats stats)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_performance_stats)
+        view->on_performance_stats(stats);
+}
+
 void SwiftUIHubConnection::view_request_screenshot(u64 view_id)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_request_screenshot)
@@ -1041,15 +1047,48 @@ void SwiftUIHubConnection::did_change_settings(StringView settings_json)
         warnln("The Hub sent settings that are not a JSON object");
         return;
     }
-    if (m_settings)
+    m_last_known_settings = settings.value().as_object();
+    if (m_settings) {
         m_settings->replace_with_json(settings.value(), WebView::Settings::PersistChange::No);
-    else
-        m_settings = make<WebView::Settings>(WebView::Settings::create_from_json(settings.value()));
+        return;
+    }
+    m_settings = make<WebView::Settings>(WebView::Settings::create_from_json(settings.value()));
+    // A change made here, from the menus say, goes to the Hub, which keeps the settings (LAD-45).
+    m_settings->on_persist = [](JsonValue const& settings) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->send_settings_changes(settings);
+    };
 }
 
-void SwiftUIHubConnection::settings_changed(ByteString settings_json, u64)
+void SwiftUIHubConnection::send_settings_changes(JsonValue const& settings)
 {
-    did_change_settings(settings_json);
+    auto changes = WebView::Settings::changes_between(m_last_known_settings, settings.as_object());
+    if (changes.is_empty())
+        return;
+    m_last_known_settings = settings.as_object();
+    auto change_id = m_next_settings_change_id++;
+    async_update_settings(change_id, JsonValue { changes }.serialized().to_byte_string());
+    m_unconfirmed_settings_changes.append({ change_id, move(changes) });
+}
+
+void SwiftUIHubConnection::settings_changed(ByteString settings_json, u64 last_applied_change_id)
+{
+    auto settings = JsonValue::from_string(settings_json);
+    if (settings.is_error() || !settings.value().is_object())
+        return;
+    // NB: What the Hub sent can be older than a change made here, which must not go away until the Hub has it.
+    m_unconfirmed_settings_changes.remove_all_matching([&](auto const& change) { return change.id <= last_applied_change_id; });
+    auto& new_settings = settings.value().as_object();
+    for (auto const& change : m_unconfirmed_settings_changes)
+        WebView::Settings::apply_changes(new_settings, change.changes);
+    m_last_known_settings = new_settings;
+    if (!m_settings)
+        return;
+    if (WebView::Settings::changes_between(m_settings->serialize_json().as_object(), new_settings).is_empty())
+        return;
+    m_settings->replace_with_json(JsonValue { new_settings }, WebView::Settings::PersistChange::No);
+    if (on_settings_change)
+        on_settings_change();
 }
 
 void SwiftUIHubConnection::die()

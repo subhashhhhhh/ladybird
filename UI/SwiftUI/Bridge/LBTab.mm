@@ -405,6 +405,8 @@ struct PendingPermissionPrompt {
 @implementation LBTab {
     NSString* _pointerLockHost;
     RefPtr<Gfx::Bitmap const> _screenshotFrame;
+    NSString* _performanceStatsText;
+    NSString* _performanceStatsNote;
     u64 _screenshotGeneration;
     // The sites' permission prompts, the first shown (LAD-35). Each is answered once.
     Vector<PendingPermissionPrompt> _permissionPrompts;
@@ -763,6 +765,28 @@ struct PendingPermissionPrompt {
         if (strong_self.onPointerLockChange)
             strong_self.onPointerLockChange();
     };
+    _view->on_performance_stats = [weak_self](WebView::TabPerformanceStats const& stats) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self)
+            return;
+        auto shared = stats.other_tabs_sharing_processes > 0;
+        auto label = [&](NSString* name) { return shared ? [name stringByAppendingString:@"*"] : name; };
+        auto bytes = [](u64 value) { return WebView::string_to_ns_string(WebView::format_performance_bytes(value)); };
+        strong_self->_performanceStatsText = [NSString stringWithFormat:@"%@ %@  %@ %@  %@ %@  ↓ %@/s  ↑ %@/s  FPS %@",
+            label(@"CPU"), stats.cpu_percent.has_value() ? [NSString stringWithFormat:@"%.0f%%", *stats.cpu_percent] : @"—",
+            label(@"MEM"), stats.memory_bytes.has_value() ? bytes(*stats.memory_bytes) : @"—",
+            label(@"PEAK"), stats.peak_memory_bytes.has_value() ? bytes(*stats.peak_memory_bytes) : @"—",
+            bytes(stats.download_bytes_per_second), bytes(stats.upload_bytes_per_second),
+            stats.frames_per_second.has_value() ? [NSString stringWithFormat:@"%.0f", *stats.frames_per_second] : @"—"];
+        if (stats.other_tabs_sharing_processes == 0)
+            strong_self->_performanceStatsNote = nil;
+        else if (stats.other_tabs_sharing_processes == 1)
+            strong_self->_performanceStatsNote = @"* CPU and memory are for processes this tab shares with 1 other tab.";
+        else
+            strong_self->_performanceStatsNote = [NSString stringWithFormat:@"* CPU and memory are for processes this tab shares with %u other tabs.", stats.other_tabs_sharing_processes];
+        if (strong_self.onPerformanceStatsChange)
+            strong_self.onPerformanceStatsChange();
+    };
     _view->on_request_screenshot = [weak_self] {
         LBTab* strong_self = weak_self;
         if (strong_self.onScreenshotRequest)
@@ -985,6 +1009,28 @@ struct PendingPermissionPrompt {
 {
     if (_view)
         _view->exit_fullscreen();
+}
+
+- (nullable NSString*)performanceStatsText
+{
+    return _performanceStatsText;
+}
+
+- (nullable NSString*)performanceStatsNote
+{
+    return _performanceStatsNote;
+}
+
+- (void)debugRequest:(NSString*)request
+{
+    if (_view)
+        _view->debug_request(WebView::ns_string_to_string(request));
+}
+
+- (void)dumpGCGraph
+{
+    if (_view)
+        _view->dump_gc_graph();
 }
 
 - (void)requestScreenshot

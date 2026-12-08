@@ -236,6 +236,13 @@ private struct PageCard: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        // The Debug menu's tab performance monitor, under the page (LAD-45).
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if DebugModel.shared.showsTabPerformanceMonitor, let tab, let text = tab.performanceStatsText {
+                PerformanceMonitor(text: text, note: tab.performanceStatsNote)
+                    .clipShape(UnevenRoundedRectangle(bottomLeadingRadius: cornerRadius, bottomTrailingRadius: cornerRadius, style: .continuous))
+            }
+        }
         // The bars at the top of the page take room from it, rather than covering it.
         .safeAreaInset(edge: .top, spacing: 0) {
             NotificationBars()

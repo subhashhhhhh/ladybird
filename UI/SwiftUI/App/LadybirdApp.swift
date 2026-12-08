@@ -42,6 +42,7 @@ struct LadybirdApp: App {
         .windowStyle(.hiddenTitleBar)
         .commands {
             TabCommands()
+            DebugCommands()
         }
         Window("Task Manager", id: "task-manager") {
             TaskManagerView()

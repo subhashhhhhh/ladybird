@@ -17,6 +17,7 @@
 #include <Hub/HubClientEndpoint.h>
 #include <LibGfx/Bitmap.h>
 #include <LibWebView/AccessibilityTreeManager.h>
+#include <LibWebView/TabPerformanceStats.h>
 #include <LibGfx/Color.h>
 #include <LibGfx/Cursor.h>
 #include <LibWebCommon/HTML/ActivateTab.h>
@@ -271,6 +272,11 @@ public:
     // Screenshots (LAD-43). The Hub asks for one with on_request_screenshot; the UI lets the user select part of the
     // frame, which take_frame_snapshot gives it, and the Hub saves what was chosen to the downloads.
     Function<void()> on_request_screenshot;
+    // The tab's CPU, memory, network and frame rate, which the Hub sends every second while the Debug menu's Show Tab
+    // Performance Monitor is on (LAD-45).
+    Function<void(WebView::TabPerformanceStats const&)> on_performance_stats;
+    void debug_request(StringView request, StringView argument = {});
+    void dump_gc_graph();
 
     // The page's accessibility tree (LAD-44), as the Qt frontend's WebContentView keeps it: fetched only once an
     // assistive technology asked the browser about a page, then kept up to date with every change WebContent sends.

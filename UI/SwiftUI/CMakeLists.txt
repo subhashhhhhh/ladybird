@@ -49,6 +49,7 @@ add_library(ladybird_swiftui_bridge STATIC
     Bridge/PageContextMenu.mm
     Bridge/PictureInPicture.mm
     Bridge/TaskManager.mm
+    Bridge/DebugMenu.mm
     Bridge/LBBookmarks.mm
     Engine/WebUIPages.mm
     Bridge/LBTab.mm
@@ -127,6 +128,7 @@ add_executable(ladybird_swiftui
     App/Bookmarks.swift
     App/PermissionPrompt.swift
     App/TaskManager.swift
+    App/DebugMenu.swift
     # NB: Qt's bridge to Apple's Translation framework, which has no Objective-C API. Its classes are TranslatorMac.mm's.
     ${LADYBIRD_SOURCE_DIR}/UI/Qt/TranslationServiceMac.swift
     "${ladybird_swiftui_bridge_stamp}"

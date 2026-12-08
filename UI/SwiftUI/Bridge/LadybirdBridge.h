@@ -274,6 +274,28 @@ typedef NS_ENUM(NSInteger, LBTaskRowKind) {
 
 @end
 
+// The Debug menu (LAD-45), as the Qt frontend's, in Bridge/DebugMenu.mm. It shows only while the advanced debug menu
+// setting is on, as there.
+@interface LBDebugMenu : NSObject
+@property (class, readonly) BOOL isShown;
+// Called when the settings change, such as from about:settings, which the menu's state follows.
+@property (class, copy, nullable) void (^onSettingsChange)(void);
+@property (class) BOOL showsTabPerformanceMonitor;
++ (void)setShowsLineBoxBorders:(BOOL)shows;
++ (void)setShowsCaretHitTestOverlay:(BOOL)shows;
++ (void)setShowsCompositorLayers:(BOOL)shows;
++ (void)dumpCookies;
++ (void)crashCompositorProcess;
+// The user agents the browser can pretend to be, by name, in order.
+@property (class, readonly, copy) NSArray<NSString*>* userAgentNames;
+// Nil for the browser's own.
++ (void)setUserAgentNamed:(nullable NSString*)name;
+// 0: Chrome, 1: Gecko, 2: WebKit.
++ (void)setNavigatorCompatibilityMode:(NSInteger)mode;
++ (void)setScriptingEnabled:(BOOL)enabled;
++ (void)setBlocksPopUps:(BOOL)blocks;
+@end
+
 // The Task Manager and DevTools (LAD-45), in Bridge/TaskManager.mm.
 @interface LBHub (TaskManager)
 // The Task Manager's processes, as the Hub knows them now, grouped as the Qt frontend's ProcessManagerWindow groups them:
@@ -431,6 +453,15 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 // onPointerLockChange.
 @property (readonly, copy, nullable) NSString* pointerLockHost;
 @property (copy, nullable) void (^onPointerLockChange)(void);
+
+// The Debug menu's tab performance monitor (LAD-45): "CPU 3%  MEM 120 MB  PEAK 150 MB  ↓ 0 B/s  ↑ 0 B/s  FPS 60", as the
+// Qt frontend's PerformanceMonitorWidget words it, while the Hub sends it. A * marks numbers for processes this tab
+// shares, which performanceStatsNote then explains.
+@property (readonly, copy, nullable) NSString* performanceStatsText;
+@property (readonly, copy, nullable) NSString* performanceStatsNote;
+@property (copy, nullable) void (^onPerformanceStatsChange)(void);
+- (void)debugRequest:(NSString*)request;
+- (void)dumpGCGraph;
 
 // Screenshots (LAD-43). A screenshot starts from the page's menu, or when the Hub asks with onScreenshotRequest. The UI
 // freezes the page's frame, which beginScreenshot gives it, for the user to select part of; the Hub saves the selection,
