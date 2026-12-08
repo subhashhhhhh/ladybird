@@ -1303,6 +1303,30 @@ final class BrowserController: NSObject, LBTabOpener {
             openWindow(with: tabs.map { TabModel(tab: $0) }, isPrivate: isPrivate, placement: placement)
         }
     }
+    nonisolated func showTab(withViewID viewID: UInt64) {
+        MainActor.assumeIsolated {
+            guard let window = window(containing: viewID), let tab = window.tabs.first(where: { $0.id == viewID }) else { return }
+            window.select(tab)
+            NSApp.activate()
+            window.nsWindow?.makeKeyAndOrderFront(nil)
+        }
+    }
+
+    // NB: The site opens in the notification's own session: a private notification never lands in a normal window.
+    nonisolated func openURL(fromNotification url: URL, viewID: UInt64, isPrivate: Bool) {
+        MainActor.assumeIsolated {
+            let window = window(containing: viewID).flatMap { $0.isPrivate == isPrivate ? $0 : nil } ?? lastActiveWindow(isPrivate: isPrivate)
+            guard let window else {
+                guard let tab = TabModel(isPrivate: isPrivate) else { return }
+                tab.load(url)
+                openWindow(with: [tab], isPrivate: isPrivate)
+                return
+            }
+            window.openNewTab(url: url)
+            NSApp.activate()
+            window.nsWindow?.makeKeyAndOrderFront(nil)
+        }
+    }
 }
 
 // The system's color panel, while a page's <input type=color> uses it. There is one panel for the app, so a page that

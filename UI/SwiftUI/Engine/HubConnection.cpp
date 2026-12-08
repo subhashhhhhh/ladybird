@@ -8,6 +8,8 @@
 #include <AK/JsonValue.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibCore/Process.h>
+#include <LibWebView/NotificationBackendMacOS.h>
+#include <UI/Qt/CaptureAuthorizerMacOS.h>
 #include <UI/Qt/SpellCheckerMac.h>
 #include <UI/SwiftUI/Engine/BrowserData.h>
 #include <UI/SwiftUI/Engine/WebUIPages.h>
@@ -449,6 +451,183 @@ void SwiftUIHubConnection::view_request_dictionary_lookup(u64 view_id, WebView::
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_request_dictionary_lookup)
         view->on_request_dictionary_lookup(lookup, position);
+}
+
+// MARK: Camera, microphone, location and notifications, as the Qt frontend's HubConnection
+
+WebView::CaptureAuthorizer& SwiftUIHubConnection::capture_authorizer()
+{
+    // NB: Never destroyed, as the spell checker.
+    static auto* s_capture_authorizer = new Ladybird::CaptureAuthorizerMacOS;
+    return *s_capture_authorizer;
+}
+
+void SwiftUIHubConnection::send_capture_authorizations()
+{
+    for (auto device : { WebView::CaptureDevice::Microphone, WebView::CaptureDevice::Camera })
+        async_capture_authorization_changed(device, capture_authorizer().authorization(device));
+}
+
+void SwiftUIHubConnection::capture_request_authorization(WebView::CaptureDevice device)
+{
+    capture_authorizer().request_authorization(device, [device](WebView::CaptureAuthorization authorization) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_capture_authorization_changed(device, authorization);
+    });
+}
+
+void SwiftUIHubConnection::view_request_permission(u64 view_id, u64 answer_id, WebView::PermissionPromptRequest request)
+{
+    auto* view = SwiftUIView::find(view_id);
+    if (!view || !view->on_request_permission) {
+        async_view_answer_permission_request(view_id, answer_id, Web::Permissions::PromptOutcome::Dismissed);
+        return;
+    }
+    view->on_request_permission(request, [view_id, answer_id](Web::Permissions::PromptOutcome outcome) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_view_answer_permission_request(view_id, answer_id, outcome);
+    });
+}
+
+void SwiftUIHubConnection::view_cancel_permission_prompt(u64 view_id, WebView::PermissionPromptRequest request)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_cancel_permission_prompt)
+        view->on_cancel_permission_prompt(request);
+}
+
+void SwiftUIHubConnection::app_focus_view_from_notification(u64 view_id)
+{
+    if (on_focus_view_from_notification)
+        on_focus_view_from_notification(view_id);
+}
+
+void SwiftUIHubConnection::app_open_url_in_new_tab_from_notification(URL::URL url, Optional<u64> view_id, WebView::IsPrivate is_private)
+{
+    if (on_open_url_from_notification)
+        on_open_url_from_notification(move(url), view_id, is_private);
+}
+
+Core::GeolocationProvider* SwiftUIHubConnection::ensure_geolocation_provider()
+{
+    if (m_geolocation_provider)
+        return m_geolocation_provider.ptr();
+    auto provider = Core::GeolocationProvider::create();
+    if (provider.is_error()) {
+        dbgln("Unable to create the geolocation provider: {}", provider.error());
+        return nullptr;
+    }
+    m_geolocation_provider = provider.release_value();
+    m_geolocation_provider->on_authorization_change = [this] {
+        async_geolocation_authorization_changed(m_geolocation_provider->authorization());
+    };
+    async_geolocation_authorization_changed(m_geolocation_provider->authorization());
+    return m_geolocation_provider.ptr();
+}
+
+static Core::GeolocationError geolocation_provider_unavailable_error()
+{
+    return { Core::GeolocationError::Type::PositionUnavailable, "The location provider is not available"_string };
+}
+
+void SwiftUIHubConnection::geolocation_start()
+{
+    (void)ensure_geolocation_provider();
+}
+
+void SwiftUIHubConnection::geolocation_request_position(u64 id)
+{
+    auto* provider = ensure_geolocation_provider();
+    if (!provider) {
+        async_geolocation_error(id, geolocation_provider_unavailable_error());
+        return;
+    }
+    auto request = provider->request_current_position(
+        [this, id](Core::GeolocationCoordinates coordinates) {
+            m_geolocation_requests.remove(id);
+            async_geolocation_position(id, coordinates);
+        },
+        [this, id](Core::GeolocationError error) {
+            m_geolocation_requests.remove(id);
+            async_geolocation_error(id, error);
+        });
+    if (request.is_error()) {
+        async_geolocation_error(id, request.release_error());
+        return;
+    }
+    m_geolocation_requests.set(id, request.value());
+}
+
+void SwiftUIHubConnection::geolocation_cancel_position_request(u64 id)
+{
+    if (auto request = m_geolocation_requests.take(id); request.has_value() && m_geolocation_provider)
+        m_geolocation_provider->cancel_current_position_request(*request);
+}
+
+void SwiftUIHubConnection::geolocation_start_watching(u64 id)
+{
+    auto* provider = ensure_geolocation_provider();
+    if (!provider) {
+        async_geolocation_error(id, geolocation_provider_unavailable_error());
+        return;
+    }
+    auto watch = provider->start_watching_position(
+        [this, id](Core::GeolocationCoordinates coordinates) { async_geolocation_position(id, coordinates); },
+        [this, id](Core::GeolocationError error) { async_geolocation_error(id, error); });
+    if (watch.is_error()) {
+        async_geolocation_error(id, watch.release_error());
+        return;
+    }
+    m_geolocation_watches.set(id, watch.value());
+}
+
+void SwiftUIHubConnection::geolocation_stop_watching(u64 id)
+{
+    if (auto watch = m_geolocation_watches.take(id); watch.has_value() && m_geolocation_provider)
+        m_geolocation_provider->stop_watching_position(*watch);
+}
+
+WebView::NotificationBackend& SwiftUIHubConnection::notification_backend()
+{
+    if (m_notification_backend)
+        return *m_notification_backend;
+    m_notification_backend = make<WebView::NotificationBackendMacOS>();
+    m_notification_backend->on_shown = [](u64 id) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_notification_shown(id);
+    };
+    m_notification_backend->on_failed = [](u64 id) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_notification_failed(id);
+    };
+    m_notification_backend->on_clicked = [](u64 id) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_notification_clicked(id);
+    };
+    m_notification_backend->on_closed = [](u64 id, WebView::NotificationBackend::ByUser by_user) {
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_notification_closed(id, by_user == WebView::NotificationBackend::ByUser::Yes);
+    };
+    return *m_notification_backend;
+}
+
+void SwiftUIHubConnection::notification_show(u64 id, u64 page_id, Optional<u64> replaces, Web::NotificationsAPI::NotificationData data, String attribution, Optional<Gfx::ShareableBitmap> icon)
+{
+    RefPtr<Gfx::Bitmap const> icon_bitmap;
+    if (icon.has_value() && icon->is_valid())
+        icon_bitmap = icon->bitmap();
+    notification_backend().show({
+        .id = id,
+        .page_id = Web::PageId { page_id },
+        .replaces = replaces,
+        .data = move(data),
+        .attribution = move(attribution),
+        .icon = move(icon_bitmap),
+    });
+}
+
+void SwiftUIHubConnection::notification_close(u64 id)
+{
+    notification_backend().close(id);
 }
 
 void SwiftUIHubConnection::download_added(Hub::DownloadState download)

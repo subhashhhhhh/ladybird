@@ -24,5 +24,14 @@
         <string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
         <key>NSHighResolutionCapable</key>
         <true/>
+        <!-- As UI/Info.plist has them: what the system shows when it asks the user to let the browser use each. -->
+        <key>NSLocationUsageDescription</key>
+        <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
+        <key>NSLocationWhenInUseUsageDescription</key>
+        <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
+        <key>NSCameraUsageDescription</key>
+        <string>Ladybird needs access to your camera to provide video capture to websites that request it.</string>
+        <key>NSMicrophoneUsageDescription</key>
+        <string>Ladybird needs access to your microphone to provide audio capture to websites that request it.</string>
     </dict>
 </plist>

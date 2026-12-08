@@ -210,6 +210,13 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
         if (auto* ns_url = to_ns_url(url))
             [s_tab_opener activateOrOpenTabWithURL:ns_url];
     };
+    connection.on_focus_view_from_notification = [](u64 view_id) {
+        [s_tab_opener showTabWithViewID:view_id];
+    };
+    connection.on_open_url_from_notification = [](URL::URL url, Optional<u64> view_id, WebView::IsPrivate is_private) {
+        if (auto* ns_url = to_ns_url(url))
+            [s_tab_opener openURLFromNotification:ns_url viewID:view_id.value_or(0) isPrivate:is_private == WebView::IsPrivate::Yes];
+    };
     connection.on_open_new_window = [](Vector<URL::URL> urls, WebView::IsPrivate is_private) {
         if (!s_tab_opener)
             return;
@@ -282,6 +289,12 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
         return;
     // NB: Messages to the Hub arrive in order, so this comes after whatever the windows have asked to show.
     s_hub_launch->connection->async_ui_did_start();
+}
+
++ (void)applicationDidBecomeActive
+{
+    if (s_hub_state == LBHubStateConnected)
+        s_hub_launch->connection->send_capture_authorizations();
 }
 
 + (void)resetPrivateBrowsingSession

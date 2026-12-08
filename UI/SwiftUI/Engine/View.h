@@ -101,6 +101,16 @@ public:
     Function<void(size_t current_match_index, Optional<size_t> total_match_count)> on_find_in_page_result;
     // A right click in the page, or the menu key: the menu to show, at request.widget_position in device pixels.
     Function<void(WebView::ContextMenuRequest const&)> on_request_context_menu;
+
+    // A site asks for the camera, microphone, location or notifications (LAD-35). The outcome answers it once.
+    Function<void(WebView::PermissionPromptRequest const&, Function<void(Web::Permissions::PromptOutcome)>)> on_request_permission;
+    // The page no longer asks, as when it navigated away: the prompt for this request goes, unanswered.
+    Function<void(WebView::PermissionPromptRequest const&)> on_cancel_permission_prompt;
+    void did_show_permission_prompt(WebView::PermissionPromptRequest const&);
+    void did_choose_permission_prompt_device(WebView::PermissionPromptRequest const&, ByteString const& device_id);
+    // The site settings: a choice for the page's origin, or none to ask again; or all of them reset.
+    void set_site_permission(URL::Origin const&, Web::Permissions::PermissionName, Optional<WebView::PermissionDecision>);
+    void reset_site_permissions(URL::Origin const&);
     // A definition to show for a word in the page, at its baseline's start in device pixels.
     Function<void(WebView::DictionaryLookup const&, Gfx::IntPoint)> on_request_dictionary_lookup;
     // The trackpad's Look Up (force click, three-finger tap) and ⌃⌘D: the page looks up the word at this point, in

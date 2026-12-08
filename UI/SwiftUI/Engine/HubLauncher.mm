@@ -73,7 +73,14 @@ Hub::UIInfo current_ui_info()
 
     // FIXME: Say yes to each of these once the SwiftUI app has it.
     info.supports_picture_in_picture = false;
-    info.has_location_source = false;
+    info.has_location_source = Core::GeolocationProvider::is_available();
+    // NB: The Hub reads this before it first asks for a position, long before a provider made later could tell it.
+    if (info.has_location_source) {
+        if (auto provider = Core::GeolocationProvider::create(); !provider.is_error())
+            info.location_authorization = provider.value()->authorization();
+    }
+    info.microphone_authorization = SwiftUIHubConnection::capture_authorizer().authorization(WebView::CaptureDevice::Microphone);
+    info.camera_authorization = SwiftUIHubConnection::capture_authorizer().authorization(WebView::CaptureDevice::Camera);
     info.has_translator = false;
     // The system's spell checker (Engine/HubConnection.cpp), which marks misspelled words in the page's text fields.
     auto& spell_checker = SwiftUIHubConnection::spell_checker();

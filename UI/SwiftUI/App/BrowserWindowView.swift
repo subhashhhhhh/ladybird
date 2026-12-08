@@ -198,6 +198,12 @@ private struct PageCard: View {
                 .opacity(tab == nil ? 0 : 1)
             // What the page asks of the user shows over it, and only while its tab is shown.
             if let tab {
+                if let prompt = tab.permissionPrompt {
+                    PermissionPromptCard(tab: tab, prompt: prompt)
+                        .id(ObjectIdentifier(prompt))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .zIndex(1)
+                }
                 if tab.isFindBarOpen {
                     FindBar(tab: tab, window: window)
                         .id(tab.id)
@@ -337,7 +343,7 @@ private struct SidebarView: View {
                         .frame(width: 16, height: 16)
                         .accessibilityHidden(true)
                 } else {
-                    PageStatusIcon(tab: tab)
+                    SiteSettingsButton(tab: tab)
                 }
                 TextField(window.isComposingNewTab ? "New tab: search or enter address" : "Search or enter address", text: $address)
                     .textFieldStyle(.plain)
@@ -1020,6 +1026,40 @@ private struct PinnedTile: View {
 }
 
 // The page's icon: a spinner while the page loads, its favicon once it has, or a globe.
+// The page's icon in the address field, which opens its site settings.
+private struct SiteSettingsButton: View {
+    let tab: TabModel?
+    @State private var isShowingSettings = false
+
+    var body: some View {
+        // NB: The button lies over the icon rather than holding it, so the icon's own elements (loading-indicator) stay.
+        PageStatusIcon(tab: tab)
+            .overlay {
+                button
+            }
+    }
+
+    private var button: some View {
+        Button {
+            isShowingSettings.toggle()
+        } label: {
+            Color.clear
+                .frame(width: 20, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(tab == nil)
+        .help("Site Settings")
+        .accessibilityLabel("Site Settings")
+        .accessibilityIdentifier("site-settings-button")
+        .popover(isPresented: $isShowingSettings, arrowEdge: .bottom) {
+            if let tab {
+                SiteSettingsView(tab: tab)
+            }
+        }
+    }
+}
+
 private struct PageStatusIcon: View {
     let tab: TabModel?
     var isAddressFieldIcon = true

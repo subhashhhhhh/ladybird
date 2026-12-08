@@ -74,9 +74,53 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 // A new window with these tabs, already loading, the first in front; with none, the new tab page. A private window's
 // tabs are all private. A popup's window goes where `placement` says, if it isn't nil.
 - (void)openWindowWithTabs:(NSArray<LBTab*>*)tabs isPrivate:(BOOL)isPrivate placement:(nullable LBWindowPlacement*)placement;
+// A click on a page's notification: shows the tab of that view, and its window in front.
+- (void)showTabWithViewID:(uint64_t)viewID;
+// A click on a notification that opens its site: a new tab in front, in a window of the notification's session,
+// preferring that of the view (0 for none).
+- (void)openURLFromNotification:(NSURL*)url viewID:(uint64_t)viewID isPrivate:(BOOL)isPrivate;
 @end
 
-// The browser's Hub process, which the app starts and talks to over IPC.
+// What a site asks to use (LAD-35), as the Qt frontend's PermissionPromptPopover words it.
+typedef NS_ENUM(NSInteger, LBPermissionOutcome) {
+    LBPermissionOutcomeAllowAlways,
+    LBPermissionOutcomeAllowOnce,
+    LBPermissionOutcomeBlock,
+    LBPermissionOutcomeDismissed,
+};
+
+@interface LBPermissionPrompt : NSObject
+// "camera", "microphone", "location" or "notifications".
+@property (readonly, copy) NSString* feature;
+// "example.com wants to use your camera", or for a notice "Ladybird can't use your camera".
+@property (readonly, copy) NSString* title;
+// What follows: that the system will ask next, or that its settings keep the feature from the browser. Or nil.
+@property (readonly, copy, nullable) NSString* detail;
+// The notice only tells: its buttons are Open Settings and Not now.
+@property (readonly) BOOL isSystemNotice;
+// Notifications have no one-time grant, so Allow and Never allow only.
+@property (readonly) BOOL offersOneTimeGrant;
+// The devices to choose from, when the site leaves it to the user (more than one), and the default's index.
+@property (readonly, copy) NSArray<NSString*>* deviceNames;
+@property (readonly) NSInteger defaultDeviceIndex;
+@end
+
+// A site's choice for one permission, as its site settings show it.
+typedef NS_ENUM(NSInteger, LBSitePermissionDecision) {
+    LBSitePermissionDecisionAsk,
+    LBSitePermissionDecisionAllow,
+    LBSitePermissionDecisionAllowOnce,
+    LBSitePermissionDecisionBlock,
+};
+
+@interface LBSitePermission : NSObject
+// "camera", "microphone", "location" or "notifications".
+@property (readonly, copy) NSString* feature;
+@property (readonly) LBSitePermissionDecision decision;
+// A one-time grant can be kept while it lasts, but not given from the site settings.
+@property (readonly) BOOL oneTimeGrantIsLive;
+@end
+
 // A bookmark, or a folder of them (LAD-31), as the browser's bookmark store keeps them: a snapshot, which the store's
 // changes replace.
 @interface LBBookmarkItem : NSObject
@@ -128,6 +172,7 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 @property (readonly, copy) NSString* tooltip;
 @end
 
+// The browser's Hub process, which the app starts and talks to over IPC.
 @interface LBHub : NSObject
 
 // Starts ladybird-hub with the app's command-line arguments (without AppKit's own -NS/-Apple options), and waits for
@@ -136,6 +181,8 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 
 // Tells the Hub that the UI has asked for what its windows start out showing.
 + (void)notifyUIDidStart;
+// The app became active: the user may have changed the camera's or microphone's authorization in System Settings.
++ (void)applicationDidBecomeActive;
 
 // Ends the private browsing session: the next private tab starts a new one, without the cookies and storage of the
 // last. Call once no private window is left.
@@ -307,6 +354,20 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (copy, nullable) void (^onFindResult)(NSInteger currentMatchIndex, NSInteger totalMatchCount);
 // The text selected in the page, or nil for none.
 - (void)requestSelectedText:(void (^)(NSString* _Nullable text))completion;
+// The site's permission prompt to show, the first of those waiting, or nil. Changes call onPermissionPromptChange.
+@property (readonly, nullable) LBPermissionPrompt* permissionPrompt;
+@property (copy, nullable) void (^onPermissionPromptChange)(void);
+- (void)permissionPromptWasShown;
+// Answers the prompt shown, with the device picked (an index into deviceNames, or -1), and shows the next.
+- (void)answerPermissionPrompt:(LBPermissionOutcome)outcome deviceIndex:(NSInteger)deviceIndex;
+// Opens the system's privacy settings for what the notice is about.
+- (void)openSystemSettingsForPermissionPrompt;
+// The site settings (LAD-35): the page's site, as "example.com", or nil for a page with none (as about: pages).
+@property (readonly, copy, nullable) NSString* permissionSite;
+// The permissions the user decided for the site, or that the page asked for. They change with onChange.
+@property (readonly, copy) NSArray<LBSitePermission*>* sitePermissions;
+- (void)setSitePermission:(NSString*)feature decision:(LBSitePermissionDecision)decision;
+- (void)resetSitePermissions;
 // The items of the last right-click menu, for the tester's status line: titles split by "|", "-" for a separator,
 // and "(off)" after a disabled one.
 @property (readonly) NSString* contextMenuLog;

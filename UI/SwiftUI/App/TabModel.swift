@@ -103,6 +103,12 @@ final class TabModel: Identifiable {
 
     // Find in page (LAD-33): the bar over the page, what it looks for, and what the page found, as "2 of 5" or
     // "No matches" (nil while there is no query, or the page hasn't answered).
+    // The site's permission prompt shown over the page, if any (LAD-35).
+    private(set) var permissionPrompt: LBPermissionPrompt?
+    // The page's site, and its permissions, for the site settings popover.
+    private(set) var permissionSite: String?
+    private(set) var sitePermissions: [LBSitePermission] = []
+
     private(set) var isFindBarOpen = false
     private(set) var findQuery = ""
     private(set) var findIsCaseSensitive = false
@@ -171,6 +177,12 @@ final class TabModel: Identifiable {
                 self.selectDropdown = SelectDropdown(position: position, minimumWidth: minimumWidth, items: items)
                 self.dropdownsOpened += 1
                 self.dropdownLog = "opened \(self.dropdownsOpened), closed \(self.dropdownsClosed)"
+            }
+        }
+        tab.onPermissionPromptChange = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.permissionPrompt = self.tab.permissionPrompt
             }
         }
         tab.onFindResult = { [weak self] current, total in
@@ -385,6 +397,18 @@ final class TabModel: Identifiable {
         tab.findPreviousMatch()
     }
 
+    func answerPermissionPrompt(_ outcome: LBPermissionOutcome, deviceIndex: Int) {
+        tab.answerPermissionPrompt(outcome, deviceIndex: deviceIndex)
+    }
+
+    func permissionPromptWasShown() {
+        tab.permissionPromptWasShown()
+    }
+
+    func openSystemSettingsForPermissionPrompt() {
+        tab.openSystemSettingsForPermissionPrompt()
+    }
+
     func closeFindBar() {
         guard isFindBarOpen else { return }
         isFindBarOpen = false
@@ -441,6 +465,8 @@ final class TabModel: Identifiable {
         canGoForward = tab.canGoForward
         zoomLevel = tab.zoomLevel
         favicon = tab.favicon
+        permissionSite = tab.permissionSite
+        sitePermissions = tab.sitePermissions
         // NB: A navigation within the document (to a fragment) keeps its dialog count, as the document stays.
         if url.map(Self.withoutFragment) != documentURL.map(Self.withoutFragment) {
             documentURL = url

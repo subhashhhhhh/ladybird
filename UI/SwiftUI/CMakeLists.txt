@@ -78,19 +78,20 @@ set(ladybird_swiftui_shared_qt_files
     DictionaryLookup.mm
     ExternalURLHandler.mm
     ScrollbarPreferencesMac.mm
-    # NB: This one is built with ARC, as in UI/Qt (see the set_source_files_properties below).
+    # NB: These are built with ARC, as in UI/Qt (see the set_source_files_properties below).
+    CaptureAuthorizerMacOS.mm
     SpellCheckerMac.mm
 )
 list(TRANSFORM ladybird_swiftui_shared_qt_files PREPEND "${LADYBIRD_SOURCE_DIR}/UI/Qt/")
 # NB: Keep this list as UI/Qt/CMakeLists.txt has it: a file written for ARC leaks or crashes without it.
-set_source_files_properties("${LADYBIRD_SOURCE_DIR}/UI/Qt/SpellCheckerMac.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties("${LADYBIRD_SOURCE_DIR}/UI/Qt/CaptureAuthorizerMacOS.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/SpellCheckerMac.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 add_library(ladybird_swiftui_shared STATIC ${ladybird_swiftui_shared_qt_files})
 target_include_directories(ladybird_swiftui_shared PUBLIC ${LADYBIRD_SOURCE_DIR} ${LADYBIRD_SOURCE_DIR}/Services)
 # NB: As for the Qt UI (UI/CMakeLists.txt): on macOS the Hub is a process of its own, which the UI reaches only by IPC.
 target_compile_definitions(ladybird_swiftui_shared PUBLIC LADYBIRD_HUB_IN_OWN_PROCESS)
 target_link_libraries(ladybird_swiftui_shared PUBLIC
     AK LibCore LibDatabase LibFileSystem LibGfx LibIPC LibThreading LibURL LibWebView hubipc
-    "-framework Carbon" "-framework Cocoa")
+    "-framework AVFoundation" "-framework Carbon" "-framework Cocoa")
 
 set(ladybird_swiftui_bundle_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Ladybird SwiftUI.app")
 
@@ -118,6 +119,7 @@ add_executable(ladybird_swiftui
     App/FindBar.swift
     App/DownloadsButton.swift
     App/Bookmarks.swift
+    App/PermissionPrompt.swift
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES

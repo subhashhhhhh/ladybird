@@ -10,7 +10,10 @@
 #include <AK/HashTable.h>
 #include <AK/OwnPtr.h>
 #include <AK/Vector.h>
+#include <LibCore/GeolocationProvider.h>
 #include <LibHTTP/Header.h>
+#include <LibWebView/CaptureAuthorizer.h>
+#include <LibWebView/NotificationBackend.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/SpellChecker.h>
 #include <UI/SwiftUI/HubClientDefaults.h>
@@ -61,12 +64,19 @@ public:
     Function<void(Web::HTML::PreparedNavigationDescriptor, Optional<u64> source_view_id, Web::HTML::ActivateTab, WebView::IsPrivate)> on_open_navigation_in_new_tab;
     Function<void(Vector<URL::URL>)> on_open_new_tab;
     Function<void(URL::URL)> on_activate_or_open_tab_with_url;
+    Function<void(u64 view_id)> on_focus_view_from_notification;
+    Function<void(URL::URL, Optional<u64> view_id, WebView::IsPrivate)> on_open_url_from_notification;
     // A new window with a tab for each URL (with none, the new tab page), or with a page's navigation.
     Function<void(Vector<URL::URL>, WebView::IsPrivate)> on_open_new_window;
     Function<void(Web::HTML::PreparedNavigationDescriptor, WebView::IsPrivate)> on_open_navigation_in_new_window;
 
     // The system's spell checker, which the Hub asks to check the text of the page's editable fields.
     static WebView::SpellChecker& spell_checker();
+    // The system's camera and microphone authorization, as the Qt frontend's CaptureAuthorizerMacOS asks for it.
+    static WebView::CaptureAuthorizer& capture_authorizer();
+    // Tells the Hub the camera's and microphone's authorization again, as when the app becomes active: the user can
+    // change them in System Settings at any time.
+    void send_capture_authorizations();
 
     // The names of the messages that arrived with no handler, in the order they first arrived.
     Vector<StringView> const& ignored_message_names() const { return m_ignored_message_names; }
@@ -141,6 +151,18 @@ private:
     virtual void view_selected_text(u64 view_id, u64 request_id, Optional<ByteString> text) override;
     virtual void view_find_in_page(u64 view_id, size_t current_match_index, Optional<size_t> total_match_count) override;
     virtual void view_request_context_menu(u64 view_id, WebView::ContextMenuRequest request) override;
+    virtual void capture_request_authorization(WebView::CaptureDevice) override;
+    virtual void view_request_permission(u64 view_id, u64 answer_id, WebView::PermissionPromptRequest request) override;
+    virtual void view_cancel_permission_prompt(u64 view_id, WebView::PermissionPromptRequest request) override;
+    virtual void app_focus_view_from_notification(u64 view_id) override;
+    virtual void app_open_url_in_new_tab_from_notification(URL::URL url, Optional<u64> view_id, WebView::IsPrivate is_private) override;
+    virtual void geolocation_start() override;
+    virtual void geolocation_request_position(u64 id) override;
+    virtual void geolocation_cancel_position_request(u64 id) override;
+    virtual void geolocation_start_watching(u64 id) override;
+    virtual void geolocation_stop_watching(u64 id) override;
+    virtual void notification_show(u64 id, u64 page_id, Optional<u64> replaces, Web::NotificationsAPI::NotificationData data, String attribution, Optional<Gfx::ShareableBitmap> icon) override;
+    virtual void notification_close(u64 id) override;
     virtual void download_added(Hub::DownloadState download) override;
     virtual void download_updated(Hub::DownloadState download) override;
     virtual void download_removed(u64 id, WebView::IsPrivate is_private) override;
@@ -175,6 +197,13 @@ private:
     HashMap<u64, Function<void(RequestResponse)>> m_requests;
     u64 m_next_request_id { 1 };
     HashMap<u64, String> m_favicon_hashes;
+
+    Core::GeolocationProvider* ensure_geolocation_provider();
+    WebView::NotificationBackend& notification_backend();
+    OwnPtr<Core::GeolocationProvider> m_geolocation_provider;
+    HashMap<u64, Core::GeolocationProvider::RequestId> m_geolocation_requests;
+    HashMap<u64, Core::GeolocationProvider::WatchId> m_geolocation_watches;
+    OwnPtr<WebView::NotificationBackend> m_notification_backend;
 
 public:
     Optional<String> favicon_hash(u64 view_id) const { return m_favicon_hashes.get(view_id).copy(); }

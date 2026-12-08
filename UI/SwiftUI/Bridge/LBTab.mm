@@ -213,7 +213,142 @@ static Color color_from_ns_color(NSColor* color)
     return Color(component(srgb.redComponent), component(srgb.greenComponent), component(srgb.blueComponent));
 }
 
+// MARK: Permission prompts
+
+@interface LBPermissionPrompt ()
+- (instancetype)initWithRequest:(WebView::PermissionPromptRequest const&)request;
+@end
+
+@implementation LBPermissionPrompt
+
+static NSString* requester_text(WebView::PermissionPromptRequest const& request)
+{
+    if (request.is_file)
+        return @"This file";
+    if (request.top_level_origin.is_opaque())
+        return @"This page";
+    auto* host = WebView::string_to_ns_string(request.top_level_origin.host().serialize());
+    if (auto port = request.top_level_origin.port(); port.has_value())
+        return [NSString stringWithFormat:@"%@:%u", host, *port];
+    return host;
+}
+
+static NSString* feature_text(Web::Permissions::PermissionName name)
+{
+    switch (name) {
+    case Web::Permissions::PermissionName::Camera:
+        return @"use your camera";
+    case Web::Permissions::PermissionName::Geolocation:
+        return @"know your location";
+    case Web::Permissions::PermissionName::Microphone:
+        return @"use your microphone";
+    case Web::Permissions::PermissionName::Notifications:
+        return @"send you notifications";
+    }
+    VERIFY_NOT_REACHED();
+}
+
+static NSString* feature_name(Web::Permissions::PermissionName name)
+{
+    switch (name) {
+    case Web::Permissions::PermissionName::Camera:
+        return @"camera";
+    case Web::Permissions::PermissionName::Geolocation:
+        return @"location";
+    case Web::Permissions::PermissionName::Microphone:
+        return @"microphone";
+    case Web::Permissions::PermissionName::Notifications:
+        return @"notifications";
+    }
+    VERIFY_NOT_REACHED();
+}
+
+- (instancetype)initWithRequest:(WebView::PermissionPromptRequest const&)request
+{
+    if (!(self = [super init]))
+        return nil;
+    _feature = feature_name(request.name);
+    _isSystemNotice = request.kind == WebView::PermissionPromptKind::SystemDeniedNotice;
+    _title = _isSystemNotice
+        ? [NSString stringWithFormat:@"Ladybird can't %@", feature_text(request.name)]
+        : [NSString stringWithFormat:@"%@ wants to %@", requester_text(request), feature_text(request.name)];
+    if (_isSystemNotice)
+        _detail = [NSString stringWithFormat:@"Your system's privacy settings don't let Ladybird %@.", feature_text(request.name)];
+    else if (request.show_os_hint)
+        _detail = [NSString stringWithFormat:@"Your system will then ask you to let Ladybird %@.", feature_text(request.name)];
+    // A notification grant has no one-time form: one that lapsed while the site had no visible tab would end right when
+    // a notification is wanted.
+    _offersOneTimeGrant = request.name != Web::Permissions::PermissionName::Notifications;
+    auto* names = [NSMutableArray array];
+    _defaultDeviceIndex = -1;
+    if (!_isSystemNotice && request.devices.size() > 1) {
+        for (auto const& device : request.devices) {
+            if (device.is_default)
+                _defaultDeviceIndex = static_cast<NSInteger>(names.count);
+            [names addObject:device.label.is_empty() ? @"Unnamed device" : WebView::string_to_ns_string(device.label)];
+        }
+        if (_defaultDeviceIndex < 0)
+            _defaultDeviceIndex = 0;
+    }
+    _deviceNames = names;
+    return self;
+}
+
+@end
+
+@interface LBSitePermission ()
+- (instancetype)initWithRow:(WebView::SitePermissionRow const&)row;
+@end
+
+@implementation LBSitePermission
+
+- (instancetype)initWithRow:(WebView::SitePermissionRow const&)row
+{
+    if (!(self = [super init]))
+        return nil;
+    _feature = feature_name(row.name);
+    _oneTimeGrantIsLive = row.one_time_grant_is_live;
+    _decision = LBSitePermissionDecisionAsk;
+    if (row.decision.has_value()) {
+        switch (*row.decision) {
+        case WebView::PermissionDecision::Allow:
+            _decision = LBSitePermissionDecisionAllow;
+            break;
+        case WebView::PermissionDecision::AllowOnce:
+            _decision = LBSitePermissionDecisionAllowOnce;
+            break;
+        case WebView::PermissionDecision::Block:
+            _decision = LBSitePermissionDecisionBlock;
+            break;
+        }
+    }
+    return self;
+}
+
+@end
+
+static Optional<Web::Permissions::PermissionName> permission_name_from_feature(NSString* feature)
+{
+    if ([feature isEqualToString:@"camera"])
+        return Web::Permissions::PermissionName::Camera;
+    if ([feature isEqualToString:@"microphone"])
+        return Web::Permissions::PermissionName::Microphone;
+    if ([feature isEqualToString:@"location"])
+        return Web::Permissions::PermissionName::Geolocation;
+    if ([feature isEqualToString:@"notifications"])
+        return Web::Permissions::PermissionName::Notifications;
+    return {};
+}
+
+struct PendingPermissionPrompt {
+    WebView::PermissionPromptRequest request;
+    Function<void(Web::Permissions::PromptOutcome)> on_outcome;
+};
+
 @implementation LBTab {
+    // The sites' permission prompts, the first shown (LAD-35). Each is answered once.
+    Vector<PendingPermissionPrompt> _permissionPrompts;
+    LBPermissionPrompt* _permissionPrompt;
     // What the page waits on the user for: a dialog, or one of its form controls' pickers. Each is answered once.
     Optional<LBPageDialogKind> _pendingDialog;
     BOOL _selectDropdownIsOpen;
@@ -512,6 +647,25 @@ static Color color_from_ns_color(NSColor* color)
         if (strong_self && strong_self.onFindResult)
             strong_self.onFindResult(static_cast<NSInteger>(current_match_index), total_match_count.has_value() ? static_cast<NSInteger>(*total_match_count) : -1);
     };
+    _view->on_request_permission = [weak_self](WebView::PermissionPromptRequest const& request, Function<void(Web::Permissions::PromptOutcome)> on_outcome) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self) {
+            on_outcome(Web::Permissions::PromptOutcome::Dismissed);
+            return;
+        }
+        strong_self->_permissionPrompts.append({ request, move(on_outcome) });
+        if (strong_self->_permissionPrompts.size() == 1)
+            [strong_self permissionPromptsDidChange];
+    };
+    _view->on_cancel_permission_prompt = [weak_self](WebView::PermissionPromptRequest const& request) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self || strong_self->_permissionPrompts.is_empty())
+            return;
+        auto was_shown = strong_self->_permissionPrompts.first().request.is_same_request_as(request);
+        strong_self->_permissionPrompts.remove_all_matching([&](auto const& pending) { return pending.request.is_same_request_as(request); });
+        if (was_shown)
+            [strong_self permissionPromptsDidChange];
+    };
     _view->on_request_context_menu = [weak_self](WebView::ContextMenuRequest const& request) {
         LBTab* strong_self = weak_self;
         if (!strong_self || !strong_self->_view)
@@ -648,6 +802,122 @@ static Color color_from_ns_color(NSColor* color)
         _view->reload();
 }
 
+- (void)permissionPromptsDidChange
+{
+    _permissionPrompt = _permissionPrompts.is_empty() ? nil : [[LBPermissionPrompt alloc] initWithRequest:_permissionPrompts.first().request];
+    if (self.onPermissionPromptChange)
+        self.onPermissionPromptChange();
+}
+
+- (nullable NSString*)permissionSite
+{
+    if (!_view)
+        return nil;
+    auto const& origin = _view->state().permission_origin;
+    if (!origin.has_value() || origin->is_opaque())
+        return nil;
+    auto* host = WebView::string_to_ns_string(origin->host().serialize());
+    if (auto port = origin->port(); port.has_value())
+        return [NSString stringWithFormat:@"%@:%u", host, *port];
+    return host;
+}
+
+// NB: A permission the user never decided and the page never asked for has no row, as in the Qt frontend.
+- (NSArray<LBSitePermission*>*)sitePermissions
+{
+    auto* permissions = [NSMutableArray array];
+    if (!_view)
+        return permissions;
+    for (auto const& row : _view->state().site_permission_rows) {
+        if (!row.decision.has_value() && !row.requested_by_page)
+            continue;
+        [permissions addObject:[[LBSitePermission alloc] initWithRow:row]];
+    }
+    return permissions;
+}
+
+- (void)setSitePermission:(NSString*)feature decision:(LBSitePermissionDecision)decision
+{
+    auto name = permission_name_from_feature(feature);
+    if (!_view || !name.has_value() || !_view->state().permission_origin.has_value())
+        return;
+    Optional<WebView::PermissionDecision> engine_decision;
+    switch (decision) {
+    case LBSitePermissionDecisionAsk:
+        break;
+    case LBSitePermissionDecisionAllow:
+        engine_decision = WebView::PermissionDecision::Allow;
+        break;
+    case LBSitePermissionDecisionAllowOnce:
+        engine_decision = WebView::PermissionDecision::AllowOnce;
+        break;
+    case LBSitePermissionDecisionBlock:
+        engine_decision = WebView::PermissionDecision::Block;
+        break;
+    }
+    _view->set_site_permission(*_view->state().permission_origin, *name, engine_decision);
+}
+
+- (void)resetSitePermissions
+{
+    if (_view && _view->state().permission_origin.has_value())
+        _view->reset_site_permissions(*_view->state().permission_origin);
+}
+
+- (nullable LBPermissionPrompt*)permissionPrompt
+{
+    return _permissionPrompt;
+}
+
+- (void)permissionPromptWasShown
+{
+    if (_view && !_permissionPrompts.is_empty())
+        _view->did_show_permission_prompt(_permissionPrompts.first().request);
+}
+
+- (void)answerPermissionPrompt:(LBPermissionOutcome)outcome deviceIndex:(NSInteger)deviceIndex
+{
+    if (_permissionPrompts.is_empty())
+        return;
+    auto pending = _permissionPrompts.take_first();
+    Web::Permissions::PromptOutcome prompt_outcome = Web::Permissions::PromptOutcome::Dismissed;
+    switch (outcome) {
+    case LBPermissionOutcomeAllowAlways:
+        prompt_outcome = Web::Permissions::PromptOutcome::AllowAlways;
+        break;
+    case LBPermissionOutcomeAllowOnce:
+        prompt_outcome = Web::Permissions::PromptOutcome::AllowOnce;
+        break;
+    case LBPermissionOutcomeBlock:
+        prompt_outcome = Web::Permissions::PromptOutcome::Block;
+        break;
+    case LBPermissionOutcomeDismissed:
+        break;
+    }
+    // Where the site left the choice of device to the user, the allowing answers are for the one picked.
+    auto allowed = prompt_outcome == Web::Permissions::PromptOutcome::AllowAlways || prompt_outcome == Web::Permissions::PromptOutcome::AllowOnce;
+    if (allowed && _view && pending.request.devices.size() > 1 && deviceIndex >= 0 && static_cast<size_t>(deviceIndex) < pending.request.devices.size())
+        _view->did_choose_permission_prompt_device(pending.request, pending.request.devices[deviceIndex].id);
+    pending.on_outcome(prompt_outcome);
+    [self permissionPromptsDidChange];
+}
+
+- (void)openSystemSettingsForPermissionPrompt
+{
+    if (_permissionPrompts.is_empty())
+        return;
+    auto name = _permissionPrompts.first().request.name;
+    if (auto device = WebView::capture_device_of(name); device.has_value()) {
+        Ladybird::SwiftUIHubConnection::capture_authorizer().open_system_settings(*device);
+        return;
+    }
+    // NB: Location and notifications have no capture device; their panes of the Privacy & Security settings.
+    auto* url = name == Web::Permissions::PermissionName::Geolocation
+        ? @"x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices"
+        : @"x-apple.systempreferences:com.apple.Notifications-Settings.extension";
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:url]];
+}
+
 - (void)findInPage:(NSString*)query caseSensitive:(BOOL)caseSensitive
 {
     if (_view)
@@ -750,6 +1020,11 @@ static Color color_from_ns_color(NSColor* color)
 
 - (void)close
 {
+    // A closed tab's prompts go unanswered by the user.
+    auto prompts = move(_permissionPrompts);
+    for (auto& pending : prompts)
+        pending.on_outcome(Web::Permissions::PromptOutcome::Ignored);
+    _permissionPrompt = nil;
     // NB: The Hub destroys the page now, so it stops running.
     Ladybird::SwiftUIView::close(move(_view));
 }

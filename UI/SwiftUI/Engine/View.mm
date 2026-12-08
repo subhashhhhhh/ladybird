@@ -148,6 +148,8 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_request_date_picker = nullptr;
     view->on_find_in_page_result = nullptr;
     view->on_request_context_menu = nullptr;
+    view->on_request_permission = nullptr;
+    view->on_cancel_permission_prompt = nullptr;
     view->on_request_dictionary_lookup = nullptr;
     view->on_unhandled_key_event = nullptr;
     view->on_cursor_change = nullptr;
@@ -212,6 +214,30 @@ void SwiftUIView::find_in_page(Utf16String const& query, bool case_sensitive)
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_find_in_page(m_view_id, query, case_sensitive ? CaseSensitivity::CaseSensitive : CaseSensitivity::CaseInsensitive);
+}
+
+void SwiftUIView::did_show_permission_prompt(WebView::PermissionPromptRequest const& request)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_did_show_permission_prompt(m_view_id, request);
+}
+
+void SwiftUIView::did_choose_permission_prompt_device(WebView::PermissionPromptRequest const& request, ByteString const& device_id)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_did_choose_permission_prompt_device(m_view_id, request, device_id);
+}
+
+void SwiftUIView::set_site_permission(URL::Origin const& origin, Web::Permissions::PermissionName name, Optional<WebView::PermissionDecision> decision)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_site_permission(m_view_id, origin, name, decision);
+}
+
+void SwiftUIView::reset_site_permissions(URL::Origin const& origin)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_reset_site_permissions(m_view_id, origin);
 }
 
 bool SwiftUIView::look_up_selected_text_at(Gfx::IntPoint position)

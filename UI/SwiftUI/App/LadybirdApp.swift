@@ -218,7 +218,11 @@ private struct TabCommands: Commands {
 // Before the app quits, pages that listen for beforeunload may ask the user, window by window, as in the Qt frontend.
 // Then every page is closed, as when its tab closes.
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+    func applicationDidBecomeActive(_ notification: Notification) {
+        LBHub.applicationDidBecomeActive()
+    }
+
+        func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
             let controller = BrowserController.shared
             // The windows stay open in the session store as they close, for the next launch.
