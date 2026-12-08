@@ -11,7 +11,7 @@ import Observation
 // One tab, as SwiftUI views see it. Mirrors an LBTab's properties, and is refreshed whenever the engine changes them.
 @Observable
 @MainActor
-final class TabModel {
+final class TabModel: Identifiable {
     private(set) var title = ""
     private(set) var url: URL?
     private(set) var siteForDisplay = ""
@@ -29,16 +29,45 @@ final class TabModel {
     // For the page view, which shows this tab's page.
     var bridgeTab: LBTab? { tab.isClosed ? nil : tab }
 
-    // Nil if the Hub isn't connected.
-    init?() {
+    nonisolated var id: UInt64 { viewID }
+
+    // What the page asks of its tab's window: to show the tab, or to close it (window.close()).
+    var onActivateRequest: (() -> Void)?
+    var onCloseRequest: (() -> Void)?
+
+    // A new, blank tab. Nil if the Hub isn't connected.
+    convenience init?() {
         guard let tab = LBTab.open() else { return nil }
+        self.init(tab: tab)
+    }
+
+    // A tab the engine opened, as for a link opened in a new tab.
+    init(tab: LBTab) {
         self.tab = tab
         self.viewID = tab.viewID
         refresh()
+        // NB: LBTab calls these on the main thread, from the engine's event loop inside the main run loop.
         tab.onChange = { [weak self] in
-            // NB: LBTab calls this on the main thread, from the engine's event loop inside the main run loop.
             MainActor.assumeIsolated { self?.refresh() }
         }
+        tab.onActivateRequest = { [weak self] in
+            MainActor.assumeIsolated { self?.onActivateRequest?() }
+        }
+        tab.onCloseRequest = { [weak self] in
+            MainActor.assumeIsolated { self?.onCloseRequest?() }
+        }
+    }
+
+    // The name the tab goes by in the sidebar and the window's title.
+    var displayTitle: String {
+        if !title.isEmpty { return title }
+        if !siteForDisplay.isEmpty { return siteForDisplay }
+        return "New Tab"
+    }
+
+    func matchViewport(of other: TabModel) {
+        guard let otherTab = other.bridgeTab else { return }
+        tab.matchViewport(of: otherTab)
     }
 
     // Loads what was typed into the address field. False if it isn't a URL or something to make one of.

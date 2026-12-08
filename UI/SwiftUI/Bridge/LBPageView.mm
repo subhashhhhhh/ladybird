@@ -61,6 +61,7 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     // A key event the page did not use, which goes back through AppKit, as to the menus. This view lets it pass.
     NSEvent* _eventBeingRedispatched;
     NSCursor* _cursor;
+    id _commandKeyUpMonitor;
     BOOL _cursorHidden;
     BOOL _hasSystemFocus;
 
@@ -84,6 +85,8 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
 - (void)dealloc
 {
     [self detachFromTab];
+    if (_commandKeyUpMonitor)
+        [NSEvent removeMonitor:_commandKeyUpMonitor];
 }
 
 - (BOOL)isFlipped
@@ -116,6 +119,25 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     return @"Page";
 }
 
+// Assistive apps can move the keyboard to the page, as clicking it does.
+- (BOOL)isAccessibilityFocused
+{
+    return self.window.firstResponder == self;
+}
+
+- (void)setAccessibilityFocused:(BOOL)focused
+{
+    if (focused && self.acceptsFirstResponder)
+        [self.window makeFirstResponder:self];
+}
+
+- (BOOL)isAccessibilitySelectorAllowed:(SEL)selector
+{
+    if (selector == @selector(setAccessibilityFocused:))
+        return YES;
+    return [super isAccessibilitySelectorAllowed:selector];
+}
+
 #pragma mark - The tab
 
 - (void)setTab:(LBTab*)tab
@@ -125,6 +147,7 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     [self detachFromTab];
     _tab = tab;
     _hasPresentedFrame = NO;
+    _visible = NO;
     _viewportSize = NSZeroSize;
     _windowSize = NSZeroSize;
     _windowPosition = NSMakePoint(NAN, NAN);
@@ -155,6 +178,7 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     };
     view->request_remote_layer();
     view->update_screen_rects();
+    view->set_current_tab_of_window(true);
     _hasSystemFocus = NO;
     [self updateSystemFocus];
     [self updateCursor];
@@ -173,7 +197,15 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
         view->on_unhandled_key_event = nullptr;
         view->on_cursor_change = nullptr;
         view->on_tooltip_change = nullptr;
+        // The tab goes to the background: hidden, and without the keyboard.
+        if (_visible)
+            view->set_visible(false);
+        if (_hasSystemFocus)
+            view->set_has_system_focus(false);
+        view->set_current_tab_of_window(false);
     }
+    _visible = NO;
+    _hasSystemFocus = NO;
     [self showCursor];
 }
 
@@ -269,6 +301,31 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     [self updateGeometry];
     [self updateVisibility];
     [self updateSystemFocus];
+    [self watchCommandKeyUps];
+}
+
+// AppKit sends no keyUp: for a key released while ⌘ is held: NSApplication drops it rather than give it to the key
+// window. The page must hear the key come up all the same (as it does in the Qt frontend), so this catches those
+// key-ups before AppKit drops them.
+- (void)watchCommandKeyUps
+{
+    if (_commandKeyUpMonitor) {
+        [NSEvent removeMonitor:_commandKeyUpMonitor];
+        _commandKeyUpMonitor = nil;
+    }
+    if (!self.window)
+        return;
+    __weak LBPageView* weak_self = self;
+    _commandKeyUpMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyUp
+                                                                 handler:^NSEvent*(NSEvent* event) {
+                                                                     LBPageView* page_view = weak_self;
+                                                                     if (!page_view || !(event.modifierFlags & NSEventModifierFlagCommand))
+                                                                         return event;
+                                                                     if (event.window != page_view.window || page_view.window.firstResponder != page_view)
+                                                                         return event;
+                                                                     [page_view keyUp:event];
+                                                                     return nil;
+                                                                 }];
 }
 
 - (void)screenParametersDidChange:(NSNotification*)notification
@@ -490,6 +547,11 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
         return;
     auto* view = _tab.engineView;
     if (!view) {
+        [super keyDown:event];
+        return;
+    }
+    // NB: A shortcut the browser keeps for itself comes here when no menu item took it. It is still not the page's.
+    if (Ladybird::is_browser_reserved_key_equivalent(event)) {
         [super keyDown:event];
         return;
     }

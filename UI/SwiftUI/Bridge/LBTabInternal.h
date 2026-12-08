@@ -13,6 +13,8 @@
 #import "LadybirdBridge.h"
 
 @interface LBTab (Internal)
+// Takes on a view the Hub opened itself. Nil if the Hub isn't connected, or doesn't know the view.
++ (nullable LBTab*)tabAdoptingViewID:(uint64_t)viewID;
 // The tab's view in the Hub, or null once the tab is closed.
 - (nullable Ladybird::SwiftUIView*)engineView;
 @end

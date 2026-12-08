@@ -46,6 +46,20 @@ typedef NS_ENUM(NSInteger, LBHubState) {
     LBHubStateFailed,
 };
 
+@class LBTab;
+
+// What the app does when the engine asks for tabs: for a link opened in a new tab, a page's window.open(), or URLs
+// opened from elsewhere.
+@protocol LBTabOpener <NSObject>
+// A tab the engine has opened, already loading. It goes in the window of the tab with the source view ID (0 for none),
+// or the frontmost window, and is shown there only if `activate`.
+- (void)openTab:(LBTab*)tab activate:(BOOL)activate sourceViewID:(uint64_t)sourceViewID;
+// A new tab in front for each URL, or, with none, a blank new tab: the address field to type into.
+- (void)openNewTabWithURLs:(NSArray<NSURL*>*)urls;
+// Shows a tab that shows the URL, or opens one for it.
+- (void)activateOrOpenTabWithURL:(NSURL*)url;
+@end
+
 // The browser's Hub process, which the app starts and talks to over IPC.
 @interface LBHub : NSObject
 
@@ -67,8 +81,12 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 @property (class, readonly, copy, nullable) NSString* configDirectory;
 // The URLs this launch was asked to open (from the command line or a launch Apple event), as the Hub resolved them.
 @property (class, readonly, copy) NSArray<NSURL*>* initialURLs;
+// The page a new window starts with, from the user's settings.
+@property (class, readonly, copy) NSURL* newTabPageURL;
 // The Hub's messages that arrived with no handler yet, in the order they first arrived.
 @property (class, readonly, copy) NSArray<NSString*>* unhandledMessageNames;
+// Opens the tabs the engine asks for. Without one, they close at once.
+@property (class, weak, nullable) id<LBTabOpener> tabOpener;
 
 @end
 
@@ -79,6 +97,10 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 // Opens a new view in the Hub, sized for the main screen. Nil if the Hub isn't connected or refuses.
 + (nullable LBTab*)openTab;
 - (instancetype)init NS_UNAVAILABLE;
+
+// Gives the tab the viewport of another, as for a tab opened in the background, which lays out its page at the size it
+// will be shown at.
+- (void)matchViewportOfTab:(LBTab*)tab;
 + (instancetype)new NS_UNAVAILABLE;
 
 // Loads the URL.
@@ -115,6 +137,9 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 
 // Called on the main thread after any of the properties above changed.
 @property (copy, nullable) void (^onChange)(void);
+// The page asks for its tab to be shown, or closed (window.close()).
+@property (copy, nullable) void (^onActivateRequest)(void);
+@property (copy, nullable) void (^onCloseRequest)(void);
 
 @end
 

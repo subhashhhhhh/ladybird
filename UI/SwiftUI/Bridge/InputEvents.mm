@@ -486,6 +486,11 @@ bool is_browser_reserved_key_equivalent(NSEvent* event)
     if (characters.length != 1)
         return false;
     auto character = [characters characterAtIndex:0];
+    // Switching tabs: ⌃Tab and ⌃⇧Tab, and ⌘1 to ⌘9.
+    if (character == '\t' && (modifiers & ~NSEventModifierFlagShift) == NSEventModifierFlagControl)
+        return true;
+    if (modifiers == NSEventModifierFlagCommand && character >= '1' && character <= '9')
+        return true;
     if (modifiers == (NSEventModifierFlagCommand | NSEventModifierFlagShift))
         return character == 'n' || character == 't';
     if (modifiers != NSEventModifierFlagCommand)

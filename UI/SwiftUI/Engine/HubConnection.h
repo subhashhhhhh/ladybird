@@ -34,6 +34,16 @@ public:
     WebView::Settings const* settings() const { return m_settings.ptr(); }
     void did_change_settings(StringView settings_json);
 
+    // The Hub asks the app to open tabs: for a link opened in a new tab or window, a page's window.open(), URLs opened
+    // from elsewhere, or a new tab with URLs (an empty list for a blank one). A source view is the tab the request came
+    // from, whose window the new tab goes in.
+    // FIXME: Open what asks for a new window in a new window, once the app has more than one (LAD-15).
+    Function<void(u64 view_id, Optional<u64> source_view_id, Web::HTML::ActivateTab)> on_open_view_in_new_tab;
+    Function<void(URL::URL, Optional<u64> source_view_id, Web::HTML::ActivateTab)> on_open_url_in_new_tab;
+    Function<void(Web::HTML::PreparedNavigationDescriptor, Optional<u64> source_view_id, Web::HTML::ActivateTab)> on_open_navigation_in_new_tab;
+    Function<void(Vector<URL::URL>)> on_open_new_tab;
+    Function<void(URL::URL)> on_activate_or_open_tab_with_url;
+
     // The names of the messages that arrived with no handler, in the order they first arrived.
     Vector<StringView> const& ignored_message_names() const { return m_ignored_message_names; }
 
@@ -65,6 +75,20 @@ private:
     //     after its wait gave up has nothing left to do.
     virtual void view_did_hold_synchronized_resize_frame(u64, u64) override { }
     virtual void view_did_commit_synchronized_resize(u64, u64) override { }
+
+    // ^HubClientEndpoint: tabs.
+    virtual void app_open_new_tab(Vector<URL::URL> urls) override;
+    virtual void app_open_new_window(Vector<URL::URL> urls, WebView::IsPrivate is_private) override;
+    virtual void app_open_url_in_new_tab(URL::URL url, Web::HTML::ActivateTab activate_tab, Optional<u64> source_view_id, WebView::IsPrivate is_private) override;
+    virtual void app_open_url_in_new_window(URL::URL url, WebView::IsPrivate is_private) override;
+    virtual void app_open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, Optional<u64> source_view_id, WebView::IsPrivate is_private) override;
+    virtual void app_open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor navigation, WebView::IsPrivate is_private) override;
+    virtual void app_open_urls_in_new_tabs(Vector<URL::URL> urls) override;
+    virtual void app_activate_or_open_tab_with_url(URL::URL url) override;
+    virtual void app_open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate is_private, Web::HTML::ActivateTab activate_tab) override;
+    virtual void view_open_new_view(u64 view_id, u64 new_view_id, Hub::ViewState new_view_state, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints hints) override;
+    virtual void view_activate_tab(u64 view_id) override;
+    virtual void view_close(u64 view_id) override;
 
     // ^HubClientEndpoint: the settings, as they change.
     // FIXME: The UI changes no settings yet. Once it does, keep its changes that the Hub has not applied yet, as the Qt

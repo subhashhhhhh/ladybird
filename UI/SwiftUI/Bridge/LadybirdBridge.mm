@@ -12,8 +12,11 @@
 #include <LibWebCommon/WebView/Utilities.h>
 
 #include "EventLoopImplementationMacOS.h"
+#include <LibWebView/Settings.h>
+#include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/HubLauncher.h>
 
+#import "LBTabInternal.h"
 #import "LadybirdBridge.h"
 
 // The main thread's Core::EventLoop. It never runs exec(): AppKit runs the main run loop, and the loop's timers,
@@ -93,6 +96,69 @@ static NSString* s_hub_failure_reason;
 
 @implementation LBHub
 
+static __weak id<LBTabOpener> s_tab_opener;
+
+static NSURL* to_ns_url(URL::URL const& url)
+{
+    return [NSURL URLWithString:to_ns_string(url.serialize().to_byte_string())];
+}
+
+static void open_tab(LBTab* tab, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab)
+{
+    [s_tab_opener openTab:tab activate:activate_tab == Web::HTML::ActivateTab::Yes sourceViewID:source_view_id.value_or(0)];
+}
+
+// What the Hub asks of the app's tabs goes to the tab opener, which the app sets.
+static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
+{
+    connection.on_open_url_in_new_tab = [](URL::URL url, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab) {
+        if (!s_tab_opener)
+            return;
+        if (auto* tab = [LBTab openTab]) {
+            tab.engineView->load(url);
+            open_tab(tab, source_view_id, activate_tab);
+        }
+    };
+    connection.on_open_navigation_in_new_tab = [](Web::HTML::PreparedNavigationDescriptor navigation, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab) {
+        if (!s_tab_opener)
+            return;
+        if (auto* tab = [LBTab openTab]) {
+            tab.engineView->load(move(navigation));
+            open_tab(tab, source_view_id, activate_tab);
+        }
+    };
+    connection.on_open_view_in_new_tab = [&connection](u64 view_id, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab) {
+        auto* tab = s_tab_opener ? [LBTab tabAdoptingViewID:view_id] : nil;
+        if (!tab) {
+            connection.async_destroy_view(view_id);
+            return;
+        }
+        open_tab(tab, source_view_id, activate_tab);
+    };
+    connection.on_open_new_tab = [](Vector<URL::URL> urls) {
+        auto* ns_urls = [NSMutableArray array];
+        for (auto const& url : urls) {
+            if (auto* ns_url = to_ns_url(url))
+                [ns_urls addObject:ns_url];
+        }
+        [s_tab_opener openNewTabWithURLs:ns_urls];
+    };
+    connection.on_activate_or_open_tab_with_url = [](URL::URL url) {
+        if (auto* ns_url = to_ns_url(url))
+            [s_tab_opener activateOrOpenTabWithURL:ns_url];
+    };
+}
+
++ (nullable id<LBTabOpener>)tabOpener
+{
+    return s_tab_opener;
+}
+
++ (void)setTabOpener:(nullable id<LBTabOpener>)tabOpener
+{
+    s_tab_opener = tabOpener;
+}
+
 + (LBHubState)launch
 {
     VERIFY([NSThread isMainThread]);
@@ -122,6 +188,8 @@ static NSString* s_hub_failure_reason;
 
     s_hub_launch = new Ladybird::HubLaunch(launch.release_value());
     s_hub_state = s_hub_launch->connection ? LBHubStateConnected : LBHubStateEnded;
+    if (s_hub_launch->connection)
+        install_tab_requests(*s_hub_launch->connection);
     return s_hub_state;
 }
 
@@ -174,6 +242,13 @@ static NSString* s_hub_failure_reason;
         }
     }
     return urls;
+}
+
++ (NSURL*)newTabPageURL
+{
+    auto const* hub = Ladybird::SwiftUIHubConnection::the_if_connected();
+    auto const& url = hub && hub->settings() ? hub->settings()->new_tab_page_url() : WebView::Settings::default_new_tab_page_url();
+    return [NSURL URLWithString:to_ns_string(url.serialize().to_byte_string())] ?: [NSURL URLWithString:@"about:newtab"];
 }
 
 + (NSArray<NSString*>*)unhandledMessageNames

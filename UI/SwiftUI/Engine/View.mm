@@ -73,6 +73,25 @@ ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::create(DisplayMetadata const& m
     return adopt_nonnull_own_or_enomem(new (nothrow) SwiftUIView(response.view_id(), response.take_state()));
 }
 
+ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::adopt(u64 view_id, bool websites_prefer_dark)
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub)
+        return Error::from_string_literal("The Hub is not connected");
+    if (find(view_id))
+        return Error::from_string_literal("The view already has a tab");
+
+    auto state = hub->try_view_description(view_id);
+    if (state.is_error())
+        return Error::from_string_literal("The Hub did not describe the view");
+
+    auto view = TRY(adopt_nonnull_own_or_enomem(new (nothrow) SwiftUIView(view_id, state.release_value())));
+    // NB: The Hub opened the view without knowing what the UI knows of the screens and the theme, as in the Qt frontend.
+    hub->async_view_set_system_theme(view_id, TRY(system_theme(websites_prefer_dark)));
+    view->update_screen_rects();
+    return view;
+}
+
 SwiftUIView::SwiftUIView(u64 view_id, Hub::ViewState state)
     : m_view_id(view_id)
     , m_state(move(state))
@@ -96,6 +115,12 @@ void SwiftUIView::load(URL::URL const& url)
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_load(m_view_id, url, Web::Bindings::NavigationHistoryBehavior::Auto);
+}
+
+void SwiftUIView::load(Web::HTML::PreparedNavigationDescriptor navigation)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_load_navigation(m_view_id, move(navigation));
 }
 
 void SwiftUIView::go_back()
@@ -148,6 +173,8 @@ void SwiftUIView::request_remote_layer()
 
 void SwiftUIView::set_viewport(Gfx::IntSize device_pixel_size, double device_pixel_ratio)
 {
+    m_viewport_size = device_pixel_size;
+    m_device_pixel_ratio = device_pixel_ratio;
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_set_viewport(m_view_id, device_pixel_size.to_type<Web::DevicePixels>(), device_pixel_ratio);
 }
@@ -156,6 +183,12 @@ void SwiftUIView::set_window_size(Gfx::IntSize size)
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_set_window_size(m_view_id, size);
+}
+
+void SwiftUIView::set_current_tab_of_window(bool current_tab_of_window)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_current_tab_of_window(m_view_id, current_tab_of_window);
 }
 
 void SwiftUIView::set_window_position(Gfx::IntPoint position)

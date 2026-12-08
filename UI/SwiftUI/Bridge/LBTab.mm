@@ -60,7 +60,14 @@ NSImage* LBImageFromBitmap(Gfx::Bitmap const& bitmap)
 
 @interface LBTab ()
 - (nullable instancetype)initForNewView;
+- (nullable instancetype)initWithView:(OwnPtr<Ladybird::SwiftUIView>)view;
 @end
+
+static bool websites_prefer_dark()
+{
+    auto* appearance = NSApplication.sharedApplication.effectiveAppearance;
+    return [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
+}
 
 @implementation LBTab {
     OwnPtr<Ladybird::SwiftUIView> _view;
@@ -71,14 +78,20 @@ NSImage* LBImageFromBitmap(Gfx::Bitmap const& bitmap)
     return [[LBTab alloc] initForNewView];
 }
 
++ (nullable LBTab*)tabAdoptingViewID:(uint64_t)viewID
+{
+    auto view = Ladybird::SwiftUIView::adopt(viewID, websites_prefer_dark());
+    if (view.is_error()) {
+        dbgln("SwiftUI: Could not take on view {}: {}", viewID, view.error());
+        return nil;
+    }
+    return [[LBTab alloc] initWithView:view.release_value()];
+}
+
 - (nullable instancetype)initForNewView
 {
-    if (!(self = [super init]))
-        return nil;
-
     auto* screen = [NSScreen mainScreen];
-    auto* appearance = [[NSApplication sharedApplication] effectiveAppearance];
-    auto dark = [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
+    auto dark = websites_prefer_dark();
 
     Ladybird::SwiftUIView::DisplayMetadata metadata;
     metadata.device_pixel_ratio = screen ? screen.backingScaleFactor : 2;
@@ -92,7 +105,17 @@ NSImage* LBImageFromBitmap(Gfx::Bitmap const& bitmap)
         dbgln("SwiftUI: Could not open a tab: {}", view.error());
         return nil;
     }
-    _view = view.release_value();
+    return [self initWithView:view.release_value()];
+}
+
+- (nullable instancetype)initWithView:(OwnPtr<Ladybird::SwiftUIView>)view
+{
+    if (!(self = [super init]))
+        return nil;
+    _view = move(view);
+    // NB: A tab is hidden until a page view shows it.
+    _view->set_visible(false);
+    _view->set_current_tab_of_window(false);
 
     __weak LBTab* weak_self = self;
     _view->on_change = [weak_self] {
@@ -100,7 +123,38 @@ NSImage* LBImageFromBitmap(Gfx::Bitmap const& bitmap)
         if (strong_self && strong_self.onChange)
             strong_self.onChange();
     };
+    _view->on_activate_tab = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onActivateRequest)
+            strong_self.onActivateRequest();
+    };
+    _view->on_close_request = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onCloseRequest)
+            strong_self.onCloseRequest();
+    };
+    _view->on_open_new_view = [weak_self](u64 new_view_id, Web::HTML::ActivateTab activate_tab) {
+        LBTab* strong_self = weak_self;
+        auto* opener = LBHub.tabOpener;
+        auto* tab = opener ? [LBTab tabAdoptingViewID:new_view_id] : nil;
+        if (!tab) {
+            if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected())
+                hub->async_destroy_view(new_view_id);
+            return;
+        }
+        if (strong_self)
+            [tab matchViewportOfTab:strong_self];
+        [opener openTab:tab activate:activate_tab == Web::HTML::ActivateTab::Yes sourceViewID:strong_self ? strong_self.viewID : 0];
+    };
     return self;
+}
+
+- (void)matchViewportOfTab:(LBTab*)tab
+{
+    auto* other = tab.engineView;
+    if (!_view || !other || other->viewport_size().is_empty())
+        return;
+    _view->set_viewport(other->viewport_size(), other->device_pixel_ratio());
 }
 
 - (void)loadURL:(NSURL*)url

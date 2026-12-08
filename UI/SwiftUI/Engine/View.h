@@ -17,6 +17,8 @@
 #include <Hub/HubClientEndpoint.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/Cursor.h>
+#include <LibWebCommon/HTML/ActivateTab.h>
+#include <LibWebCommon/HTML/PreparedNavigationDescriptor.h>
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibURL/URL.h>
 
@@ -43,6 +45,8 @@ public:
 
     // Asks the Hub for a new tab view. Fails if the Hub is not connected or refuses.
     static ErrorOr<NonnullOwnPtr<SwiftUIView>> create(DisplayMetadata const&);
+    // Takes on a view the Hub opened itself, as for a page's window.open().
+    static ErrorOr<NonnullOwnPtr<SwiftUIView>> adopt(u64 view_id, bool websites_prefer_dark);
     ~SwiftUIView();
 
     static SwiftUIView* find(u64 view_id);
@@ -52,6 +56,8 @@ public:
     RefPtr<Gfx::Bitmap const> favicon() const { return m_favicon; }
 
     void load(URL::URL const&);
+    // A navigation a page started, such as a link it opened in a new tab, with what goes with it (a form's POST).
+    void load(Web::HTML::PreparedNavigationDescriptor);
     void go_back();
     void go_forward();
     void reload();
@@ -83,6 +89,17 @@ public:
     // Sends the current screens, which pages see as window.screen.
     void update_screen_rects();
     void set_visible(bool);
+    // Whether this is the tab its window shows. The page hears of it as focus, and a background tab can be throttled.
+    void set_current_tab_of_window(bool);
+    // The viewport this view was last given, or empty.
+    Gfx::IntSize viewport_size() const { return m_viewport_size; }
+    double device_pixel_ratio() const { return m_device_pixel_ratio; }
+
+    // What the page asks of its tab. A page can open a view of its own (window.open), which the UI shows in a new tab
+    // or closes; ask to be shown, as with a notification's click; or ask to close, as with window.close().
+    Function<void(u64 new_view_id, Web::HTML::ActivateTab)> on_open_new_view;
+    Function<void()> on_activate_tab;
+    Function<void()> on_close_request;
 
     // Input. Each event goes to the Hub with a number, and the UI keeps the event's browser_data (such as the NSEvent it
     // came from) under that number until the Hub is done with it. A key event that the page did not use comes back
@@ -131,6 +148,8 @@ private:
     Hub::ViewState m_state;
     RefPtr<Gfx::Bitmap const> m_favicon;
     u32 m_remote_layer_context_id { 0 };
+    Gfx::IntSize m_viewport_size;
+    double m_device_pixel_ratio { 1 };
     u64 m_next_input_id { 1 };
     HashMap<u64, OwnPtr<Web::BrowserInputData>> m_input_in_hub;
     Gfx::Cursor m_cursor { Gfx::StandardCursor::Arrow };
