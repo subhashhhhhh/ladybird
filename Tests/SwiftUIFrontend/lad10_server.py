@@ -131,6 +131,14 @@ PAGES = {
     "/popup-opener.html": page("Opener", "<button id=open style='position:fixed;left:0;top:0;width:100%;height:50%' "
                                "onclick=\"fetch('/event?kind=popup&ok=' + !!window.open('/paint.html', 'pop', 'popup,width=420,height=320,left=200,top=150'))\">open</button>"
                                "<a id=blank href=/b.html target=_blank style='position:fixed;left:0;top:60%;font-size:40px'>blank</a>"),
+    # /store.html?<value>: stores the value in a cookie and in localStorage, then reports what it stored. /peek.html?<who>
+    # reports the cookie and localStorage it can see, as kind=peek&who=<who>&c=<cookie>&ls=<localStorage>.
+    "/store.html": page("Store", "<script>const v = location.search.slice(1); document.cookie = 'k=' + v + '; max-age=3600; path=/';"
+                                 "localStorage.setItem('k', v); fetch('/event?kind=stored&v=' + v + '&c=' + encodeURIComponent(document.cookie));"
+                                 "document.title = 'Stored ' + v;</script>"),
+    "/peek.html": page("Peek", "<script>const who = location.search.slice(1);"
+                               "fetch('/event?kind=peek&who=' + who + '&c=' + encodeURIComponent(document.cookie) + '&ls=' + encodeURIComponent(localStorage.getItem('k') || ''));"
+                               "document.title = 'Peeked ' + who;</script>"),
     # /named-ticker.html?<name>: titled "Ticker <name>", fetches /tick-<name> every 200 ms, so each tab's page can be
     # told apart in the request log.
     "/named-ticker.html": page("Ticker", "<script>const n = location.search.slice(1); document.title = 'Ticker ' + n; "

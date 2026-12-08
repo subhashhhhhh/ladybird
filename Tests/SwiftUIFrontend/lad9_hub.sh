@@ -130,7 +130,10 @@ echo "  build: $BUILD_DIR"
 section "1. LAD-6: Qt-free UI/Qt files compiled in place, without Qt"
 
 cd "$SOURCE_DIR"
-BASE="$(git merge-base HEAD master)"
+# Our changes are what HEAD has that upstream doesn't: against upstream as last merged in, not a fixed commit, so
+# that upstream's own changes brought in by a sync don't count as ours.
+UPSTREAM_REF="$(git rev-parse -q --verify upstream/master || git rev-parse -q --verify origin/master || echo master)"
+BASE="$(git merge-base HEAD "$UPSTREAM_REF")"
 SHARED_LIB="$BUILD_DIR/lib/libladybird_swiftui_shared.a"
 expect "shared-library-built" "$SHARED_LIB is missing" test -f "$SHARED_LIB"
 shared_files="$(python3 -I - "$BUILD_DIR/compile_commands.json" <<'PY'
@@ -280,10 +283,21 @@ if start_app && [[ -n "$HUB_PID" ]]; then
     FIRST_HUB="$HUB_PID"
     sleep 3
     first_tree="$FIRST_HUB $(descendants "$FIRST_HUB")"
+    front_before="$(lsappinfo info -only pid "$(lsappinfo front)" 2>/dev/null | grep -oE '[0-9]+')"
     if start_app; then
         SECOND_APP="$APP_PID"
-        sleep 6
-        expect "second-copy-does-not-crash" "the second app is gone" alive "$SECOND_APP"
+        SECOND_HUB="$HUB_PID"
+        # Its Hub hands the launch to the running browser and ends; the second app then ends too, as Qt's does,
+        # rather than staying in the Dock with nothing to show.
+        left="$(wait_gone 15 "$SECOND_APP" $SECOND_HUB)"
+        expect "second-copy-hands-over-and-exits" "still running 15 s later: $left" test -z "$left"
+        expect "second-copy-did-not-crash" "$(grep -m2 -iE 'VERIFY|ASSERT|crash|abort' "$STDERR_LOG" | tr '\n' ' ')" \
+            bash -c "! grep -qiE 'VERIFY|ASSERT|abort' '$STDERR_LOG'"
+        sleep 2
+        front_after="$(lsappinfo info -only pid "$(lsappinfo front)" 2>/dev/null | grep -oE '[0-9]+')"
+        # A launch in the background (open -g) stays there: the running app opens its window without coming forward.
+        expect "handover-from-a-background-launch-stays-in-the-background" "frontmost pid was $front_before, now $front_after (first app $FIRST_APP)" \
+            test "$front_after" != "$FIRST_APP"
         expect "first-app-unaffected" "the first app ended" alive "$FIRST_APP"
         expect "first-hub-unaffected" "the first app's Hub ended" alive "$FIRST_HUB"
         kill -TERM "$SECOND_APP" 2>/dev/null

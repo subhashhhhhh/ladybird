@@ -247,8 +247,11 @@ fi
 section "7. The Qt frontend is unchanged"
 
 cd "$SOURCE_DIR"
-BASE="$(git merge-base HEAD master)"
-echo "  comparing against master at ${BASE:0:10}"
+# Our changes are what HEAD has that upstream doesn't: against upstream as last merged in, not a fixed commit, so
+# that upstream's own changes brought in by a sync don't count as ours.
+UPSTREAM_REF="$(git rev-parse -q --verify upstream/master || git rev-parse -q --verify origin/master || echo master)"
+BASE="$(git merge-base HEAD "$UPSTREAM_REF")"
+echo "  comparing against upstream at ${BASE:0:10} (merge base with $UPSTREAM_REF)"
 expect "no-changes-in-UI-Qt" "$(git diff --name-only "$BASE" -- UI/Qt | tr '\n' ' ')" \
     test -z "$(git diff --name-only "$BASE" -- UI/Qt)"
 # Fork-owned directories may hold anything. Any file that exists upstream may only gain lines, marked FORK:.
