@@ -1204,12 +1204,21 @@ final class BrowserController: NSObject, LBTabOpener {
         weak var model: WindowModel?
     }
 
+    private var windowCloseObserver: NSObjectProtocol?
+
     private override init() {
         super.init()
     }
 
     func install() {
         LBHub.tabOpener = self
+        // Whichever window closes, a browser window is the app's main window after it, if one is left.
+        windowCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { notification in
+            let closing = notification.object as? NSWindow
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { BrowserController.shared.browserWindowBecomesMainAgain(besides: closing) }
+            }
+        }
     }
 
     var allWindows: [WindowModel] {
@@ -1259,8 +1268,12 @@ final class BrowserController: NSObject, LBTabOpener {
         (windows.last { $0.model != nil })?.model?.selectedTab
     }
 
-    func browserWindowBecomesMainAgain() {
-        guard let nsWindow = (windows.last { $0.model != nil })?.model?.nsWindow, nsWindow.isVisible else { return }
+    // The frontmost browser window left, as AppKit orders them, is made main.
+    func browserWindowBecomesMainAgain(besides closing: NSWindow? = nil) {
+        let browserWindows = Set(allWindows.compactMap(\.nsWindow).filter { $0 !== closing && $0.isVisible }.map(ObjectIdentifier.init))
+        guard !browserWindows.isEmpty else { return }
+        if let main = NSApp.mainWindow, browserWindows.contains(ObjectIdentifier(main)) { return }
+        guard let nsWindow = NSApp.orderedWindows.first(where: { browserWindows.contains(ObjectIdentifier($0)) }) else { return }
         nsWindow.makeMain()
         if NSApp.isActive {
             nsWindow.makeKey()
