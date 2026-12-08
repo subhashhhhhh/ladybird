@@ -43,12 +43,17 @@ struct LadybirdApp: App {
         .commands {
             TabCommands()
         }
+        Window("Task Manager", id: "task-manager") {
+            TaskManagerView()
+        }
+        .defaultSize(width: 820, height: 620)
     }
 }
 
 // The File menu's tab commands, and switching tabs from the keyboard. They act on the key window.
 private struct TabCommands: Commands {
     @FocusedValue(\.browserWindow) private var window
+    @Environment(\.openWindow) private var openWindow
 
     private var hasSpaces: Bool { window.map { !$0.isPrivate } ?? false }
 
@@ -118,6 +123,9 @@ private struct TabCommands: Commands {
             Button("Take Screenshot…") { window?.selectedTab?.startScreenshot() }
                 .disabled(window?.selectedTab == nil)
             Divider()
+            // NB: For Firefox's developer tools to connect (LAD-45). The bar over the page tells the port while it's on.
+            Button(NotificationBarsModel.shared.devToolsPort == nil ? "Enable DevTools" : "Disable DevTools") { LBHub.toggleDevTools() }
+            Divider()
         }
         CommandGroup(after: .textEditing) {
             Button("Find…") { window?.selectedTab?.openFindBar() }
@@ -159,6 +167,7 @@ private struct TabCommands: Commands {
         CommandGroup(before: .windowList) {
             Button("Downloads") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:downloads")!) }
                 .keyboardShortcut("l", modifiers: [.command, .option])
+            Button("Task Manager") { openWindow(id: "task-manager") }
             Divider()
         }
         CommandMenu("Tabs") {

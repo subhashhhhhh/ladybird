@@ -184,7 +184,42 @@ typedef NS_ENUM(NSInteger, LBSitePermissionDecision) {
 @end
 
 // The browser's Hub process, which the app starts and talks to over IPC.
+// A row of the Task Manager (LAD-45): one of the browser's processes, a site its pages' processes are listed under, a
+// heading, or a tab or frame a process shows.
+typedef NS_ENUM(NSInteger, LBTaskRowKind) {
+    LBTaskRowKindProcess,
+    LBTaskRowKindSite,
+    LBTaskRowKindGroup,
+    LBTaskRowKindPage,
+};
+
+@interface LBTaskRow : NSObject
+@property (readonly, copy) NSString* identifier;
+@property (readonly) LBTaskRowKind kind;
+@property (readonly, copy) NSString* name;
+// Such as "2 tabs" or "Sandboxed", or nil.
+@property (readonly, copy, nullable) NSString* note;
+@property (readonly) BOOL hasUsage;
+@property (readonly) double cpuPercent;
+@property (readonly) uint64_t memoryBytes;
+// Zero for a row that isn't a process.
+@property (readonly) int pid;
+@property (readonly) uint64_t childID;
+// The browser's own processes, the app and the Hub, can't be ended from the Task Manager: the browser would go with them.
+@property (readonly) BOOL canEnd;
+@property (readonly, copy, nullable) NSArray<LBTaskRow*>* children;
+@end
+
+@interface LBTaskManagerSnapshot : NSObject
+@property (readonly, copy) NSArray<LBTaskRow*>* rows;
+@property (readonly) double totalCPUPercent;
+@property (readonly) uint64_t totalMemoryBytes;
+@property (readonly) NSInteger siteCount;
+@property (readonly) NSInteger processCount;
+@end
+
 @interface LBHub : NSObject
+
 
 // Starts ladybird-hub with the app's command-line arguments (without AppKit's own -NS/-Apple options), and waits for
 // it to answer. Call once, on the main thread, after +[LBEnvironment initializePlatform]. Blocks until the Hub answers.
@@ -237,6 +272,17 @@ typedef NS_ENUM(NSInteger, LBSitePermissionDecision) {
 + (void)disableDevTools;
 + (void)launchDevToolsClient;
 
+@end
+
+// The Task Manager and DevTools (LAD-45), in Bridge/TaskManager.mm.
+@interface LBHub (TaskManager)
+// The Task Manager's processes, as the Hub knows them now, grouped as the Qt frontend's ProcessManagerWindow groups them:
+// the browser's own, then each site's, then the spare ones. Nil without the Hub.
++ (nullable LBTaskManagerSnapshot*)taskManagerSnapshot;
+// Ends one of the browser's processes. NO when it couldn't.
++ (BOOL)endProcessWithChildID:(uint64_t)childID;
+// Turns DevTools on or off, for Firefox's developer tools to connect (LAD-45).
++ (void)toggleDevTools;
 @end
 
 // The kinds of dialog a page can show: alert(), confirm() and prompt().
