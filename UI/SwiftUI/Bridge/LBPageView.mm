@@ -51,6 +51,7 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     CALayer<LBCoreAnimationLayerHost>* _hostLayer;
     NSSize _viewportSize;
     NSSize _windowSize;
+    NSPoint _windowPosition;
     double _devicePixelRatio;
     BOOL _visible;
 
@@ -87,6 +88,25 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     self.layer.cornerRadius = cornerRadius;
 }
 
+#pragma mark - Accessibility
+
+// NB: An NSView is not in the accessibility tree unless it says it is an element.
+// FIXME: Expose the page's own accessibility tree under this element.
+- (BOOL)isAccessibilityElement
+{
+    return YES;
+}
+
+- (NSAccessibilityRole)accessibilityRole
+{
+    return NSAccessibilityGroupRole;
+}
+
+- (NSString*)accessibilityLabel
+{
+    return @"Page";
+}
+
 #pragma mark - The tab
 
 - (void)setTab:(LBTab*)tab
@@ -96,9 +116,9 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     [self detachFromTab];
     _tab = tab;
     _hasPresentedFrame = NO;
-    _presentedFrameSize = NSZeroSize;
     _viewportSize = NSZeroSize;
     _windowSize = NSZeroSize;
+    _windowPosition = NSMakePoint(NAN, NAN);
     _devicePixelRatio = 0;
 
     auto* view = tab.engineView;
@@ -116,6 +136,7 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
         [weak_self didPresentFrame];
     };
     view->request_remote_layer();
+    view->update_screen_rects();
     [self updateHostLayer];
     [self updateGeometry];
     [self updateVisibility];
@@ -136,8 +157,6 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     if (!view)
         return;
     _hasPresentedFrame = YES;
-    if (auto size = view->presented_frame_size(); size.has_value())
-        _presentedFrameSize = NSMakeSize(size->width(), size->height());
     [self notifyFrameChange];
 }
 
@@ -214,11 +233,20 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
             [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowVisibilityDidChange:) name:name object:window];
         for (NSNotificationName name in @[ NSApplicationDidHideNotification, NSApplicationDidUnhideNotification ])
             [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowVisibilityDidChange:) name:name object:NSApp];
-        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowDidResize:) name:NSWindowDidResizeNotification object:window];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowFrameDidChange:) name:NSWindowDidResizeNotification object:window];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowFrameDidChange:) name:NSWindowDidMoveNotification object:window];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screenParametersDidChange:) name:NSApplicationDidChangeScreenParametersNotification object:NSApp];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(windowDidChangeScreen:) name:NSWindowDidChangeScreenNotification object:window];
     }
     [self updateGeometry];
     [self updateVisibility];
+}
+
+- (void)screenParametersDidChange:(NSNotification*)notification
+{
+    if (auto* view = _tab.engineView)
+        view->update_screen_rects();
+    [self updateGeometry];
 }
 
 - (void)windowVisibilityDidChange:(NSNotification*)notification
@@ -226,7 +254,7 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     [self updateVisibility];
 }
 
-- (void)windowDidResize:(NSNotification*)notification
+- (void)windowFrameDidChange:(NSNotification*)notification
 {
     [self updateGeometry];
 }
@@ -262,6 +290,15 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     if (!NSEqualSizes(window_size, _windowSize)) {
         _windowSize = window_size;
         view->set_window_size({ static_cast<int>(window_size.width), static_cast<int>(window_size.height) });
+    }
+
+    // NB: AppKit measures from the bottom-left of the main screen, upward; pages measure from its top-left, downward.
+    if (auto* main_screen = NSScreen.screens.firstObject) {
+        auto window_position = NSMakePoint(window.frame.origin.x, NSHeight(main_screen.frame) - NSMaxY(window.frame));
+        if (!NSEqualPoints(window_position, _windowPosition)) {
+            _windowPosition = window_position;
+            view->set_window_position({ static_cast<int>(window_position.x), static_cast<int>(window_position.y) });
+        }
     }
 
     if (changed)

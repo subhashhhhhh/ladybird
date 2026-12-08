@@ -66,14 +66,18 @@ public:
     // The ID of that context, or 0 while there is none.
     u32 remote_layer_context_id() const { return m_remote_layer_context_id; }
     Function<void()> on_remote_layer_change;
-    // The size, in device pixels, of the last frame shown in the remote layer.
-    Optional<Gfx::IntSize> presented_frame_size() const { return m_presented_frame_size; }
+    // Called when a frame is shown in a new remote layer. The Hub reports only that first frame, not every one.
     Function<void()> on_frame_presented;
 
     // The page's viewport, in device pixels, and how many device pixels make a CSS pixel at 100% zoom.
     void set_viewport(Gfx::IntSize device_pixel_size, double device_pixel_ratio);
     // The window's size, in points, which pages see as window.outerWidth and outerHeight.
     void set_window_size(Gfx::IntSize);
+    // The window's top-left corner, in points from the top-left of the main screen, which pages see as screenX and
+    // screenY.
+    void set_window_position(Gfx::IntPoint);
+    // Sends the current screens, which pages see as window.screen.
+    void update_screen_rects();
     void set_visible(bool);
 
     // A synchronized resize: the window's commit waits for a frame laid out at the new size, so that the two show
@@ -102,7 +106,6 @@ private:
     Hub::ViewState m_state;
     RefPtr<Gfx::Bitmap const> m_favicon;
     u32 m_remote_layer_context_id { 0 };
-    Optional<Gfx::IntSize> m_presented_frame_size;
 };
 
 }

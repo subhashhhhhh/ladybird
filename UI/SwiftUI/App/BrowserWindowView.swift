@@ -152,9 +152,9 @@ private struct HubStatusView: View {
                 .foregroundStyle(LBHub.state == .connected ? Color.green : Color.orange)
                 .accessibilityIdentifier("hub-status")
             if LBHub.state == .connected {
-                Text("Profile: \(LBHub.configDirectory ?? "?")")
+                Text(verbatim: "Profile: \(LBHub.configDirectory ?? "?")")
                     .help(LBHub.configDirectory ?? "?")
-                Text("Hub messages with no handler yet: \(LBHub.unhandledMessageNames.count)")
+                Text(verbatim: "Hub messages with no handler yet: \(LBHub.unhandledMessageNames.count)")
                     .accessibilityIdentifier("hub-unhandled-messages")
             }
         }
@@ -190,18 +190,18 @@ private struct EngineStatusPanel: View {
         VStack(alignment: .leading, spacing: 3) {
             ForEach(helperStatus) { helper in
                 Label {
-                    Text("\(helper.name) \(helper.path ?? "not found")")
+                    Text(verbatim: "\(helper.name) \(helper.path ?? "not found")")
                 } icon: {
                     Image(systemName: helper.path == nil ? "xmark.circle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(helper.path == nil ? .red : .green)
                 }
                 .help(helper.path ?? "not found")
             }
-            Text("Resources: \(LBEnvironment.resourceRoot)")
+            Text(verbatim: "Resources: \(LBEnvironment.resourceRoot)")
                 .help(LBEnvironment.resourceRoot)
             // Counts up once a second from a timer of the engine's own event loop (LAD-8). If it stops, the engine's event
             // loop is not running inside SwiftUI's.
-            Label("Engine event loop: \(heartbeat) ticks", systemImage: heartbeat > 0 ? "waveform.path.ecg" : "hourglass")
+            Label { Text(verbatim: "Engine event loop: \(heartbeat) ticks") } icon: { Image(systemName: heartbeat > 0 ? "waveform.path.ecg" : "hourglass") }
                 .accessibilityIdentifier("engine-heartbeat")
             // Whether the app started the Hub and connected to it (LAD-9). Read again on every tick.
             HubStatusView(tick: heartbeat)
@@ -209,9 +209,8 @@ private struct EngineStatusPanel: View {
                 TabStatusView(tab: tab)
             }
             // What the page view shows (LAD-11), in device pixels.
-            Text(frameModel.hasPresentedFrame
-                ? "frame \(Int(frameModel.presentedFrameSize.width))×\(Int(frameModel.presentedFrameSize.height)) · viewport \(Int(frameModel.viewportSize.width))×\(Int(frameModel.viewportSize.height))"
-                : "no frame yet · viewport \(Int(frameModel.viewportSize.width))×\(Int(frameModel.viewportSize.height))")
+            // NB: verbatim, so that the sizes don't get thousands separators.
+            Text(verbatim: "\(frameModel.hasPresentedFrame ? "frame shown" : "no frame yet") · viewport \(Int(frameModel.viewportSize.width))×\(Int(frameModel.viewportSize.height))")
                 .accessibilityIdentifier("page-frame")
         }
         .font(.system(size: 9).monospacedDigit())
@@ -237,7 +236,7 @@ private struct TabStatusView: View {
             }
             Text(tab.url?.absoluteString ?? "(nothing loaded)")
                 .accessibilityIdentifier("tab-url")
-            Text("view \(tab.viewID) · \(tab.isLoading ? "loading" : "idle") · back \(tab.canGoBack ? "yes" : "no") · forward \(tab.canGoForward ? "yes" : "no") · zoom \(Int((tab.zoomLevel * 100).rounded()))% · \(tab.changeCount) changes")
+            Text(verbatim: "view \(tab.viewID) · \(tab.isLoading ? "loading" : "idle") · back \(tab.canGoBack ? "yes" : "no") · forward \(tab.canGoForward ? "yes" : "no") · zoom \(Int((tab.zoomLevel * 100).rounded()))% · \(tab.changeCount) changes")
                 .accessibilityIdentifier("tab-state")
         }
     }

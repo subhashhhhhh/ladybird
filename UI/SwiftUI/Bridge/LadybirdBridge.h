@@ -127,11 +127,9 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 // Whether a frame of the engine's has been shown in the view since the tab was set. Only says pixels arrived: the first
 // frame of a page can come before the page finished loading, and be blank.
 @property (nonatomic, readonly) BOOL hasPresentedFrame;
-// The size, in device pixels, of the last frame shown, or NSZeroSize before any.
-@property (nonatomic, readonly) NSSize presentedFrameSize;
 // The viewport this view last sent the tab, in device pixels.
 @property (nonatomic, readonly) NSSize viewportSize;
-// Called on the main thread when the three properties above change.
+// Called on the main thread when the two properties above change.
 @property (nonatomic, copy, nullable) void (^onFrameChange)(void);
 
 @end

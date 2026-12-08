@@ -14,11 +14,10 @@ import SwiftUI
 @Observable
 @MainActor
 final class PageFrameModel {
+    // Whether a frame has been shown since the tab was set. The engine reports only the first frame of each remote layer.
     fileprivate(set) var hasPresentedFrame = false
     // In device pixels.
-    fileprivate(set) var presentedFrameSize = CGSize.zero
     fileprivate(set) var viewportSize = CGSize.zero
-    fileprivate(set) var frameCount = 0
 }
 
 // Shows a tab's page, clipped to rounded corners.
@@ -34,11 +33,7 @@ struct PageView: NSViewRepresentable {
         view.onFrameChange = { [weak view, frameModel] in
             guard let view else { return }
             MainActor.assumeIsolated {
-                if view.hasPresentedFrame && view.presentedFrameSize != frameModel.presentedFrameSize {
-                    frameModel.frameCount += 1
-                }
                 frameModel.hasPresentedFrame = view.hasPresentedFrame
-                frameModel.presentedFrameSize = view.presentedFrameSize
                 frameModel.viewportSize = view.viewportSize
             }
         }

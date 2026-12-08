@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AppKit/AppKit.h>
+
 #include <AK/HashMap.h>
 #include <AK/Time.h>
 #include <LibCore/Resource.h>
@@ -15,6 +17,27 @@
 namespace Ladybird {
 
 static HashMap<u64, SwiftUIView*> s_views;
+
+// The screens, in device pixels, measured like the Qt frontend's: from the top-left of the main screen, downward.
+static WebView::ViewImplementation::ScreenRects current_screen_rects()
+{
+    WebView::ViewImplementation::ScreenRects result;
+    auto* screens = NSScreen.screens;
+    if (screens.count == 0)
+        return result;
+    // NB: AppKit measures from the bottom-left of the first screen, the one with the menu bar, upward.
+    auto main_screen_height = screens.firstObject.frame.size.height;
+    for (NSScreen* screen in screens) {
+        auto scale = screen.backingScaleFactor;
+        auto to_device_pixels = [&](NSRect rect) {
+            auto top = main_screen_height - NSMaxY(rect);
+            return Web::DevicePixelRect(rect.origin.x * scale, top * scale, rect.size.width * scale, rect.size.height * scale);
+        };
+        result.rects.append(to_device_pixels(screen.frame));
+        result.available_rects.append(to_device_pixels(screen.visibleFrame));
+    }
+    return result;
+}
 
 // The colors pages get for system colors (form controls, scrollbars, CSS system colors), from the engine's own theme
 // files, as the Qt frontend starts out before applying its palette.
@@ -39,8 +62,7 @@ ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::create(DisplayMetadata const& m
         .display_id = metadata.display_id,
         .high_dynamic_range_headroom = {},
         .system_theme = TRY(system_theme(metadata.websites_prefer_dark)),
-        // FIXME: Send the screen's rects once the view is in a window (LAD-11).
-        .screen_rects = {},
+        .screen_rects = current_screen_rects(),
         .owner_view_id = {},
         .websites_prefer_dark = metadata.websites_prefer_dark,
         .is_tab = true,
@@ -136,6 +158,18 @@ void SwiftUIView::set_window_size(Gfx::IntSize size)
         hub->async_view_set_window_size(m_view_id, size);
 }
 
+void SwiftUIView::set_window_position(Gfx::IntPoint position)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_window_position(m_view_id, position);
+}
+
+void SwiftUIView::update_screen_rects()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_screen_rects(m_view_id, current_screen_rects());
+}
+
 void SwiftUIView::set_visible(bool visible)
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
@@ -187,9 +221,8 @@ void SwiftUIView::did_set_remote_layer(u32 context_id)
         on_remote_layer_change();
 }
 
-void SwiftUIView::did_present_frame_in_remote_layer(Gfx::IntSize size, double)
+void SwiftUIView::did_present_frame_in_remote_layer(Gfx::IntSize, double)
 {
-    m_presented_frame_size = size;
     if (on_frame_presented)
         on_frame_presented();
 }
