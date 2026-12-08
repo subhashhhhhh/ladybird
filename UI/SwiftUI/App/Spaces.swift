@@ -6,32 +6,183 @@
 
 import SwiftUI
 
-// The colours a Space can give the sidebar. Purple is the private window's, so no Space has it.
-enum SpaceTheme: String, CaseIterable, Identifiable {
-    case forest, ocean, sunset, rose, slate, sand
+// A colour of a theme, in sRGB.
+struct ThemeColor: Codable, Equatable, Hashable {
+    var red: Double
+    var green: Double
+    var blue: Double
 
-    var id: String { rawValue }
-    var name: String { rawValue.capitalized }
-
-    var color: Color {
-        switch self {
-        case .forest: Color(red: 0.16, green: 0.35, blue: 0.27)
-        case .ocean: Color(red: 0.13, green: 0.29, blue: 0.45)
-        case .sunset: Color(red: 0.55, green: 0.29, blue: 0.16)
-        case .rose: Color(red: 0.52, green: 0.2, blue: 0.3)
-        case .slate: Color(red: 0.24, green: 0.27, blue: 0.31)
-        case .sand: Color(red: 0.47, green: 0.4, blue: 0.27)
-        }
+    init(_ red: Double, _ green: Double, _ blue: Double) {
+        self.red = red
+        self.green = green
+        self.blue = blue
     }
 
-    // The theme a new Space gets: the first that no Space has, or else the next after the last.
+    init(_ color: Color) {
+        let resolved = NSColor(color).usingColorSpace(.sRGB) ?? .black
+        self.init(Double(resolved.redComponent), Double(resolved.greenComponent), Double(resolved.blueComponent))
+    }
+
+    var color: Color { Color(.sRGB, red: red, green: green, blue: blue) }
+
+    // https://www.w3.org/TR/WCAG21/#dfn-relative-luminance
+    var luminance: Double {
+        func linear(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
+    }
+
+    func mixed(with other: ThemeColor, by amount: Double) -> ThemeColor {
+        ThemeColor(red + (other.red - red) * amount, green + (other.green - green) * amount, blue + (other.blue - blue) * amount)
+    }
+
+    func scaled(by factor: Double) -> ThemeColor {
+        ThemeColor(red * factor, green * factor, blue * factor)
+    }
+}
+
+// What a Space colours the sidebar and the frame around the page with (LAD-50): a colour, or a gradient of two or three,
+// at an angle, as strong as the user likes, with a grain if they like. Purple is the private window's, so no preset has it.
+struct SpaceTheme: Codable, Equatable, Identifiable {
+    var name: String
+    var colors: [ThemeColor]
+    // Degrees, clockwise from the top: 90 runs left to right.
+    var angle: Double = 135
+    // How much of the colours shows, against a neutral grey: 0 to 1.
+    var intensity: Double = 1
+    // How much grain is over the colours: 0 to 1.
+    var texture: Double = 0
+
+    var id: String { name }
+
+    static let custom = "Custom"
+
+    // Our own presets: solid colours, then gradients.
+    static let presets: [SpaceTheme] = [
+        SpaceTheme(name: "Forest", colors: [ThemeColor(0.16, 0.35, 0.27)]),
+        SpaceTheme(name: "Ocean", colors: [ThemeColor(0.13, 0.29, 0.45)]),
+        SpaceTheme(name: "Sunset", colors: [ThemeColor(0.55, 0.29, 0.16)]),
+        SpaceTheme(name: "Rose", colors: [ThemeColor(0.52, 0.2, 0.3)]),
+        SpaceTheme(name: "Slate", colors: [ThemeColor(0.24, 0.27, 0.31)]),
+        SpaceTheme(name: "Sand", colors: [ThemeColor(0.47, 0.4, 0.27)]),
+        SpaceTheme(name: "Lagoon", colors: [ThemeColor(0.08, 0.36, 0.42), ThemeColor(0.13, 0.22, 0.45)], angle: 160),
+        SpaceTheme(name: "Ember", colors: [ThemeColor(0.52, 0.16, 0.14), ThemeColor(0.58, 0.36, 0.12)], angle: 200, texture: 0.3),
+        SpaceTheme(name: "Moss", colors: [ThemeColor(0.22, 0.33, 0.16), ThemeColor(0.12, 0.27, 0.25), ThemeColor(0.3, 0.3, 0.18)], angle: 120),
+        SpaceTheme(name: "Dusk", colors: [ThemeColor(0.16, 0.18, 0.36), ThemeColor(0.42, 0.22, 0.3)], angle: 180, texture: 0.2),
+    ]
+
+    static var forest: SpaceTheme { presets[0] }
+
+    static let privateWindow = SpaceTheme(name: "Private", colors: [ThemeColor(0.25, 0.15, 0.38)])
+
+    // The colour the theme stands for, as on a Space's button: the middle of its gradient.
+    var color: Color { shownColors(dark: true)[1].color }
+
+    // The theme a new Space gets: the first preset that no Space has, or else the next after the last.
     static func next(after themes: [SpaceTheme]) -> SpaceTheme {
-        if let unused = allCases.first(where: { !themes.contains($0) }) {
+        if let unused = presets.first(where: { preset in !themes.contains { $0.name == preset.name } }) {
             return unused
         }
-        let last = themes.last.flatMap { allCases.firstIndex(of: $0) } ?? -1
-        return allCases[(last + 1) % allCases.count]
+        let last = themes.last.flatMap { theme in presets.firstIndex { $0.name == theme.name } } ?? -1
+        return presets[(last + 1) % presets.count]
     }
+
+    static func preset(named name: String) -> SpaceTheme? {
+        presets.first { $0.name.caseInsensitiveCompare(name) == .orderedSame }
+    }
+
+    // The colours as shown: three stops always, so that switching Spaces animates from one gradient to the other, toned by
+    // the intensity, a little lighter in light mode, and dark enough that the sidebar's white text reads on them. White
+    // text has a contrast of 4.5:1 on a colour of luminance 0.183 or less.
+    func shownColors(dark: Bool) -> [ThemeColor] {
+        let neutral = ThemeColor(0.2, 0.2, 0.22)
+        let stops: [ThemeColor]
+        switch colors.count {
+        case 0: stops = [neutral, neutral, neutral]
+        case 1: stops = [colors[0], colors[0], colors[0]]
+        case 2: stops = [colors[0], colors[0].mixed(with: colors[1], by: 0.5), colors[1]]
+        default: stops = Array(colors.prefix(3))
+        }
+        let maximumLuminance = 0.183
+        return stops.map { stop in
+            var color = stop.mixed(with: neutral, by: 1 - min(max(intensity, 0), 1))
+            color = dark ? color.scaled(by: 0.85) : color.mixed(with: ThemeColor(1, 1, 1), by: 0.12)
+            // Darkening scales the luminance by about the square of the factor's gamma; a few steps get it under.
+            var steps = 0
+            while color.luminance > maximumLuminance, steps < 20 {
+                color = color.scaled(by: 0.93)
+                steps += 1
+            }
+            return color
+        }
+    }
+
+    // What the sidebar store keeps: a preset's name, as before themes could be edited, or the theme as JSON.
+    var storedValue: String {
+        if let preset = Self.preset(named: name), preset == self {
+            return preset.name.lowercased()
+        }
+        guard let data = try? JSONEncoder().encode(self), let json = String(data: data, encoding: .utf8) else {
+            return Self.forest.name.lowercased()
+        }
+        return json
+    }
+
+    init(name: String, colors: [ThemeColor], angle: Double = 135, intensity: Double = 1, texture: Double = 0) {
+        self.name = name
+        self.colors = colors
+        self.angle = angle
+        self.intensity = intensity
+        self.texture = texture
+    }
+
+    init(storedValue: String) {
+        if let preset = Self.preset(named: storedValue) {
+            self = preset
+        } else if let data = storedValue.data(using: .utf8), let theme = try? JSONDecoder().decode(SpaceTheme.self, from: data), !theme.colors.isEmpty {
+            self = theme
+        } else {
+            self = Self.forest
+        }
+    }
+}
+
+// A theme drawn: its gradient at its angle, with its grain, as the sidebar and the frame around the page show it.
+struct ThemeBackground: View {
+    let theme: SpaceTheme
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        let radians = (theme.angle - 90) * .pi / 180
+        let dx = cos(radians) / 2
+        let dy = sin(radians) / 2
+        LinearGradient(colors: theme.shownColors(dark: colorScheme == .dark).map(\.color),
+            startPoint: UnitPoint(x: 0.5 - dx, y: 0.5 - dy), endPoint: UnitPoint(x: 0.5 + dx, y: 0.5 + dy))
+            .overlay {
+                if theme.texture > 0 {
+                    Rectangle()
+                        .fill(ImagePaint(image: Image(decorative: Grain.image, scale: 2), scale: 1))
+                        .opacity(min(theme.texture, 1) * 0.35)
+                        .blendMode(.overlay)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+// A tile of random grey dots, made once.
+private enum Grain {
+    static let image: CGImage = {
+        let size = 128
+        var generator = SystemRandomNumberGenerator()
+        var pixels = [UInt8](repeating: 0, count: size * size)
+        for index in pixels.indices {
+            pixels[index] = UInt8.random(in: 0...255, using: &generator)
+        }
+        let provider = CGDataProvider(data: Data(pixels) as CFData)!
+        return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: size,
+            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }()
 }
 
 // A named set of tabs in a window, as Arc's and Zen's Spaces. The window shows one at a time.
@@ -51,7 +202,7 @@ struct Space: Identifiable, Equatable {
     static func personal() -> Space { Space(name: "Personal", theme: .forest) }
 
     var record: SidebarStore.SpaceRecord {
-        SidebarStore.SpaceRecord(id: id, name: name, icon: icon, theme: theme.rawValue)
+        SidebarStore.SpaceRecord(id: id, name: name, icon: icon, theme: theme.storedValue)
     }
 
     init(name: String, icon: String = "", theme: SpaceTheme = .forest) {
@@ -64,6 +215,62 @@ struct Space: Identifiable, Equatable {
         id = record.id
         name = record.name
         icon = record.icon
-        theme = SpaceTheme(rawValue: record.theme) ?? .forest
+        theme = SpaceTheme(storedValue: record.theme)
+    }
+}
+
+// The controls that make a theme of one's own (LAD-50): its colours, the gradient's angle, how strong the colours are,
+// and the grain. Changing any makes the theme "Custom".
+struct ThemeCustomizer: View {
+    @Binding var theme: SpaceTheme
+
+    private func update(_ change: (inout SpaceTheme) -> Void) {
+        var changed = theme
+        change(&changed)
+        changed.name = SpaceTheme.custom
+        theme = changed
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                Text("Colors")
+                ForEach(theme.colors.indices, id: \.self) { index in
+                    ColorPicker("Color \(index + 1)", selection: Binding(
+                        get: { theme.colors[min(index, theme.colors.count - 1)].color },
+                        set: { color in update { $0.colors[index] = ThemeColor(color) } }), supportsOpacity: false)
+                        .labelsHidden()
+                        .accessibilityIdentifier("space-theme-color")
+                }
+                if theme.colors.count < 3 {
+                    Button { update { $0.colors.append($0.colors.last ?? ThemeColor(0.3, 0.3, 0.3)) } } label: { Image(systemName: "plus") }
+                        .buttonStyle(.borderless)
+                        .help("Add a Color")
+                        .accessibilityLabel("Add a Color")
+                        .accessibilityIdentifier("space-theme-add-color-button")
+                }
+                if theme.colors.count > 1 {
+                    Button { update { $0.colors.removeLast() } } label: { Image(systemName: "minus") }
+                        .buttonStyle(.borderless)
+                        .help("Remove a Color")
+                        .accessibilityLabel("Remove a Color")
+                        .accessibilityIdentifier("space-theme-remove-color-button")
+                }
+            }
+            slider("Angle", value: theme.angle, range: 0...360, id: "space-theme-angle") { value in update { $0.angle = value } }
+                .disabled(theme.colors.count < 2)
+            slider("Intensity", value: theme.intensity, range: 0...1, id: "space-theme-intensity") { value in update { $0.intensity = value } }
+            slider("Texture", value: theme.texture, range: 0...1, id: "space-theme-texture") { value in update { $0.texture = value } }
+        }
+        .font(.callout)
+    }
+
+    private func slider(_ title: String, value: Double, range: ClosedRange<Double>, id: String, set: @escaping (Double) -> Void) -> some View {
+        HStack {
+            Text(title).frame(width: 60, alignment: .leading)
+            Slider(value: Binding(get: { value }, set: set), in: range)
+                .accessibilityLabel(title)
+                .accessibilityIdentifier(id)
+        }
     }
 }

@@ -547,7 +547,18 @@ final class WindowModel {
     }
 
     // The editor closes. An empty Space then has the keyboard in the address field, for its first tab.
+    // The theme being edited, which the window shows while the editor is open (LAD-50).
+    var previewTheme: SpaceTheme?
+
+    // What the window is coloured with: the private window's purple, or its Space's theme, or the one being edited.
+    var shownTheme: SpaceTheme {
+        if isPrivate { return .privateWindow }
+        if let previewTheme, editingSpaceID == activeSpaceID { return previewTheme }
+        return activeSpace.theme
+    }
+
     func finishEditingSpace() {
+        previewTheme = nil
         editingSpaceID = nil
         if selectedTabID == nil {
             composeNewTab()

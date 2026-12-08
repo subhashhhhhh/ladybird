@@ -17,10 +17,6 @@ struct BrowserWindowView: View {
     @State private var frameModel = PageFrameModel()
     @Environment(\.openWindow) private var openWindow
 
-    // NB: A private window is purple, so it can't be taken for a normal one. A Space colours the window with its theme.
-    private var windowBackground: Color {
-        window.isPrivate ? Color(red: 0.25, green: 0.15, blue: 0.38) : window.activeSpace.theme.color
-    }
 
     var body: some View {
         Group {
@@ -41,7 +37,7 @@ struct BrowserWindowView: View {
                 }
                 .overlay(alignment: .topLeading) {
                     if window.usesCompactSidebar {
-                        CompactSidebar(window: window, heartbeat: heartbeat, frameModel: frameModel, background: windowBackground)
+                        CompactSidebar(window: window, heartbeat: heartbeat, frameModel: frameModel)
                     }
                 }
                 .frame(minWidth: 640, minHeight: 400)
@@ -50,7 +46,9 @@ struct BrowserWindowView: View {
                 }
             }
         }
-        .background(windowBackground)
+        // NB: A private window is purple, so it can't be taken for a normal one. A Space colours the window with its
+        //     theme, and switching Spaces animates from one to the other.
+        .background { ThemeBackground(theme: window.shownTheme) }
         .animation(.easeInOut(duration: 0.2), value: window.activeSpaceID)
         .ignoresSafeArea()
         // The title bar is hidden, but the Window menu, Mission Control and the Dock still show the window's title.
@@ -395,7 +393,6 @@ private struct CompactSidebar: View {
     let window: WindowModel
     let heartbeat: Int
     let frameModel: PageFrameModel
-    let background: Color
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -414,7 +411,7 @@ private struct CompactSidebar: View {
             SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
                 .frame(width: 240)
                 .frame(maxHeight: .infinity)
-                .background(background, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background { ThemeBackground(theme: window.shownTheme) }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .shadow(color: .black.opacity(0.3), radius: 12, x: 2)
                 .padding(6)
@@ -1006,22 +1003,23 @@ private struct SpaceEditor: View {
                 .accessibilityIdentifier("space-name-field")
             TextField("Icon (an emoji or a letter)", text: $icon)
                 .accessibilityIdentifier("space-icon-field")
-            HStack(spacing: 8) {
-                ForEach(SpaceTheme.allCases) { option in
-                    Circle()
-                        .fill(option.color)
+            LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 8), count: 10), alignment: .leading, spacing: 8) {
+                ForEach(SpaceTheme.presets) { option in
+                    ThemeBackground(theme: option)
+                        .clipShape(Circle())
                         .frame(width: 24, height: 24)
-                        .overlay(Circle().strokeBorder(.primary, lineWidth: option == theme ? 2 : 0))
+                        .overlay(Circle().strokeBorder(.primary, lineWidth: option.name == theme.name ? 2 : 0))
                         .contentShape(Circle())
                         .onTapGesture { theme = option }
                         .help(option.name)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(option.name)
-                        .accessibilityAddTraits(option == theme ? [.isSelected, .isButton] : .isButton)
+                        .accessibilityAddTraits(option.name == theme.name ? [.isSelected, .isButton] : .isButton)
                         .accessibilityAction(.default) { theme = option }
                         .accessibilityIdentifier("space-theme-button")
                 }
             }
+            ThemeCustomizer(theme: $theme)
             HStack {
                 Spacer()
                 Button("Cancel") {
@@ -1039,7 +1037,10 @@ private struct SpaceEditor: View {
             }
         }
         .padding(20)
-        .frame(width: 320)
+        .frame(width: 340)
+        // The window shows the theme as it's edited.
+        .onAppear { window.previewTheme = theme }
+        .onChange(of: theme) { _, new in window.previewTheme = new }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("space-editor")
     }
