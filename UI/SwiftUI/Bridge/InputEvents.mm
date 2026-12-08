@@ -327,8 +327,12 @@ Web::KeyEvent key_event_from_ns(Web::KeyEvent::Type type, NSEvent* event)
     Web::KeyEvent key_event { type, key, modifiers, code_point, repeat, should_insert_text, make<AppKitKeyData>(event) };
     key_event.physical_key = Web::UIEvents::physical_key_from_macos_virtual_key(event.keyCode);
 
+    // ⌃ keys edit by AppKit's bindings, as ⌃A goes to the line's start. Of the ⌘ keys, only ⌘⌫ and ⌘⌦ do (deleting to
+    // the line's start or end): the page handles the others itself, as ⌘← and ⌘C.
+    auto flags = event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagControl);
+    auto is_command_delete = flags == NSEventModifierFlagCommand && (key == KeyCode::Key_Backspace || key == KeyCode::Key_Delete);
     if (type == Web::KeyEvent::Type::KeyDown && event.type == NSEventTypeKeyDown
-        && (event.modifierFlags & NSEventModifierFlagControl) && !(event.modifierFlags & NSEventModifierFlagCommand)) {
+        && (flags == NSEventModifierFlagControl || is_command_delete)) {
         static LBTextEditingBindingRecorder* recorder = [LBTextEditingBindingRecorder new];
         [recorder recordCommandsOfEvent:event into:key_event];
     }

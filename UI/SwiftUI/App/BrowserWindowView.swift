@@ -391,8 +391,15 @@ private struct SidebarView: View {
 
             // For development and the tester's checks: launch with -LadybirdShowEngineStatus YES to show it.
             if UserDefaults.standard.bool(forKey: "LadybirdShowEngineStatus") {
-                EngineStatusPanel(tab: tab, window: window, heartbeat: heartbeat, frameModel: frameModel)
-                    .padding(.bottom, 10)
+                // NB: It scrolls, in what room the tab list leaves it: in a short window, the list and the Space buttons
+                //     overlapped it, and rows the list couldn't show had nothing behind them for assistive apps.
+                ScrollView {
+                    EngineStatusPanel(tab: tab, window: window, heartbeat: heartbeat, frameModel: frameModel)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 40, maxHeight: 220)
+                .layoutPriority(-1)
+                .padding(.bottom, 10)
             }
         }
         .padding(.horizontal, 10)
@@ -523,6 +530,7 @@ private struct TabListView: View {
                 .scrollContentBackground(.hidden)
                 .environment(\.defaultMinListRowHeight, 32)
                 .accessibilityIdentifier("tab-list")
+                .frame(minHeight: 96)
                 // The tab the window shows stays in sight, as when a link opens one at the end of a long list.
                 .onChange(of: window.selectedTabID) { _, selectedTabID in
                     guard let selectedTabID else { return }
