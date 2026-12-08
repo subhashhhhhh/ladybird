@@ -236,6 +236,9 @@ final class WindowModel {
 
     func select(_ tab: TabModel) {
         guard contains(viewID: tab.id) else { return }
+        if tab.id != selectedTabID {
+            selectedTab?.closeSelectDropdown(itemID: nil)
+        }
         selectedTabID = tab.id
         isComposingNewTab = false
         if !tab.isPinned, let spaceID = tab.spaceID {
@@ -323,6 +326,7 @@ final class WindowModel {
 
     // Shows a Space: the tab it showed last, or its first; with none, the address field opens for a new tab.
     func switchToSpace(_ spaceID: String, composingIfEmpty: Bool = true) {
+        selectedTab?.closeSelectDropdown(itemID: nil)
         guard spaces.contains(where: { $0.id == spaceID }) else { return }
         activeSpaceID = spaceID
         let list = listTabs

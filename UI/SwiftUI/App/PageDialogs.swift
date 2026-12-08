@@ -39,8 +39,12 @@ struct PageOverlay: View {
             if let dropdown = tab.selectDropdown {
                 SelectDropdownView(tab: tab, window: window, dropdown: dropdown)
                     .id(dropdown.id)
+                    // NB: A dropdown that goes from the screen, as its tab does, closes with nothing picked.
+                    .onDisappear { tab.closeSelectDropdown(itemID: nil) }
             }
         }
+        // NB: Each tab's overlay is its own, so that one tab's cards never stand in for another's.
+        .id(tab.id)
     }
 }
 
@@ -343,10 +347,11 @@ private struct SelectDropdownView: View {
             tab.closeSelectDropdown(itemID: option.itemID)
         }
         .id(option.itemID)
+        // NB: A disabled option takes no clicks, and assistive apps see it as disabled.
+        .disabled(option.isDisabled)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(option.label)
         .accessibilityAddTraits(option.isSelected ? [.isSelected, .isButton] : .isButton)
-        .accessibilityValue(option.isDisabled ? "disabled" : (option.isSelected ? "selected" : ""))
         .accessibilityAction(.default) {
             guard !option.isDisabled else { return }
             tab.closeSelectDropdown(itemID: option.itemID)
