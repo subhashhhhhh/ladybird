@@ -207,7 +207,28 @@ if (location.search.includes('sel')) {
 }
 </script></body></html>"""
 
+# /context.html: one thing of each kind at a fixed place (CSS px), for right-click menus. ?sel selects "selectable".
+CONTEXT_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Context</title><style>
+html, body { margin: 0; font: 18px sans-serif; } .f { position: fixed; left: 20px; margin: 0; }
+</style></head><body>
+<p class=f id=t style="top:20px">selectable words here</p>
+<a class=f id=l style="top:60px" href="/b.html">a link</a>
+<a class=f id=m style="top:100px" href="mailto:someone@example.com">mail</a>
+<a class=f id=p style="top:140px" href="tel:+15550100">phone</a>
+<img class=f id=img style="top:180px" src="/red.png" width=40 height=40>
+<a class=f id=limg style="top:180px; left:100px" href="/c.html"><img src="/red.png" width=40 height=40></a>
+<input class=f id=i style="top:240px; width:300px; height:30px; font:18px sans-serif" value="teh word" spellcheck=true>
+<script>
+const i = document.getElementById('i');
+i.addEventListener('input', () => fetch('/event?' + new URLSearchParams({ kind: 'input', id: 'i', v: i.value })));
+if (location.search.includes('sel')) {
+    const t = document.getElementById('t').firstChild, r = document.createRange();
+    r.setStart(t, 0); r.setEnd(t, 10); getSelection().removeAllRanges(); getSelection().addRange(r);
+}
+</script></body></html>"""
+
 PAGES = {
+    "/context.html": CONTEXT_PAGE,
     "/find.html": FIND_PAGE,
     "/a.html": page("Page A", "<p>A</p>"),
     "/b.html": page("Page B", "<p>B</p>"),

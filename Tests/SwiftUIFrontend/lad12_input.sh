@@ -233,6 +233,8 @@ sleep 0.6
 echo "       on screen after the right-click: $("$D" "$P" cg-windows 2>/dev/null | tr '\n' ';'); frontmost $("$X" frontmost 2>/dev/null)"
 expect "right-click" "$(events | grep -E '^(mousedown|contextmenu)' | tr '\n' ';')" \
     bash -c "grep -q '^mousedown button=2 buttons=2 ' <<<\"\$0\" && grep -q '^contextmenu button=2 ' <<<\"\$0\"" "$(events)"
+# Since LAD-30 a right-click opens the page's menu; close it before going on.
+"$D" "$P" cg-windows 2>/dev/null | grep -q '^101 ' && { "$X" key "$P" escape; sleep 0.4; }
 
 clear_log
 "$X" move "$P" $(at 300 300)
