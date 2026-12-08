@@ -12,6 +12,14 @@ set -uo pipefail
 
 SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 BUILD_DIR="$(cd "${1:-$SOURCE_DIR/Build/release}" && pwd)"
+# Use the spelling CMake recorded. The volume ignores case, but the path comparisons below don't, and a shell can reach
+# this folder as .../developer/ladybird as well as .../Developer/ladybird.
+if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
+    cmake_source="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$BUILD_DIR/CMakeCache.txt")"
+    cmake_build="$(sed -n 's/^CMAKE_CACHEFILE_DIR:INTERNAL=//p' "$BUILD_DIR/CMakeCache.txt")"
+    [[ -n "$cmake_source" && "$cmake_source" -ef "$SOURCE_DIR" ]] && SOURCE_DIR="$cmake_source"
+    [[ -n "$cmake_build" && "$cmake_build" -ef "$BUILD_DIR" ]] && BUILD_DIR="$cmake_build"
+fi
 APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
 APP_ID="org.ladybird.Ladybird.Development.SwiftUI"
 APP_EXE_PATTERN="Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui"
