@@ -17,6 +17,7 @@
 #include <UI/Qt/ScrollbarPreferencesMac.h>
 #include <UI/SwiftUI/Engine/BrowserData.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
+#include <UI/SwiftUI/Engine/View.h>
 #include <UI/SwiftUI/Engine/HubLauncher.h>
 #include <UI/SwiftUI/Engine/WebUIPages.h>
 
@@ -122,6 +123,20 @@ static void observe_ui_info_changes()
     };
     on_scrollbar_track_press_behavior_change([] { send(); });
     on_scrollbar_visibility_change([] { send(); });
+
+    // Light or dark, the highlight color, and the accessibility display options: the pages and the Hub follow them
+    // (LAD-41). NB: The app's effective appearance changes a turn after the system says so.
+    static constexpr auto appearance_changed = [] {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            auto* appearance = NSApp.effectiveAppearance;
+            auto is_dark = [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
+            SwiftUIView::update_appearance_of_all_views(is_dark);
+            send();
+        });
+    };
+    [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"AppleInterfaceThemeChangedNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) { appearance_changed(); }];
+    [NSNotificationCenter.defaultCenter addObserverForName:NSSystemColorsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) { appearance_changed(); }];
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) { send(); }];
 }
 
 ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)

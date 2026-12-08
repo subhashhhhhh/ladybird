@@ -61,6 +61,7 @@ public:
     ~SwiftUIView();
 
     static SwiftUIView* find(u64 view_id);
+    static void update_appearance_of_all_views(bool websites_prefer_dark);
 
     // Closes the view: the Hub destroys its page at once, so the page stops running, and the view is freed on the next
     // turn of the event loop. A view can be closed from inside one of its own callbacks (a page's window.close(), or a

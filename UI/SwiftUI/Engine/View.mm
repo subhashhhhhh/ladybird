@@ -11,6 +11,7 @@
 #include <LibCore/Resource.h>
 #include <LibGfx/Palette.h>
 #include <LibGfx/SystemTheme.h>
+#include <UI/Qt/PlatformColors.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
 
@@ -40,13 +41,36 @@ static WebView::ViewImplementation::ScreenRects current_screen_rects()
 }
 
 // The colors pages get for system colors (form controls, scrollbars, CSS system colors), from the engine's own theme
-// files, as the Qt frontend starts out before applying its palette.
-// FIXME: Take the accent and selection colors from NSColor, as the Qt frontend does from its palette.
+// files, with the system's text selection color, which follows the user's highlight color, as the Qt frontend on macOS
+// does (LAD-41).
 static ErrorOr<Core::AnonymousBuffer> system_theme(bool dark)
 {
     auto theme_file = dark ? "Dark"sv : "Default"sv;
     auto theme_ini = TRY(Core::Resource::load_from_uri(TRY(String::formatted("resource://themes/{}.ini", theme_file))));
-    return Gfx::load_system_theme(theme_ini->filesystem_path().to_byte_string());
+    auto theme = TRY(Gfx::load_system_theme(theme_ini->filesystem_path().to_byte_string()));
+    auto palette = Gfx::Palette(Gfx::PaletteImpl::create_with_anonymous_buffer(theme));
+    palette.set_color(Gfx::ColorRole::Selection, macos_web_selection_color(dark ? Web::CSS::PreferredColorScheme::Dark : Web::CSS::PreferredColorScheme::Light));
+    palette.set_color(Gfx::ColorRole::LightSelection, macos_web_selection_color(Web::CSS::PreferredColorScheme::Light));
+    palette.set_color(Gfx::ColorRole::DarkSelection, macos_web_selection_color(Web::CSS::PreferredColorScheme::Dark));
+    palette.set_color(Gfx::ColorRole::InactiveSelection, macos_web_inactive_selection_color());
+    return theme;
+}
+
+// The system's appearance changed (light or dark, or the highlight color): every page takes it, as in the Qt frontend's
+// update_palette.
+void SwiftUIView::update_appearance_of_all_views(bool websites_prefer_dark)
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub)
+        return;
+    auto theme = system_theme(websites_prefer_dark);
+    if (theme.is_error())
+        return;
+    for (auto& [view_id, view] : s_views) {
+        hub->async_view_set_page_background_color_to_system_canvas(view_id, websites_prefer_dark);
+        hub->async_view_set_system_theme(view_id, theme.value());
+        hub->async_view_update_interface_color_scheme(view_id);
+    }
 }
 
 ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::create(DisplayMetadata const& metadata)
