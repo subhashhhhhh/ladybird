@@ -97,6 +97,7 @@ static void note_key(NSEvent* event, NSString* route)
     NSSize _windowSize;
     NSPoint _windowPosition;
     double _devicePixelRatio;
+    NSInteger _lastPressureStage;
     BOOL _visible;
 
     NSTrackingArea* _trackingArea;
@@ -1063,6 +1064,37 @@ static NSString* plain_string(id string)
     auto* cursor = view ? Ladybird::ns_cursor_from_cursor(view->cursor()) : NSCursor.arrowCursor;
     _cursor = cursor;
     [self applyCursor];
+}
+
+// The trackpad's Look Up tap, and ⌃⌘D, which AppKit sends here rather than as a key. The word is the one under the
+// pointer, as in the Qt frontend.
+- (void)quickLookWithEvent:(NSEvent*)event
+{
+    if (![self lookUpWordAtWindowLocation:self.window.mouseLocationOutsideOfEventStream])
+        [super quickLookWithEvent:event];
+}
+
+// A force click looks up the word under it, when the system's "Force Click and haptic feedback" is set to look up.
+- (void)pressureChangeWithEvent:(NSEvent*)event
+{
+    auto stage = event.stage;
+    auto should_look_up = _lastPressureStage == 1 && stage == 2
+        && [NSUserDefaults.standardUserDefaults integerForKey:@"com.apple.trackpad.forceClick"] == 1;
+    _lastPressureStage = stage;
+    if (should_look_up)
+        [self lookUpWordAtWindowLocation:event.locationInWindow];
+}
+
+- (BOOL)lookUpWordAtWindowLocation:(NSPoint)locationInWindow
+{
+    auto* view = _tab.engineView;
+    if (!view)
+        return NO;
+    auto location = [self convertPoint:locationInWindow fromView:nil];
+    if (!NSPointInRect(location, self.bounds))
+        return NO;
+    auto scale = _devicePixelRatio > 0 ? _devicePixelRatio : 1;
+    return view->look_up_selected_text_at({ static_cast<int>(location.x * scale), static_cast<int>(location.y * scale) });
 }
 
 - (BOOL)isPointerInside

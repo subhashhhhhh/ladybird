@@ -15,6 +15,7 @@
 
 #import "LBTabInternal.h"
 #import "PageContextMenu.h"
+#import <UI/Qt/DictionaryLookup.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSURL* ns_url(URL::URL const& url)
@@ -528,6 +529,19 @@ static Color color_from_ns_color(NSColor* color)
         dispatch_async(dispatch_get_main_queue(), ^{
             [menu popUpMenuPositioningItem:nil atLocation:point inView:page_view];
         });
+    };
+    _view->on_request_dictionary_lookup = [weak_self](WebView::DictionaryLookup const& lookup, Gfx::IntPoint position) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self || !strong_self->_view)
+            return;
+        LBPageView* page_view = strong_self.pageView;
+        if (!page_view || !page_view.window)
+            return;
+        auto scale = strong_self->_view->device_pixel_ratio();
+        if (scale <= 0)
+            scale = 1;
+        // NB: The page view is flipped, as the page's coordinates are.
+        Ladybird::show_dictionary_lookup(page_view, lookup, NSMakePoint(position.x() / scale, position.y() / scale));
     };
     _view->on_open_new_view = [weak_self](u64 new_view_id, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints const& hints) {
         LBTab* strong_self = weak_self;

@@ -225,6 +225,18 @@ static void add_spelling_items(NSMenu* menu, u64 view_id, ContextMenuRequest con
     });
 }
 
+static void add_look_up_item(NSMenu* menu, u64 view_id, ContextMenuRequest const& request)
+{
+    if (!request.dictionary_lookup.has_value())
+        return;
+    auto lookup = *request.dictionary_lookup;
+    auto position = request.dictionary_lookup_position;
+    add_item(menu, @"Look Up", ^{
+        if (auto* view = SwiftUIView::find(view_id); view && view->on_request_dictionary_lookup)
+            view->on_request_dictionary_lookup(lookup, position);
+    });
+}
+
 static NSMenu* create_page_menu(u64 view_id, ContextMenuRequest const& request)
 {
     auto* menu = [[NSMenu alloc] initWithTitle:@"Page"];
@@ -234,6 +246,7 @@ static NSMenu* create_page_menu(u64 view_id, ContextMenuRequest const& request)
 
     add_spelling_items(menu, view_id, request);
     add_separator(menu);
+    add_look_up_item(menu, view_id, request);
     if (is_about_page && view) {
         add_item(menu, @"Back", ^{
             if (auto* view = SwiftUIView::find(view_id))
@@ -265,6 +278,7 @@ static NSMenu* create_page_menu(u64 view_id, ContextMenuRequest const& request)
 static NSMenu* create_selected_text_link_menu(u64 view_id, bool is_private, ContextMenuRequest const& request, URL::URL const& url)
 {
     auto* menu = [[NSMenu alloc] initWithTitle:@"Selected Link"];
+    add_look_up_item(menu, view_id, request);
     add_open_url_items(menu, view_id, is_private, url, {});
     add_separator(menu);
     add_text_edit_items(menu, view_id, request.is_editable, true);

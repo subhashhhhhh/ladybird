@@ -101,6 +101,11 @@ public:
     Function<void(size_t current_match_index, Optional<size_t> total_match_count)> on_find_in_page_result;
     // A right click in the page, or the menu key: the menu to show, at request.widget_position in device pixels.
     Function<void(WebView::ContextMenuRequest const&)> on_request_context_menu;
+    // A definition to show for a word in the page, at its baseline's start in device pixels.
+    Function<void(WebView::DictionaryLookup const&, Gfx::IntPoint)> on_request_dictionary_lookup;
+    // The trackpad's Look Up (force click, three-finger tap) and ⌃⌘D: the page looks up the word at this point, in
+    // device pixels, and answers through on_request_dictionary_lookup. False if there is no word there.
+    bool look_up_selected_text_at(Gfx::IntPoint);
     void did_get_selected_text(u64 request_id, Optional<ByteString>);
     void zoom_in();
     void zoom_out();

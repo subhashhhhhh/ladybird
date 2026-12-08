@@ -73,6 +73,7 @@ set(ladybird_swiftui_shared_qt_files
     WindowCloseCoordinator.cpp
     # NB: These are built without ARC, as in UI/Qt.
     Conversions.mm
+    DictionaryLookup.mm
     ExternalURLHandler.mm
     ScrollbarPreferencesMac.mm
     # NB: This one is built with ARC, as in UI/Qt (see the set_source_files_properties below).

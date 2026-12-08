@@ -148,6 +148,7 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_request_date_picker = nullptr;
     view->on_find_in_page_result = nullptr;
     view->on_request_context_menu = nullptr;
+    view->on_request_dictionary_lookup = nullptr;
     view->on_unhandled_key_event = nullptr;
     view->on_cursor_change = nullptr;
     view->on_tooltip_change = nullptr;
@@ -211,6 +212,13 @@ void SwiftUIView::find_in_page(Utf16String const& query, bool case_sensitive)
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_find_in_page(m_view_id, query, case_sensitive ? CaseSensitivity::CaseSensitive : CaseSensitivity::CaseInsensitive);
+}
+
+bool SwiftUIView::look_up_selected_text_at(Gfx::IntPoint position)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        return hub->view_look_up_selected_text_at(m_view_id, position);
+    return false;
 }
 
 void SwiftUIView::find_in_page_next_match()

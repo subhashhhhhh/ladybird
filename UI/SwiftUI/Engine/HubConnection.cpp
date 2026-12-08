@@ -442,6 +442,12 @@ void SwiftUIHubConnection::view_request_context_menu(u64 view_id, WebView::Conte
         view->on_request_context_menu(request);
 }
 
+void SwiftUIHubConnection::view_request_dictionary_lookup(u64 view_id, WebView::DictionaryLookup lookup, Gfx::IntPoint position)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_dictionary_lookup)
+        view->on_request_dictionary_lookup(lookup, position);
+}
+
 // A page's favicon can come before its load ends, so the history gets it again then, for the page it ended at.
 void SwiftUIHubConnection::view_load_finish(u64 view_id, URL::URL url)
 {

@@ -141,6 +141,7 @@ private:
     virtual void view_selected_text(u64 view_id, u64 request_id, Optional<ByteString> text) override;
     virtual void view_find_in_page(u64 view_id, size_t current_match_index, Optional<size_t> total_match_count) override;
     virtual void view_request_context_menu(u64 view_id, WebView::ContextMenuRequest request) override;
+    virtual void view_request_dictionary_lookup(u64 view_id, WebView::DictionaryLookup lookup, Gfx::IntPoint position) override;
     virtual void view_visited_page_title_change(u64 view_id, URL::URL url, String title) override;
 
     virtual void spell_checker_guesses(u64 request_id, i64 document_tag, Utf16String word) override;
