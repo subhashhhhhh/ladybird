@@ -43,12 +43,15 @@
 //                                              "*" lists every menu's, each line starting with the menu's title
 //
 // With AXDRIVER_WINDOW=<text> in the environment, only windows whose title contains that text count, for every
-// command ("the first window" is then the first such window).
+// command ("the first window" is then the first such window). With AXDRIVER_WINDOW_AT="<x> <y>", only the windows
+// whose frame holds that point on screen count.
 //   AXDriver <pid> press-titled <title>        presses the button with that title, in any window or sheet
 //   AXDriver <pid> context-press <title>       presses the item with that title in the context menu that is open
 //   AXDriver <pid> raise                       brings the first window in front of the app's others (AXRaise; the
 //                                              app itself stays where it is among apps)
 //   AXDriver <pid> window-titles               prints each window's title, one per line
+//   AXDriver <pid> app-children                prints the role and title of each of the app's own children (open
+//                                              menus show here), and their items
 //
 // Every command that acts checks that the frontmost app is the same before and after, and fails if the app came to the
 // front (exit 3).
@@ -92,6 +95,17 @@ func windows() -> [AXUIElement] {
     result = result.filter { (attribute($0, kAXRoleAttribute) as? String) == kAXWindowRole }
     if let only = ProcessInfo.processInfo.environment["AXDRIVER_WINDOW"], !only.isEmpty {
         result = result.filter { ((attribute($0, kAXTitleAttribute) as? String) ?? "").contains(only) }
+    }
+    if let at = ProcessInfo.processInfo.environment["AXDRIVER_WINDOW_AT"], !at.isEmpty {
+        let v = at.split(separator: " ").compactMap { Double($0) }
+        guard v.count == 2 else { fail("AXDRIVER_WINDOW_AT must be \"x y\"", 2) }
+        result = result.filter { window in
+            guard let p = attribute(window, kAXPositionAttribute), let z = attribute(window, kAXSizeAttribute) else { return false }
+            var point = CGPoint.zero, size = CGSize.zero
+            AXValueGetValue(p as! AXValue, .cgPoint, &point)
+            AXValueGetValue(z as! AXValue, .cgSize, &size)
+            return CGRect(origin: point, size: size).contains(CGPoint(x: v[0], y: v[1]))
+        }
     }
     return result
 }
@@ -366,6 +380,13 @@ case "raise":
     acting {
         let result = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         if result != .success { fail("could not raise: \(result.rawValue)") }
+    }
+case "app-children":
+    for child in children(app) {
+        print("\(attribute(child, kAXRoleAttribute) as? String ?? "?")\t\(attribute(child, kAXTitleAttribute) as? String ?? "")")
+        for item in children(child) where (attribute(child, kAXRoleAttribute) as? String) == kAXMenuRole {
+            print("  \(attribute(item, kAXRoleAttribute) as? String ?? "?")\t\(attribute(item, kAXTitleAttribute) as? String ?? "")")
+        }
     }
 case "window-titles":
     for window in windows() { print(attribute(window, kAXTitleAttribute) as? String ?? "") }

@@ -359,8 +359,11 @@ expect "clicking-a-row-shows-its-tab" "title '$(title_)', selected $(sel)" wait_
 
 # Hovering a row that isn't shown brings its close button; clicking that closes only that tab.
 target="$(row_of 'Page C')"
-"$X" move "$P" $(row_center "$target")
-sleep 0.6
+read -r hx hy <<<"$(row_center "$target")"
+"$X" move "$P" $((hx - 20)) "$hy" # Come in from the side, as a hand would.
+sleep 0.3
+"$X" move "$P" "$hx" "$hy"
+sleep 0.8
 expect "hover-shows-the-close-button" "row $target: $("$D" "$P" nth tab-row "$target" actions | tr '\n' ' ')" \
     "$D" "$P" nth tab-row "$target" exists tab-close-button
 read -r bx by bw bh <<<"$("$D" "$P" nth tab-row "$target" frame tab-close-button 2>/dev/null)"
@@ -372,7 +375,11 @@ expect "close-button-keeps-the-shown-tab" "title '$(title_)'" test "$(title_)" =
 sleep 0.4
 expect "close-button-goes-when-the-mouse-leaves" "still there" bash -c "! '$D' $P nth tab-row 1 exists tab-close-button && ! '$D' $P exists tab-close-button"
 
-# ⌘-clicking a link opens it in a new tab behind, without leaving the page or the app.
+# ⌘-clicking a link opens it in a new tab behind, without leaving the page or the app. The scrolling checks left the
+# page scrolled: back to the top first, so the link is where the page put it.
+"$X" wheel "$P" $(at 600 400) 200 0 3
+sleep 1
+expect "page-is-back-at-the-top" "$(last_state)" test "$(sy)" == 0
 n2="$(rows)"
 "$X" click "$P" $(at 410 125) 0 1 cmd
 sleep 1.5
@@ -386,8 +393,8 @@ n3="$(rows)"
 from="$n3"
 moved="$("$D" "$P" nth tab-row "$from" read)"
 read -r fx fy <<<"$(row_center "$from")"
-read -r tx ty <<<"$(row_center 1)"
-"$X" drag "$P" "$fx" "$fy" "$tx" $((ty - 8)) 30
+read -r tx ty _ _ <<<"$("$D" "$P" nth tab-row 1 frame)"
+"$X" drag "$P" "$fx" "$fy" $((tx + 40)) $((ty + 3)) 30 # Dropped on the top edge of the first row.
 sleep 1
 expect "dragging-a-row-moves-the-tab" "rows: $(row_titles) (moved '$moved')" test "$(row_of "$moved")" == 1
 expect "dragging-keeps-every-tab" "rows: $(row_titles)" test "$(rows)" == "$n3"
@@ -396,10 +403,12 @@ expect "dragging-keeps-every-tab" "rows: $(row_titles)" test "$(rows)" == "$n3"
 "$X" click "$P" $(row_center "$(row_of Input)")
 sleep 0.5
 click 600 400
+inputs="$("$D" "$P" read-all tab-row | grep -c -x Input)" # The ⌘-clicked link is a second Input tab.
 "$X" key "$P" w cmd
 expect "command-w-closes-the-shown-tab" "rows: $(row_titles)" wait_rows $((n3 - 1))
 expect "command-w-keeps-the-window" "windows: $("$D" "$P" windows)" test "$("$D" "$P" windows)" == 1
-expect "command-w-removes-the-tab-it-closed" "rows: $(row_titles)" bash -c "[[ -z '$(row_of Input)' ]]"
+expect "command-w-removes-the-tab-it-closed" "rows: $(row_titles), Input tabs before: $inputs" \
+    test "$("$D" "$P" read-all tab-row | grep -c -x Input)" == $((inputs - 1))
 "$D" "$P" menu Tabs "Clear Tabs" >/dev/null 2>&1
 expect "clear-tabs-menu-closes-every-tab" "rows: $(row_titles)" wait_rows 0
 
