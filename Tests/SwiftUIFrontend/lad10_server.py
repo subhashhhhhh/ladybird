@@ -284,6 +284,8 @@ addEventListener('click', e => {
 </script></body></html>"""
 
 PAGES = {
+    # A page that sends itself to another app's scheme at load, without a click (the engine must refuse).
+    "/ext.html": page("External", "<p>ext</p>", "<script>setTimeout(() => { location.href = 'facetime:someone@example.invalid'; }, 300)</script>"),
     "/video.html": VIDEO_PAGE,
     "/fs.html": FS_PAGE,
     "/perm.html": PERM_PAGE,
