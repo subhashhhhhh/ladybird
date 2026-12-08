@@ -284,6 +284,9 @@ addEventListener('click', e => {
 </script></body></html>"""
 
 PAGES = {
+    # A French page and an English one, for translation.
+    "/fr.html": '<!DOCTYPE html><html lang="fr"><head><meta charset=utf-8><title>Page en français</title></head><body><p>Bonjour tout le monde. Ceci est une page écrite en français, avec plusieurs phrases pour que la langue soit claire.</p></body></html>',
+    "/en.html": '<!DOCTYPE html><html lang="en"><head><meta charset=utf-8><title>English page</title></head><body><p>Hello everyone. This page is written in English, with a few sentences so the language is clear.</p></body></html>',
     # A page that sends itself to another app's scheme at load, without a click (the engine must refuse).
     "/ext.html": page("External", "<p>ext</p>", "<script>setTimeout(() => { location.href = 'facetime:someone@example.invalid'; }, 300)</script>"),
     "/video.html": VIDEO_PAGE,
