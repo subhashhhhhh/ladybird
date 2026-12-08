@@ -607,16 +607,13 @@ private struct TabRow: View {
 }
 
 // Tells assistive apps that a page the user isn't looking at waits for them to answer its dialog, in the element's help.
-// NB: Only then: an empty hint can hide the element's title from them.
+// NB: Without a branch: an if here made each row a different view for SwiftUI, and assistive apps then got dead elements
+//     for the rows that weren't selected while the app was active.
 private struct DialogWaitingHint: ViewModifier {
     let isWaiting: Bool
 
     func body(content: Content) -> some View {
-        if isWaiting {
-            content.accessibilityHint("dialog waiting")
-        } else {
-            content
-        }
+        content.accessibilityHint(isWaiting ? Text("dialog waiting") : Text(verbatim: ""))
     }
 }
 

@@ -250,6 +250,27 @@ static Optional<Web::TextEditingCommand> text_editing_command_for_selector(SEL s
     if (!_recording)
         return;
     _recording->native_editing_binding_resolved = true;
+    // Deleting to a boundary, as ⌘⌫ does to the line's start, is selecting to it and deleting the selection: the page has
+    // no command of its own for it. With nothing to select, as at the line's start, the delete takes the character before
+    // (or after), as in AppKit's own text fields.
+    using Type = Web::TextEditingCommand::Type;
+    struct DeleteToBoundary {
+        SEL selector;
+        Type move;
+        Type delete_;
+    };
+    static DeleteToBoundary const deletes_to_boundary[] = {
+        { @selector(deleteToBeginningOfLine:), Type::MoveToBeginningOfLine, Type::DeleteBackward },
+        { @selector(deleteToEndOfLine:), Type::MoveToEndOfLine, Type::DeleteForward },
+        { @selector(deleteToBeginningOfParagraph:), Type::MoveToBeginningOfParagraph, Type::DeleteBackward },
+    };
+    for (auto const& entry : deletes_to_boundary) {
+        if (selector == entry.selector) {
+            _recording->editing_commands.append({ entry.move, true });
+            _recording->editing_commands.append({ entry.delete_, false });
+            return;
+        }
+    }
     if (auto command = Ladybird::text_editing_command_for_selector(selector); command.has_value())
         _recording->editing_commands.append(*command);
     else
