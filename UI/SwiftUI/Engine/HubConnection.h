@@ -37,12 +37,14 @@ public:
     // The Hub asks the app to open tabs: for a link opened in a new tab or window, a page's window.open(), URLs opened
     // from elsewhere, or a new tab with URLs (an empty list for a blank one). A source view is the tab the request came
     // from, whose window the new tab goes in.
-    // FIXME: Open what asks for a new window in a new window, once the app has more than one (LAD-15).
     Function<void(u64 view_id, Optional<u64> source_view_id, Web::HTML::ActivateTab)> on_open_view_in_new_tab;
     Function<void(URL::URL, Optional<u64> source_view_id, Web::HTML::ActivateTab)> on_open_url_in_new_tab;
     Function<void(Web::HTML::PreparedNavigationDescriptor, Optional<u64> source_view_id, Web::HTML::ActivateTab)> on_open_navigation_in_new_tab;
     Function<void(Vector<URL::URL>)> on_open_new_tab;
     Function<void(URL::URL)> on_activate_or_open_tab_with_url;
+    // A new window with a tab for each URL (with none, the new tab page), or with a page's navigation.
+    Function<void(Vector<URL::URL>)> on_open_new_window;
+    Function<void(Web::HTML::PreparedNavigationDescriptor)> on_open_navigation_in_new_window;
 
     // The names of the messages that arrived with no handler, in the order they first arrived.
     Vector<StringView> const& ignored_message_names() const { return m_ignored_message_names; }
@@ -86,6 +88,8 @@ private:
     virtual void app_open_urls_in_new_tabs(Vector<URL::URL> urls) override;
     virtual void app_activate_or_open_tab_with_url(URL::URL url) override;
     virtual void app_open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate is_private, Web::HTML::ActivateTab activate_tab) override;
+    virtual void view_request_before_unload(u64 view_id, u64 answer_id, String source) override;
+    virtual void view_close_preflight_finished(u64 view_id, u64 request_id, bool may_close) override;
     virtual void view_open_new_view(u64 view_id, u64 new_view_id, Hub::ViewState new_view_state, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints hints) override;
     virtual void view_activate_tab(u64 view_id) override;
     virtual void view_close(u64 view_id) override;

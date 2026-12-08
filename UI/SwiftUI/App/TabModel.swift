@@ -34,6 +34,8 @@ final class TabModel: Identifiable {
     // What the page asks of its tab's window: to show the tab, or to close it (window.close()).
     var onActivateRequest: (() -> Void)?
     var onCloseRequest: (() -> Void)?
+    // The page asks whether to leave it (beforeunload). The window asks the user and answers once: true to leave.
+    var onBeforeUnloadRequest: ((@escaping (Bool) -> Void) -> Void)?
 
     // A new, blank tab. Nil if the Hub isn't connected.
     convenience init?() {
@@ -55,6 +57,25 @@ final class TabModel: Identifiable {
         }
         tab.onCloseRequest = { [weak self] in
             MainActor.assumeIsolated { self?.onCloseRequest?() }
+        }
+        tab.onBeforeUnloadRequest = { [weak self] answer in
+            MainActor.assumeIsolated {
+                guard let handler = self?.onBeforeUnloadRequest else {
+                    answer(true)
+                    return
+                }
+                handler(answer)
+            }
+        }
+    }
+
+    // Whether closing the page may need the user's word, as it listens for beforeunload.
+    var needsBeforeUnloadCheck: Bool { tab.needsBeforeUnloadCheck }
+
+    // Asks the page (and through it, maybe the user) whether it may close. Calls back once.
+    func requestClosePreflight(_ completion: @escaping (Bool) -> Void) {
+        tab.requestClosePreflight { mayClose in
+            MainActor.assumeIsolated { completion(mayClose) }
         }
     }
 

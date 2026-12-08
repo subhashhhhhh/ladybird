@@ -30,12 +30,25 @@ struct BrowserWindowView: View {
         // The title bar is hidden, but the Window menu, Mission Control and the Dock still show the window's title.
         .navigationTitle(window.selectedTab?.displayTitle ?? "Ladybird")
         .focusedSceneValue(\.browserWindow, window)
-        .background(WindowActivityObserver { BrowserController.shared.windowDidBecomeActive(window) })
+        .background(WindowActivityObserver(window: window))
+        .alert(
+            "Leave this page?",
+            isPresented: Binding(get: { window.beforeUnloadPrompt != nil }, set: { _ in }),
+            presenting: window.beforeUnloadPrompt
+        ) { _ in
+            Button("Leave", role: .destructive) { window.answerBeforeUnloadPrompt(leave: true) }
+                .accessibilityIdentifier("leave-page-button")
+            Button("Stay", role: .cancel) { window.answerBeforeUnloadPrompt(leave: false) }
+                .accessibilityIdentifier("stay-on-page-button")
+        } message: { _ in
+            Text("Changes you made may not be saved.")
+        }
         .onAppear {
             LBEnvironment.startHeartbeat(withInterval: 1) { count in
                 heartbeat = count
             }
             BrowserController.shared.openWindow = { openWindow(id: "browser") }
+            // NB: A window opened for tabs (⌘N, a popup, a tab moved out) starts with them.
             BrowserController.shared.register(window)
             openInitialTabs()
             // NB: Sent once the window shows what it starts out with, as the Qt frontend does after opening its windows.
@@ -96,23 +109,28 @@ private struct PageCard: View {
     }
 }
 
-// Tells when the window becomes the key window, so that what the engine opens goes in the window used last.
+// Hands the model its AppKit window, tells when the window becomes the key window, so that what the engine opens goes in
+// the window used last, and sends the close button to the model, which asks the pages before the window closes.
 private struct WindowActivityObserver: NSViewRepresentable {
-    let onBecomeKey: () -> Void
+    let window: WindowModel
 
     func makeNSView(context: Context) -> NSView {
         let view = ObservingView()
-        view.onBecomeKey = onBecomeKey
+        view.model = window
         return view
     }
 
     func updateNSView(_ view: NSView, context: Context) {
-        (view as? ObservingView)?.onBecomeKey = onBecomeKey
+        (view as? ObservingView)?.model = window
     }
 
     final class ObservingView: NSView {
-        var onBecomeKey: (() -> Void)?
+        weak var model: WindowModel?
         private var observer: NSObjectProtocol?
+
+        @objc func closeButtonPressed(_ sender: Any?) {
+            model?.requestWindowClose()
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -121,8 +139,16 @@ private struct WindowActivityObserver: NSViewRepresentable {
             }
             observer = nil
             guard let window else { return }
+            model?.nsWindow = window
+            if let closeButton = window.standardWindowButton(.closeButton) {
+                closeButton.target = self
+                closeButton.action = #selector(closeButtonPressed(_:))
+            }
             observer = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.onBecomeKey?() }
+                MainActor.assumeIsolated {
+                    guard let model = self?.model else { return }
+                    BrowserController.shared.windowDidBecomeActive(model)
+                }
             }
         }
     }
@@ -219,8 +245,11 @@ private struct SidebarView: View {
 
             TabListView(window: window)
 
-            EngineStatusPanel(tab: tab, heartbeat: heartbeat, frameModel: frameModel)
-                .padding(.bottom, 10)
+            // For development and the tester's checks: launch with -LadybirdShowEngineStatus YES to show it.
+            if UserDefaults.standard.bool(forKey: "LadybirdShowEngineStatus") {
+                EngineStatusPanel(tab: tab, heartbeat: heartbeat, frameModel: frameModel)
+                    .padding(.bottom, 10)
+            }
         }
         .padding(.horizontal, 10)
     }
@@ -286,7 +315,13 @@ private struct TabListView: View {
             ScrollViewReader { proxy in
                 List {
                     ForEach(window.tabs) { tab in
-                        TabRow(tab: tab, isSelected: tab.id == window.selectedTabID, select: { window.select(tab) }, close: { window.close(tab) })
+                        TabRow(tab: tab, isSelected: tab.id == window.selectedTabID, select: { window.select(tab) }, close: { window.closeAskingPage(tab) })
+                            .itemProvider { TabDragItem.itemProvider(for: tab) }
+                            .contextMenu {
+                                Button("Move to New Window") { BrowserController.shared.moveToNewWindow(tab) }
+                                Divider()
+                                Button("Close Tab") { window.closeAskingPage(tab) }
+                            }
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
@@ -294,6 +329,10 @@ private struct TabListView: View {
                     }
                     .onMove { source, destination in
                         window.moveTabs(fromOffsets: source, toOffset: destination)
+                    }
+                    // A tab from another window moves here; a link or text from elsewhere opens in a new tab.
+                    .onInsert(of: [.plainText, .url]) { index, providers in
+                        TabDragItem.receive(providers, into: window, at: index)
                     }
                 }
                 .listStyle(.plain)
@@ -353,6 +392,8 @@ private struct TabRow: View {
         .accessibilityLabel(tab.displayTitle)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
         .accessibilityAction(.default, select)
+        // NB: The close button shows only while the pointer is over the row, so assistive apps close a tab this way.
+        .accessibilityAction(named: "Close Tab", close)
         .accessibilityIdentifier("tab-row")
     }
 }
@@ -382,6 +423,58 @@ private struct PageStatusIcon: View {
             }
         }
         .frame(width: 16, height: 16)
+    }
+}
+
+// A tab dragged from the sidebar: its view ID, marked as this app's, so that another window of the app can take the
+// tab. Elsewhere it is the page's URL.
+@MainActor
+enum TabDragItem {
+    private static let prefix = "ladybird-tab:\(ProcessInfo.processInfo.processIdentifier):"
+
+    static func itemProvider(for tab: TabModel) -> NSItemProvider {
+        let provider = NSItemProvider(object: "\(prefix)\(tab.id)" as NSString)
+        if let url = tab.url {
+            provider.registerObject(url as NSURL, visibility: .all)
+        }
+        return provider
+    }
+
+    static func receive(_ providers: [NSItemProvider], into window: WindowModel, at index: Int) {
+        for provider in providers {
+            if provider.canLoadObject(ofClass: NSString.self) {
+                _ = provider.loadObject(ofClass: NSString.self) { object, _ in
+                    guard let text = object as? String else { return }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { receive(text: text, into: window, at: index) }
+                    }
+                }
+            } else if provider.canLoadObject(ofClass: NSURL.self) {
+                _ = provider.loadObject(ofClass: NSURL.self) { object, _ in
+                    guard let url = object as? URL else { return }
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated { open(url, in: window, at: index) }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func receive(text: String, into window: WindowModel, at index: Int) {
+        if text.hasPrefix(prefix), let viewID = UInt64(text.dropFirst(prefix.count)) {
+            if let tab = BrowserController.shared.tab(withID: viewID) {
+                BrowserController.shared.move(tab, to: window, at: index)
+            }
+            return
+        }
+        if let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme != nil {
+            open(url, in: window, at: index)
+        }
+    }
+
+    private static func open(_ url: URL, in window: WindowModel, at index: Int) {
+        guard let tab = window.openNewTab(url: url, activate: true) else { return }
+        window.moveTab(tab, toIndex: index)
     }
 }
 

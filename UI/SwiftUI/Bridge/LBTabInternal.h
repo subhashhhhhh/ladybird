@@ -17,6 +17,8 @@
 + (nullable LBTab*)tabAdoptingViewID:(uint64_t)viewID;
 // The tab's view in the Hub, or null once the tab is closed.
 - (nullable Ladybird::SwiftUIView*)engineView;
+// The page view that shows the tab, if one does. A tab is shown in one place at a time.
+@property (nonatomic, weak, nullable) LBPageView* pageView;
 @end
 
 // A bitmap of the engine's as an NSImage of the same size in points, copying its pixels.

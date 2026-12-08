@@ -5,6 +5,7 @@
  */
 
 #include <AK/OwnPtr.h>
+#include <AK/RefCounted.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/StringConversionsMacOS.h>
 #include <LibWebView/URL.h>
@@ -58,6 +59,45 @@ NSImage* LBImageFromBitmap(Gfx::Bitmap const& bitmap)
     return ns_image;
 }
 
+// The answer to a page's beforeunload, which a block can share. It is given once; a second answer is dropped.
+class RefCountedAnswer : public RefCounted<RefCountedAnswer> {
+public:
+    explicit RefCountedAnswer(Function<void(bool)> answer)
+        : m_answer(move(answer))
+    {
+    }
+    ~RefCountedAnswer()
+    {
+        // An answer the UI never gave leaves the page, so that the page isn't stuck waiting.
+        answer(true);
+    }
+    void answer(bool leave)
+    {
+        if (auto answer = move(m_answer))
+            answer(leave);
+    }
+
+private:
+    Function<void(bool)> m_answer;
+};
+
+@implementation LBWindowPlacement
+@end
+
+static LBWindowPlacement* placement_from_hints(Web::HTML::WebViewHints const& hints)
+{
+    auto* placement = [[LBWindowPlacement alloc] init];
+    if (hints.screen_x.has_value())
+        placement.x = @(hints.screen_x->value());
+    if (hints.screen_y.has_value())
+        placement.y = @(hints.screen_y->value());
+    if (hints.width.has_value() && hints.width->value() > 0)
+        placement.width = @(hints.width->value());
+    if (hints.height.has_value() && hints.height->value() > 0)
+        placement.height = @(hints.height->value());
+    return placement;
+}
+
 @interface LBTab ()
 - (nullable instancetype)initForNewView;
 - (nullable instancetype)initWithView:(OwnPtr<Ladybird::SwiftUIView>)view;
@@ -71,6 +111,33 @@ static bool websites_prefer_dark()
 
 @implementation LBTab {
     OwnPtr<Ladybird::SwiftUIView> _view;
+    __weak LBPageView* _pageView;
+}
+
+- (nullable LBPageView*)pageView
+{
+    return _pageView;
+}
+
+- (void)setPageView:(nullable LBPageView*)pageView
+{
+    _pageView = pageView;
+}
+
+- (BOOL)needsBeforeUnloadCheck
+{
+    return _view && _view->needs_beforeunload_check();
+}
+
+- (void)requestClosePreflight:(void (^)(BOOL mayClose))completion
+{
+    if (!_view) {
+        completion(YES);
+        return;
+    }
+    _view->request_close_preflight([completion](bool may_close) {
+        completion(may_close);
+    });
 }
 
 + (nullable LBTab*)openTab
@@ -133,13 +200,29 @@ static bool websites_prefer_dark()
         if (strong_self && strong_self.onCloseRequest)
             strong_self.onCloseRequest();
     };
-    _view->on_open_new_view = [weak_self](u64 new_view_id, Web::HTML::ActivateTab activate_tab) {
+    _view->on_request_before_unload = [weak_self](Function<void(bool)> answer) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self || !strong_self.onBeforeUnloadRequest) {
+            answer(true);
+            return;
+        }
+        // NB: The block can be copied, but a Function can't, so it is shared.
+        auto shared_answer = make_ref_counted<RefCountedAnswer>(move(answer));
+        strong_self.onBeforeUnloadRequest(^(BOOL leave) {
+            shared_answer->answer(leave);
+        });
+    };
+    _view->on_open_new_view = [weak_self](u64 new_view_id, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints const& hints) {
         LBTab* strong_self = weak_self;
         auto* opener = LBHub.tabOpener;
         auto* tab = opener ? [LBTab tabAdoptingViewID:new_view_id] : nil;
         if (!tab) {
             if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected())
                 hub->async_destroy_view(new_view_id);
+            return;
+        }
+        if (hints.popup) {
+            [opener openWindowWithTabs:@[ tab ] placement:placement_from_hints(hints)];
             return;
         }
         if (strong_self)

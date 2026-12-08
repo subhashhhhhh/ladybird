@@ -50,6 +50,15 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 
 // What the app does when the engine asks for tabs: for a link opened in a new tab, a page's window.open(), or URLs
 // opened from elsewhere.
+// Where a page asked for its popup window to go, in points from the top-left of the main screen, and the size it asked
+// for its page (not the window). Each is nil where the page didn't say.
+@interface LBWindowPlacement : NSObject
+@property (nonatomic, copy, nullable) NSNumber* x;
+@property (nonatomic, copy, nullable) NSNumber* y;
+@property (nonatomic, copy, nullable) NSNumber* width;
+@property (nonatomic, copy, nullable) NSNumber* height;
+@end
+
 @protocol LBTabOpener <NSObject>
 // A tab the engine has opened, already loading. It goes in the window of the tab with the source view ID (0 for none),
 // or the frontmost window, and is shown there only if `activate`.
@@ -58,6 +67,9 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 - (void)openNewTabWithURLs:(NSArray<NSURL*>*)urls;
 // Shows a tab that shows the URL, or opens one for it.
 - (void)activateOrOpenTabWithURL:(NSURL*)url;
+// A new window with these tabs, already loading, the first in front; with none, the new tab page. A popup's window
+// goes where `placement` says, if it isn't nil.
+- (void)openWindowWithTabs:(NSArray<LBTab*>*)tabs placement:(nullable LBWindowPlacement*)placement;
 @end
 
 // The browser's Hub process, which the app starts and talks to over IPC.
@@ -140,6 +152,14 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 // The page asks for its tab to be shown, or closed (window.close()).
 @property (copy, nullable) void (^onActivateRequest)(void);
 @property (copy, nullable) void (^onCloseRequest)(void);
+
+// Whether the page listens for beforeunload, so closing it may need the user's word.
+@property (readonly) BOOL needsBeforeUnloadCheck;
+// Asks the page whether it may close (and the user, through onBeforeUnloadRequest). Calls the handler once, with NO if
+// the user chose to stay.
+- (void)requestClosePreflight:(void (^)(BOOL mayClose))completion;
+// The page asks whether to leave it, as it has changes it would lose. Answer once: YES to leave.
+@property (copy, nullable) void (^onBeforeUnloadRequest)(void (^answer)(BOOL leave));
 
 @end
 

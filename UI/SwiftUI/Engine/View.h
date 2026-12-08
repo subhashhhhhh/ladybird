@@ -19,6 +19,7 @@
 #include <LibGfx/Cursor.h>
 #include <LibWebCommon/HTML/ActivateTab.h>
 #include <LibWebCommon/HTML/PreparedNavigationDescriptor.h>
+#include <LibWebCommon/HTML/WebViewHints.h>
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibURL/URL.h>
 
@@ -97,9 +98,17 @@ public:
 
     // What the page asks of its tab. A page can open a view of its own (window.open), which the UI shows in a new tab
     // or closes; ask to be shown, as with a notification's click; or ask to close, as with window.close().
-    Function<void(u64 new_view_id, Web::HTML::ActivateTab)> on_open_new_view;
+    // A popup (window.open with a size or position) comes with hints of where to put its window.
+    Function<void(u64 new_view_id, Web::HTML::ActivateTab, Web::HTML::WebViewHints const&)> on_open_new_view;
     Function<void()> on_activate_tab;
     Function<void()> on_close_request;
+
+    // Closing. Before a window closes, each of its pages that listens for beforeunload is asked whether it may (and may
+    // ask the user, through on_request_before_unload). The answer comes once, false if the user chose to stay.
+    bool needs_beforeunload_check() const;
+    void request_close_preflight(Function<void(bool may_close)>);
+    // The page asks whether to leave it, as it has unsaved changes. The UI asks the user and answers once.
+    Function<void(Function<void(bool leave)>)> on_request_before_unload;
 
     // Input. Each event goes to the Hub with a number, and the UI keeps the event's browser_data (such as the NSEvent it
     // came from) under that number until the Hub is done with it. A key event that the page did not use comes back
@@ -138,6 +147,7 @@ public:
     void release_input(u64 input_id);
     void did_change_cursor(Gfx::Cursor);
     void did_change_tooltip(Optional<ByteString>);
+    void did_finish_close_preflight(u64 request_id, bool may_close);
 
 private:
     SwiftUIView(u64 view_id, Hub::ViewState);
@@ -154,6 +164,8 @@ private:
     HashMap<u64, OwnPtr<Web::BrowserInputData>> m_input_in_hub;
     Gfx::Cursor m_cursor { Gfx::StandardCursor::Arrow };
     Optional<ByteString> m_tooltip;
+    u64 m_next_request_id { 1 };
+    HashMap<u64, Function<void(bool)>> m_pending_close_preflights;
 };
 
 }

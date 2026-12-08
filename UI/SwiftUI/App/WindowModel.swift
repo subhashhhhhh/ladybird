@@ -21,6 +21,26 @@ final class WindowModel {
     // Counts the requests to put the keyboard in the address field, which the sidebar follows.
     private(set) var addressFieldFocusRequests = 0
 
+    // The AppKit window this model's view is in, once it is on screen.
+    weak var nsWindow: NSWindow? {
+        didSet { applyPendingPlacement() }
+    }
+    // Where a popup asked for its window to go, until the window is on screen.
+    var pendingPlacement: LBWindowPlacement? {
+        didSet { applyPendingPlacement() }
+    }
+
+    // Pages that ask whether to leave them (beforeunload). The window asks the user about the first, one at a time.
+    struct BeforeUnloadPrompt: Identifiable {
+        let id = UUID()
+        let tabID: UInt64
+        let answer: (Bool) -> Void
+    }
+    private(set) var beforeUnloadPrompts: [BeforeUnloadPrompt] = []
+    var beforeUnloadPrompt: BeforeUnloadPrompt? { beforeUnloadPrompts.first }
+    // Whether the window is asking its pages if it may close.
+    private(set) var isCheckingClose = false
+
     var selectedTab: TabModel? {
         guard let selectedTabID else { return nil }
         return tabs.first { $0.id == selectedTabID }
@@ -82,6 +102,15 @@ final class WindowModel {
             guard let self, let tab else { return }
             self.close(tab)
         }
+        tab.onBeforeUnloadRequest = { [weak self, weak tab] answer in
+            guard let self, let tab, self.contains(viewID: tab.id) else {
+                answer(true)
+                return
+            }
+            // NB: The user sees the page that asks.
+            self.select(tab)
+            self.beforeUnloadPrompts.append(BeforeUnloadPrompt(tabID: tab.id, answer: answer))
+        }
 
         var index = tabs.endIndex
         if let previous, let previousIndex = tabs.firstIndex(where: { $0.id == previous.id }) {
@@ -125,6 +154,33 @@ final class WindowModel {
         tabs.move(fromOffsets: source, toOffset: destination)
     }
 
+    // Puts a tab that is in this window at another place in the list.
+    func moveTab(_ tab: TabModel, toIndex destination: Int) {
+        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tabs.move(fromOffsets: IndexSet(integer: index), toOffset: min(max(destination, 0), tabs.count))
+    }
+
+    // Takes a tab out of this window, to go in another, without closing its page. A window left without tabs closes.
+    func detach(_ tab: TabModel) {
+        guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        let wasSelected = tab.id == selectedTabID
+        tabs.remove(at: index)
+        beforeUnloadPrompts.removeAll { prompt in
+            guard prompt.tabID == tab.id else { return false }
+            prompt.answer(true)
+            return true
+        }
+        if wasSelected {
+            selectedTabID = nil
+            if !tabs.isEmpty {
+                select(tabs[min(index, tabs.count - 1)])
+            }
+        }
+        if tabs.isEmpty {
+            nsWindow?.close()
+        }
+    }
+
     // MARK: Closing tabs
 
     // Closes the tab. Closing the current tab shows the one below it, or the one above if it was the last.
@@ -141,6 +197,116 @@ final class WindowModel {
         }
     }
 
+    // The user closes the tab (its close button, or ⌘W). A page that listens for beforeunload may ask them first.
+    func closeAskingPage(_ tab: TabModel) {
+        guard tab.needsBeforeUnloadCheck else {
+            close(tab)
+            return
+        }
+        tab.requestClosePreflight { [weak self, weak tab] mayClose in
+            guard mayClose, let self, let tab else { return }
+            self.close(tab)
+        }
+    }
+
+    // The answer to the page's question shown, true to leave the page.
+    func answerBeforeUnloadPrompt(leave: Bool) {
+        guard !beforeUnloadPrompts.isEmpty else { return }
+        beforeUnloadPrompts.removeFirst().answer(leave)
+    }
+
+    // MARK: Closing the window
+
+    // Asks the pages that listen for beforeunload, one after the other, whether the window may close, as the Qt
+    // frontend's WindowCloseCoordinator does: the current tab first, then the others, each shown while it is asked.
+    // Calls back once: true if all agreed. The window then shows the tab it showed before.
+    func runClosePreflight(_ completion: @escaping (Bool) -> Void) {
+        guard !isCheckingClose else {
+            completion(false)
+            return
+        }
+        let original = selectedTab
+        let ordered = (original.map { [$0] } ?? []) + tabs.filter { $0.id != selectedTabID }
+        let checking = ordered.filter { $0.needsBeforeUnloadCheck }
+        guard !checking.isEmpty else {
+            completion(true)
+            return
+        }
+        isCheckingClose = true
+        checkNextTab(checking[...], original: original, completion: completion)
+    }
+
+    private func checkNextTab(_ remaining: ArraySlice<TabModel>, original: TabModel?, completion: @escaping (Bool) -> Void) {
+        guard let tab = remaining.first else {
+            isCheckingClose = false
+            if let original {
+                select(original)
+            }
+            completion(true)
+            return
+        }
+        guard contains(viewID: tab.id) else {
+            checkNextTab(remaining.dropFirst(), original: original, completion: completion)
+            return
+        }
+        select(tab)
+        tab.requestClosePreflight { [weak self] mayClose in
+            guard let self else { return }
+            guard mayClose else {
+                self.isCheckingClose = false
+                completion(false)
+                return
+            }
+            self.checkNextTab(remaining.dropFirst(), original: original, completion: completion)
+        }
+    }
+
+    // The close button, or Close Window: closes the window once its pages agree.
+    func requestWindowClose() {
+        runClosePreflight { [weak self] approved in
+            guard approved, let self else { return }
+            self.nsWindow?.close()
+        }
+    }
+
+    // MARK: Placing a popup's window
+
+    // A page asks for the size of its page, not of the window: the window is larger by the sidebar and the margins
+    // around the page card. It stays on the screen it goes to.
+    private func applyPendingPlacement() {
+        guard let nsWindow, let placement = pendingPlacement else { return }
+        pendingPlacement = nil
+        var frame = nsWindow.frame
+        let content = nsWindow.contentRect(forFrameRect: frame)
+        let pageCardInsets = NSSize(width: 248, height: 16)
+        if let width = placement.width?.doubleValue {
+            frame.size.width = width + pageCardInsets.width + (frame.width - content.width)
+        }
+        if let height = placement.height?.doubleValue {
+            let newHeight = height + pageCardInsets.height + (frame.height - content.height)
+            frame.origin.y += frame.height - newHeight
+            frame.size.height = newHeight
+        }
+        // NB: A page's coordinates start at the top-left of the main screen, AppKit's at its bottom-left.
+        let mainScreenTop = NSScreen.screens.first?.frame.maxY ?? 0
+        if let x = placement.x?.doubleValue {
+            frame.origin.x = x
+        }
+        if let y = placement.y?.doubleValue {
+            frame.origin.y = mainScreenTop - y - frame.height
+        }
+        let screen = NSScreen.screens.first { $0.frame.contains(NSPoint(x: frame.minX, y: frame.maxY)) } ?? nsWindow.screen ?? NSScreen.main
+        if let visible = screen?.visibleFrame {
+            frame.size.width = min(frame.width, visible.width)
+            frame.size.height = min(frame.height, visible.height)
+            frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+            frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+        }
+        nsWindow.setFrame(frame, display: true)
+    }
+
+    // MARK: Clearing
+
     // The Clear button: closes every tab that isn't pinned.
     // FIXME: Keep pinned tabs, once there are any (LAD-48).
     func closeUnpinnedTabs() {
@@ -154,21 +320,32 @@ final class WindowModel {
 
     // The window closed: its pages stop running.
     func windowDidClose() {
+        let prompts = beforeUnloadPrompts
+        beforeUnloadPrompts.removeAll()
+        for prompt in prompts {
+            prompt.answer(true)
+        }
         closeUnpinnedTabs()
         BrowserController.shared.unregister(self)
     }
 }
 
-// Opens the tabs the engine asks for in the app's windows: a link opened in a new tab goes in the window of the tab it
-// was opened from, and anything else in the window the user used last.
+// Opens the tabs and windows the engine asks for: a link opened in a new tab goes in the window of the tab it was opened
+// from, and anything else in the window the user used last. Also moves tabs between windows.
 @MainActor
 final class BrowserController: NSObject, LBTabOpener {
     static let shared = BrowserController()
 
     // The windows, the one the user used last at the end.
     private var windows: [WeakWindowModel] = []
-    // What the engine asked to open while no window was open, for the next window to open.
-    private var tabsAwaitingWindow: [(tab: LBTab, activate: Bool)] = []
+    // What the next windows to open start with, in the order they were asked for.
+    private struct PendingWindow {
+        var tabs: [TabModel]
+        var placement: LBWindowPlacement?
+        // Tabs the engine opened while no window was open, which all go in one window.
+        var collectsTabsWithoutWindow = false
+    }
+    private var pendingWindows: [PendingWindow] = []
     // Opens a window, from SwiftUI's environment, once a window has given it.
     var openWindow: (() -> Void)?
 
@@ -184,14 +361,21 @@ final class BrowserController: NSObject, LBTabOpener {
         LBHub.tabOpener = self
     }
 
-    func register(_ window: WindowModel) {
-        windows.removeAll { $0.model == nil || $0.model === window }
-        windows.append(WeakWindowModel(model: window))
-        let waiting = tabsAwaitingWindow
-        tabsAwaitingWindow.removeAll()
-        for (tab, activate) in waiting {
-            window.insert(TabModel(tab: tab), after: window.tabs.last, activate: activate)
+    var allWindows: [WindowModel] {
+        windows.compactMap(\.model)
+    }
+
+    // A window opened. It takes the tabs of the first window that was asked for, if any. True if it got any.
+    @discardableResult
+    func register(_ window: WindowModel) -> Bool {
+        windowDidBecomeActive(window)
+        guard !pendingWindows.isEmpty else { return false }
+        let pending = pendingWindows.removeFirst()
+        window.pendingPlacement = pending.placement
+        for (index, tab) in pending.tabs.enumerated() {
+            window.insert(tab, after: window.tabs.last, activate: index == 0)
         }
+        return !pending.tabs.isEmpty
     }
 
     func unregister(_ window: WindowModel) {
@@ -200,7 +384,8 @@ final class BrowserController: NSObject, LBTabOpener {
 
     // The window the user used last moves to the end.
     func windowDidBecomeActive(_ window: WindowModel) {
-        register(window)
+        windows.removeAll { $0.model == nil || $0.model === window }
+        windows.append(WeakWindowModel(model: window))
     }
 
     private var lastActiveWindow: WindowModel? {
@@ -209,7 +394,84 @@ final class BrowserController: NSObject, LBTabOpener {
 
     private func window(containing viewID: UInt64) -> WindowModel? {
         guard viewID != 0 else { return nil }
-        return windows.compactMap(\.model).first { $0.contains(viewID: viewID) }
+        return allWindows.first { $0.contains(viewID: viewID) }
+    }
+
+    // MARK: Windows
+
+    // A new window with these tabs, the first in front, or with the new tab page.
+    func openWindow(with tabs: [TabModel], placement: LBWindowPlacement? = nil) {
+        pendingWindows.append(PendingWindow(tabs: tabs, placement: placement))
+        openWindow?()
+    }
+
+    // ⌘N.
+    func openNewWindow() {
+        openWindow(with: [])
+    }
+
+    private func openTabsWithoutWindow(_ tabs: [TabModel]) {
+        if let index = pendingWindows.firstIndex(where: \.collectsTabsWithoutWindow) {
+            pendingWindows[index].tabs.append(contentsOf: tabs)
+            return
+        }
+        pendingWindows.append(PendingWindow(tabs: tabs, collectsTabsWithoutWindow: true))
+        openWindow?()
+    }
+
+    // Moves a tab to another window, at a place in its list (or at the end), and shows it there.
+    func move(_ tab: TabModel, to destination: WindowModel, at index: Int? = nil) {
+        guard let source = window(containing: tab.id) else { return }
+        if source === destination {
+            if let index {
+                destination.moveTab(tab, toIndex: index)
+            }
+            destination.select(tab)
+            return
+        }
+        source.detach(tab)
+        destination.insert(tab, after: destination.tabs.last, activate: true)
+        if let index {
+            destination.moveTab(tab, toIndex: index)
+        }
+        destination.nsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    // Moves a tab out of its window into a new one.
+    func moveToNewWindow(_ tab: TabModel) {
+        guard let source = window(containing: tab.id) else { return }
+        source.detach(tab)
+        openWindow(with: [tab])
+    }
+
+    func tab(withID viewID: UInt64) -> TabModel? {
+        window(containing: viewID)?.tabs.first { $0.id == viewID }
+    }
+
+    // MARK: Quitting
+
+    // Asks each window's pages whether the app may quit, one window after the other. Calls back once.
+    func runQuitPreflight(_ completion: @escaping (Bool) -> Void) {
+        checkNextWindow(allWindows[...], completion: completion)
+    }
+
+    private func checkNextWindow(_ remaining: ArraySlice<WindowModel>, completion: @escaping (Bool) -> Void) {
+        guard let window = remaining.first else {
+            completion(true)
+            return
+        }
+        window.runClosePreflight { [weak self] approved in
+            guard approved, let self else {
+                completion(false)
+                return
+            }
+            self.checkNextWindow(remaining.dropFirst(), completion: completion)
+        }
+    }
+
+    // Whether any page might ask before the app quits.
+    var anyPageNeedsBeforeUnloadCheck: Bool {
+        allWindows.contains { $0.tabs.contains { $0.needsBeforeUnloadCheck } }
     }
 
     // MARK: LBTabOpener
@@ -217,8 +479,7 @@ final class BrowserController: NSObject, LBTabOpener {
     nonisolated func open(_ tab: LBTab, activate: Bool, sourceViewID: UInt64) {
         MainActor.assumeIsolated {
             guard let window = window(containing: sourceViewID) ?? lastActiveWindow else {
-                tabsAwaitingWindow.append((tab, activate))
-                openWindow?()
+                openTabsWithoutWindow([TabModel(tab: tab)])
                 return
             }
             let source = window.tabs.first { $0.id == sourceViewID }
@@ -229,13 +490,14 @@ final class BrowserController: NSObject, LBTabOpener {
     nonisolated func openNewTab(with urls: [URL]) {
         MainActor.assumeIsolated {
             guard let window = lastActiveWindow else {
+                var tabs: [TabModel] = []
                 for url in urls {
-                    if let tab = LBTab.open() {
+                    if let tab = TabModel() {
                         tab.load(url)
-                        tabsAwaitingWindow.append((tab, true))
+                        tabs.append(tab)
                     }
                 }
-                openWindow?()
+                openTabsWithoutWindow(tabs)
                 return
             }
             if urls.isEmpty {
@@ -250,13 +512,19 @@ final class BrowserController: NSObject, LBTabOpener {
 
     nonisolated func activateOrOpenTab(with url: URL) {
         MainActor.assumeIsolated {
-            for window in windows.compactMap(\.model) {
+            for window in allWindows {
                 if let tab = window.tabs.first(where: { $0.url == url }) {
                     window.select(tab)
                     return
                 }
             }
             openNewTab(with: [url])
+        }
+    }
+
+    nonisolated func openWindow(with tabs: [LBTab], placement: LBWindowPlacement?) {
+        MainActor.assumeIsolated {
+            openWindow(with: tabs.map { TabModel(tab: $0) }, placement: placement)
         }
     }
 }

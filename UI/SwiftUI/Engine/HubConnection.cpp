@@ -133,7 +133,7 @@ void SwiftUIHubConnection::view_leave_tooltip_area(u64 view_id)
         view->did_change_tooltip({});
 }
 
-// FIXME: Private browsing comes with private windows (LAD-16). Until then, what asks for one opens a normal tab.
+// FIXME: Private browsing comes with private windows (LAD-16). Until then, what asks for one opens a normal window.
 void SwiftUIHubConnection::app_open_new_tab(Vector<URL::URL> urls)
 {
     if (on_open_new_tab)
@@ -142,7 +142,8 @@ void SwiftUIHubConnection::app_open_new_tab(Vector<URL::URL> urls)
 
 void SwiftUIHubConnection::app_open_new_window(Vector<URL::URL> urls, WebView::IsPrivate)
 {
-    app_open_new_tab(move(urls));
+    if (on_open_new_window)
+        on_open_new_window(move(urls));
 }
 
 void SwiftUIHubConnection::app_open_url_in_new_tab(URL::URL url, Web::HTML::ActivateTab activate_tab, Optional<u64> source_view_id, WebView::IsPrivate)
@@ -153,8 +154,8 @@ void SwiftUIHubConnection::app_open_url_in_new_tab(URL::URL url, Web::HTML::Acti
 
 void SwiftUIHubConnection::app_open_url_in_new_window(URL::URL url, WebView::IsPrivate)
 {
-    if (on_open_url_in_new_tab)
-        on_open_url_in_new_tab(move(url), {}, Web::HTML::ActivateTab::Yes);
+    if (on_open_new_window)
+        on_open_new_window({ move(url) });
 }
 
 void SwiftUIHubConnection::app_open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, Optional<u64> source_view_id, WebView::IsPrivate)
@@ -165,8 +166,8 @@ void SwiftUIHubConnection::app_open_navigation_in_new_tab(Web::HTML::PreparedNav
 
 void SwiftUIHubConnection::app_open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor navigation, WebView::IsPrivate)
 {
-    if (on_open_navigation_in_new_tab)
-        on_open_navigation_in_new_tab(move(navigation), {}, Web::HTML::ActivateTab::Yes);
+    if (on_open_navigation_in_new_window)
+        on_open_navigation_in_new_window(move(navigation));
 }
 
 void SwiftUIHubConnection::app_open_urls_in_new_tabs(Vector<URL::URL> urls)
@@ -192,13 +193,32 @@ void SwiftUIHubConnection::app_open_view_in_new_tab(u64 view_id, Optional<u64> s
         async_destroy_view(view_id);
 }
 
-void SwiftUIHubConnection::view_open_new_view(u64 view_id, u64 new_view_id, Hub::ViewState, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints)
+void SwiftUIHubConnection::view_open_new_view(u64 view_id, u64 new_view_id, Hub::ViewState, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints hints)
 {
-    // FIXME: A page can ask for a popup window of a size and place of its choosing (hints), once the app has windows.
     if (auto* view = SwiftUIView::find(view_id); view && view->on_open_new_view)
-        view->on_open_new_view(new_view_id, activate_tab);
+        view->on_open_new_view(new_view_id, activate_tab, hints);
     else
         async_destroy_view(new_view_id);
+}
+
+void SwiftUIHubConnection::view_request_before_unload(u64 view_id, u64 answer_id, String)
+{
+    // NB: Without a UI to ask, the page is left, as the Qt frontend does.
+    auto* view = SwiftUIView::find(view_id);
+    if (!view || !view->on_request_before_unload) {
+        async_view_answer(view_id, answer_id, true);
+        return;
+    }
+    view->on_request_before_unload([view_id, answer_id](bool leave) {
+        if (auto* hub = the_if_connected())
+            hub->async_view_answer(view_id, answer_id, leave);
+    });
+}
+
+void SwiftUIHubConnection::view_close_preflight_finished(u64 view_id, u64 request_id, bool may_close)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_finish_close_preflight(request_id, may_close);
 }
 
 void SwiftUIHubConnection::view_activate_tab(u64 view_id)

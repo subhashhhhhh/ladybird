@@ -145,7 +145,11 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     if (tab == _tab)
         return;
     [self detachFromTab];
+    // A tab moved to another window leaves the page view that showed it there.
+    if (auto* other = tab.pageView; other && other != self)
+        [other releaseTab];
     _tab = tab;
+    tab.pageView = self;
     _hasPresentedFrame = NO;
     _visible = NO;
     _viewportSize = NSZeroSize;
@@ -189,8 +193,20 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
     [self notifyFrameChange];
 }
 
+// Lets go of the tab, which another page view now shows.
+- (void)releaseTab
+{
+    [self detachFromTab];
+    _tab = nil;
+    _hasPresentedFrame = NO;
+    [self updateHostLayer];
+    [self notifyFrameChange];
+}
+
 - (void)detachFromTab
 {
+    if (_tab.pageView == self)
+        _tab.pageView = nil;
     if (auto* view = _tab.engineView) {
         view->on_remote_layer_change = nullptr;
         view->on_frame_presented = nullptr;

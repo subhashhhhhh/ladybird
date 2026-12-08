@@ -102,6 +102,10 @@ SwiftUIView::SwiftUIView(u64 view_id, Hub::ViewState state)
 SwiftUIView::~SwiftUIView()
 {
     s_views.remove(m_view_id);
+    // A page that is gone can't keep its window open.
+    auto pending_close_preflights = move(m_pending_close_preflights);
+    for (auto& [request_id, on_complete] : pending_close_preflights)
+        on_complete(true);
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_destroy_view(m_view_id);
 }
@@ -163,6 +167,33 @@ void SwiftUIView::reset_zoom()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_reset_zoom(m_view_id);
+}
+
+bool SwiftUIView::needs_beforeunload_check() const
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub)
+        return false;
+    auto response = hub->try_view_needs_beforeunload_check(m_view_id);
+    return !response.is_error() && response.value();
+}
+
+void SwiftUIView::request_close_preflight(Function<void(bool may_close)> on_complete)
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub) {
+        on_complete(true);
+        return;
+    }
+    auto request_id = m_next_request_id++;
+    m_pending_close_preflights.set(request_id, move(on_complete));
+    hub->async_view_request_close_preflight(m_view_id, request_id);
+}
+
+void SwiftUIView::did_finish_close_preflight(u64 request_id, bool may_close)
+{
+    if (auto on_complete = m_pending_close_preflights.take(request_id); on_complete.has_value())
+        (*on_complete)(may_close);
 }
 
 void SwiftUIView::request_remote_layer()

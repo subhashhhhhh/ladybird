@@ -9,10 +9,18 @@ import SwiftUI
 
 @main
 struct LadybirdApp: App {
+    @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
+
     init() {
         // NB: Otherwise AppKit takes each command-line argument that isn't an option, such as a URL to open, for a file to
         //     open, and SwiftUI then shows no window at launch. The Hub gets the URLs (LBHub.launch) and resolves them.
-        UserDefaults.standard.register(defaults: ["NSTreatUnknownArgumentsAsOpen": "NO"])
+        // The windows come back through session restore (LAD-17), not through AppKit's window restoration, which would
+        // bring back empty windows next to the ones the launch opens.
+        UserDefaults.standard.register(defaults: [
+            "NSTreatUnknownArgumentsAsOpen": "NO",
+            "ApplePersistenceIgnoreState": true,
+            "NSQuitAlwaysKeepsWindows": false,
+        ])
         LBEnvironment.initializePlatform()
         // Blocks until the Hub answers, as the Qt frontend does before showing anything. The window says how it went.
         LBHub.launch()
@@ -40,6 +48,8 @@ private struct TabCommands: Commands {
             Button("New Tab") { window?.composeNewTab() }
                 .keyboardShortcut("t")
                 .disabled(window == nil)
+            Button("New Window") { BrowserController.shared.openNewWindow() }
+                .keyboardShortcut("n")
             Button("Open Location…") { window?.focusAddressField() }
                 .keyboardShortcut("l")
                 .disabled(window == nil)
@@ -48,13 +58,16 @@ private struct TabCommands: Commands {
             Button("Close Tab") {
                 guard let window else { return }
                 if let tab = window.selectedTab {
-                    window.close(tab)
+                    window.closeAskingPage(tab)
                 } else {
-                    NSApp.keyWindow?.performClose(nil)
+                    window.requestWindowClose()
                 }
             }
             .keyboardShortcut("w")
             .disabled(window == nil)
+            Button("Close Window") { window?.requestWindowClose() }
+                .keyboardShortcut("w", modifiers: [.command, .shift])
+                .disabled(window == nil)
         }
         CommandGroup(before: .toolbar) {
             Button("Reload Page") { window?.selectedTab?.reload() }
@@ -83,8 +96,28 @@ private struct TabCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command)
             }
             Divider()
+            Button("Move Tab to New Window") {
+                if let tab = window?.selectedTab {
+                    BrowserController.shared.moveToNewWindow(tab)
+                }
+            }
+            .disabled(window?.selectedTab == nil)
             Button("Clear Tabs") { window?.closeUnpinnedTabs() }
                 .disabled(window?.tabs.isEmpty ?? true)
+        }
+    }
+}
+
+// Before the app quits, pages that listen for beforeunload may ask the user, window by window, as in the Qt frontend.
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            let controller = BrowserController.shared
+            guard controller.anyPageNeedsBeforeUnloadCheck else { return .terminateNow }
+            controller.runQuitPreflight { approved in
+                NSApp.reply(toApplicationShouldTerminate: approved)
+            }
+            return .terminateLater
         }
     }
 }

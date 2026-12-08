@@ -147,6 +147,26 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
         if (auto* ns_url = to_ns_url(url))
             [s_tab_opener activateOrOpenTabWithURL:ns_url];
     };
+    connection.on_open_new_window = [](Vector<URL::URL> urls) {
+        if (!s_tab_opener)
+            return;
+        auto* tabs = [NSMutableArray<LBTab*> array];
+        for (auto const& url : urls) {
+            if (auto* tab = [LBTab openTab]) {
+                tab.engineView->load(url);
+                [tabs addObject:tab];
+            }
+        }
+        [s_tab_opener openWindowWithTabs:tabs placement:nil];
+    };
+    connection.on_open_navigation_in_new_window = [](Web::HTML::PreparedNavigationDescriptor navigation) {
+        if (!s_tab_opener)
+            return;
+        if (auto* tab = [LBTab openTab]) {
+            tab.engineView->load(move(navigation));
+            [s_tab_opener openWindowWithTabs:@[ tab ] placement:nil];
+        }
+    };
 }
 
 + (nullable id<LBTabOpener>)tabOpener
@@ -167,12 +187,12 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
         return s_hub_state;
 
     // AppKit reads its own options (-NSDocumentRevisionsDebugMode YES, -ApplePersistenceIgnoreState YES, ...) from argv
-    // too. The Hub would take them for URLs.
+    // too, as are the app's own defaults (-LadybirdShowEngineStatus YES). The Hub would take them for URLs.
     Vector<ByteString> arguments;
     auto* process_arguments = [[NSProcessInfo processInfo] arguments];
     for (NSUInteger i = 1; i < process_arguments.count; ++i) {
         NSString* argument = process_arguments[i];
-        if ([argument hasPrefix:@"-NS"] || [argument hasPrefix:@"-Apple"]) {
+        if ([argument hasPrefix:@"-NS"] || [argument hasPrefix:@"-Apple"] || [argument hasPrefix:@"-Ladybird"]) {
             ++i;
             continue;
         }
