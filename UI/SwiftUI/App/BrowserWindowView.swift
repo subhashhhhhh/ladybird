@@ -952,6 +952,23 @@ private struct PageStatusIcon: View {
 }
 
 // Tells when the pointer enters and leaves its frame, and shows a menu on a right click (or a Control-click) there.
+// What the last right click found, and the last item of a row's menu that ran, for the tester's checks: the status
+// panel shows it (-LadybirdShowEngineStatus YES), and -LadybirdLogRightClicks YES logs it too.
+@Observable
+@MainActor
+final class RightClickDiagnostics {
+    static let shared = RightClickDiagnostics()
+    private(set) var last = "none"
+
+    static func record(_ text: String) {
+        shared.last = text
+        if UserDefaults.standard.bool(forKey: "LadybirdLogRightClicks") {
+            NSLog("Ladybird right click: %@", text)
+            FileHandle.standardError.write(Data("Ladybird right click: \(text)\n".utf8))
+        }
+    }
+}
+
 private struct RowMouseView: NSViewRepresentable {
     struct MenuItem {
         var title: String
@@ -1001,6 +1018,7 @@ private struct RowMouseView: NSViewRepresentable {
 
         private static func startMonitoring() {
             guard monitor == nil else { return }
+            RightClickDiagnostics.record("monitor installed")
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
                 let isRightClick = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
                 guard isRightClick else { return event }
@@ -1020,15 +1038,14 @@ private struct RowMouseView: NSViewRepresentable {
         //     views of a tile are). A click on the page, or on what SwiftUI keeps alive unseen, doesn't count. Of those
         //     left, the smallest is the one most in front.
         private static func view(under event: NSEvent) -> TrackingView? {
-            let logs = UserDefaults.standard.bool(forKey: "LadybirdLogRightClicks")
             views.removeAll { $0.view == nil }
             guard let window = event.window, let contentView = window.contentView else {
-                if logs { NSLog("Ladybird right click: no window (%@)", String(describing: event.window)) }
+                RightClickDiagnostics.record("no window")
                 return nil
             }
             let pointInSuperview = contentView.superview.map { $0.convert(event.locationInWindow, from: nil) } ?? event.locationInWindow
             guard let hit = contentView.hitTest(pointInSuperview) else {
-                if logs { NSLog("Ladybird right click: nothing hit at %@ in window %@", NSStringFromPoint(event.locationInWindow), window.title) }
+                RightClickDiagnostics.record("nothing hit at \(event.locationInWindow)")
                 return nil
             }
             var chain: [String] = []
@@ -1036,7 +1053,7 @@ private struct RowMouseView: NSViewRepresentable {
             while let current = ancestor {
                 chain.append(String(describing: type(of: current)))
                 if current is LBPageView {
-                    if logs { NSLog("Ladybird right click: the page at %@, hit %@", NSStringFromPoint(event.locationInWindow), chain.joined(separator: " < ")) }
+                    RightClickDiagnostics.record("the page at \(event.locationInWindow), hit \(chain.joined(separator: " < "))")
                     return nil
                 }
                 ancestor = current.superview
@@ -1053,10 +1070,7 @@ private struct RowMouseView: NSViewRepresentable {
                     best = view
                 }
             }
-            if logs {
-                NSLog("Ladybird right click at %@: hit %@; %d views under the point; menu %@", NSStringFromPoint(event.locationInWindow), chain.prefix(6).joined(separator: " < "), candidates,
-                    best.map { $0.menuItems.map(\.title).joined(separator: ", ") } ?? "none")
-            }
+            RightClickDiagnostics.record("at \(event.locationInWindow): hit \(chain.prefix(6).joined(separator: " < ")); \(candidates) under the point; menu \(best.map { $0.menuItems.compactMap { $0.action == nil ? nil : $0.title }.joined(separator: ", ") } ?? "none")")
             return best
         }
 
@@ -1121,7 +1135,11 @@ private struct RowMouseView: NSViewRepresentable {
                     continue
                 }
                 let menuItem = NSMenuItem(title: item.title, action: #selector(MenuAction.runAction), keyEquivalent: "")
-                let target = MenuAction(action)
+                let title = item.title
+                let target = MenuAction {
+                    RightClickDiagnostics.record("ran \(title)")
+                    action()
+                }
                 menuItem.target = target
                 menuItem.representedObject = target
                 menu.addItem(menuItem)
@@ -1329,6 +1347,9 @@ private struct EngineStatusPanel: View {
             // The Space the window shows (LAD-47), and how many tabs its list has.
             Text(verbatim: spaceState)
                 .accessibilityIdentifier("space-state")
+            // What the last right click in the sidebar found (LAD-48).
+            Text(verbatim: "right click: \(RightClickDiagnostics.shared.last)")
+                .accessibilityIdentifier("right-click-state")
             if let tab {
                 TabStatusView(tab: tab, window: window)
             }
