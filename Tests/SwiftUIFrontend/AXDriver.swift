@@ -184,6 +184,34 @@ switch command {
 case "read":
     guard args.count == 4 else { fail("read <identifier>", 2) }
     print(text(element(args[3])))
+case "tree", "tree-press":
+    // tree <identifier>: every element under it, one line each: depth, role, then title/description/value in quotes.
+    // tree-press <identifier> <role> <name>: presses the first element under it with that role whose title,
+    // description or value is that name. For page content, which carries no identifiers.
+    guard (command == "tree" && args.count == 4) || (command == "tree-press" && args.count == 6) else { fail("tree <identifier> | tree-press <identifier> <role> <name>", 2) }
+    let root = element(args[3])
+    func name(_ e: AXUIElement) -> [String] {
+        [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { attribute(e, $0) as? String }.filter { !$0.isEmpty }
+    }
+    var found: AXUIElement?
+    func walk(_ e: AXUIElement, _ depth: Int) {
+        guard depth < 40, found == nil else { return }
+        let role = attribute(e, kAXRoleAttribute) as? String ?? "?"
+        if command == "tree" {
+            print(String(repeating: "  ", count: depth) + role + name(e).map { " \"\($0.replacingOccurrences(of: "\n", with: " "))\"" }.joined())
+        } else if depth > 0 && role == args[4] && name(e).contains(args[5]) {
+            found = e; return
+        }
+        for c in children(e) { walk(c, depth + 1) }
+    }
+    walk(root, 0)
+    if command == "tree-press" {
+        guard let target = found else { fail("no \(args[4]) named \(args[5]) under \(args[3])") }
+        acting {
+            let result = AXUIElementPerformAction(target, kAXPressAction as CFString)
+            if result != .success { fail("could not press: \(result.rawValue)") }
+        }
+    }
 case "selection":
     // The selected text of a field (an inline completion shows selected).
     guard args.count == 4 else { fail("selection <identifier>", 2) }

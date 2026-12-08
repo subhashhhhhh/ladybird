@@ -283,7 +283,21 @@ addEventListener('click', e => {
 });
 </script></body></html>"""
 
+# /a11y.html: one of each kind of node, for the page's accessibility tree; the button reports its click and renames
+# itself; text appears after a second; hidden content must not show.
+A11Y_PAGE = """<!DOCTYPE html><html lang=en><head><meta charset=utf-8><title>Accessible</title></head><body>
+<h1>Hello heading</h1><p>Some text here.</p><a href="/b.html">A link</a>
+<button id=b onclick="this.textContent = 'Done'; fetch('/event?kind=click&id=b&v=1'); document.getElementById('live').textContent = 'Saved now'">Press me</button>
+<input aria-label="Name field"><label><input type=checkbox> Agree</label>
+<img src="/red.png" alt="Red square" width=20 height=20>
+<ul><li>First item</li><li>Second item</li></ul>
+<div style="display:none">Hidden by CSS</div><div aria-hidden="true">Hidden by ARIA</div>
+<div id=live aria-live="polite"></div><div id=later></div>
+<script>setTimeout(() => { document.getElementById('later').textContent = 'Added later'; }, 1000)</script>
+</body></html>"""
+
 PAGES = {
+    "/a11y.html": A11Y_PAGE,
     # A French page and an English one, for translation.
     "/fr.html": '<!DOCTYPE html><html lang="fr"><head><meta charset=utf-8><title>Page en français</title></head><body><p>Bonjour tout le monde. Ceci est une page écrite en français, avec plusieurs phrases pour que la langue soit claire.</p></body></html>',
     "/en.html": '<!DOCTYPE html><html lang="en"><head><meta charset=utf-8><title>English page</title></head><body><p>Hello everyone. This page is written in English, with a few sentences so the language is clear.</p></body></html>',
