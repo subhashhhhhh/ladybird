@@ -23,14 +23,18 @@ struct LadybirdApp: App {
         ])
         LBEnvironment.initializePlatform()
         // Blocks until the Hub answers, as the Qt frontend does before showing anything. The window says how it went.
-        LBHub.launch()
+        // A Hub that ends before answering found a browser already running with this profile, and gave it what this
+        // launch asked for (URLs, --new-window). There is nothing left to do, so the app ends with the Hub's status, as
+        // the Qt frontend does.
+        if LBHub.launch() == .ended {
+            exit(LBHub.exitStatus)
+        }
         BrowserController.shared.install()
     }
 
     var body: some Scene {
         WindowGroup(id: "browser") {
             BrowserWindowView()
-                .frame(minWidth: 640, minHeight: 400)
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
@@ -50,6 +54,8 @@ private struct TabCommands: Commands {
                 .disabled(window == nil)
             Button("New Window") { BrowserController.shared.openNewWindow() }
                 .keyboardShortcut("n")
+            Button("New Private Window") { BrowserController.shared.openNewWindow(isPrivate: true) }
+                .keyboardShortcut("n", modifiers: [.command, .shift])
             Button("Open Location…") { window?.focusAddressField() }
                 .keyboardShortcut("l")
                 .disabled(window == nil)
@@ -109,15 +115,35 @@ private struct TabCommands: Commands {
 }
 
 // Before the app quits, pages that listen for beforeunload may ask the user, window by window, as in the Qt frontend.
+// Then every page is closed, as when its tab closes.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
             let controller = BrowserController.shared
-            guard controller.anyPageNeedsBeforeUnloadCheck else { return .terminateNow }
+            guard controller.anyPageNeedsBeforeUnloadCheck else {
+                return closePagesAndTerminate(controller)
+            }
             controller.runQuitPreflight { approved in
-                NSApp.reply(toApplicationShouldTerminate: approved)
+                guard approved else {
+                    NSApp.reply(toApplicationShouldTerminate: false)
+                    return
+                }
+                // NB: Not from inside the page's reply.
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { _ = self.closePagesAndTerminate(controller, replying: true) }
+                }
             }
             return .terminateLater
         }
+    }
+
+    // NB: Each page is asked to unload as its view closes. The Hub finishes those closes on its own.
+    @MainActor
+    private func closePagesAndTerminate(_ controller: BrowserController, replying: Bool = false) -> NSApplication.TerminateReply {
+        _ = controller.closeAllPages()
+        if replying {
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateNow
     }
 }

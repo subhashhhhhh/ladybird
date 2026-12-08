@@ -37,14 +37,15 @@ public:
     // The Hub asks the app to open tabs: for a link opened in a new tab or window, a page's window.open(), URLs opened
     // from elsewhere, or a new tab with URLs (an empty list for a blank one). A source view is the tab the request came
     // from, whose window the new tab goes in.
-    Function<void(u64 view_id, Optional<u64> source_view_id, Web::HTML::ActivateTab)> on_open_view_in_new_tab;
-    Function<void(URL::URL, Optional<u64> source_view_id, Web::HTML::ActivateTab)> on_open_url_in_new_tab;
-    Function<void(Web::HTML::PreparedNavigationDescriptor, Optional<u64> source_view_id, Web::HTML::ActivateTab)> on_open_navigation_in_new_tab;
+    // Each says whether what it opens is private.
+    Function<void(u64 view_id, Optional<u64> source_view_id, Web::HTML::ActivateTab, WebView::IsPrivate)> on_open_view_in_new_tab;
+    Function<void(URL::URL, Optional<u64> source_view_id, Web::HTML::ActivateTab, WebView::IsPrivate)> on_open_url_in_new_tab;
+    Function<void(Web::HTML::PreparedNavigationDescriptor, Optional<u64> source_view_id, Web::HTML::ActivateTab, WebView::IsPrivate)> on_open_navigation_in_new_tab;
     Function<void(Vector<URL::URL>)> on_open_new_tab;
     Function<void(URL::URL)> on_activate_or_open_tab_with_url;
     // A new window with a tab for each URL (with none, the new tab page), or with a page's navigation.
-    Function<void(Vector<URL::URL>)> on_open_new_window;
-    Function<void(Web::HTML::PreparedNavigationDescriptor)> on_open_navigation_in_new_window;
+    Function<void(Vector<URL::URL>, WebView::IsPrivate)> on_open_new_window;
+    Function<void(Web::HTML::PreparedNavigationDescriptor, WebView::IsPrivate)> on_open_navigation_in_new_window;
 
     // The names of the messages that arrived with no handler, in the order they first arrived.
     Vector<StringView> const& ignored_message_names() const { return m_ignored_message_names; }

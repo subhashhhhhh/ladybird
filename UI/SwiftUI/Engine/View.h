@@ -42,17 +42,25 @@ public:
         double maximum_frames_per_second { 60 };
         Optional<u64> display_id;
         bool websites_prefer_dark { false };
+        // A private view keeps its cookies, storage and history apart, and they go when the private session ends.
+        bool is_private { false };
     };
 
     // Asks the Hub for a new tab view. Fails if the Hub is not connected or refuses.
     static ErrorOr<NonnullOwnPtr<SwiftUIView>> create(DisplayMetadata const&);
     // Takes on a view the Hub opened itself, as for a page's window.open().
-    static ErrorOr<NonnullOwnPtr<SwiftUIView>> adopt(u64 view_id, bool websites_prefer_dark);
+    static ErrorOr<NonnullOwnPtr<SwiftUIView>> adopt(u64 view_id, bool websites_prefer_dark, bool is_private);
     ~SwiftUIView();
 
     static SwiftUIView* find(u64 view_id);
 
+    // Closes the view: the Hub destroys its page at once, so the page stops running, and the view is freed on the next
+    // turn of the event loop. A view can be closed from inside one of its own callbacks (a page's window.close(), or a
+    // key it didn't use that closes its window), which must not be destroyed while they run.
+    static void close(OwnPtr<SwiftUIView>);
+
     u64 view_id() const { return m_view_id; }
+    bool is_private() const { return m_is_private; }
     Hub::ViewState const& state() const { return m_state; }
     RefPtr<Gfx::Bitmap const> favicon() const { return m_favicon; }
 
@@ -98,7 +106,8 @@ public:
 
     // What the page asks of its tab. A page can open a view of its own (window.open), which the UI shows in a new tab
     // or closes; ask to be shown, as with a notification's click; or ask to close, as with window.close().
-    // A popup (window.open with a size or position) comes with hints of where to put its window.
+    // A popup (window.open with a size or position) comes with hints of where to put its window. The new view is as
+    // private as this one.
     Function<void(u64 new_view_id, Web::HTML::ActivateTab, Web::HTML::WebViewHints const&)> on_open_new_view;
     Function<void()> on_activate_tab;
     Function<void()> on_close_request;
@@ -150,11 +159,13 @@ public:
     void did_finish_close_preflight(u64 request_id, bool may_close);
 
 private:
-    SwiftUIView(u64 view_id, Hub::ViewState);
+    SwiftUIView(u64 view_id, Hub::ViewState, bool is_private);
 
     void notify_change();
 
     u64 m_view_id { 0 };
+    bool m_is_private { false };
+    bool m_is_closed { false };
     Hub::ViewState m_state;
     RefPtr<Gfx::Bitmap const> m_favicon;
     u32 m_remote_layer_context_id { 0 };

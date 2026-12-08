@@ -18,17 +18,26 @@ struct BrowserWindowView: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        HStack(spacing: 0) {
-            SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
-                .frame(width: 240)
+        Group {
+            if window.isPopup {
+                PopupContent(tab: window.selectedTab, frameModel: frameModel)
+                    .frame(minWidth: 100, minHeight: 100)
+            } else {
+                HStack(spacing: 0) {
+                    SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
+                        .frame(width: 240)
 
-            PageCard(tab: window.selectedTab, frameModel: frameModel)
-                .padding([.top, .bottom, .trailing], 8)
+                    PageCard(tab: window.selectedTab, frameModel: frameModel)
+                        .padding([.top, .bottom, .trailing], 8)
+                }
+                .frame(minWidth: 640, minHeight: 400)
+            }
         }
-        .background(Color(red: 0.16, green: 0.35, blue: 0.27))
+        // NB: A private window is purple, so it can't be taken for a normal one.
+        .background(window.isPrivate ? Color(red: 0.25, green: 0.15, blue: 0.38) : Color(red: 0.16, green: 0.35, blue: 0.27))
         .ignoresSafeArea()
         // The title bar is hidden, but the Window menu, Mission Control and the Dock still show the window's title.
-        .navigationTitle(window.selectedTab?.displayTitle ?? "Ladybird")
+        .navigationTitle(windowTitle)
         .focusedSceneValue(\.browserWindow, window)
         .background(WindowActivityObserver(window: window))
         .alert(
@@ -60,6 +69,12 @@ struct BrowserWindowView: View {
         }
     }
 
+    // As the Qt frontend titles its windows, a private one says so.
+    private var windowTitle: String {
+        let title = window.selectedTab?.displayTitle ?? "Ladybird"
+        return window.isPrivate ? "\(title) (Private)" : title
+    }
+
     // The first window opens a tab for each URL the app was launched with, and shows the first, as the Qt frontend
     // does. Until the profile's first run is complete, the Hub puts about:welcome first: it then waits in its own tab,
     // and the first URL the user asked for is shown.
@@ -72,6 +87,8 @@ struct BrowserWindowView: View {
             return
         }
         Once.done = true
+        // NB: --new-window --private makes the first window private.
+        window.isPrivate = LBHub.initialWindowIsPrivate
         let urls = LBHub.initialURLs
         let shown = urls.firstIndex { $0.absoluteString != "about:welcome" } ?? 0
         for (index, url) in urls.enumerated() {
@@ -79,6 +96,36 @@ struct BrowserWindowView: View {
         }
         if urls.isEmpty {
             window.composeNewTab()
+        }
+    }
+}
+
+// A popup's window, as Arc and Chrome show one: its page under a strip with the site, which can't be edited, so the user
+// can tell where it comes from.
+private struct PopupContent: View {
+    let tab: TabModel?
+    let frameModel: PageFrameModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                // Leaves room for the window's close, minimize and zoom buttons.
+                Spacer().frame(width: 70)
+                if tab?.url?.scheme == "https" {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 9))
+                        .accessibilityLabel("Secure")
+                }
+                Text(verbatim: tab?.siteForDisplay ?? "")
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .accessibilityIdentifier("popup-site")
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.white.opacity(0.8))
+            .frame(height: WindowModel.popupStripHeight)
+            PageView(tab: tab, frameModel: frameModel, cornerRadius: 0)
         }
     }
 }
@@ -166,7 +213,20 @@ private struct SidebarView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Leaves room for the window's close, minimize and zoom buttons, which sit over the sidebar.
-            Color.clear.frame(height: 28)
+            HStack {
+                Spacer()
+                if window.isPrivate {
+                    Label("Private", systemImage: "eyeglasses")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(.white.opacity(0.15), in: Capsule())
+                        .help("Private window: its cookies, storage and history are forgotten when it closes")
+                        .accessibilityIdentifier("private-window-badge")
+                }
+            }
+            .frame(height: 28)
 
             HStack(spacing: 4) {
                 Button { tab?.goBack() } label: { Image(systemName: "chevron.left") }
@@ -317,11 +377,6 @@ private struct TabListView: View {
                     ForEach(window.tabs) { tab in
                         TabRow(tab: tab, isSelected: tab.id == window.selectedTabID, select: { window.select(tab) }, close: { window.closeAskingPage(tab) })
                             .itemProvider { TabDragItem.itemProvider(for: tab) }
-                            .contextMenu {
-                                Button("Move to New Window") { BrowserController.shared.moveToNewWindow(tab) }
-                                Divider()
-                                Button("Close Tab") { window.closeAskingPage(tab) }
-                            }
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
                             .listRowBackground(Color.clear)
@@ -387,7 +442,13 @@ private struct TabRow: View {
         .background(isSelected ? .white.opacity(0.18) : (isHovered ? .white.opacity(0.08) : .clear), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
-        .onHover { isHovered = $0 }
+        // NB: In a List, SwiftUI's own hover and context menu don't see the pointer reliably, so an AppKit view tracks
+        //     both. It takes only right clicks, and lets every other click through to the row.
+        .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: [
+            .init(title: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) },
+            .separator,
+            .init(title: "Close Tab", action: close),
+        ]))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(tab.displayTitle)
         .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
@@ -423,6 +484,131 @@ private struct PageStatusIcon: View {
             }
         }
         .frame(width: 16, height: 16)
+    }
+}
+
+// Tells when the pointer enters and leaves its frame, and shows a menu on a right click (or a Control-click) there.
+private struct RowMouseView: NSViewRepresentable {
+    struct MenuItem {
+        var title: String
+        var action: (() -> Void)?
+
+        init(title: String, action: @escaping () -> Void) {
+            self.title = title
+            self.action = action
+        }
+
+        private init() {
+            title = ""
+            action = nil
+        }
+
+        static let separator = MenuItem()
+    }
+
+    let onHover: (Bool) -> Void
+    let menuItems: [MenuItem]
+
+    func makeNSView(context: Context) -> TrackingView {
+        let view = TrackingView()
+        view.onHover = onHover
+        view.menuItems = menuItems
+        return view
+    }
+
+    func updateNSView(_ view: TrackingView, context: Context) {
+        view.onHover = onHover
+        view.menuItems = menuItems
+    }
+
+    final class TrackingView: NSView {
+        var onHover: ((Bool) -> Void)?
+        var menuItems: [MenuItem] = []
+        private var trackingArea: NSTrackingArea?
+        private var isInside = false
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let trackingArea {
+                removeTrackingArea(trackingArea)
+            }
+            let area = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeAlways, .inVisibleRect], owner: self, userInfo: nil)
+            addTrackingArea(area)
+            trackingArea = area
+            // NB: A row that scrolls or appears under a still pointer gets no enter event, so it asks where the pointer is.
+            if let window {
+                let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                setInside(bounds.contains(point))
+            }
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            setInside(true)
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            setInside(false)
+        }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil {
+                setInside(false)
+            }
+        }
+
+        private func setInside(_ inside: Bool) {
+            guard inside != isInside else { return }
+            isInside = inside
+            onHover?(inside)
+        }
+
+        // Only right clicks stop here. Everything else, including the accessibility tree, goes to the row under it.
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent else { return nil }
+            let isRightClick = event.type == .rightMouseDown || event.type == .rightMouseUp
+                || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            return isRightClick && frame.contains(point) ? self : nil
+        }
+
+        override func isAccessibilityElement() -> Bool {
+            false
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            // A Control-click.
+            if let menu = menu(for: event) {
+                NSMenu.popUpContextMenu(menu, with: event, for: self)
+            }
+        }
+
+        override func menu(for event: NSEvent) -> NSMenu? {
+            let menu = NSMenu()
+            for item in menuItems {
+                guard let action = item.action else {
+                    menu.addItem(.separator())
+                    continue
+                }
+                let menuItem = NSMenuItem(title: item.title, action: #selector(MenuAction.runAction), keyEquivalent: "")
+                let target = MenuAction(action)
+                menuItem.target = target
+                menuItem.representedObject = target
+                menu.addItem(menuItem)
+            }
+            return menu
+        }
+    }
+
+    final class MenuAction: NSObject {
+        let action: () -> Void
+
+        init(_ action: @escaping () -> Void) {
+            self.action = action
+        }
+
+        @objc func runAction() {
+            action()
+        }
     }
 }
 
@@ -526,8 +712,7 @@ private struct HubStatusView: View {
         case .connected:
             return "Hub: connected, pid \(LBHub.processIdentifier)"
         case .ended:
-            // FIXME: The Qt frontend ends the app here, as another Ladybird took over. Do the same once this app is the
-            //        browser people use; until then, saying so is more useful than vanishing.
+            // NB: The app ends at launch when this happens (LadybirdApp.init), so a window never shows it.
             return "Hub: ended with status \(LBHub.exitStatus). Is another Ladybird using this profile?"
         case .failed:
             return "Hub: failed to start: \(LBHub.failureReason ?? "unknown reason")"

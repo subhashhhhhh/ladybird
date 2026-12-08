@@ -56,7 +56,7 @@ ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::create(DisplayMetadata const& m
         return Error::from_string_literal("The Hub is not connected");
 
     auto response = hub->create_view({
-        .is_private = WebView::IsPrivate::No,
+        .is_private = metadata.is_private ? WebView::IsPrivate::Yes : WebView::IsPrivate::No,
         .device_pixel_ratio = metadata.device_pixel_ratio,
         .maximum_frames_per_second = metadata.maximum_frames_per_second,
         .display_id = metadata.display_id,
@@ -70,10 +70,10 @@ ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::create(DisplayMetadata const& m
     if (response.view_id() == 0)
         return Error::from_string_literal("The Hub could not open a view");
 
-    return adopt_nonnull_own_or_enomem(new (nothrow) SwiftUIView(response.view_id(), response.take_state()));
+    return adopt_nonnull_own_or_enomem(new (nothrow) SwiftUIView(response.view_id(), response.take_state(), metadata.is_private));
 }
 
-ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::adopt(u64 view_id, bool websites_prefer_dark)
+ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::adopt(u64 view_id, bool websites_prefer_dark, bool is_private)
 {
     auto* hub = SwiftUIHubConnection::the_if_connected();
     if (!hub)
@@ -85,15 +85,16 @@ ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::adopt(u64 view_id, bool website
     if (state.is_error())
         return Error::from_string_literal("The Hub did not describe the view");
 
-    auto view = TRY(adopt_nonnull_own_or_enomem(new (nothrow) SwiftUIView(view_id, state.release_value())));
+    auto view = TRY(adopt_nonnull_own_or_enomem(new (nothrow) SwiftUIView(view_id, state.release_value(), is_private)));
     // NB: The Hub opened the view without knowing what the UI knows of the screens and the theme, as in the Qt frontend.
     hub->async_view_set_system_theme(view_id, TRY(system_theme(websites_prefer_dark)));
     view->update_screen_rects();
     return view;
 }
 
-SwiftUIView::SwiftUIView(u64 view_id, Hub::ViewState state)
+SwiftUIView::SwiftUIView(u64 view_id, Hub::ViewState state, bool is_private)
     : m_view_id(view_id)
+    , m_is_private(is_private)
     , m_state(move(state))
 {
     s_views.set(m_view_id, this);
@@ -106,8 +107,39 @@ SwiftUIView::~SwiftUIView()
     auto pending_close_preflights = move(m_pending_close_preflights);
     for (auto& [request_id, on_complete] : pending_close_preflights)
         on_complete(true);
-    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
         hub->async_destroy_view(m_view_id);
+}
+
+void SwiftUIView::close(OwnPtr<SwiftUIView> view)
+{
+    if (!view)
+        return;
+    view->m_is_closed = true;
+    s_views.remove(view->m_view_id);
+    if (auto* hub = SwiftUIHubConnection::the_if_connected()) {
+        // The page is unloaded first, as when a tab closes in the Qt frontend, so its pagehide and unload handlers run
+        // (and a sendBeacon() in them goes out). The user already agreed to leave it, so it doesn't prompt.
+        hub->async_view_prepare_for_immediate_close(view->m_view_id);
+        hub->async_destroy_view(view->m_view_id);
+    }
+
+    // NB: Clearing a Function while it runs is deferred until it returns; destroying one is not allowed.
+    view->on_change = nullptr;
+    view->on_remote_layer_change = nullptr;
+    view->on_frame_presented = nullptr;
+    view->on_open_new_view = nullptr;
+    view->on_activate_tab = nullptr;
+    view->on_close_request = nullptr;
+    view->on_request_before_unload = nullptr;
+    view->on_unhandled_key_event = nullptr;
+    view->on_cursor_change = nullptr;
+    view->on_tooltip_change = nullptr;
+
+    auto* leaked = view.leak_ptr();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        delete leaked;
+    });
 }
 
 SwiftUIView* SwiftUIView::find(u64 view_id)

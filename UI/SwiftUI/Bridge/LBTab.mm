@@ -99,7 +99,7 @@ static LBWindowPlacement* placement_from_hints(Web::HTML::WebViewHints const& hi
 }
 
 @interface LBTab ()
-- (nullable instancetype)initForNewView;
+- (nullable instancetype)initForNewViewPrivate:(BOOL)isPrivate;
 - (nullable instancetype)initWithView:(OwnPtr<Ladybird::SwiftUIView>)view;
 @end
 
@@ -124,6 +124,11 @@ static bool websites_prefer_dark()
     _pageView = pageView;
 }
 
+- (BOOL)isPrivate
+{
+    return _view && _view->is_private();
+}
+
 - (BOOL)needsBeforeUnloadCheck
 {
     return _view && _view->needs_beforeunload_check();
@@ -142,12 +147,17 @@ static bool websites_prefer_dark()
 
 + (nullable LBTab*)openTab
 {
-    return [[LBTab alloc] initForNewView];
+    return [[LBTab alloc] initForNewViewPrivate:NO];
 }
 
-+ (nullable LBTab*)tabAdoptingViewID:(uint64_t)viewID
++ (nullable LBTab*)openPrivateTab:(BOOL)isPrivate
 {
-    auto view = Ladybird::SwiftUIView::adopt(viewID, websites_prefer_dark());
+    return [[LBTab alloc] initForNewViewPrivate:isPrivate];
+}
+
++ (nullable LBTab*)tabAdoptingViewID:(uint64_t)viewID isPrivate:(BOOL)isPrivate
+{
+    auto view = Ladybird::SwiftUIView::adopt(viewID, websites_prefer_dark(), isPrivate);
     if (view.is_error()) {
         dbgln("SwiftUI: Could not take on view {}: {}", viewID, view.error());
         return nil;
@@ -155,7 +165,7 @@ static bool websites_prefer_dark()
     return [[LBTab alloc] initWithView:view.release_value()];
 }
 
-- (nullable instancetype)initForNewView
+- (nullable instancetype)initForNewViewPrivate:(BOOL)isPrivate
 {
     auto* screen = [NSScreen mainScreen];
     auto dark = websites_prefer_dark();
@@ -166,6 +176,7 @@ static bool websites_prefer_dark()
     if (screen)
         metadata.display_id = [screen.deviceDescription[@"NSScreenNumber"] unsignedLongLongValue];
     metadata.websites_prefer_dark = dark;
+    metadata.is_private = isPrivate;
 
     auto view = Ladybird::SwiftUIView::create(metadata);
     if (view.is_error()) {
@@ -215,14 +226,26 @@ static bool websites_prefer_dark()
     _view->on_open_new_view = [weak_self](u64 new_view_id, Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints const& hints) {
         LBTab* strong_self = weak_self;
         auto* opener = LBHub.tabOpener;
-        auto* tab = opener ? [LBTab tabAdoptingViewID:new_view_id] : nil;
+        // NB: What a private page opens is private too.
+        auto is_private = strong_self && strong_self.isPrivate;
+        auto* tab = opener ? [LBTab tabAdoptingViewID:new_view_id isPrivate:is_private] : nil;
         if (!tab) {
             if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected())
                 hub->async_destroy_view(new_view_id);
             return;
         }
         if (hints.popup) {
-            [opener openWindowWithTabs:@[ tab ] placement:placement_from_hints(hints)];
+            // NB: The popup's page lays out at the size it asked for before its first script runs, not at 0×0 until its
+            //     window shows.
+            auto* opener_view = strong_self.engineView;
+            auto device_pixel_ratio = opener_view ? opener_view->device_pixel_ratio() : (NSScreen.mainScreen.backingScaleFactor ?: 2);
+            if (hints.width.has_value() && hints.width->value() > 0 && hints.height.has_value() && hints.height->value() > 0) {
+                Gfx::IntSize size { static_cast<int>(hints.width->value() * device_pixel_ratio), static_cast<int>(hints.height->value() * device_pixel_ratio) };
+                tab.engineView->set_viewport(size, device_pixel_ratio);
+            } else if (strong_self) {
+                [tab matchViewportOfTab:strong_self];
+            }
+            [opener openWindowWithTabs:@[ tab ] isPrivate:is_private placement:placement_from_hints(hints)];
             return;
         }
         if (strong_self)
@@ -313,8 +336,8 @@ static bool websites_prefer_dark()
 
 - (void)close
 {
-    // NB: Destroying the view tells the Hub to destroy its page, which stops running.
-    _view = nullptr;
+    // NB: The Hub destroys the page now, so it stops running.
+    Ladybird::SwiftUIView::close(move(_view));
 }
 
 - (BOOL)isClosed

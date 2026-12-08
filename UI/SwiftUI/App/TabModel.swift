@@ -25,6 +25,8 @@ final class TabModel: Identifiable {
     private(set) var changeCount = 0
 
     let viewID: UInt64
+    // A private tab's cookies, storage and history stay apart, and go when the private session ends.
+    let isPrivate: Bool
     private let tab: LBTab
     // For the page view, which shows this tab's page.
     var bridgeTab: LBTab? { tab.isClosed ? nil : tab }
@@ -38,8 +40,8 @@ final class TabModel: Identifiable {
     var onBeforeUnloadRequest: ((@escaping (Bool) -> Void) -> Void)?
 
     // A new, blank tab. Nil if the Hub isn't connected.
-    convenience init?() {
-        guard let tab = LBTab.open() else { return nil }
+    convenience init?(isPrivate: Bool = false) {
+        guard let tab = LBTab.openPrivateTab(isPrivate) else { return nil }
         self.init(tab: tab)
     }
 
@@ -47,6 +49,7 @@ final class TabModel: Identifiable {
     init(tab: LBTab) {
         self.tab = tab
         self.viewID = tab.viewID
+        self.isPrivate = tab.isPrivate
         refresh()
         // NB: LBTab calls these on the main thread, from the engine's event loop inside the main run loop.
         tab.onChange = { [weak self] in

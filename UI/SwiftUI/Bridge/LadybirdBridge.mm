@@ -108,27 +108,32 @@ static void open_tab(LBTab* tab, Optional<u64> source_view_id, Web::HTML::Activa
     [s_tab_opener openTab:tab activate:activate_tab == Web::HTML::ActivateTab::Yes sourceViewID:source_view_id.value_or(0)];
 }
 
+static BOOL is_yes(WebView::IsPrivate is_private)
+{
+    return is_private == WebView::IsPrivate::Yes;
+}
+
 // What the Hub asks of the app's tabs goes to the tab opener, which the app sets.
 static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
 {
-    connection.on_open_url_in_new_tab = [](URL::URL url, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab) {
+    connection.on_open_url_in_new_tab = [](URL::URL url, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab, WebView::IsPrivate is_private) {
         if (!s_tab_opener)
             return;
-        if (auto* tab = [LBTab openTab]) {
+        if (auto* tab = [LBTab openPrivateTab:is_yes(is_private)]) {
             tab.engineView->load(url);
             open_tab(tab, source_view_id, activate_tab);
         }
     };
-    connection.on_open_navigation_in_new_tab = [](Web::HTML::PreparedNavigationDescriptor navigation, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab) {
+    connection.on_open_navigation_in_new_tab = [](Web::HTML::PreparedNavigationDescriptor navigation, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab, WebView::IsPrivate is_private) {
         if (!s_tab_opener)
             return;
-        if (auto* tab = [LBTab openTab]) {
+        if (auto* tab = [LBTab openPrivateTab:is_yes(is_private)]) {
             tab.engineView->load(move(navigation));
             open_tab(tab, source_view_id, activate_tab);
         }
     };
-    connection.on_open_view_in_new_tab = [&connection](u64 view_id, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab) {
-        auto* tab = s_tab_opener ? [LBTab tabAdoptingViewID:view_id] : nil;
+    connection.on_open_view_in_new_tab = [&connection](u64 view_id, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab, WebView::IsPrivate is_private) {
+        auto* tab = s_tab_opener ? [LBTab tabAdoptingViewID:view_id isPrivate:is_yes(is_private)] : nil;
         if (!tab) {
             connection.async_destroy_view(view_id);
             return;
@@ -147,24 +152,24 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
         if (auto* ns_url = to_ns_url(url))
             [s_tab_opener activateOrOpenTabWithURL:ns_url];
     };
-    connection.on_open_new_window = [](Vector<URL::URL> urls) {
+    connection.on_open_new_window = [](Vector<URL::URL> urls, WebView::IsPrivate is_private) {
         if (!s_tab_opener)
             return;
         auto* tabs = [NSMutableArray<LBTab*> array];
         for (auto const& url : urls) {
-            if (auto* tab = [LBTab openTab]) {
+            if (auto* tab = [LBTab openPrivateTab:is_yes(is_private)]) {
                 tab.engineView->load(url);
                 [tabs addObject:tab];
             }
         }
-        [s_tab_opener openWindowWithTabs:tabs placement:nil];
+        [s_tab_opener openWindowWithTabs:tabs isPrivate:is_yes(is_private) placement:nil];
     };
-    connection.on_open_navigation_in_new_window = [](Web::HTML::PreparedNavigationDescriptor navigation) {
+    connection.on_open_navigation_in_new_window = [](Web::HTML::PreparedNavigationDescriptor navigation, WebView::IsPrivate is_private) {
         if (!s_tab_opener)
             return;
-        if (auto* tab = [LBTab openTab]) {
+        if (auto* tab = [LBTab openPrivateTab:is_yes(is_private)]) {
             tab.engineView->load(move(navigation));
-            [s_tab_opener openWindowWithTabs:@[ tab ] placement:nil];
+            [s_tab_opener openWindowWithTabs:@[ tab ] isPrivate:is_yes(is_private) placement:nil];
         }
     };
 }
@@ -262,6 +267,11 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
         }
     }
     return urls;
+}
+
++ (BOOL)initialWindowIsPrivate
+{
+    return s_hub_state == LBHubStateConnected && s_hub_launch->initial_state->new_window == WebView::NewWindow::Private;
 }
 
 + (NSURL*)newTabPageURL

@@ -14,6 +14,11 @@ import Observation
 final class WindowModel {
     private(set) var tabs: [TabModel] = []
     private(set) var selectedTabID: UInt64?
+    // A private window holds only private tabs, and opens only private ones. Set before it has any tab.
+    var isPrivate = false
+    // A popup's window shows only its page, under a strip with the site, and is as small as the page asks.
+    var isPopup = false
+    static let popupStripHeight: CGFloat = 28
 
     // The address field is open to type the URL of a new tab into, as after ⌘T. Return opens the tab; leaving the
     // field without doing so opens nothing.
@@ -66,7 +71,7 @@ final class WindowModel {
 
     // Opens what was typed into the address field after ⌘T in a new tab, in front. False if it isn't a URL or search.
     func openNewTab(userInput: String) -> Bool {
-        guard let tab = TabModel() else { return false }
+        guard let tab = TabModel(isPrivate: isPrivate) else { return false }
         guard tab.load(userInput: userInput) else {
             tab.close()
             return false
@@ -79,7 +84,7 @@ final class WindowModel {
     // Opens a new tab with the URL at the end of the list, in front or behind.
     @discardableResult
     func openNewTab(url: URL, activate: Bool = true) -> TabModel? {
-        guard let tab = TabModel() else { return nil }
+        guard let tab = TabModel(isPrivate: isPrivate) else { return nil }
         if let selectedTab {
             tab.matchViewport(of: selectedTab)
         }
@@ -91,6 +96,12 @@ final class WindowModel {
     // Puts a tab in the list after another (or at the end), and shows it if asked. A tab opened behind the current
     // one loads without taking the window or the keyboard.
     func insert(_ tab: TabModel, after previous: TabModel?, activate: Bool) {
+        // NB: A private tab in a normal window, or the reverse, would mix the two sessions in one window.
+        guard tab.isPrivate == isPrivate else {
+            assertionFailure("A tab went in a window of the other kind")
+            BrowserController.shared.openWindow(with: [tab], isPrivate: tab.isPrivate)
+            return
+        }
         if !activate, let selectedTab {
             tab.matchViewport(of: selectedTab)
         }
@@ -194,6 +205,9 @@ final class WindowModel {
             if !tabs.isEmpty {
                 select(tabs[min(index, tabs.count - 1)])
             }
+        }        // A popup's window goes with its page.
+        if isPopup && tabs.isEmpty {
+            nsWindow?.close()
         }
     }
 
@@ -271,14 +285,22 @@ final class WindowModel {
 
     // MARK: Placing a popup's window
 
-    // A page asks for the size of its page, not of the window: the window is larger by the sidebar and the margins
-    // around the page card. It stays on the screen it goes to.
+    // A page asks for the size of its page, not of the window: the window is larger by what is around the page (the
+    // strip of a popup's window, or the sidebar and the margins around the page card). It stays on the screen it goes to.
     private func applyPendingPlacement() {
-        guard let nsWindow, let placement = pendingPlacement else { return }
+        guard nsWindow != nil, let placement = pendingPlacement else { return }
         pendingPlacement = nil
+        // NB: SwiftUI sizes the window for its content after this turn, so the window is placed once it has.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.place(placement) }
+        }
+    }
+
+    private func place(_ placement: LBWindowPlacement) {
+        guard let nsWindow else { return }
         var frame = nsWindow.frame
         let content = nsWindow.contentRect(forFrameRect: frame)
-        let pageCardInsets = NSSize(width: 248, height: 16)
+        let pageCardInsets = isPopup ? NSSize(width: 0, height: Self.popupStripHeight) : NSSize(width: 248, height: 16)
         if let width = placement.width?.doubleValue {
             frame.size.width = width + pageCardInsets.width + (frame.width - content.width)
         }
@@ -306,6 +328,16 @@ final class WindowModel {
     }
 
     // MARK: Clearing
+
+    // Closes every tab, pinned or not, as when the app quits.
+    func closeAllTabs() {
+        let closing = tabs
+        tabs.removeAll()
+        selectedTabID = nil
+        for tab in closing {
+            tab.close()
+        }
+    }
 
     // The Clear button: closes every tab that isn't pinned.
     // FIXME: Keep pinned tabs, once there are any (LAD-48).
@@ -341,6 +373,7 @@ final class BrowserController: NSObject, LBTabOpener {
     // What the next windows to open start with, in the order they were asked for.
     private struct PendingWindow {
         var tabs: [TabModel]
+        var isPrivate = false
         var placement: LBWindowPlacement?
         // Tabs the engine opened while no window was open, which all go in one window.
         var collectsTabsWithoutWindow = false
@@ -371,6 +404,8 @@ final class BrowserController: NSObject, LBTabOpener {
         windowDidBecomeActive(window)
         guard !pendingWindows.isEmpty else { return false }
         let pending = pendingWindows.removeFirst()
+        window.isPrivate = pending.isPrivate
+        window.isPopup = pending.placement != nil
         window.pendingPlacement = pending.placement
         for (index, tab) in pending.tabs.enumerated() {
             window.insert(tab, after: window.tabs.last, activate: index == 0)
@@ -388,8 +423,9 @@ final class BrowserController: NSObject, LBTabOpener {
         windows.append(WeakWindowModel(model: window))
     }
 
-    private var lastActiveWindow: WindowModel? {
-        windows.last { $0.model != nil }?.model
+    // The window of that kind the user used last.
+    private func lastActiveWindow(isPrivate: Bool = false) -> WindowModel? {
+        windows.last { $0.model != nil && $0.model?.isPrivate == isPrivate }?.model
     }
 
     private func window(containing viewID: UInt64) -> WindowModel? {
@@ -400,28 +436,36 @@ final class BrowserController: NSObject, LBTabOpener {
     // MARK: Windows
 
     // A new window with these tabs, the first in front, or with the new tab page.
-    func openWindow(with tabs: [TabModel], placement: LBWindowPlacement? = nil) {
-        pendingWindows.append(PendingWindow(tabs: tabs, placement: placement))
+    func openWindow(with tabs: [TabModel], isPrivate: Bool = false, placement: LBWindowPlacement? = nil) {
+        // NB: Pages lay out at about the size they will be shown at, rather than 0×0 until the window shows. A popup was
+        //     given the size it asked for.
+        if placement == nil, let current = lastActiveWindow(isPrivate: isPrivate)?.selectedTab ?? lastActiveWindow(isPrivate: !isPrivate)?.selectedTab {
+            for tab in tabs {
+                tab.matchViewport(of: current)
+            }
+        }
+        pendingWindows.append(PendingWindow(tabs: tabs, isPrivate: isPrivate, placement: placement))
         openWindow?()
     }
 
-    // ⌘N.
-    func openNewWindow() {
-        openWindow(with: [])
+    // ⌘N, and ⇧⌘N for a private window.
+    func openNewWindow(isPrivate: Bool = false) {
+        openWindow(with: [], isPrivate: isPrivate)
     }
 
-    private func openTabsWithoutWindow(_ tabs: [TabModel]) {
-        if let index = pendingWindows.firstIndex(where: \.collectsTabsWithoutWindow) {
+    private func openTabsWithoutWindow(_ tabs: [TabModel], isPrivate: Bool) {
+        if let index = pendingWindows.firstIndex(where: { $0.collectsTabsWithoutWindow && $0.isPrivate == isPrivate }) {
             pendingWindows[index].tabs.append(contentsOf: tabs)
             return
         }
-        pendingWindows.append(PendingWindow(tabs: tabs, collectsTabsWithoutWindow: true))
+        pendingWindows.append(PendingWindow(tabs: tabs, isPrivate: isPrivate, collectsTabsWithoutWindow: true))
         openWindow?()
     }
 
     // Moves a tab to another window, at a place in its list (or at the end), and shows it there.
+    // A tab only moves between windows of the same kind, private or not.
     func move(_ tab: TabModel, to destination: WindowModel, at index: Int? = nil) {
-        guard let source = window(containing: tab.id) else { return }
+        guard let source = window(containing: tab.id), tab.isPrivate == destination.isPrivate else { return }
         if source === destination {
             if let index {
                 destination.moveTab(tab, toIndex: index)
@@ -441,7 +485,7 @@ final class BrowserController: NSObject, LBTabOpener {
     func moveToNewWindow(_ tab: TabModel) {
         guard let source = window(containing: tab.id) else { return }
         source.detach(tab)
-        openWindow(with: [tab])
+        openWindow(with: [tab], isPrivate: tab.isPrivate)
     }
 
     func tab(withID viewID: UInt64) -> TabModel? {
@@ -469,6 +513,16 @@ final class BrowserController: NSObject, LBTabOpener {
         }
     }
 
+    // Closes every window's pages, as the app quits. False if there were none.
+    func closeAllPages() -> Bool {
+        var closedAny = false
+        for window in allWindows where !window.tabs.isEmpty {
+            window.closeAllTabs()
+            closedAny = true
+        }
+        return closedAny
+    }
+
     // Whether any page might ask before the app quits.
     var anyPageNeedsBeforeUnloadCheck: Bool {
         allWindows.contains { $0.tabs.contains { $0.needsBeforeUnloadCheck } }
@@ -478,18 +532,20 @@ final class BrowserController: NSObject, LBTabOpener {
 
     nonisolated func open(_ tab: LBTab, activate: Bool, sourceViewID: UInt64) {
         MainActor.assumeIsolated {
-            guard let window = window(containing: sourceViewID) ?? lastActiveWindow else {
-                openTabsWithoutWindow([TabModel(tab: tab)])
+            let model = TabModel(tab: tab)
+            let sourceWindow = window(containing: sourceViewID).flatMap { $0.isPrivate == model.isPrivate ? $0 : nil }
+            guard let window = sourceWindow ?? lastActiveWindow(isPrivate: model.isPrivate) else {
+                openTabsWithoutWindow([model], isPrivate: model.isPrivate)
                 return
             }
             let source = window.tabs.first { $0.id == sourceViewID }
-            window.insert(TabModel(tab: tab), after: source ?? window.selectedTab, activate: activate)
+            window.insert(model, after: source ?? window.selectedTab, activate: activate)
         }
     }
 
     nonisolated func openNewTab(with urls: [URL]) {
         MainActor.assumeIsolated {
-            guard let window = lastActiveWindow else {
+            guard let window = lastActiveWindow() else {
                 var tabs: [TabModel] = []
                 for url in urls {
                     if let tab = TabModel() {
@@ -497,7 +553,7 @@ final class BrowserController: NSObject, LBTabOpener {
                         tabs.append(tab)
                     }
                 }
-                openTabsWithoutWindow(tabs)
+                openTabsWithoutWindow(tabs, isPrivate: false)
                 return
             }
             if urls.isEmpty {
@@ -512,7 +568,8 @@ final class BrowserController: NSObject, LBTabOpener {
 
     nonisolated func activateOrOpenTab(with url: URL) {
         MainActor.assumeIsolated {
-            for window in allWindows {
+            // NB: Only normal windows: what comes from outside the app doesn't go in a private one.
+            for window in allWindows where !window.isPrivate {
                 if let tab = window.tabs.first(where: { $0.url == url }) {
                     window.select(tab)
                     return
@@ -522,9 +579,9 @@ final class BrowserController: NSObject, LBTabOpener {
         }
     }
 
-    nonisolated func openWindow(with tabs: [LBTab], placement: LBWindowPlacement?) {
+    nonisolated func openWindow(with tabs: [LBTab], isPrivate: Bool, placement: LBWindowPlacement?) {
         MainActor.assumeIsolated {
-            openWindow(with: tabs.map { TabModel(tab: $0) }, placement: placement)
+            openWindow(with: tabs.map { TabModel(tab: $0) }, isPrivate: isPrivate, placement: placement)
         }
     }
 }

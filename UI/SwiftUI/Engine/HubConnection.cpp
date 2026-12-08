@@ -133,41 +133,40 @@ void SwiftUIHubConnection::view_leave_tooltip_area(u64 view_id)
         view->did_change_tooltip({});
 }
 
-// FIXME: Private browsing comes with private windows (LAD-16). Until then, what asks for one opens a normal window.
 void SwiftUIHubConnection::app_open_new_tab(Vector<URL::URL> urls)
 {
     if (on_open_new_tab)
         on_open_new_tab(move(urls));
 }
 
-void SwiftUIHubConnection::app_open_new_window(Vector<URL::URL> urls, WebView::IsPrivate)
+void SwiftUIHubConnection::app_open_new_window(Vector<URL::URL> urls, WebView::IsPrivate is_private)
 {
     if (on_open_new_window)
-        on_open_new_window(move(urls));
+        on_open_new_window(move(urls), is_private);
 }
 
-void SwiftUIHubConnection::app_open_url_in_new_tab(URL::URL url, Web::HTML::ActivateTab activate_tab, Optional<u64> source_view_id, WebView::IsPrivate)
+void SwiftUIHubConnection::app_open_url_in_new_tab(URL::URL url, Web::HTML::ActivateTab activate_tab, Optional<u64> source_view_id, WebView::IsPrivate is_private)
 {
     if (on_open_url_in_new_tab)
-        on_open_url_in_new_tab(move(url), source_view_id, activate_tab);
+        on_open_url_in_new_tab(move(url), source_view_id, activate_tab, is_private);
 }
 
-void SwiftUIHubConnection::app_open_url_in_new_window(URL::URL url, WebView::IsPrivate)
+void SwiftUIHubConnection::app_open_url_in_new_window(URL::URL url, WebView::IsPrivate is_private)
 {
     if (on_open_new_window)
-        on_open_new_window({ move(url) });
+        on_open_new_window({ move(url) }, is_private);
 }
 
-void SwiftUIHubConnection::app_open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, Optional<u64> source_view_id, WebView::IsPrivate)
+void SwiftUIHubConnection::app_open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, Optional<u64> source_view_id, WebView::IsPrivate is_private)
 {
     if (on_open_navigation_in_new_tab)
-        on_open_navigation_in_new_tab(move(navigation), source_view_id, activate_tab);
+        on_open_navigation_in_new_tab(move(navigation), source_view_id, activate_tab, is_private);
 }
 
-void SwiftUIHubConnection::app_open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor navigation, WebView::IsPrivate)
+void SwiftUIHubConnection::app_open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor navigation, WebView::IsPrivate is_private)
 {
     if (on_open_navigation_in_new_window)
-        on_open_navigation_in_new_window(move(navigation));
+        on_open_navigation_in_new_window(move(navigation), is_private);
 }
 
 void SwiftUIHubConnection::app_open_urls_in_new_tabs(Vector<URL::URL> urls)
@@ -176,7 +175,7 @@ void SwiftUIHubConnection::app_open_urls_in_new_tabs(Vector<URL::URL> urls)
         return;
     // The first opens in front, as the Qt frontend's new window shows its first URL, and the rest behind it.
     for (size_t i = 0; i < urls.size(); ++i)
-        on_open_url_in_new_tab(urls[i], {}, i == 0 ? Web::HTML::ActivateTab::Yes : Web::HTML::ActivateTab::No);
+        on_open_url_in_new_tab(urls[i], {}, i == 0 ? Web::HTML::ActivateTab::Yes : Web::HTML::ActivateTab::No, WebView::IsPrivate::No);
 }
 
 void SwiftUIHubConnection::app_activate_or_open_tab_with_url(URL::URL url)
@@ -185,10 +184,10 @@ void SwiftUIHubConnection::app_activate_or_open_tab_with_url(URL::URL url)
         on_activate_or_open_tab_with_url(move(url));
 }
 
-void SwiftUIHubConnection::app_open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate, Web::HTML::ActivateTab activate_tab)
+void SwiftUIHubConnection::app_open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate is_private, Web::HTML::ActivateTab activate_tab)
 {
     if (on_open_view_in_new_tab)
-        on_open_view_in_new_tab(view_id, source_view_id, activate_tab);
+        on_open_view_in_new_tab(view_id, source_view_id, activate_tab, is_private);
     else
         async_destroy_view(view_id);
 }

@@ -67,9 +67,9 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 - (void)openNewTabWithURLs:(NSArray<NSURL*>*)urls;
 // Shows a tab that shows the URL, or opens one for it.
 - (void)activateOrOpenTabWithURL:(NSURL*)url;
-// A new window with these tabs, already loading, the first in front; with none, the new tab page. A popup's window
-// goes where `placement` says, if it isn't nil.
-- (void)openWindowWithTabs:(NSArray<LBTab*>*)tabs placement:(nullable LBWindowPlacement*)placement;
+// A new window with these tabs, already loading, the first in front; with none, the new tab page. A private window's
+// tabs are all private. A popup's window goes where `placement` says, if it isn't nil.
+- (void)openWindowWithTabs:(NSArray<LBTab*>*)tabs isPrivate:(BOOL)isPrivate placement:(nullable LBWindowPlacement*)placement;
 @end
 
 // The browser's Hub process, which the app starts and talks to over IPC.
@@ -93,6 +93,8 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 @property (class, readonly, copy, nullable) NSString* configDirectory;
 // The URLs this launch was asked to open (from the command line or a launch Apple event), as the Hub resolved them.
 @property (class, readonly, copy) NSArray<NSURL*>* initialURLs;
+// Whether the launch asked for a private window (--new-window --private).
+@property (class, readonly) BOOL initialWindowIsPrivate;
 // The page a new window starts with, from the user's settings.
 @property (class, readonly, copy) NSURL* newTabPageURL;
 // The Hub's messages that arrived with no handler yet, in the order they first arrived.
@@ -108,6 +110,9 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 
 // Opens a new view in the Hub, sized for the main screen. Nil if the Hub isn't connected or refuses.
 + (nullable LBTab*)openTab;
+// The same, private or not. A private tab's cookies, storage and history stay apart from other tabs', and go once the
+// last private tab closes.
++ (nullable LBTab*)openPrivateTab:(BOOL)isPrivate;
 - (instancetype)init NS_UNAVAILABLE;
 
 // Gives the tab the viewport of another, as for a tab opened in the background, which lays out its page at the size it
@@ -132,6 +137,7 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 - (void)close;
 @property (readonly) BOOL isClosed;
 
+@property (readonly) BOOL isPrivate;
 // The Hub's ID for the view, or 0 once closed.
 @property (readonly) uint64_t viewID;
 @property (readonly, copy) NSString* title;
