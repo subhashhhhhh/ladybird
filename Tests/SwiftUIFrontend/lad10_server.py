@@ -179,6 +179,18 @@ html, body { margin: 0; } input { position: fixed; left: 20px; top: 20px; width:
 """ + REPORT_INPUTS + "</body></html>"
 
 
+# LAD-37 /ime.html: #i, a text input (20,20, 400x30), and #ta, a textarea (20,80, 400x120), both focused by a click. Every
+# keydown, composition event and input event goes to /event?kind=<type>&id=<element>&v=<value>&d=<data>&k=<key>&c=<isComposing>.
+IME_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>IME</title><style>
+html, body { margin: 0; } input, textarea { position: fixed; left: 20px; width: 400px; font: 18px sans-serif; }
+</style></head><body><input id=i style="top:20px;height:30px" spellcheck=true>
+<textarea id=ta style="top:80px;height:120px" spellcheck=true></textarea><script>
+for (const e of document.querySelectorAll('input, textarea'))
+    for (const type of ['keydown', 'compositionstart', 'compositionupdate', 'compositionend', 'input'])
+        e.addEventListener(type, ev => fetch('/event?' + new URLSearchParams({ kind: type, id: e.id, v: e.value,
+            d: ev.data ?? '', k: ev.key ?? '', c: ev.isComposing ? 1 : 0 })));
+</script></body></html>"""
+
 PAGES = {
     "/a.html": page("Page A", "<p>A</p>"),
     "/b.html": page("Page B", "<p>B</p>"),
@@ -230,6 +242,7 @@ PAGES = {
     "/date.html": DATE_PAGE,
     "/file.html": FILE_PAGE,
     "/color.html": COLOR_PAGE,
+    "/ime.html": IME_PAGE,
 }
 RELOAD_COUNT = {"n": 0}
 

@@ -15,6 +15,7 @@
 //   wheel <pid> <x> <y> <lines-y> [lines-x] [times]   a mouse wheel, by the line; negative y scrolls down the page
 //   swipe <pid> <x> <y> <pixels-y> [momentum]      a touchpad scroll: began, changed..., ended, then momentum
 //   key <pid> <name> [modifiers]                   presses and releases one key; modifiers: cmd,shift,ctrl,opt
+//   hold <pid> <name> <ms>                         holds one key down that long, with autorepeats as a held key sends
 //   type <pid> <text>                              types ASCII text on a US layout, by the keys that make it
 //   clipboard-save <file> | clipboard-restore <file> | clipboard-set <text> | clipboard-get | clipboard-types
 //   cursor                                         prints the name of the current system cursor
@@ -222,6 +223,21 @@ case "key":
     requireFront(args[2])
     guard args.count >= 4, let code = keyCodes[args[3].lowercased()] else { fail("key <pid> <name> [modifiers]", 2) }
     press(code, flags(args.count > 4 ? args[4] : ""))
+case "hold":
+    requireFront(args[2])
+    guard args.count == 5, let code = keyCodes[args[3].lowercased()], let ms = Int(args[4]) else { fail("hold <pid> <name> <ms>", 2) }
+    post(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true))
+    // The system's key repeat starts after its initial delay, then repeats; a posted key doesn't repeat by itself.
+    var held = 0
+    pause(500); held += 500
+    while held < ms {
+        let r = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true)
+        r?.setIntegerValueField(.keyboardEventAutorepeat, value: 1)
+        post(r)
+        pause(80); held += 80
+    }
+    post(CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false))
+    pause(50)
 case "type":
     requireFront(args[2])
     guard args.count == 4 else { fail("type <pid> <text>", 2) }
