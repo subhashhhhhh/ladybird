@@ -12,7 +12,14 @@
 //   AXDriver <pid> windows                     prints the number of the app's windows
 //   AXDriver <pid> close-window                presses the close button of the app's first window
 //   AXDriver <pid> minimize | unminimize       minimizes the app's first window to the Dock, or brings it back
+//                                              (NB: unminimize activates the app: use only with the user's OK)
 //   AXDriver <pid> hide | unhide               hides the app (as Command-H does), or shows it again
+//   AXDriver <pid> frame <identifier>         prints the element's frame on screen, in points: "x y width height"
+//   AXDriver <pid> window-frame                prints the first window's frame on screen, in points
+//   AXDriver <pid> resize <width> <height>     resizes the first window, in points
+//   AXDriver <pid> resize-drag <steps> <w0> <h0> <w1> <h1>
+//                                              resizes the first window from one size to another in steps 16 ms
+//                                              apart, as dragging its corner does; prints the slowest step in ms
 //   AXDriver <pid> reopen                      sends this app (only) the reopen event a Dock click sends
 //   AXDriver <pid> quit                        sends this app (only) the quit event, as Quit in its menu would
 //   AXDriver <pid> dump                        prints every element with an identifier
@@ -142,6 +149,47 @@ case "close-window":
         let result = AXUIElementPerformAction(close as! AXUIElement, kAXPressAction as CFString)
         if result != .success { fail("could not press close: \(result.rawValue)") }
     }
+case "frame", "window-frame":
+    let target: AXUIElement
+    if command == "frame" {
+        guard args.count == 4 else { fail("frame <identifier>", 2) }
+        target = element(args[3])
+    } else {
+        guard let window = windows().first else { fail("no window") }
+        target = window
+    }
+    var position = CGPoint.zero
+    var size = CGSize.zero
+    guard let p = attribute(target, kAXPositionAttribute), let s = attribute(target, kAXSizeAttribute) else { fail("no frame") }
+    AXValueGetValue(p as! AXValue, .cgPoint, &position)
+    AXValueGetValue(s as! AXValue, .cgSize, &size)
+    print("\(Int(position.x.rounded())) \(Int(position.y.rounded())) \(Int(size.width.rounded())) \(Int(size.height.rounded()))")
+case "resize":
+    guard args.count == 5, let w = Double(args[3]), let h = Double(args[4]) else { fail("resize <width> <height>", 2) }
+    guard let window = windows().first else { fail("no window") }
+    var size = CGSize(width: w, height: h)
+    acting {
+        let result = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+        if result != .success { fail("could not resize: \(result.rawValue)") }
+    }
+case "resize-drag":
+    guard args.count == 8, let steps = Int(args[3]), steps > 0, let w0 = Double(args[4]), let h0 = Double(args[5]),
+          let w1 = Double(args[6]), let h1 = Double(args[7]) else { fail("resize-drag <steps> <w0> <h0> <w1> <h1>", 2) }
+    guard let window = windows().first else { fail("no window") }
+    var slowest = 0.0
+    acting {
+        for i in 0...steps {
+            let t = Double(i) / Double(steps)
+            var size = CGSize(width: (w0 + (w1 - w0) * t).rounded(), height: (h0 + (h1 - h0) * t).rounded())
+            let started = Date()
+            let result = AXUIElementSetAttributeValue(window, kAXSizeAttribute as CFString, AXValueCreate(.cgSize, &size)!)
+            if result != .success { fail("could not resize at step \(i): \(result.rawValue)") }
+            let took = Date().timeIntervalSince(started) * 1000
+            slowest = max(slowest, took)
+            if took < 16 { RunLoop.current.run(until: Date().addingTimeInterval((16 - took) / 1000)) }
+        }
+    }
+    print(Int(slowest.rounded()))
 case "minimize", "unminimize":
     guard let window = windows().first else { fail("no window") }
     acting {

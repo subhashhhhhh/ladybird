@@ -391,11 +391,10 @@ if launch -ApplePersistenceIgnoreState YES --temporary-profile "$B/c.html"; then
     "$D" "$P" minimize
     sleep 2
     expect "minimized-window-page-keeps-running" "ticks in 4 s while minimized: $(ticks_in 4)" test "$(ticks_in 4)" -ge 1
-    "$D" "$P" unminimize
-    sleep 2
-    expect "unminimized-window-page-keeps-running" "ticks in 4 s after: $(ticks_in 4)" test "$(ticks_in 4)" -ge 1
-    # A tab opened afresh for the window would load the launch URL again.
-    expect "unminimized-window-does-not-open-a-new-tab" "requests for the launch URL went from $launch_loads_before to $(requests /c.html)" \
+    # NB: Restoring a minimized window through AX brings the app to the front, which this suite must not do. Restoring
+    #     is checked by hand, with the user's OK.
+    echo "  NOT RUN restoring-a-minimized-window: restoring it through AX activates the app; needs the user's OK"
+    expect "minimized-window-keeps-its-tab" "requests for the launch URL went from $launch_loads_before to $(requests /c.html)" \
         test "$(requests /c.html)" -eq "$launch_loads_before"
     finish "$P"
 else

@@ -31,6 +31,29 @@ def page(title, body="", head=""):
     return f"<!DOCTYPE html><html><head><meta charset=utf-8><title>{title}</title>{head}</head><body>{body}</body></html>"
 
 
+PAINT_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Paint</title><style>
+html, body { margin: 0; height: 100%; overflow: hidden; background: rgb(0, 255, 0); }
+.m { position: fixed; width: 40px; height: 40px; }
+</style></head><body>
+<div class=m style="left:0;top:0;background:rgb(255,0,0)"></div>
+<div class=m style="right:0;top:0;background:rgb(255,255,0)"></div>
+<div class=m style="left:0;bottom:0;background:rgb(255,0,255)"></div>
+<div class=m style="right:0;bottom:0;background:rgb(0,0,255)"></div>
+<script>
+function report(why) {
+    const q = new URLSearchParams({ why, iw: innerWidth, ih: innerHeight, dpr: devicePixelRatio, sw: screen.width,
+        sh: screen.height, aw: screen.availWidth, ah: screen.availHeight, sx: screenX, sy: screenY, ow: outerWidth,
+        oh: outerHeight, vis: document.visibilityState });
+    fetch('/report?' + q);
+}
+addEventListener('load', () => report('load'));
+addEventListener('resize', () => report('resize'));
+document.addEventListener('visibilitychange', () => report('visibility'));
+let frames = 0;
+(function tick() { frames++; requestAnimationFrame(tick); })();
+setInterval(() => fetch('/raf?' + frames), 500);
+</script></body></html>"""
+
 PAGES = {
     "/a.html": page("Page A", "<p>A</p>"),
     "/b.html": page("Page B", "<p>B</p>"),
@@ -42,6 +65,7 @@ PAGES = {
     "/js-title.html": page("Before", "<script>setTimeout(() => { document.title = 'After script'; }, 500)</script>"),
     "/push-state.html": page("Push state", "<script>setTimeout(() => history.pushState({}, '', '/pushed-by-script'), 500)</script>"),
     "/fragment.html": page("Fragment", "<script>setTimeout(() => { location.hash = 'moved'; }, 500)</script>"),
+    "/paint.html": PAINT_PAGE,
     "/ticker.html": page("Ticker", "<script>setInterval(() => fetch('/tick?' + Date.now()), 200)</script>"),
     "/reload-count.html": None,  # Built per request.
 }
@@ -76,6 +100,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, RED_ICON, "image/png")
         if path == "/favicon.ico":
             return self.send(404, "no default favicon", "text/plain")
+        if path in ("/report", "/raf"):
+            return self.send(204, "", "text/plain")
         if path == "/tick":
             return self.send(204, "", "text/plain")
         if path == "/redirect":
