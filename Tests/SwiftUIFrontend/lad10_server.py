@@ -7,6 +7,7 @@
 import http.server
 import socketserver
 import struct
+import os
 import sys
 import time
 import zlib
@@ -247,7 +248,41 @@ if (onclickKind) addEventListener('click', async () => { try { report(onclickKin
 })();
 </script></body></html>"""
 
+# /fs.html?do=fullscreen|lock: a click asks for that; reports fullscreenchange, pointerlockchange, their errors, and the
+# movement while locked (/event?kind=fs&id=<what>&v=<state>).
+FS_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Exclusive</title>
+<style>html, body { margin: 0; height: 100%; background: #eef; }</style></head><body><script>
+const report = (id, v) => fetch('/event?' + new URLSearchParams({ kind: 'fs', id, v: String(v) }));
+const what = new URLSearchParams(location.search).get('do');
+addEventListener('click', () => {
+    if (what === 'fullscreen') document.documentElement.requestFullscreen().then(() => report('request', 'ok'), e => report('request', e.name));
+    if (what === 'lock') document.body.requestPointerLock();
+});
+document.addEventListener('fullscreenchange', () => report('fullscreen', document.fullscreenElement ? 'on' : 'off'));
+document.addEventListener('fullscreenerror', () => report('fullscreen', 'error'));
+document.addEventListener('pointerlockchange', () => report('lock', document.pointerLockElement ? 'on' : 'off'));
+document.addEventListener('pointerlockerror', () => report('lock', 'error'));
+let dx = 0;
+addEventListener('mousemove', e => { if (document.pointerLockElement) { dx += e.movementX; report('move', dx); } });
+</script></body></html>"""
+
+# /video.html: a looping muted video; a click asks for picture-in-picture (or leaves it); reports the PiP events.
+VIDEO_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Video</title></head><body style="margin:0">
+<video id=v src="/media/v.webm" width=320 height=180 muted loop autoplay></video><script>
+const v = document.getElementById('v'), report = (id, val) => fetch('/event?' + new URLSearchParams({ kind: 'pip', id, v: String(val) }));
+v.addEventListener('enterpictureinpicture', () => report('state', 'in'));
+v.addEventListener('leavepictureinpicture', () => report('state', 'out'));
+v.addEventListener('playing', () => report('video', 'playing'));
+addEventListener('click', e => {
+    if (e.clientY < 200) return;
+    (document.pictureInPictureElement ? document.exitPictureInPicture() : v.requestPictureInPicture())
+        .then(() => report('request', 'ok'), err => report('request', err.name));
+});
+</script></body></html>"""
+
 PAGES = {
+    "/video.html": VIDEO_PAGE,
+    "/fs.html": FS_PAGE,
     "/perm.html": PERM_PAGE,
     "/context.html": CONTEXT_PAGE,
     "/find.html": FIND_PAGE,
@@ -371,6 +406,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except (BrokenPipeError, ConnectionResetError):
                 pass
             return
+        if path.startswith("/media/") and os.environ.get("LAD_MEDIA_DIR"):
+            # /media/<name>: a file from $LAD_MEDIA_DIR (a suite makes its media there).
+            name = os.path.basename(path)
+            full = os.path.join(os.environ["LAD_MEDIA_DIR"], name)
+            if os.path.isfile(full):
+                with open(full, "rb") as f:
+                    return self.send(200, f.read(), "video/webm" if name.endswith(".webm") else "application/octet-stream")
         if path == "/pushed-by-script":
             return self.send(200, page("Pushed (loaded directly)"))
         if path in PAGES and PAGES[path] is not None:
