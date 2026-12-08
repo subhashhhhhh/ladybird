@@ -1000,22 +1000,32 @@ private struct RowMouseView: NSViewRepresentable {
             }
         }
 
-        // NB: Only a view the user sees under the pointer: what the window hit-tests there must contain it. A view of
-        //     another kind (the page view, a card) over it, or SwiftUI keeping it alive unseen, doesn't count. Of
-        //     those left, the smallest is the one most in front.
+        // NB: Only a view the user sees under the pointer. What the window hit-tests there must be the view's own: one
+        //     that holds it (as a List row's cell holds its row's), or one beside it in what holds it (as SwiftUI's own
+        //     views of a tile are). A click on the page, or on what SwiftUI keeps alive unseen, doesn't count. Of those
+        //     left, the smallest is the one most in front.
         private static func view(under event: NSEvent) -> TrackingView? {
             views.removeAll { $0.view == nil }
             guard let window = event.window, let contentView = window.contentView else { return nil }
             let pointInSuperview = contentView.superview.map { $0.convert(event.locationInWindow, from: nil) } ?? event.locationInWindow
             guard let hit = contentView.hitTest(pointInSuperview) else { return nil }
+            var ancestor: NSView? = hit
+            while let current = ancestor {
+                if current is LBPageView { return nil }
+                ancestor = current.superview
+            }
             var best: TrackingView?
             for entry in views {
-                guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: hit) else { continue }
+                guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor, let superview = view.superview else { continue }
+                guard view.isDescendant(of: hit) || hit.isDescendant(of: superview) else { continue }
                 let point = view.convert(event.locationInWindow, from: nil)
                 guard view.visibleRect.contains(point) else { continue }
                 if best == nil || view.visibleRect.width * view.visibleRect.height < best!.visibleRect.width * best!.visibleRect.height {
                     best = view
                 }
+            }
+            if UserDefaults.standard.bool(forKey: "LadybirdLogRightClicks") {
+                NSLog("Ladybird right click: hit %@, menu %@", String(describing: type(of: hit)), best.map { $0.menuItems.map(\.title).joined(separator: ", ") } ?? "none")
             }
             return best
         }
