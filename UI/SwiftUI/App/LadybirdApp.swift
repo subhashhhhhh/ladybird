@@ -21,6 +21,8 @@ struct LadybirdApp: App {
             "ApplePersistenceIgnoreState": true,
             "NSQuitAlwaysKeepsWindows": false,
         ])
+        // NB: The app's tabs are its own, in the sidebar. AppKit's would add a second tab bar, and menu items for it.
+        NSWindow.allowsAutomaticWindowTabbing = false
         LBEnvironment.initializePlatform()
         // Blocks until the Hub answers, as the Qt frontend does before showing anything. The window says how it went.
         // A Hub that ends before answering found a browser already running with this profile, and gave it what this
@@ -114,6 +116,11 @@ private struct TabCommands: Commands {
                 .keyboardShortcut("u", modifiers: [.command, .option])
                 .disabled(!(window?.selectedTab?.canViewSource ?? false))
             Divider()
+        }
+        CommandGroup(after: .pasteboard) {
+            // NB: For the page, and for a text field, each of which handles pasteAsPlainText:.
+            Button("Paste and Match Style") { NSApp.sendAction(#selector(NSTextView.pasteAsPlainText(_:)), to: nil, from: nil) }
+                .keyboardShortcut("v", modifiers: [.command, .option, .shift])
         }
         CommandGroup(replacing: .appSettings) {
             Button("Settings…") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:settings")!) }
