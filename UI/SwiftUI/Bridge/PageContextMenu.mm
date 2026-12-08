@@ -386,6 +386,12 @@ static NSMenu* create_page_menu(u64 view_id, ContextMenuRequest const& request)
             if (auto* view = SwiftUIView::find(view_id))
                 view->view_source();
         }, view->state().can_view_source);
+        add_separator(menu);
+        // NB: As the Qt frontend's. The tab shows the selection (LAD-43).
+        add_item(menu, @"Take Screenshot…", ^{
+            if (auto* view = SwiftUIView::find(view_id); view && view->on_request_screenshot)
+                view->on_request_screenshot();
+        });
     }
     return menu;
 }

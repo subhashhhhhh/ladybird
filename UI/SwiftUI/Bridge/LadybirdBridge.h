@@ -386,6 +386,19 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (readonly, copy, nullable) NSString* pointerLockHost;
 @property (copy, nullable) void (^onPointerLockChange)(void);
 
+// Screenshots (LAD-43). A screenshot starts from the page's menu, or when the Hub asks with onScreenshotRequest. The UI
+// freezes the page's frame, which beginScreenshot gives it, for the user to select part of; the Hub saves the selection,
+// or the visible or the full page, to the downloads.
+@property (copy, nullable) void (^onScreenshotRequest)(void);
+- (void)requestScreenshot;
+// The frame, or nil when there is none. The frame is held until endScreenshot.
+- (void)beginScreenshot:(void (^)(NSImage* _Nullable frame))completion;
+// The part of the frame to save, in fractions of the frame's size.
+- (void)saveScreenshotOfFrameRect:(CGRect)unitRect;
+- (void)saveVisibleScreenshot;
+- (void)saveFullPageScreenshot;
+- (void)endScreenshot;
+
 // The page's process crashed, or ran out of memory, and the tab shows its crash screen (LAD-40) until a reload.
 @property (readonly) BOOL showsCrashScreen;
 @property (readonly) BOOL crashWasForMemoryLimit;

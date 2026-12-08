@@ -738,6 +738,18 @@ void SwiftUIHubConnection::view_pointer_lock_change(u64 view_id, bool locked, St
         async_view_exit_pointer_lock(view_id);
 }
 
+void SwiftUIHubConnection::view_request_screenshot(u64 view_id)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_request_screenshot)
+        view->on_request_screenshot();
+}
+
+void SwiftUIHubConnection::view_did_take_frame_snapshot(u64 view_id, u64 request_id, Optional<Gfx::ShareableBitmap> snapshot)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_take_frame_snapshot(request_id, move(snapshot));
+}
+
 void SwiftUIHubConnection::view_request_permission(u64 view_id, u64 answer_id, WebView::PermissionPromptRequest request)
 {
     auto* view = SwiftUIView::find(view_id);

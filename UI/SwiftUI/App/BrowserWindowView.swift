@@ -208,6 +208,11 @@ private struct PageCard: View {
                 CrashScreen(tab: tab)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             }
+            if let tab, !tab.showsCrashScreen, let frame = tab.screenshotFrame {
+                ScreenshotSelection(tab: tab, frame: frame)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .zIndex(3)
+            }
             if let tab, !tab.showsCrashScreen {
                 if let confirmation = tab.externalURLConfirmation {
                     ExternalURLConfirmationCard(tab: tab, confirmation: confirmation)

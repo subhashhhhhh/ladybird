@@ -267,6 +267,14 @@ public:
     Function<void(bool locked, String const& host)> on_pointer_lock_change;
     void exit_pointer_lock();
 
+    // Screenshots (LAD-43). The Hub asks for one with on_request_screenshot; the UI lets the user select part of the
+    // frame, which take_frame_snapshot gives it, and the Hub saves what was chosen to the downloads.
+    Function<void()> on_request_screenshot;
+    void take_frame_snapshot(Function<void(RefPtr<Gfx::Bitmap const>)>);
+    void did_take_frame_snapshot(u64 request_id, Optional<Gfx::ShareableBitmap>);
+    void save_screenshot(Gfx::Bitmap const&);
+    void take_and_save_screenshot(WebView::ViewImplementation::ScreenshotType);
+
     // A Picture-in-Picture window's view (LAD-39): it scales its frames to fit, and the compositor draws its controls.
     void set_scales_frames_to_fit(bool);
     void enable_picture_in_picture_controls();
@@ -289,6 +297,8 @@ private:
     bool m_is_closed { false };
     Hub::ViewState m_state;
     RefPtr<Gfx::Bitmap const> m_favicon;
+    HashMap<u64, Function<void(RefPtr<Gfx::Bitmap const>)>> m_pending_frame_snapshots;
+    u64 m_next_frame_snapshot_id { 1 };
     u32 m_remote_layer_context_id { 0 };
     Gfx::IntSize m_viewport_size;
     double m_device_pixel_ratio { 1 };

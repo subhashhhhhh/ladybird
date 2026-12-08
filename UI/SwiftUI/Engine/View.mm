@@ -178,6 +178,8 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_fullscreen_window = nullptr;
     view->on_exit_fullscreen_window = nullptr;
     view->on_pointer_lock_change = nullptr;
+    view->on_request_screenshot = nullptr;
+    view->m_pending_frame_snapshots.clear();
     view->on_picture_in_picture_control_activated = nullptr;
     view->on_cancel_permission_prompt = nullptr;
     view->on_request_dictionary_lookup = nullptr;
@@ -665,6 +667,42 @@ void SwiftUIView::exit_pointer_lock()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_exit_pointer_lock(m_view_id);
+}
+
+void SwiftUIView::take_frame_snapshot(Function<void(RefPtr<Gfx::Bitmap const>)> callback)
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub) {
+        callback(nullptr);
+        return;
+    }
+    auto request_id = m_next_frame_snapshot_id++;
+    m_pending_frame_snapshots.set(request_id, move(callback));
+    hub->async_view_take_frame_snapshot(m_view_id, request_id);
+}
+
+void SwiftUIView::did_take_frame_snapshot(u64 request_id, Optional<Gfx::ShareableBitmap> snapshot)
+{
+    auto callback = m_pending_frame_snapshots.take(request_id);
+    if (!callback.has_value())
+        return;
+    RefPtr<Gfx::Bitmap const> bitmap;
+    if (snapshot.has_value() && snapshot->is_valid())
+        bitmap = snapshot->bitmap();
+    (*callback)(move(bitmap));
+}
+
+void SwiftUIView::save_screenshot(Gfx::Bitmap const& bitmap)
+{
+    auto shareable = bitmap.to_shareable_bitmap();
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && shareable.is_valid())
+        hub->async_view_save_screenshot(m_view_id, move(shareable));
+}
+
+void SwiftUIView::take_and_save_screenshot(WebView::ViewImplementation::ScreenshotType type)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_take_and_save_screenshot(m_view_id, type);
 }
 
 void SwiftUIView::enqueue_pinch_event(Web::PinchEvent event)

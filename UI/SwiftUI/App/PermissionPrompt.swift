@@ -353,7 +353,9 @@ struct TranslateButton: View {
                 }
             }
         } label: {
-            Image(systemName: tab.isTranslated ? "translate" : "character.bubble")
+            // NB: A titled label, so that the menu button is named "Translate" rather than for its symbol.
+            Label("Translate", systemImage: tab.isTranslated ? "translate" : "character.bubble")
+                .labelStyle(.iconOnly)
                 .foregroundStyle(tab.isTranslated ? Color.accentColor : .white.opacity(0.7))
                 .symbolEffect(.pulse, isActive: tab.isDownloadingTranslationLanguages)
         }
@@ -364,5 +366,103 @@ struct TranslateButton: View {
         .accessibilityLabel("Translate")
         .accessibilityValue(tab.isTranslated ? "Showing translation" : "")
         .accessibilityIdentifier("translate-button")
+    }
+}
+
+// Selecting part of the page for a screenshot (LAD-43), as the Qt frontend's ScreenshotSelectionOverlay: the page's
+// frame, frozen and dimmed, with a drag to select the part to save, or buttons for the visible or the whole page.
+// Escape, or the close button, takes no screenshot.
+struct ScreenshotSelection: View {
+    let tab: TabModel
+    let frame: NSImage
+    @State private var start: CGPoint?
+    @State private var end: CGPoint?
+
+    private var selection: CGRect? {
+        guard let start, let end else { return nil }
+        return CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
+    }
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .top) {
+                Image(nsImage: frame)
+                    .resizable()
+                    .frame(width: proxy.size.width, height: proxy.size.height)
+                    .accessibilityHidden(true)
+                // The dimming, cut out where the selection is.
+                Rectangle()
+                    .fill(.black.opacity(0.45))
+                    .reverseMask {
+                        if let selection {
+                            Rectangle().frame(width: selection.width, height: selection.height)
+                                .position(x: selection.midX, y: selection.midY)
+                        }
+                    }
+                    .accessibilityHidden(true)
+                if let selection {
+                    Rectangle()
+                        .strokeBorder(.white, lineWidth: 1)
+                        .frame(width: selection.width, height: selection.height)
+                        .position(x: selection.midX, y: selection.midY)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                instructions
+                    .padding(.top, 14)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .local)
+                .onChanged { value in
+                    start = clamped(value.startLocation, to: proxy.size)
+                    end = clamped(value.location, to: proxy.size)
+                }
+                .onEnded { _ in
+                    defer { start = nil; end = nil }
+                    guard let selection, selection.width >= 4, selection.height >= 4 else { return }
+                    tab.saveScreenshot(of: CGRect(x: selection.minX / proxy.size.width, y: selection.minY / proxy.size.height,
+                        width: selection.width / proxy.size.width, height: selection.height / proxy.size.height))
+                })
+            .onExitCommand { tab.endScreenshot() }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("screenshot-selection")
+    }
+
+    private var instructions: some View {
+        HStack(spacing: 10) {
+            Text("Drag to select the part of the page to save.")
+                .accessibilityIdentifier("screenshot-instructions")
+            Button("Capture Visible Page") { tab.saveVisibleScreenshot() }
+                .accessibilityIdentifier("screenshot-visible-button")
+            Button("Capture Full Page") { tab.saveFullPageScreenshot() }
+                .accessibilityIdentifier("screenshot-full-page-button")
+            Button { tab.endScreenshot() } label: {
+                Label("Close", systemImage: "xmark").labelStyle(.iconOnly)
+            }
+            .buttonStyle(.borderless)
+            .keyboardShortcut(.cancelAction)
+            .help("Close")
+            .accessibilityIdentifier("screenshot-close-button")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 3)
+    }
+
+    private func clamped(_ point: CGPoint, to size: CGSize) -> CGPoint {
+        CGPoint(x: min(max(point.x, 0), size.width), y: min(max(point.y, 0), size.height))
+    }
+}
+
+private extension View {
+    // Shows the view except where the mask is drawn.
+    func reverseMask<Mask: View>(@ViewBuilder _ mask: () -> Mask) -> some View {
+        self.mask {
+            Rectangle()
+                .overlay { mask().blendMode(.destinationOut) }
+                .compositingGroup()
+        }
     }
 }

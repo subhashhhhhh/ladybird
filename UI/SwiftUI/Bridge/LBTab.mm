@@ -404,6 +404,8 @@ struct PendingPermissionPrompt {
 
 @implementation LBTab {
     NSString* _pointerLockHost;
+    RefPtr<Gfx::Bitmap const> _screenshotFrame;
+    u64 _screenshotGeneration;
     // The sites' permission prompts, the first shown (LAD-35). Each is answered once.
     Vector<PendingPermissionPrompt> _permissionPrompts;
     LBPermissionPrompt* _permissionPrompt;
@@ -761,6 +763,11 @@ struct PendingPermissionPrompt {
         if (strong_self.onPointerLockChange)
             strong_self.onPointerLockChange();
     };
+    _view->on_request_screenshot = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self.onScreenshotRequest)
+            strong_self.onScreenshotRequest();
+    };
     _view->on_request_context_menu = [weak_self](WebView::ContextMenuRequest const& request) {
         LBTab* strong_self = weak_self;
         if (!strong_self || !strong_self->_view)
@@ -978,6 +985,70 @@ struct PendingPermissionPrompt {
 {
     if (_view)
         _view->exit_fullscreen();
+}
+
+- (void)requestScreenshot
+{
+    if (self.onScreenshotRequest)
+        self.onScreenshotRequest();
+}
+
+- (void)beginScreenshot:(void (^)(NSImage* _Nullable frame))completion
+{
+    if (!_view) {
+        completion(nil);
+        return;
+    }
+    auto generation = ++_screenshotGeneration;
+    __weak LBTab* weak_self = self;
+    void (^block)(NSImage* _Nullable) = [completion copy];
+    _view->take_frame_snapshot([weak_self, generation, block](RefPtr<Gfx::Bitmap const> frame) {
+        LBTab* strong_self = weak_self;
+        // NB: A screenshot that ended, or a newer one, has no use for this frame.
+        if (!strong_self || strong_self->_screenshotGeneration != generation)
+            return;
+        strong_self->_screenshotFrame = frame;
+        block(frame ? LBImageFromBitmap(*frame) : nil);
+    });
+}
+
+- (void)saveScreenshotOfFrameRect:(CGRect)unitRect
+{
+    if (!_view || !_screenshotFrame)
+        return;
+    auto width = _screenshotFrame->width();
+    auto height = _screenshotFrame->height();
+    auto left = clamp(static_cast<int>(round(unitRect.origin.x * width)), 0, width);
+    auto top = clamp(static_cast<int>(round(unitRect.origin.y * height)), 0, height);
+    auto right = clamp(static_cast<int>(round((unitRect.origin.x + unitRect.size.width) * width)), left, width);
+    auto bottom = clamp(static_cast<int>(round((unitRect.origin.y + unitRect.size.height) * height)), top, height);
+    if (right - left < 1 || bottom - top < 1)
+        return;
+    if (auto cropped = _screenshotFrame->cropped({ left, top, right - left, bottom - top }); !cropped.is_error())
+        _view->save_screenshot(*cropped.value());
+}
+
+- (void)saveVisibleScreenshot
+{
+    if (!_view)
+        return;
+    // NB: The frozen frame is what the user saw when they chose it.
+    if (_screenshotFrame)
+        _view->save_screenshot(*_screenshotFrame);
+    else
+        _view->take_and_save_screenshot(WebView::ViewImplementation::ScreenshotType::Visible);
+}
+
+- (void)saveFullPageScreenshot
+{
+    if (_view)
+        _view->take_and_save_screenshot(WebView::ViewImplementation::ScreenshotType::Full);
+}
+
+- (void)endScreenshot
+{
+    ++_screenshotGeneration;
+    _screenshotFrame = nullptr;
 }
 
 - (void)exitPointerLock

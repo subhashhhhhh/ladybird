@@ -55,6 +55,9 @@ final class TabModel: Identifiable {
     var onExitFullscreenRequest: (() -> Void)?
     // The site holding the pointer, while it does.
     private(set) var pointerLockHost: String?
+    // A screenshot being taken (LAD-43): the page's frame, frozen for the user to select part of.
+    private(set) var screenshotFrame: NSImage?
+    private(set) var isTakingScreenshot = false
     var onPointerLockChange: (() -> Void)?
     var onCloseRequest: (() -> Void)?
     // The page asks whether to leave it (beforeunload). The window asks the user and answers once: true to leave.
@@ -215,6 +218,9 @@ final class TabModel: Identifiable {
         }
         tab.onExitFullscreenRequest = { [weak self] in
             MainActor.assumeIsolated { self?.onExitFullscreenRequest?() }
+        }
+        tab.onScreenshotRequest = { [weak self] in
+            MainActor.assumeIsolated { self?.startScreenshot() }
         }
         tab.onPointerLockChange = { [weak self] in
             MainActor.assumeIsolated {
@@ -386,6 +392,7 @@ final class TabModel: Identifiable {
     // state, and with it this model, for a while after.
     func close() {
         answerExternalURLConfirmation(false)
+        endScreenshot()
         tab.close()
         refresh()
     }
@@ -451,6 +458,46 @@ final class TabModel: Identifiable {
         tab.findPreviousMatch()
     }
 
+    func startScreenshot() {
+        guard !isTakingScreenshot, !showsCrashScreen else { return }
+        isTakingScreenshot = true
+        tab.beginScreenshot { [weak self] frame in
+            MainActor.assumeIsolated {
+                guard let self, self.isTakingScreenshot else { return }
+                // Without a frame, there is nothing to select from, so the visible page is saved as it is.
+                guard let frame else {
+                    self.tab.saveVisibleScreenshot()
+                    self.endScreenshot()
+                    return
+                }
+                self.screenshotFrame = frame
+            }
+        }
+    }
+
+    // The selection, in fractions of the frame's size.
+    func saveScreenshot(of unitRect: CGRect) {
+        tab.saveScreenshot(ofFrameRect: unitRect)
+        endScreenshot()
+    }
+
+    func saveVisibleScreenshot() {
+        tab.saveVisibleScreenshot()
+        endScreenshot()
+    }
+
+    func saveFullPageScreenshot() {
+        tab.saveFullPageScreenshot()
+        endScreenshot()
+    }
+
+    func endScreenshot() {
+        guard isTakingScreenshot else { return }
+        isTakingScreenshot = false
+        screenshotFrame = nil
+        tab.endScreenshot()
+    }
+
     func answerExternalURLConfirmation(_ accepted: Bool) {
         guard let confirmation = externalURLConfirmation else { return }
         externalURLConfirmation = nil
@@ -502,6 +549,7 @@ final class TabModel: Identifiable {
     private func leavePage() {
         // A link for another app is the page's: the user leaving it turns the request down (LAD-42).
         answerExternalURLConfirmation(false)
+        endScreenshot()
         guard pageDialog != nil || selectDropdown != nil || datePicker != nil else { return }
         dialogsAreSuppressedUntilNavigation = true
         answerDialog(accepted: false)
