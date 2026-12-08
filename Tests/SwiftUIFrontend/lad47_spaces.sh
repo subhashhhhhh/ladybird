@@ -241,11 +241,16 @@ store_ids() { # tabs|windows
     for f in "$db" "$db-wal"; do [[ -f "$f" ]] && cp "$f" "$WORK/ids-copy/"; done
     if [[ "$1" == tabs ]]; then sqlite3 "$WORK/ids-copy/Sessions.db" "SELECT id FROM SessionTabs;"; else sqlite3 "$WORK/ids-copy/Sessions.db" "SELECT id FROM Sessions;"; fi
 }
-# Keys of Sidebar.json's tabSpaces (or windows) that the store doesn't know.
-stale() { # tabSpaces|windows
+# Tab ids Sidebar.json keeps a Space for: each window's tabSpaces and lastShown, and the closed tabs'. Window ids: its
+# windows and closed windows.
+TAB_IDS_PY="[str(k) for w in j.get('windows', {}).values() for k in list(w.get('tabSpaces', {}).keys()) + [str(v) for v in w.get('lastShown', {}).values()]] + [str(t.get('tabID')) for t in j.get('closedTabs', [])]"
+WINDOW_IDS_PY="[str(k) for k in list(j.get('windows', {}).keys()) + list(j.get('closedWindows', {}) if isinstance(j.get('closedWindows', {}), dict) else [w.get('id') for w in j.get('closedWindows', [])])]"
+tab_entries() { sj "len([k for w in j.get('windows', {}).values() for k in w.get('tabSpaces', {})]) + len(j.get('closedTabs', []))"; }
+# Ids in Sidebar.json that the session store doesn't have (open or on its closed stack: both are rows in its tables).
+stale() { # tabs|windows
     local known
-    known="$(store_ids "$([[ "$1" == tabSpaces ]] && echo tabs || echo windows)" | sort -u)"
-    comm -23 <(sj "'\n'.join(sorted(j.get('$1', {}).keys()))" | grep . | sort -u) <(echo "$known")
+    known="$(store_ids "$1" | sort -u)"
+    comm -23 <(sj "'\n'.join(sorted(set($([[ "$1" == tabs ]] && echo "$TAB_IDS_PY" || echo "$WINDOW_IDS_PY")))))" | grep . | sort -u) <(echo "$known")
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -269,7 +274,7 @@ expect "switcher-is-below-the-list" "list y $ly, switcher y $sy" bash -c "[[ ${l
 expect "the-only-space-cannot-be-deleted" "actions: $(space_actions Personal)" bash -c "a=\$('$D' $P nth space-button 1 actions); grep -q 'Edit Space' <<<\"\$a\" && ! grep -q 'Delete Space' <<<\"\$a\""
 n0="$(rows)"
 expect "panel-counts-the-space" "space-state: '$(space_line)'" until_ 5 is "space 1 of 1: Personal · $n0 tabs" space_line
-expect "no-move-to-actions-with-one-space" "actions: $(row_actions 'Page C')" bash -c "! '$D' $P nth tab-row 1 actions | grep -q 'Move to '"
+expect "no-move-to-actions-with-one-space" "actions: $(row_actions 'Page C')" bash -c "! '$D' $P nth tab-row 1 actions | grep 'Move to ' | grep -v -q 'Move to New Window'"
 
 # ---------------------------------------------------------------------------------------------------------------------
 section "2. A new Space"
@@ -423,7 +428,7 @@ expect "deleting-the-active-space-shows-another" "active '$(active)', rows $(row
 expect "its-tabs-are-closed" "rows: $(row_titles)" bash -c "! '$D' $P read-all tab-row | grep -q -x 'Page C'"
 expect "tiles-survive-a-delete" "tiles: $(tile_titles)" is "Ticker one" tile_titles
 expect "the-last-space-is-not-deletable-again" "actions: $(space_actions Personal)" bash -c "! '$D' $P nth space-button 1 actions | grep -q 'Delete Space'"
-expect "move-to-actions-go-with-the-space" "actions: $(row_actions "$("$D" "$P" read-all tab-row | head -1)")" bash -c "! '$D' $P nth tab-row 1 actions | grep -q 'Move to '"
+expect "move-to-actions-go-with-the-space" "actions: $(row_actions "$("$D" "$P" read-all tab-row | head -1)")" bash -c "! '$D' $P nth tab-row 1 actions | grep 'Move to ' | grep -v -q 'Move to New Window'"
 "$D" "$P" press new-space-button >/dev/null 2>&1
 editor_open; "$D" "$P" press space-editor-cancel-button >/dev/null 2>&1; editor_closed
 expect "new-space-takes-the-first-free-name" "spaces: $(spaces)" until_ 5 is "Personal|Space 2" spaces
@@ -485,19 +490,19 @@ for i in $(seq 1 30); do
     until_ 5 bash -c "! '$D' $P read tab-url | grep -q 'a.html?$i\$'"
 done
 sleep 2
-n_ts="$(sj "len(j.get('tabSpaces', {}))")"
-expect "closed-tabs-leave-sidebar-file" "tabSpaces entries: $n_ts; not in the store: $(stale tabSpaces | paste -sd ' ' -)" test -z "$(stale tabSpaces)"
-expect "sidebar-file-stays-small" "tabSpaces entries: $n_ts (open tabs: at most 6, closed stack: at most 25)" test "${n_ts:-999}" -le 31
+n_ts="$(tab_entries)"
+expect "closed-tabs-leave-sidebar-file" "tabSpaces and closedTabs entries: $n_ts; not in the store: $(stale tabs | paste -sd ' ' -)" test -z "$(stale tabs)"
+expect "sidebar-file-stays-small" "tabSpaces and closedTabs entries: $n_ts (open tabs: at most 6, closed stack: at most 25)" test "${n_ts:-999}" -le 31
 quit_
 relaunch
 until_ 20 is "Personal|Reading|Empty" spaces
 sleep 2
-expect "no-stale-tabs-after-a-relaunch" "not in the store: $(stale tabSpaces | paste -sd ' ' -)" test -z "$(stale tabSpaces)"
+expect "no-stale-tabs-after-a-relaunch" "not in the store: $(stale tabs | paste -sd ' ' -)" test -z "$(stale tabs)"
 expect "no-stale-windows-after-a-relaunch" "not in the store: $(stale windows | paste -sd ' ' -)" test -z "$(stale windows)"
 quit_
 # An older profile: Sidebar.json without Spaces. Everything goes in Personal.
 f="$(sidebar_file)"
-python3 -I -c 'import json, sys; j = json.load(open(sys.argv[1])); j.pop("windows", None); j.pop("tabSpaces", None); json.dump(j, open(sys.argv[1], "w"))' "$f"
+python3 -I -c 'import json, sys; j = json.load(open(sys.argv[1])); [j.pop(k, None) for k in ("windows", "tabSpaces", "closedTabs", "closedWindows", "closedWindowOrder")]; json.dump(j, open(sys.argv[1], "w"))' "$f"
 relaunch
 expect "an-older-profile-gets-one-personal-space" "spaces: $(spaces)" until_ 20 is "Personal" spaces
 expect "an-older-profile-keeps-all-tabs" "rows: $(row_titles)" until_ 10 bash -c "r=\$('$D' $P read-all tab-row); grep -q -x 'Page A' <<<\"\$r\" && grep -q -x 'Page B' <<<\"\$r\" && grep -q -x 'Ticker three' <<<\"\$r\""
