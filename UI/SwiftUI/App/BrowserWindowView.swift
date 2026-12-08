@@ -1000,16 +1000,24 @@ private struct RowMouseView: NSViewRepresentable {
             }
         }
 
+        // NB: Only a view the user sees under the pointer: what the window hit-tests there must contain it. A view of
+        //     another kind (the page view, a card) over it, or SwiftUI keeping it alive unseen, doesn't count. Of
+        //     those left, the smallest is the one most in front.
         private static func view(under event: NSEvent) -> TrackingView? {
             views.removeAll { $0.view == nil }
+            guard let window = event.window, let contentView = window.contentView else { return nil }
+            let pointInSuperview = contentView.superview.map { $0.convert(event.locationInWindow, from: nil) } ?? event.locationInWindow
+            guard let hit = contentView.hitTest(pointInSuperview) else { return nil }
+            var best: TrackingView?
             for entry in views {
-                guard let view = entry.view, let window = view.window, window === event.window, !view.isHiddenOrHasHiddenAncestor else { continue }
+                guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor, view.isDescendant(of: hit) else { continue }
                 let point = view.convert(event.locationInWindow, from: nil)
-                if view.visibleRect.contains(point) {
-                    return view
+                guard view.visibleRect.contains(point) else { continue }
+                if best == nil || view.visibleRect.width * view.visibleRect.height < best!.visibleRect.width * best!.visibleRect.height {
+                    best = view
                 }
             }
-            return nil
+            return best
         }
 
         override func viewDidMoveToWindow() {
