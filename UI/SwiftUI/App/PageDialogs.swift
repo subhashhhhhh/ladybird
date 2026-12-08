@@ -381,6 +381,7 @@ private struct DatePickerCard: View {
     let picker: TabModel.DatePicker
 
     @State private var value: String
+    @State private var problem: String?
     @FocusState private var fieldIsFocused: Bool
 
     init(tab: TabModel, window: WindowModel, picker: TabModel.DatePicker) {
@@ -448,9 +449,16 @@ private struct DatePickerCard: View {
             TextField(placeholder, text: $value)
                 .textFieldStyle(.roundedBorder)
                 .focused($fieldIsFocused)
-                .onSubmit { tab.closeDatePicker(value: value) }
+                .onSubmit(accept)
+                .onChange(of: value) { problem = nil }
                 .accessibilityLabel(title)
                 .accessibilityIdentifier("date-picker-field")
+            if let problem {
+                Text(verbatim: problem)
+                    .font(.callout)
+                    .foregroundStyle(.red)
+                    .accessibilityIdentifier("date-picker-problem")
+            }
             HStack {
                 Button("Clear") { tab.closeDatePicker(value: "") }
                     .accessibilityIdentifier("date-picker-clear-button")
@@ -458,7 +466,7 @@ private struct DatePickerCard: View {
                 Button("Cancel") { tab.closeDatePicker(value: nil) }
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("date-picker-cancel-button")
-                Button("OK") { tab.closeDatePicker(value: value) }
+                Button("OK", action: accept)
                     .keyboardShortcut(.defaultAction)
                     .accessibilityIdentifier("date-picker-ok-button")
             }
@@ -475,6 +483,49 @@ private struct DatePickerCard: View {
                 }
             }
         }
+    }
+
+    // OK takes a value only in the type's form, and within the input's min and max: otherwise the card stays, and says why.
+    // An empty value clears the input.
+    private func accept() {
+        let trimmed = value.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty {
+            tab.closeDatePicker(value: "")
+            return
+        }
+        guard trimmed.wholeMatch(of: Self.form(of: picker.inputType)) != nil, isRealDate(trimmed) else {
+            problem = "Enter a value like \(placeholder)."
+            return
+        }
+        // NB: Values of one type in these forms sort as they compare.
+        if !picker.minimum.isEmpty, trimmed < picker.minimum {
+            problem = "Enter \(picker.minimum) or later."
+            return
+        }
+        if !picker.maximum.isEmpty, trimmed > picker.maximum {
+            problem = "Enter \(picker.maximum) or earlier."
+            return
+        }
+        tab.closeDatePicker(value: trimmed)
+    }
+
+    private static func form(of inputType: String) -> Regex<AnyRegexOutput> {
+        let time = #"([01][0-9]|2[0-3]):[0-5][0-9](:[0-5][0-9](\.[0-9]{1,3})?)?"#
+        let pattern = switch inputType {
+        case "time": time
+        case "month": #"[0-9]{4,}-(0[1-9]|1[0-2])"#
+        case "week": #"[0-9]{4,}-W(0[1-9]|[1-4][0-9]|5[0-3])"#
+        case "datetime-local": #"[0-9]{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T"# + time
+        default: #"[0-9]{4,}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])"#
+        }
+        return try! Regex(pattern)
+    }
+
+    // Whether a day exists, as 2026-02-30 does not.
+    private func isRealDate(_ value: String) -> Bool {
+        guard picker.inputType == "date" || picker.inputType == "datetime-local" else { return true }
+        let day = String(value.prefix(10))
+        return Self.formatter("yyyy-MM-dd").date(from: day).map { Self.formatter("yyyy-MM-dd").string(from: $0) == day } ?? false
     }
 
     private func timePart(of value: String) -> Substring {

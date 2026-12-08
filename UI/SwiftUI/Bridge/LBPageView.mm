@@ -57,15 +57,38 @@ static constexpr int frames_without_resize_that_end_a_resize = 4;
 // For the tester's checks: what happened to the last few keys typed into pages.
 static NSMutableArray<NSString*>* s_key_log;
 
-static void note_key(NSEvent* event, NSString* route)
+static NSString* describe_key(NSEvent* event)
+{
+    auto flags = event.modifierFlags;
+    return [NSString stringWithFormat:@"%@%@%@%@%@%@", (flags & NSEventModifierFlagFunction) ? @"fn" : @"", (flags & NSEventModifierFlagControl) ? @"⌃" : @"", (flags & NSEventModifierFlagOption) ? @"⌥" : @"", (flags & NSEventModifierFlagShift) ? @"⇧" : @"", (flags & NSEventModifierFlagCommand) ? @"⌘" : @"", event.keyCode == 53 ? @"esc" : event.charactersIgnoringModifiers];
+}
+
+static void note_key_text(NSString* text)
 {
     if (!s_key_log)
         s_key_log = [[NSMutableArray alloc] init];
-    auto flags = event.modifierFlags;
-    auto* name = [NSString stringWithFormat:@"%@%@%@%@%@", (flags & NSEventModifierFlagControl) ? @"⌃" : @"", (flags & NSEventModifierFlagOption) ? @"⌥" : @"", (flags & NSEventModifierFlagShift) ? @"⇧" : @"", (flags & NSEventModifierFlagCommand) ? @"⌘" : @"", event.keyCode == 53 ? @"esc" : event.charactersIgnoringModifiers];
-    [s_key_log addObject:[NSString stringWithFormat:@"%@ %@", name, route]];
-    while (s_key_log.count > 5)
+    [s_key_log addObject:text];
+    while (s_key_log.count > 8)
         [s_key_log removeObjectAtIndex:0];
+}
+
+// Notes each key the app gets, before anything handles it, and where it goes.
+static void watch_keys_arriving()
+{
+    static id monitor;
+    if (monitor)
+        return;
+    monitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown
+                                                    handler:^NSEvent*(NSEvent* event) {
+                                                        auto* window = event.window;
+                                                        note_key_text([NSString stringWithFormat:@"%@ arrived (window %@, responder %@)", describe_key(event), window ? (window.isKeyWindow ? @"key" : @"not key") : @"none", window.firstResponder ? NSStringFromClass([window.firstResponder class]) : @"none"]);
+                                                        return event;
+                                                    }];
+}
+
+static void note_key(NSEvent* event, NSString* route)
+{
+    note_key_text([NSString stringWithFormat:@"%@ %@", describe_key(event), route]);
 }
 
 @implementation LBPageView {
@@ -373,6 +396,7 @@ static void note_key(NSEvent* event, NSString* route)
     }
     if (!self.window)
         return;
+    watch_keys_arriving();
     __weak LBPageView* weak_self = self;
     _commandKeyUpMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyUp
                                                                  handler:^NSEvent*(NSEvent* event) {
@@ -591,6 +615,8 @@ static void note_key(NSEvent* event, NSString* route)
 
 - (BOOL)performKeyEquivalent:(NSEvent*)event
 {
+    if (event.type == NSEventTypeKeyDown)
+        note_key(event, [NSString stringWithFormat:@"performKeyEquivalent (first responder: %@)", self.window.firstResponder == self ? @"yes" : @"no"]);
     // Shortcuts with ⌘ or ⌃ come here before keyDown:. The page gets them first, as with ⌘C in a text field, but for
     // the browser's own; and those it does not use go back to the menus (see redispatchUnhandledKeyEvent:).
     if (event.window != self.window || self.window.firstResponder != self || event == _eventBeingRedispatched)
@@ -603,6 +629,7 @@ static void note_key(NSEvent* event, NSString* route)
 
 - (void)keyDown:(NSEvent*)event
 {
+    note_key(event, @"keyDown");
     if (event == _eventBeingRedispatched)
         return;
     auto* view = _tab.engineView;
