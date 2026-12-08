@@ -1205,6 +1205,13 @@ final class BrowserController: NSObject, LBTabOpener {
     }
 
     private var windowCloseObserver: NSObjectProtocol?
+    private var windowMainObserver: NSObjectProtocol?
+    // The browser windows that were main, the latest last, so that the one used last is main again after another closes.
+    private var recentMainWindows: [WeakWindow] = []
+
+    private struct WeakWindow {
+        weak var window: NSWindow?
+    }
 
     private override init() {
         super.init()
@@ -1213,6 +1220,10 @@ final class BrowserController: NSObject, LBTabOpener {
     func install() {
         LBHub.tabOpener = self
         // Whichever window closes, a browser window is the app's main window after it, if one is left.
+        windowMainObserver = NotificationCenter.default.addObserver(forName: NSWindow.didBecomeMainNotification, object: nil, queue: .main) { notification in
+            guard let window = notification.object as? NSWindow else { return }
+            MainActor.assumeIsolated { BrowserController.shared.windowDidBecomeMain(window) }
+        }
         windowCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { notification in
             let closing = notification.object as? NSWindow
             DispatchQueue.main.async {
@@ -1269,11 +1280,20 @@ final class BrowserController: NSObject, LBTabOpener {
     }
 
     // The frontmost browser window left, as AppKit orders them, is made main.
+    private func windowDidBecomeMain(_ window: NSWindow) {
+        guard allWindows.contains(where: { $0.nsWindow === window }) else { return }
+        recentMainWindows.removeAll { $0.window == nil || $0.window === window }
+        recentMainWindows.append(WeakWindow(window: window))
+    }
+
+    // NB: The browser window used last, not the frontmost as AppKit orders them: in the background, AppKit makes main
+    //     whichever window it likes, and a window made main without coming to the front isn't the frontmost.
     func browserWindowBecomesMainAgain(besides closing: NSWindow? = nil) {
-        let browserWindows = Set(allWindows.compactMap(\.nsWindow).filter { $0 !== closing && $0.isVisible }.map(ObjectIdentifier.init))
+        let browserWindows = allWindows.compactMap(\.nsWindow).filter { $0 !== closing && $0.isVisible }
         guard !browserWindows.isEmpty else { return }
-        if let main = NSApp.mainWindow, browserWindows.contains(ObjectIdentifier(main)) { return }
-        guard let nsWindow = NSApp.orderedWindows.first(where: { browserWindows.contains(ObjectIdentifier($0)) }) else { return }
+        if let main = NSApp.mainWindow, main !== closing, browserWindows.contains(where: { $0 === main }) { return }
+        let recent = recentMainWindows.reversed().compactMap(\.window).first { window in browserWindows.contains { $0 === window } }
+        guard let nsWindow = recent ?? NSApp.orderedWindows.first(where: { window in browserWindows.contains { $0 === window } }) ?? browserWindows.last else { return }
         nsWindow.makeMain()
         if NSApp.isActive {
             nsWindow.makeKey()
