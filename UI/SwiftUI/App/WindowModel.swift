@@ -28,7 +28,10 @@ final class WindowModel {
 
     // The AppKit window this model's view is in, once it is on screen.
     weak var nsWindow: NSWindow? {
-        didSet { applyPendingPlacement() }
+        didSet {
+            applyPendingPlacement()
+            applyPendingSessionGeometry()
+        }
     }
     // Where a popup asked for its window to go, until the window is on screen.
     var pendingPlacement: LBWindowPlacement? {
@@ -45,6 +48,14 @@ final class WindowModel {
     var beforeUnloadPrompt: BeforeUnloadPrompt? { beforeUnloadPrompts.first }
     // Whether the window is asking its pages if it may close.
     private(set) var isCheckingClose = false
+
+    // The window's ID in the session store (LBSession), which keeps its tabs for the next launch. 0 until it has a tab,
+    // and for a private window, which the store never keeps.
+    private(set) var sessionWindowID: Int64 = 0
+    // The frame a restored window comes back with, until the window is on screen.
+    private var pendingSessionGeometry: LBSessionGeometry?
+    // The windows the last run left open when it ended unexpectedly, which this window offers to restore.
+    var unexpectedlyClosedUnitIDs: [Int64] = []
 
     var selectedTab: TabModel? {
         guard let selectedTabID else { return nil }
@@ -129,9 +140,17 @@ final class WindowModel {
             index = previousIndex + 1
         }
         tabs.insert(tab, at: index)
-        if activate || selectedTabID == nil {
+        let shows = activate || selectedTabID == nil
+        recordInSession(tab, at: index, active: shows)
+        if shows {
             select(tab)
         }
+    }
+
+    // Puts a tab at a place in the list, as a reopened tab goes back where it was.
+    func insert(_ tab: TabModel, at index: Int, activate: Bool) {
+        insert(tab, after: tabs.last, activate: activate)
+        moveTab(tab, toIndex: index)
     }
 
     // MARK: Switching tabs
@@ -140,6 +159,9 @@ final class WindowModel {
         guard contains(viewID: tab.id) else { return }
         selectedTabID = tab.id
         isComposingNewTab = false
+        if tab.sessionWindowID != 0 {
+            LBSession.activeTabChanged(tab.sessionTab)
+        }
     }
 
     // ⌘1 to ⌘8 show the tab of that number, and ⌘9 the last one, as in other browsers.
@@ -163,12 +185,14 @@ final class WindowModel {
 
     func moveTabs(fromOffsets source: IndexSet, toOffset destination: Int) {
         tabs.move(fromOffsets: source, toOffset: destination)
+        recordTabOrder()
     }
 
     // Puts a tab that is in this window at another place in the list.
     func moveTab(_ tab: TabModel, toIndex destination: Int) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         tabs.move(fromOffsets: IndexSet(integer: index), toOffset: min(max(destination, 0), tabs.count))
+        recordTabOrder()
     }
 
     // Takes a tab out of this window, to go in another, without closing its page. A window left without tabs closes.
@@ -195,10 +219,15 @@ final class WindowModel {
     // MARK: Closing tabs
 
     // Closes the tab. Closing the current tab shows the one below it, or the one above if it was the last.
-    func close(_ tab: TabModel) {
+    func close(_ tab: TabModel, keepForReopening: Bool = true) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         let wasSelected = tab.id == selectedTabID
         tabs.remove(at: index)
+        // NB: ⇧⌘T opens it again, with its history.
+        if tab.sessionWindowID != 0 {
+            LBSession.tabClosed(tab.sessionTab, keepForReopening: keepForReopening)
+            tab.sessionWindowID = 0
+        }
         tab.close()
         if wasSelected {
             selectedTabID = nil
@@ -327,6 +356,120 @@ final class WindowModel {
         nsWindow.setFrame(frame, display: true)
     }
 
+    // MARK: Session
+
+    // A window opened for a tab already in the store under a new window's ID (Move to New Window).
+    func adoptSessionWindowID(_ windowID: Int64) {
+        guard sessionWindowID == 0, !isPrivate else { return }
+        sessionWindowID = windowID
+        recordGeometry()
+    }
+
+    // The window's ID in the session store, recorded when it is first asked for. 0 for a private window.
+    func recordedSessionWindowID() -> Int64 {
+        guard !isPrivate else { return 0 }
+        if sessionWindowID == 0 {
+            sessionWindowID = LBSession.windowOpened()
+            recordGeometry()
+        }
+        return sessionWindowID
+    }
+
+    // The window comes back as the session store kept it: its ID, frame and tabs, with their history. The tab it showed
+    // shows again.
+    func restore(_ saved: LBSessionWindow) {
+        sessionWindowID = saved.sessionWindowID
+        pendingSessionGeometry = saved.geometry
+        applyPendingSessionGeometry()
+        var shown: TabModel?
+        for (index, savedTab) in saved.tabs.enumerated() {
+            guard let tab = TabModel() else { continue }
+            LBSession.restore(tab.sessionTab, from: savedTab)
+            tab.sessionWindowID = sessionWindowID
+            insert(tab, after: tabs.last, activate: false)
+            if index == saved.activeTabIndex {
+                shown = tab
+            }
+        }
+        if let shown {
+            select(shown)
+        }
+    }
+
+    // Opens the tabs of a closed tab or window from the session store, from a place in the list.
+    func reopen(_ unit: LBReopenedUnit, at startIndex: Int) {
+        let windowID = recordedSessionWindowID()
+        if unit.wasWindow, let geometry = unit.geometry {
+            pendingSessionGeometry = geometry
+            applyPendingSessionGeometry()
+        }
+        var index = min(max(startIndex, 0), tabs.count)
+        var shown: TabModel?
+        for unitIndex in 0..<unit.tabCount {
+            guard let bridgeTab = LBSession.openTab(unitIndex, of: unit, inWindow: windowID, at: index) else { continue }
+            let tab = TabModel(tab: bridgeTab)
+            tab.sessionWindowID = windowID
+            insert(tab, at: index, activate: false)
+            if unitIndex == unit.activeTabIndex || shown == nil {
+                shown = tab
+            }
+            index += 1
+        }
+        if let shown {
+            select(shown)
+        }
+    }
+
+    private func recordInSession(_ tab: TabModel, at index: Int, active: Bool) {
+        let windowID = recordedSessionWindowID()
+        guard windowID != 0 else { return }
+        if tab.sessionWindowID == 0 {
+            LBSession.tabOpened(tab.sessionTab, inWindow: windowID, at: index, active: active)
+        } else if tab.sessionWindowID != windowID {
+            LBSession.tabMoved(tab.sessionTab, toWindow: windowID, at: index)
+        }
+        tab.sessionWindowID = windowID
+    }
+
+    private func recordTabOrder() {
+        guard sessionWindowID != 0 else { return }
+        LBSession.tabOrderChanged(sessionWindowID, tabs: tabs.filter { $0.sessionWindowID == sessionWindowID }.map(\.sessionTab))
+    }
+
+    // The window moved or changed size.
+    func recordGeometry() {
+        guard sessionWindowID != 0, pendingSessionGeometry == nil, let nsWindow, nsWindow.isVisible else { return }
+        let geometry = LBSessionGeometry()
+        geometry.frame = nsWindow.frame
+        geometry.maximized = nsWindow.isZoomed
+        LBSession.windowGeometryChanged(sessionWindowID, geometry: geometry)
+    }
+
+    // A restored window comes back where it was, inside a screen that is still there.
+    private func applyPendingSessionGeometry() {
+        guard nsWindow != nil, pendingSessionGeometry != nil else { return }
+        // NB: As a popup's placement, once SwiftUI has sized the window for its content.
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let nsWindow = self.nsWindow, let geometry = self.pendingSessionGeometry else { return }
+                self.pendingSessionGeometry = nil
+                var frame = geometry.frame
+                let screen = NSScreen.screens.first { $0.frame.intersects(frame) } ?? NSScreen.main
+                if let visible = screen?.visibleFrame {
+                    frame.size.width = min(max(frame.width, nsWindow.minSize.width), visible.width)
+                    frame.size.height = min(max(frame.height, nsWindow.minSize.height), visible.height)
+                    frame.origin.x = min(max(frame.minX, visible.minX), visible.maxX - frame.width)
+                    frame.origin.y = min(max(frame.minY, visible.minY), visible.maxY - frame.height)
+                }
+                nsWindow.setFrame(frame, display: true)
+                if geometry.maximized && !nsWindow.isZoomed {
+                    nsWindow.zoom(nil)
+                }
+                self.recordGeometry()
+            }
+        }
+    }
+
     // MARK: Clearing
 
     // Closes every tab, pinned or not, as when the app quits.
@@ -339,25 +482,29 @@ final class WindowModel {
         }
     }
 
-    // The Clear button: closes every tab that isn't pinned.
+    // The Clear button: closes every tab that isn't pinned. ⇧⌘T opens them again, one at a time.
     // FIXME: Keep pinned tabs, once there are any (LAD-48).
     func closeUnpinnedTabs() {
-        let closing = tabs
-        tabs.removeAll()
-        selectedTabID = nil
-        for tab in closing {
-            tab.close()
+        for tab in tabs where tab.sessionWindowID != 0 {
+            LBSession.tabClosed(tab.sessionTab, keepForReopening: true)
+            tab.sessionWindowID = 0
         }
+        closeAllTabs()
     }
 
-    // The window closed: its pages stop running.
+    // The window closed: its pages stop running. The session store keeps the window with its tabs, so ⇧⌘T opens it
+    // again (or the next launch, as the app quits or for the last window).
     func windowDidClose() {
         let prompts = beforeUnloadPrompts
         beforeUnloadPrompts.removeAll()
         for prompt in prompts {
             prompt.answer(true)
         }
-        closeUnpinnedTabs()
+        if sessionWindowID != 0 {
+            LBSession.windowClosing(sessionWindowID, activeTabIndex: tabs.firstIndex { $0.id == selectedTabID } ?? 0)
+            sessionWindowID = 0
+        }
+        closeAllTabs()
         BrowserController.shared.unregister(self)
         // The private session ends with the last private window, so the next one starts without its cookies and
         // storage.
@@ -382,6 +529,8 @@ final class BrowserController: NSObject, LBTabOpener {
         var placement: LBWindowPlacement?
         // Tabs the engine opened while no window was open, which all go in one window.
         var collectsTabsWithoutWindow = false
+        // What else the window starts with, as a restored window's tabs.
+        var setUp: ((WindowModel) -> Void)?
     }
     private var pendingWindows: [PendingWindow] = []
     // Opens a window, from SwiftUI's environment, once a window has given it.
@@ -417,10 +566,11 @@ final class BrowserController: NSObject, LBTabOpener {
         window.isPrivate = pending.isPrivate
         window.isPopup = pending.placement != nil
         window.pendingPlacement = pending.placement
+        pending.setUp?(window)
         for (index, tab) in pending.tabs.enumerated() {
             window.insert(tab, after: window.tabs.last, activate: index == 0)
         }
-        return !pending.tabs.isEmpty
+        return !window.tabs.isEmpty
     }
 
     func unregister(_ window: WindowModel) {
@@ -431,6 +581,9 @@ final class BrowserController: NSObject, LBTabOpener {
     func windowDidBecomeActive(_ window: WindowModel) {
         windows.removeAll { $0.model == nil || $0.model === window }
         windows.append(WeakWindowModel(model: window))
+        if window.sessionWindowID != 0 {
+            LBSession.windowActivated(window.sessionWindowID)
+        }
     }
 
     // The window of that kind the user used last.
@@ -483,6 +636,12 @@ final class BrowserController: NSObject, LBTabOpener {
             destination.select(tab)
             return
         }
+        // NB: Recorded before the source window may close, left without tabs, so the store doesn't close the tab with it.
+        if tab.sessionWindowID != 0 {
+            let windowID = destination.recordedSessionWindowID()
+            LBSession.tabMoved(tab.sessionTab, toWindow: windowID, at: index ?? destination.tabs.count)
+            tab.sessionWindowID = windowID
+        }
         source.detach(tab)
         destination.insert(tab, after: destination.tabs.last, activate: true)
         if let index {
@@ -494,8 +653,84 @@ final class BrowserController: NSObject, LBTabOpener {
     // Moves a tab out of its window into a new one.
     func moveToNewWindow(_ tab: TabModel) {
         guard let source = window(containing: tab.id) else { return }
+        // NB: The new window is in the store before the old one may close, left without tabs.
+        var windowID: Int64 = 0
+        if tab.sessionWindowID != 0 {
+            windowID = LBSession.windowOpened()
+            LBSession.tabMoved(tab.sessionTab, toWindow: windowID, at: 0)
+            tab.sessionWindowID = windowID
+        }
         source.detach(tab)
         openWindow(with: [tab], isPrivate: tab.isPrivate)
+        if windowID != 0, !pendingWindows.isEmpty {
+            pendingWindows[pendingWindows.count - 1].setUp = { $0.adoptSessionWindowID(windowID) }
+        }
+    }
+
+    // MARK: Session
+
+    // The windows the last run left open, the frontmost last, which opens last and so stays in front. The first goes in
+    // the window that is open. The URLs the launch was given open at the end of the frontmost one, which shows the first.
+    func restore(_ plan: [LBSessionWindow], into first: WindowModel?, urls: [URL]) {
+        let openURLs: (WindowModel) -> Void = { window in
+            for (index, url) in urls.enumerated() {
+                window.openNewTab(url: url, activate: index == 0)
+            }
+        }
+        for (index, saved) in plan.enumerated() {
+            let isFrontmost = index == plan.count - 1
+            let setUp: (WindowModel) -> Void = { window in
+                window.restore(saved)
+                if isFrontmost {
+                    openURLs(window)
+                }
+            }
+            if index == 0, let first {
+                setUp(first)
+            } else {
+                pendingWindows.append(PendingWindow(tabs: [], setUp: setUp))
+                openWindow?()
+            }
+        }
+    }
+
+    // ⇧⌘T: the tab closed last goes back where it was (or in the window the user is in), and a closed window opens again.
+    // Nothing from a private window was kept, so from one this reopens into the normal window used last.
+    func reopenClosed(from current: WindowModel?) {
+        guard let unit = LBSession.takeMostRecentlyClosed() else { return }
+        let normalWindows = allWindows.filter { !$0.isPrivate }
+        let source = unit.sourceWindowID != 0 ? normalWindows.first { $0.sessionWindowID == unit.sourceWindowID } : nil
+        let target = source ?? (current?.isPrivate == false ? current : nil) ?? lastActiveWindow()
+        guard !unit.wasWindow, let target else {
+            pendingWindows.append(PendingWindow(tabs: [], setUp: { $0.reopen(unit, at: 0) }))
+            openWindow?()
+            return
+        }
+        let index = source != nil && unit.sourceTabIndex >= 0 ? unit.sourceTabIndex : target.tabs.count
+        target.reopen(unit, at: index)
+        target.nsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    // The offer's Restore button: the windows the last run left open open again, the first in the window that offered
+    // them (in place of the start page it opened with).
+    func restoreUnexpectedlyClosed(into window: WindowModel) {
+        let unitIDs = window.unexpectedlyClosedUnitIDs
+        window.unexpectedlyClosedUnitIDs = []
+        let units = unitIDs.compactMap { LBSession.takeClosedUnit($0) }
+        for (index, unit) in units.enumerated() {
+            if index == 0 {
+                // NB: The restored tabs take over a window that only shows the page it opened with.
+                let opensWith = [LBHub.newTabPageURL.absoluteString, "about:welcome", "about:blank"]
+                let startPage = window.tabs.count == 1 && opensWith.contains(window.tabs[0].url?.absoluteString ?? "about:blank") ? window.tabs[0] : nil
+                window.reopen(unit, at: window.tabs.count)
+                if let startPage {
+                    window.close(startPage, keepForReopening: false)
+                }
+            } else {
+                pendingWindows.append(PendingWindow(tabs: [], setUp: { $0.reopen(unit, at: 0) }))
+                openWindow?()
+            }
+        }
     }
 
     func tab(withID viewID: UInt64) -> TabModel? {

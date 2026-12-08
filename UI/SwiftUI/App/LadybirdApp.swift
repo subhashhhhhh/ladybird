@@ -30,6 +30,7 @@ struct LadybirdApp: App {
             exit(LBHub.exitStatus)
         }
         BrowserController.shared.install()
+        LBSession.start()
     }
 
     var body: some Scene {
@@ -74,6 +75,9 @@ private struct TabCommands: Commands {
             Button("Close Window") { window?.requestWindowClose() }
                 .keyboardShortcut("w", modifiers: [.command, .shift])
                 .disabled(window == nil)
+            // NB: Not disabled from LBSession.hasClosedUnits, which SwiftUI wouldn't see change.
+            Button("Reopen Closed Tab") { BrowserController.shared.reopenClosed(from: window) }
+                .keyboardShortcut("t", modifiers: [.command, .shift])
         }
         CommandGroup(before: .toolbar) {
             Button("Reload Page") { window?.selectedTab?.reload() }
@@ -120,11 +124,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         MainActor.assumeIsolated {
             let controller = BrowserController.shared
+            // The windows stay open in the session store as they close, for the next launch.
+            LBSession.applicationQuitting()
             guard controller.anyPageNeedsBeforeUnloadCheck else {
                 return closePagesAndTerminate(controller)
             }
             controller.runQuitPreflight { approved in
                 guard approved else {
+                    LBSession.applicationQuitAborted()
                     NSApp.reply(toApplicationShouldTerminate: false)
                     return
                 }
@@ -134,6 +141,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
             return .terminateLater
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            LBSession.markCleanExit()
         }
     }
 

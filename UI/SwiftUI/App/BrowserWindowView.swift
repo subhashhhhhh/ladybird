@@ -90,6 +90,22 @@ struct BrowserWindowView: View {
         // NB: --new-window --private makes the first window private.
         window.isPrivate = LBHub.initialWindowIsPrivate
         let urls = LBHub.initialURLs
+
+        // The windows the last run left open come back (LAD-17). They replace the start page, so only URLs the launch was
+        // given open with them, in the frontmost. A private first window stays as asked, and they open beside it.
+        let plan = LBSession.takeLaunchPlan()
+        if !plan.isEmpty {
+            // NB: The Welcome page the Hub puts first until the first run is complete is among the restored tabs already.
+            let givenURLs = !window.isPrivate && LBHub.initialURLsWereGiven ? urls.filter { $0.absoluteString != "about:welcome" } : []
+            BrowserController.shared.restore(plan, into: window.isPrivate ? nil : window, urls: givenURLs)
+            if !window.isPrivate {
+                return
+            }
+        }
+        if !window.isPrivate {
+            window.unexpectedlyClosedUnitIDs = LBSession.unexpectedlyClosedUnitIDs().map(\.int64Value)
+        }
+
         let shown = urls.firstIndex { $0.absoluteString != "about:welcome" } ?? 0
         for (index, url) in urls.enumerated() {
             window.openNewTab(url: url, activate: index == shown)
@@ -174,6 +190,7 @@ private struct WindowActivityObserver: NSViewRepresentable {
     final class ObservingView: NSView {
         weak var model: WindowModel?
         private var observer: NSObjectProtocol?
+        private var geometryObservers: [NSObjectProtocol] = []
 
         @objc func closeButtonPressed(_ sender: Any?) {
             model?.requestWindowClose()
@@ -185,6 +202,10 @@ private struct WindowActivityObserver: NSViewRepresentable {
                 NotificationCenter.default.removeObserver(observer)
             }
             observer = nil
+            for geometryObserver in geometryObservers {
+                NotificationCenter.default.removeObserver(geometryObserver)
+            }
+            geometryObservers = []
             guard let window else { return }
             model?.nsWindow = window
             if let closeButton = window.standardWindowButton(.closeButton) {
@@ -195,6 +216,12 @@ private struct WindowActivityObserver: NSViewRepresentable {
                 MainActor.assumeIsolated {
                     guard let model = self?.model else { return }
                     BrowserController.shared.windowDidBecomeActive(model)
+                }
+            }
+            // The session store keeps where the window is, for the next launch.
+            geometryObservers = [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.model?.recordGeometry() }
                 }
             }
         }
@@ -303,6 +330,10 @@ private struct SidebarView: View {
                 }
             }
 
+            if !window.unexpectedlyClosedUnitIDs.isEmpty {
+                RestoreOfferView(window: window)
+            }
+
             TabListView(window: window)
 
             // For development and the tester's checks: launch with -LadybirdShowEngineStatus YES to show it.
@@ -335,6 +366,30 @@ private struct SidebarView: View {
     private func showTabSiteUnlessEditing() {
         guard !addressIsFocused else { return }
         address = tab?.siteForDisplay ?? ""
+    }
+}
+
+// After the browser quit unexpectedly more than once in a row, it doesn't bring its tabs back by itself, in case they
+// made it quit. This offers to, as the Qt frontend's card does.
+private struct RestoreOfferView: View {
+    let window: WindowModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Ladybird quit unexpectedly.")
+                .font(.system(size: 12, weight: .semibold))
+            HStack {
+                Button("Restore tabs") { BrowserController.shared.restoreUnexpectedlyClosed(into: window) }
+                    .accessibilityIdentifier("restore-tabs-button")
+                Button("Not now") { window.unexpectedlyClosedUnitIDs = [] }
+                    .buttonStyle(.borderless)
+                    .accessibilityIdentifier("dismiss-restore-tabs-button")
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -789,6 +844,10 @@ private struct EngineStatusPanel: View {
                 .accessibilityIdentifier("engine-heartbeat")
             // Whether the app started the Hub and connected to it (LAD-9). Read again on every tick.
             HubStatusView(tick: heartbeat)
+            // Where the session store keeps the windows and tabs for the next launch (LAD-17).
+            Text(verbatim: "Sessions: \(LBSession.databasePath ?? "in memory only")")
+                .help(LBSession.databasePath ?? "in memory only")
+                .accessibilityIdentifier("session-store")
             if let tab {
                 TabStatusView(tab: tab)
             }

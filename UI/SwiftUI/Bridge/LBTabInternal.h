@@ -19,7 +19,14 @@
 - (nullable Ladybird::SwiftUIView*)engineView;
 // The page view that shows the tab, if one does. A tab is shown in one place at a time.
 @property (nonatomic, weak, nullable) LBPageView* pageView;
+// The tab's row in the session store, or 0 if it has none (as in a private window).
+@property (nonatomic) int64_t sessionTabID;
 @end
+
+// What the Hub answered at launch, or null if it isn't connected.
+Hub::InitialState const* _Nullable LBHubInitialState();
+// A tab's history changed: the session store keeps it for the tab's row.
+void LBSessionTabHistoryChanged(int64_t session_tab_id, WebView::SessionHistorySnapshot, URL::URL);
 
 // A bitmap of the engine's as an NSImage of the same size in points, copying its pixels.
 NSImage* _Nonnull LBImageFromBitmap(Gfx::Bitmap const&);

@@ -97,6 +97,8 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 @property (class, readonly, copy, nullable) NSString* configDirectory;
 // The URLs this launch was asked to open (from the command line or a launch Apple event), as the Hub resolved them.
 @property (class, readonly, copy) NSArray<NSURL*>* initialURLs;
+// Whether the launch was given URLs, rather than opening the start page. A restored session then opens only these.
+@property (class, readonly) BOOL initialURLsWereGiven;
 // Whether the launch asked for a private window (--new-window --private).
 @property (class, readonly) BOOL initialWindowIsPrivate;
 // The page a new window starts with, from the user's settings.

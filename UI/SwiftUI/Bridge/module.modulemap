@@ -1,5 +1,6 @@
 // Lets Swift `import LadybirdBridge`. The header it exposes is plain Objective-C, so Swift needs no C++ interop.
 module LadybirdBridge {
     header "LadybirdBridge.h"
+    header "LBSession.h"
     export *
 }

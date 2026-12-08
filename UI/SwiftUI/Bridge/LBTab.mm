@@ -112,6 +112,17 @@ static bool websites_prefer_dark()
 @implementation LBTab {
     OwnPtr<Ladybird::SwiftUIView> _view;
     __weak LBPageView* _pageView;
+    int64_t _sessionTabID;
+}
+
+- (int64_t)sessionTabID
+{
+    return _sessionTabID;
+}
+
+- (void)setSessionTabID:(int64_t)sessionTabID
+{
+    _sessionTabID = sessionTabID;
 }
 
 - (nullable LBPageView*)pageView
@@ -210,6 +221,11 @@ static bool websites_prefer_dark()
         LBTab* strong_self = weak_self;
         if (strong_self && strong_self.onCloseRequest)
             strong_self.onCloseRequest();
+    };
+    _view->on_session_history_changed = [weak_self](WebView::SessionHistorySnapshot history, URL::URL url) {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self->_sessionTabID != 0)
+            LBSessionTabHistoryChanged(strong_self->_sessionTabID, move(history), move(url));
     };
     _view->on_request_before_unload = [weak_self](Function<void(bool)> answer) {
         LBTab* strong_self = weak_self;

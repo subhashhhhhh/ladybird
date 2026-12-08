@@ -94,6 +94,13 @@ static Ladybird::HubLaunch* s_hub_launch;
 static LBHubState s_hub_state = LBHubStateNotLaunched;
 static NSString* s_hub_failure_reason;
 
+Hub::InitialState const* LBHubInitialState()
+{
+    if (s_hub_state != LBHubStateConnected || !s_hub_launch->initial_state.has_value())
+        return nullptr;
+    return &*s_hub_launch->initial_state;
+}
+
 @implementation LBHub
 
 static __weak id<LBTabOpener> s_tab_opener;
@@ -277,6 +284,11 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
         }
     }
     return urls;
+}
+
++ (BOOL)initialURLsWereGiven
+{
+    return s_hub_state == LBHubStateConnected && !s_hub_launch->initial_state->raw_urls.is_empty();
 }
 
 + (BOOL)initialWindowIsPrivate

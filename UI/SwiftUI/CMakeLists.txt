@@ -44,6 +44,7 @@ add_library(ladybird_swiftui_bridge STATIC
     Bridge/LadybirdBridge.mm
     Bridge/InputEvents.mm
     Bridge/LBPageView.mm
+    Bridge/LBSession.mm
     Bridge/LBTab.mm
     Engine/Clipboard.mm
     Engine/HubConnection.cpp
@@ -89,8 +90,8 @@ set(ladybird_swiftui_bundle_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Ladybird Swif
 set(ladybird_swiftui_bridge_stamp "${CMAKE_CURRENT_BINARY_DIR}/BridgeInterface.swift")
 add_custom_command(
     OUTPUT "${ladybird_swiftui_bridge_stamp}"
-    COMMAND "${CMAKE_COMMAND}" -E echo "// Generated: rewritten when Bridge/LadybirdBridge.h or Bridge/module.modulemap changes." > "${ladybird_swiftui_bridge_stamp}"
-    DEPENDS Bridge/LadybirdBridge.h Bridge/module.modulemap
+    COMMAND "${CMAKE_COMMAND}" -E echo "// Generated: rewritten when the bridge's headers or Bridge/module.modulemap change." > "${ladybird_swiftui_bridge_stamp}"
+    DEPENDS Bridge/LadybirdBridge.h Bridge/LBSession.h Bridge/module.modulemap
     VERBATIM
 )
 

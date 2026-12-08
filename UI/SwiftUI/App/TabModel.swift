@@ -30,6 +30,10 @@ final class TabModel: Identifiable {
     private let tab: LBTab
     // For the page view, which shows this tab's page.
     var bridgeTab: LBTab? { tab.isClosed ? nil : tab }
+    // For the session store (LBSession), which keeps the tab by its LBTab.
+    var sessionTab: LBTab { tab }
+    // The window the session store has the tab in, 0 if it doesn't keep the tab (as a private one).
+    var sessionWindowID: Int64 = 0
 
     nonisolated var id: UInt64 { viewID }
 

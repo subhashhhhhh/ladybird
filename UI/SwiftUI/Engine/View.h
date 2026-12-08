@@ -22,6 +22,7 @@
 #include <LibWebCommon/HTML/WebViewHints.h>
 #include <LibWebCommon/Page/InputEvent.h>
 #include <LibURL/URL.h>
+#include <LibWebView/SessionHistory.h>
 
 namespace Ladybird {
 
@@ -112,6 +113,11 @@ public:
     Function<void()> on_activate_tab;
     Function<void()> on_close_request;
 
+    // The page's back and forward history, which the Hub reports as it changes, for the session store. A tab opened
+    // again (at launch, or reopened after it was closed) takes its history back. False if the Hub refused it.
+    Function<void(WebView::SessionHistorySnapshot, URL::URL)> on_session_history_changed;
+    bool restore_session_history_from_snapshot(WebView::SessionHistorySnapshot);
+
     // Closing. Before a window closes, each of its pages that listens for beforeunload is asked whether it may (and may
     // ask the user, through on_request_before_unload). The answer comes once, false if the user chose to stay.
     bool needs_beforeunload_check() const;
@@ -157,6 +163,7 @@ public:
     void did_change_cursor(Gfx::Cursor);
     void did_change_tooltip(Optional<ByteString>);
     void did_finish_close_preflight(u64 request_id, bool may_close);
+    void did_change_session_history(WebView::SessionHistorySnapshot, URL::URL);
 
 private:
     SwiftUIView(u64 view_id, Hub::ViewState, bool is_private);

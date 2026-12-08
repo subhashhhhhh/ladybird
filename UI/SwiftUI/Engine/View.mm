@@ -98,6 +98,9 @@ SwiftUIView::SwiftUIView(u64 view_id, Hub::ViewState state, bool is_private)
     , m_state(move(state))
 {
     s_views.set(m_view_id, this);
+    // NB: Only normal tabs go in the session store. A private tab's history stays in its page.
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !is_private)
+        hub->async_view_set_reports_session_history(m_view_id, true);
 }
 
 SwiftUIView::~SwiftUIView()
@@ -135,6 +138,7 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_unhandled_key_event = nullptr;
     view->on_cursor_change = nullptr;
     view->on_tooltip_change = nullptr;
+    view->on_session_history_changed = nullptr;
 
     auto* leaked = view.leak_ptr();
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -199,6 +203,21 @@ void SwiftUIView::reset_zoom()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_reset_zoom(m_view_id);
+}
+
+bool SwiftUIView::restore_session_history_from_snapshot(WebView::SessionHistorySnapshot snapshot)
+{
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub)
+        return false;
+    auto response = hub->try_view_restore_session_history_from_snapshot(m_view_id, move(snapshot));
+    return !response.is_error() && response.value();
+}
+
+void SwiftUIView::did_change_session_history(WebView::SessionHistorySnapshot snapshot, URL::URL url)
+{
+    if (on_session_history_changed)
+        on_session_history_changed(move(snapshot), move(url));
 }
 
 bool SwiftUIView::needs_beforeunload_check() const

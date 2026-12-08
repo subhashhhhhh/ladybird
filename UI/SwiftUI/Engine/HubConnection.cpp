@@ -214,6 +214,12 @@ void SwiftUIHubConnection::view_request_before_unload(u64 view_id, u64 answer_id
     });
 }
 
+void SwiftUIHubConnection::view_session_history_changed(u64 view_id, WebView::SessionHistorySnapshot history, URL::URL url)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_session_history(move(history), move(url));
+}
+
 void SwiftUIHubConnection::view_close_preflight_finished(u64 view_id, u64 request_id, bool may_close)
 {
     if (auto* view = SwiftUIView::find(view_id))
