@@ -454,6 +454,8 @@ else
     picker_gone() { until_ 5 bash -c "! '$D' $P exists date-picker"; }
     cg_count() { "$D" "$P" cg-windows 2>/dev/null | grep -c .; }
 
+    # NB: A fresh profile: the sections above leave tabs whose dialogs, restored, would pause 127.0.0.1's process.
+    rm -rf "$PROFILE"
     relaunch "$B/a.html"
     front || fail "app-comes-to-the-front" "frontmost is $("$X" frontmost)"
     # Keys in JS dialogs.
