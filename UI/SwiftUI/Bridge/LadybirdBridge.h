@@ -17,6 +17,10 @@ NS_ASSUME_NONNULL_BEGIN
 // Where the browser finds its helper processes and resources, for this app bundle.
 @interface LBEnvironment : NSObject
 
+// Whether two URLs are on the same site: the same registrable domain (mail.example.com and accounts.example.com), or
+// the same host where there is none (an IP address, localhost).
++ (BOOL)isURL:(NSURL*)url sameSiteAs:(NSURL*)other;
+
 // Sets up the engine's paths for this process, and runs its event loop inside the main run loop, which AppKit and
 // SwiftUI drive. Call once, on the main thread, before anything else in the bridge.
 + (void)initializePlatform;

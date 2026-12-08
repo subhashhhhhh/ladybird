@@ -35,6 +35,15 @@ final class TabModel: Identifiable {
     // The window the session store has the tab in, 0 if it doesn't keep the tab (as a private one).
     var sessionWindowID: Int64 = 0
 
+    // A pinned tile's address: the URL it had when it was pinned, which it can go back to. Nil for a tab in the list.
+    var pinnedURL: URL?
+    var isPinned: Bool { pinnedURL != nil }
+    // The tile's page is on another site than the one it was pinned at, so the sidebar offers to go back.
+    var hasLeftPinnedSite: Bool {
+        guard let pinnedURL, let url else { return false }
+        return !LBEnvironment.isURL(url, sameSiteAs: pinnedURL)
+    }
+
     nonisolated var id: UInt64 { viewID }
 
     // What the page asks of its tab's window: to show the tab, or to close it (window.close()).

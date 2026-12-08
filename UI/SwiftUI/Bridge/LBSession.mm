@@ -365,6 +365,23 @@ void LBSessionTabHistoryChanged(int64_t session_tab_id, WebView::SessionHistoryS
         s_store->active_tab_changed(tab.sessionTabID);
 }
 
++ (void)tabPinnedChanged:(LBTab*)tab pinned:(BOOL)pinned
+{
+    if (!s_store || tab.sessionTabID == 0)
+        return;
+    log_if_error(s_store->tab_pinned_changed(tab.sessionTabID, pinned), "a pinned tab"sv);
+}
+
++ (int64_t)sessionTabIDOf:(LBTab*)tab
+{
+    return tab.sessionTabID;
+}
+
++ (nullable NSString*)dataDirectory
+{
+    return [s_database_path stringByDeletingLastPathComponent];
+}
+
 + (BOOL)hasClosedUnits
 {
     return s_store && s_store->has_closed_units();

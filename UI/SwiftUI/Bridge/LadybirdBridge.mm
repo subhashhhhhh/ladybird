@@ -9,6 +9,7 @@
 #include <LibCore/EventLoop.h>
 #include <LibCore/System.h>
 #include <LibCore/Timer.h>
+#include <LibURL/Parser.h>
 #include <LibWebCommon/WebView/Utilities.h>
 
 #include "EventLoopImplementationMacOS.h"
@@ -36,6 +37,24 @@ static ByteString to_byte_string(NSString* string)
 }
 
 @implementation LBEnvironment
+
++ (BOOL)isURL:(NSURL*)url sameSiteAs:(NSURL*)other
+{
+    auto site_of = [](NSURL* url) -> Optional<String> {
+        auto parsed = URL::Parser::basic_parse(to_byte_string(url.absoluteString));
+        if (!parsed.has_value() || !parsed->host().has_value())
+            return {};
+        auto const& host = *parsed->host();
+        if (auto domain = host.registrable_domain(); domain.has_value())
+            return domain.release_value();
+        return host.serialize();
+    };
+    auto site = site_of(url);
+    auto other_site = site_of(other);
+    if (!site.has_value() || !other_site.has_value())
+        return [url.absoluteString isEqualToString:other.absoluteString];
+    return *site == *other_site;
+}
 
 + (void)initializePlatform
 {

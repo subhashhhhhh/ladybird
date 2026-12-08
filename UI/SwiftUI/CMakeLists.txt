@@ -101,6 +101,7 @@ add_executable(ladybird_swiftui
     App/BrowserWindowView.swift
     App/TabModel.swift
     App/PageView.swift
+    App/SidebarStore.swift
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES

@@ -69,6 +69,13 @@ final class WindowModel {
     // The windows the last run left open when it ended unexpectedly, which this window offers to restore.
     var unexpectedlyClosedUnitIDs: [Int64] = []
 
+    // The pinned tiles come first in the list, in the grid's order; the tabs of the sidebar's list follow.
+    var pinnedTabs: [TabModel] { Array(tabs.prefix { $0.isPinned }) }
+    var listTabs: [TabModel] { Array(tabs.drop { $0.isPinned }) }
+    var pinnedCount: Int { tabs.prefix { $0.isPinned }.count }
+    // The tab of the list shown last, which shows again when a tile is closed.
+    private var lastListTabID: UInt64?
+
     var selectedTab: TabModel? {
         guard let selectedTabID else { return nil }
         return tabs.first { $0.id == selectedTabID }
@@ -164,6 +171,8 @@ final class WindowModel {
             // NB: Tabs a tab opens go after it, and after the tabs it opened before them, as in other browsers.
             index = previousIndex + 1
         }
+        // NB: Tiles stay at the start, before the list.
+        index = tab.isPinned ? min(index, pinnedCount) : max(index, pinnedCount)
         tabs.insert(tab, at: index)
         let shows = activate || selectedTabID == nil
         recordInSession(tab, at: index, active: shows)
@@ -184,6 +193,9 @@ final class WindowModel {
         guard contains(viewID: tab.id) else { return }
         selectedTabID = tab.id
         isComposingNewTab = false
+        if !tab.isPinned {
+            lastListTabID = tab.id
+        }
         if tab.sessionWindowID != 0 {
             LBSession.activeTabChanged(tab.sessionTab)
         }
@@ -208,16 +220,68 @@ final class WindowModel {
         select(tabs[((index + offset) % count + count) % count])
     }
 
-    func moveTabs(fromOffsets source: IndexSet, toOffset destination: Int) {
-        tabs.move(fromOffsets: source, toOffset: destination)
+    // Reorders the sidebar's list, by places in the list (after the tiles).
+    func moveListTabs(fromOffsets source: IndexSet, toOffset destination: Int) {
+        let offset = pinnedCount
+        tabs.move(fromOffsets: IndexSet(source.map { $0 + offset }), toOffset: destination + offset)
         recordTabOrder()
     }
 
-    // Puts a tab that is in this window at another place in the list.
+    // Puts a tab that is in this window at another place, counted over tiles and list. A tile stays among the tiles,
+    // and a tab of the list in the list.
     func moveTab(_ tab: TabModel, toIndex destination: Int) {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
-        tabs.move(fromOffsets: IndexSet(integer: index), toOffset: min(max(destination, 0), tabs.count))
+        tabs.remove(at: index)
+        let count = pinnedCount
+        let clamped = tab.isPinned ? min(max(destination, 0), count) : min(max(destination, count), tabs.count)
+        tabs.insert(tab, at: clamped)
         recordTabOrder()
+    }
+
+    // MARK: Pinned tiles
+
+    // The tab becomes a tile, after the others, pinned at the address it is on.
+    func pin(_ tab: TabModel) {
+        guard !tab.isPinned, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tabs.remove(at: index)
+        tab.pinnedURL = tab.url ?? LBHub.newTabPageURL
+        tabs.insert(tab, at: pinnedCount)
+        recordPinned(tab)
+    }
+
+    // The tile becomes a tab again, at the top of the list.
+    func unpin(_ tab: TabModel) {
+        guard tab.isPinned, let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tabs.remove(at: index)
+        tab.pinnedURL = nil
+        tabs.insert(tab, at: pinnedCount)
+        lastListTabID = tab.id == selectedTabID ? tab.id : lastListTabID
+        recordPinned(tab)
+    }
+
+    // The tile's page goes back to the address it was pinned at, in the same tab, after what it shows now.
+    func returnToPinnedSite(_ tab: TabModel) {
+        guard let pinnedURL = tab.pinnedURL else { return }
+        tab.load(pinnedURL)
+    }
+
+    private func recordPinned(_ tab: TabModel) {
+        guard tab.sessionWindowID != 0 else { return }
+        LBSession.tabPinnedChanged(tab.sessionTab, pinned: tab.isPinned)
+        SidebarStore.shared.setPinnedURL(tab.pinnedURL, forSessionTab: LBSession.sessionTabID(of: tab.sessionTab))
+        recordTabOrder()
+    }
+
+    // A tile isn't closed: it goes back to its address, and the window shows the tab of the list it showed before.
+    private func putAway(_ tile: TabModel) {
+        if let pinnedURL = tile.pinnedURL, tile.url != pinnedURL {
+            tile.load(pinnedURL)
+        }
+        guard tile.id == selectedTabID else { return }
+        let list = listTabs
+        if let next = list.first(where: { $0.id == lastListTabID }) ?? list.first {
+            select(next)
+        }
     }
 
     // Takes a tab out of this window, to go in another, without closing its page. A window left without tabs closes.
@@ -245,6 +309,10 @@ final class WindowModel {
 
     // Closes the tab. Closing the current tab shows the one below it, or the one above if it was the last.
     func close(_ tab: TabModel, keepForReopening: Bool = true) {
+        if tab.isPinned && contains(viewID: tab.id) {
+            putAway(tab)
+            return
+        }
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         let wasSelected = tab.id == selectedTabID
         tabs.remove(at: index)
@@ -267,7 +335,7 @@ final class WindowModel {
 
     // The user closes the tab (its close button, or ⌘W). A page that listens for beforeunload may ask them first.
     func closeAskingPage(_ tab: TabModel) {
-        guard tab.needsBeforeUnloadCheck else {
+        guard !tab.isPinned, tab.needsBeforeUnloadCheck else {
             close(tab)
             return
         }
@@ -411,6 +479,9 @@ final class WindowModel {
             guard let tab = TabModel() else { continue }
             LBSession.restore(tab.sessionTab, from: savedTab)
             tab.sessionWindowID = sessionWindowID
+            if savedTab.pinned {
+                tab.pinnedURL = SidebarStore.shared.pinnedURL(forSessionTab: savedTab.sessionTabID) ?? savedTab.url
+            }
             insert(tab, after: tabs.last, activate: false)
             if index == saved.activeTabIndex {
                 shown = tab
@@ -510,11 +581,21 @@ final class WindowModel {
     // The Clear button: closes every tab that isn't pinned. ⇧⌘T opens them again, one at a time.
     // FIXME: Keep pinned tabs, once there are any (LAD-48).
     func closeUnpinnedTabs() {
-        for tab in tabs where tab.sessionWindowID != 0 {
+        let closing = listTabs
+        for tab in closing where tab.sessionWindowID != 0 {
             LBSession.tabClosed(tab.sessionTab, keepForReopening: true)
             tab.sessionWindowID = 0
         }
-        closeAllTabs()
+        tabs.removeAll { !$0.isPinned }
+        if !contains(viewID: selectedTabID ?? 0) {
+            selectedTabID = nil
+            if let tile = tabs.first {
+                select(tile)
+            }
+        }
+        for tab in closing {
+            tab.close()
+        }
     }
 
     // The window closed: its pages stop running. The session store keeps the window with its tabs, so ⇧⌘T opens it
@@ -614,6 +695,10 @@ final class BrowserController: NSObject, LBTabOpener {
     // The window of that kind the user used last.
     private func lastActiveWindow(isPrivate: Bool = false) -> WindowModel? {
         windows.last { $0.model != nil && $0.model?.isPrivate == isPrivate }?.model
+    }
+
+    func window(containingTab tab: TabModel) -> WindowModel? {
+        window(containing: tab.id)
     }
 
     private func window(containing viewID: UInt64) -> WindowModel? {

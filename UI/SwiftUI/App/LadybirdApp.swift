@@ -112,8 +112,17 @@ private struct TabCommands: Commands {
                 }
             }
             .disabled(window?.selectedTab == nil)
+            Button(window?.selectedTab?.isPinned == true ? "Unpin Tab" : "Pin Tab") {
+                guard let window, let tab = window.selectedTab else { return }
+                if tab.isPinned {
+                    window.unpin(tab)
+                } else {
+                    window.pin(tab)
+                }
+            }
+            .disabled(window?.selectedTab == nil)
             Button("Clear Tabs") { window?.closeUnpinnedTabs() }
-                .disabled(window?.tabs.isEmpty ?? true)
+                .disabled(window?.listTabs.isEmpty ?? true)
         }
     }
 }

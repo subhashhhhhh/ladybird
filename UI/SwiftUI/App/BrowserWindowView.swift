@@ -335,6 +335,23 @@ private struct SidebarView: View {
                 }
             }
 
+            if let tab, tab.hasLeftPinnedSite, let pinnedURL = tab.pinnedURL {
+                Button {
+                    window.returnToPinnedSite(tab)
+                } label: {
+                    Label("Back to \(pinnedURL.host() ?? pinnedURL.absoluteString)", systemImage: "arrow.uturn.backward")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.85))
+                .help("Go back to the address this tile was pinned at")
+                .accessibilityIdentifier("return-to-pinned-site-button")
+            }
+
+            PinnedTilesView(window: window)
+
             if !window.unexpectedlyClosedUnitIDs.isEmpty {
                 RestoreOfferView(window: window)
             }
@@ -418,7 +435,7 @@ private struct TabListView: View {
                 Rectangle()
                     .fill(.white.opacity(0.15))
                     .frame(height: 1)
-                if !window.tabs.isEmpty {
+                if !window.listTabs.isEmpty {
                     Button("Clear") { window.closeUnpinnedTabs() }
                         .buttonStyle(.borderless)
                         .font(.system(size: 11, weight: .medium))
@@ -444,8 +461,8 @@ private struct TabListView: View {
 
             ScrollViewReader { proxy in
                 List {
-                    ForEach(window.tabs) { tab in
-                        TabRow(tab: tab, isSelected: tab.id == window.selectedTabID, select: { window.select(tab) }, close: { window.closeAskingPage(tab) })
+                    ForEach(window.listTabs) { tab in
+                        TabRow(tab: tab, isSelected: tab.id == window.selectedTabID, select: { window.select(tab) }, close: { window.closeAskingPage(tab) }, pin: { window.pin(tab) })
                             .itemProvider { TabDragItem.itemProvider(for: tab) }
                             .listRowInsets(EdgeInsets())
                             .listRowSeparator(.hidden)
@@ -453,11 +470,11 @@ private struct TabListView: View {
                             .id(tab.id)
                     }
                     .onMove { source, destination in
-                        window.moveTabs(fromOffsets: source, toOffset: destination)
+                        window.moveListTabs(fromOffsets: source, toOffset: destination)
                     }
                     // A tab from another window moves here; a link or text from elsewhere opens in a new tab.
                     .onInsert(of: [.plainText, .url]) { index, providers in
-                        TabDragItem.receive(providers, into: window, at: index)
+                        TabDragItem.receive(providers, into: window, at: .list(index))
                     }
                 }
                 .listStyle(.plain)
@@ -482,6 +499,7 @@ private struct TabRow: View {
     let isSelected: Bool
     let select: () -> Void
     let close: () -> Void
+    let pin: () -> Void
     @State private var isHovered = false
 
     var body: some View {
@@ -515,6 +533,7 @@ private struct TabRow: View {
         // NB: In a List, SwiftUI's own hover and context menu don't see the pointer reliably, so an AppKit view tracks
         //     both. Every click goes through it to the row.
         .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: [
+            .init(title: "Pin Tab", action: pin),
             .init(title: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) },
             .separator,
             .init(title: "Close Tab", action: close),
@@ -529,7 +548,95 @@ private struct TabRow: View {
         // NB: The row's menu isn't offered to assistive apps (SwiftUI gives a List row no Show Menu), so its items are
         //     actions of the row.
         .accessibilityAction(named: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) }
+        .accessibilityAction(named: "Pin Tab", pin)
         .accessibilityIdentifier("tab-row")
+    }
+}
+
+// The pinned tiles, under the address field: sites kept open, as Arc's Essentials. Each is a tab that stays loaded.
+// Tabs dragged here are pinned; a tile dragged to the list is unpinned.
+private struct PinnedTilesView: View {
+    let window: WindowModel
+    @State private var isTargeted = false
+
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
+
+    var body: some View {
+        Group {
+            if window.pinnedTabs.isEmpty {
+                Text("Drag tabs here to pin them")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.45))
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .background(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(isTargeted ? 0.5 : 0.15), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Drag tabs here to pin them")
+            } else {
+                LazyVGrid(columns: columns, spacing: 6) {
+                    ForEach(window.pinnedTabs) { tab in
+                        PinnedTile(tab: tab, window: window)
+                    }
+                }
+                .padding(isTargeted ? 2 : 0)
+                .background(RoundedRectangle(cornerRadius: 12).fill(.white.opacity(isTargeted ? 0.08 : 0)))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Pinned tabs")
+            }
+        }
+        .onDrop(of: [.plainText, .url], isTargeted: $isTargeted) { providers in
+            TabDragItem.receive(providers, into: window, at: .tiles)
+            return true
+        }
+        .accessibilityIdentifier("pinned-tiles")
+    }
+}
+
+private struct PinnedTile: View {
+    let tab: TabModel
+    let window: WindowModel
+    @State private var isHovered = false
+
+    private var isSelected: Bool { tab.id == window.selectedTabID }
+
+    var body: some View {
+        ZStack {
+            if let favicon = tab.favicon {
+                Image(nsImage: favicon)
+                    .resizable()
+                    .interpolation(.high)
+                    .frame(width: 22, height: 22)
+            } else {
+                Text(String(tab.displayTitle.prefix(1)).uppercased())
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 48)
+        .background(.white.opacity(isSelected ? 0.3 : (isHovered ? 0.16 : 0.1)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(alignment: .bottomTrailing) {
+            if tab.hasLeftPinnedSite {
+                Circle().fill(.white.opacity(0.8)).frame(width: 5, height: 5).padding(5)
+            }
+        }
+        .contentShape(Rectangle())
+        .onTapGesture { window.select(tab) }
+        .onDrag { TabDragItem.itemProvider(for: tab) }
+        .help(tab.displayTitle)
+        .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: [
+            .init(title: "Unpin Tab") { window.unpin(tab) },
+            .init(title: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) },
+            .separator,
+            .init(title: "Close Tab") { window.close(tab) },
+        ]))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(tab.displayTitle)
+        .accessibilityAddTraits(isSelected ? [.isSelected, .isButton] : .isButton)
+        .accessibilityAction(.default) { window.select(tab) }
+        .accessibilityAction(named: "Unpin Tab") { window.unpin(tab) }
+        .accessibilityAction(named: "Close Tab") { window.close(tab) }
+        .accessibilityAction(named: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) }
+        .accessibilityIdentifier("pinned-tile")
     }
 }
 
@@ -734,41 +841,62 @@ enum TabDragItem {
         return provider
     }
 
-    static func receive(_ providers: [NSItemProvider], into window: WindowModel, at index: Int) {
+    // Where a drop goes: a place in the sidebar's list (after the tiles), or the pinned tiles.
+    enum Destination {
+        case list(Int)
+        case tiles
+    }
+
+    static func receive(_ providers: [NSItemProvider], into window: WindowModel, at destination: Destination) {
         for provider in providers {
             if provider.canLoadObject(ofClass: NSString.self) {
                 _ = provider.loadObject(ofClass: NSString.self) { object, _ in
                     guard let text = object as? String else { return }
                     DispatchQueue.main.async {
-                        MainActor.assumeIsolated { receive(text: text, into: window, at: index) }
+                        MainActor.assumeIsolated { receive(text: text, into: window, at: destination) }
                     }
                 }
             } else if provider.canLoadObject(ofClass: NSURL.self) {
                 _ = provider.loadObject(ofClass: NSURL.self) { object, _ in
                     guard let url = object as? URL else { return }
                     DispatchQueue.main.async {
-                        MainActor.assumeIsolated { open(url, in: window, at: index) }
+                        MainActor.assumeIsolated { open(url, in: window, at: destination) }
                     }
                 }
             }
         }
     }
 
-    private static func receive(text: String, into window: WindowModel, at index: Int) {
+    private static func receive(text: String, into window: WindowModel, at destination: Destination) {
         if text.hasPrefix(prefix), let viewID = UInt64(text.dropFirst(prefix.count)) {
-            if let tab = BrowserController.shared.tab(withID: viewID) {
-                BrowserController.shared.move(tab, to: window, at: index)
+            guard let tab = BrowserController.shared.tab(withID: viewID) else { return }
+            switch destination {
+            case .list(let index):
+                // A tile dragged onto the list is unpinned.
+                if tab.isPinned, let source = BrowserController.shared.window(containingTab: tab) {
+                    source.unpin(tab)
+                }
+                BrowserController.shared.move(tab, to: window, at: index + window.pinnedCount)
+            case .tiles:
+                // A tab dragged onto the tiles is pinned, from whichever window it was in.
+                BrowserController.shared.move(tab, to: window)
+                window.pin(tab)
             }
             return
         }
         if let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)), url.scheme != nil {
-            open(url, in: window, at: index)
+            open(url, in: window, at: destination)
         }
     }
 
-    private static func open(_ url: URL, in window: WindowModel, at index: Int) {
+    private static func open(_ url: URL, in window: WindowModel, at destination: Destination) {
         guard let tab = window.openNewTab(url: url, activate: true) else { return }
-        window.moveTab(tab, toIndex: index)
+        switch destination {
+        case .list(let index):
+            window.moveTab(tab, toIndex: index + window.pinnedCount)
+        case .tiles:
+            window.pin(tab)
+        }
     }
 }
 
@@ -896,6 +1024,8 @@ private struct TabStatusView: View {
                 .accessibilityIdentifier("tab-url")
             Text(verbatim: "view \(tab.viewID) · \(tab.isLoading ? "loading" : "idle") · back \(tab.canGoBack ? "yes" : "no") · forward \(tab.canGoForward ? "yes" : "no") · zoom \(Int((tab.zoomLevel * 100).rounded()))% · \(tab.changeCount) changes")
                 .accessibilityIdentifier("tab-state")
+            Text(tab.pinnedURL.map { "pinned \($0.absoluteString)" } ?? "not pinned")
+                .accessibilityIdentifier("tab-pinned")
         }
     }
 }

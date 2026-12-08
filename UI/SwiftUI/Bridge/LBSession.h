@@ -75,6 +75,10 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)tabMoved:(LBTab*)tab toWindow:(int64_t)windowID atIndex:(NSInteger)index;
 + (void)tabOrderChanged:(int64_t)windowID tabs:(NSArray<LBTab*>*)tabs;
 + (void)activeTabChanged:(LBTab*)tab;
+// A tab became a pinned tile, or stopped being one. Pinned tabs come first in their window's list.
++ (void)tabPinnedChanged:(LBTab*)tab pinned:(BOOL)pinned;
+// The tab's ID in the store, 0 if it doesn't keep the tab.
++ (int64_t)sessionTabIDOf:(LBTab*)tab;
 
 // The closed tabs and windows, for ⇧⌘T.
 @property (class, readonly) BOOL hasClosedUnits;
@@ -89,6 +93,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Where the store keeps sessions, for the status panel: the database file, or nil when it keeps them in memory only.
 @property (class, readonly, nullable) NSString* databasePath;
+// The profile's data folder, for what the app keeps beside the store; nil when sessions are kept in memory only.
+@property (class, readonly, nullable) NSString* dataDirectory;
 
 // The app is quitting: its windows stay open in the store for the next launch, even as they close.
 + (void)applicationQuitting;
