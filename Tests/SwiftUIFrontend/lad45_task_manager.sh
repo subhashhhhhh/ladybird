@@ -286,8 +286,8 @@ expect "a-private-site-is-marked" "rows: $(tm_rows | paste -sd '|' -)" bash -c "
 tm_close
 AXDRIVER_WINDOW='(Private)' "$D" "$P" close-window >/dev/null 2>&1; sleep 1
 "$D" "$P" menu View "Enable DevTools" >/dev/null 2>&1
-expect "enable-devtools-shows-the-bar" "no devtools-bar" until_ 5 has devtools-bar
-expect "the-menu-item-turns-to-disable" "View: $("$D" "$P" menu-items View | cut -f1 | grep -i devtools)" bash -c "'$D' $P menu-items View | cut -f1 | grep -q -x 'Disable DevTools'"
+expect "enable-devtools-shows-the-bar" "no devtools-bar; windows: $("$D" "$P" window-titles | paste -sd ";" -); View: $("$D" "$P" menu-items View | cut -f1 | grep -i devtools)" until_ 5 has devtools-bar
+expect "the-menu-item-turns-to-disable" "View: $("$D" "$P" menu-items View | cut -f1 | grep -i devtools)" until_ 5 bash -c "'$D' $P menu-items View | cut -f1 | grep -q -x 'Disable DevTools'"
 "$D" "$P" menu View "Disable DevTools" >/dev/null 2>&1
 expect "disable-devtools-removes-it" "devtools-bar still there" until_ 5 bash -c "! '$D' $P exists devtools-bar"
 expect "never-crashes" "pid $P gone" kill -0 "$P"

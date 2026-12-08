@@ -10,3 +10,4 @@ Tests/LibWeb/Layout/expected/input-file.txt	b9b3fcfa9c: the file name is a <span
 Tests/LibWeb/Layout/expected/tree-builder/input-button-types-box-kinds.txt	b9b3fcfa9c: the file name is a <span>, not a <label>
 Tests/LibWeb/Text/input/input-file-click-on-file-name-opens-picker.html	b9b3fcfa9c: the engine test for the fix
 Tests/LibWeb/Text/expected/input-file-click-on-file-name-opens-picker.txt	b9b3fcfa9c: the engine test for the fix
+Meta/CMake/cmake_options.cmake	b50a1d9244: LADYBIRD_ENABLE_UPDATE_CHECK default OFF (the fork has no release feed; upstream's would offer their app over ours)
