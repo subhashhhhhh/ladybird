@@ -83,12 +83,13 @@ set(ladybird_swiftui_shared_qt_files
     CaptureAuthorizerMacOS.mm
     DefaultBrowserMacOS.mm
     PlatformColorsMac.mm
+    LadybirdAccessibilityElement.mm
     SpellCheckerMac.mm
     TranslatorMac.mm
 )
 list(TRANSFORM ladybird_swiftui_shared_qt_files PREPEND "${LADYBIRD_SOURCE_DIR}/UI/Qt/")
 # NB: Keep this list as UI/Qt/CMakeLists.txt has it: a file written for ARC leaks or crashes without it.
-set_source_files_properties("${LADYBIRD_SOURCE_DIR}/UI/Qt/CaptureAuthorizerMacOS.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/DefaultBrowserMacOS.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/PlatformColorsMac.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/SpellCheckerMac.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/TranslatorMac.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+set_source_files_properties("${LADYBIRD_SOURCE_DIR}/UI/Qt/CaptureAuthorizerMacOS.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/DefaultBrowserMacOS.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/PlatformColorsMac.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/SpellCheckerMac.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/TranslatorMac.mm" "${LADYBIRD_SOURCE_DIR}/UI/Qt/LadybirdAccessibilityElement.mm" PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 add_library(ladybird_swiftui_shared STATIC ${ladybird_swiftui_shared_qt_files})
 target_include_directories(ladybird_swiftui_shared PUBLIC ${LADYBIRD_SOURCE_DIR} ${LADYBIRD_SOURCE_DIR}/Services)
 # NB: As for the Qt UI (UI/CMakeLists.txt): on macOS the Hub is a process of its own, which the UI reaches only by IPC.

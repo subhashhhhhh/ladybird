@@ -11,11 +11,15 @@
 
 #include <LibWebView/StringConversionsMacOS.h>
 
+#import <UI/Qt/LadybirdAccessibilityElement.h>
 #import "InputEvents.h"
 #import "LBTabInternal.h"
 
 // The page takes typing through the system's input methods, as a text view does.
-@interface LBPageView () <NSTextInputClient>
+// AppKit's private call to look the focused element up again and tell assistive technologies, as the Qt frontend uses.
+extern "C" void NSAccessibilityHandleFocusChanged();
+
+@interface LBPageView () <NSTextInputClient, LadybirdAccessibilityView>
 @end
 
 // A CALayerHost shows the layer tree that another process commits into a CoreAnimation context, given the context's ID.
@@ -105,6 +109,8 @@ static constexpr CGFloat swipe_indicator_diameter = 40;
 static constexpr CGFloat swipe_indicator_travel = 16;
 
 @implementation LBPageView {
+    // The elements of the shown tab's accessibility tree that assistive technologies were given, by node (LAD-44).
+    NSMutableDictionary<NSNumber*, LadybirdAccessibilityElement*>* _accessibilityElements;
     // The fingers' scroll gesture: its number, and its latest step on the touchpad, which a swipe is tracked from.
     u64 _scrollGesture;
     NSEvent* _latestFingerScrollEvent;
@@ -184,8 +190,216 @@ static constexpr CGFloat swipe_indicator_travel = 16;
 
 #pragma mark - Accessibility
 
+// The page's own accessibility tree goes under this element (LAD-44), as the Qt frontend's WebContentViewAccessibility
+// does it: LadybirdAccessibilityElement, the Qt frontend's, wraps each node, and this view is its
+// LadybirdAccessibilityView. The tree is the engine view's, so it lives on while the tab is in the background; this view
+// only vends elements for the tab it shows.
+
+- (nullable WebView::AccessibilityTreeManager*)accessibilityManager
+{
+    auto* view = _tab.engineView;
+    return view ? &view->accessibility_manager() : nullptr;
+}
+
+// The elements hold raw pointers into the tree, and an assistive technology can hold them longer than this view shows
+// the tab, so they're made inert when it stops.
+- (void)invalidateAccessibilityElements
+{
+    for (LadybirdAccessibilityElement* element in _accessibilityElements.allValues)
+        [element invalidate];
+    [_accessibilityElements removeAllObjects];
+}
+
+- (void)accessibilityTreeDidUpdate:(BOOL)announceLoad reportFocus:(BOOL)reportFocus removedIDs:(Optional<Vector<i64>> const&)removedIDs
+{
+    auto* manager = self.accessibilityManager;
+    if (!manager)
+        return;
+    // Elements of the nodes that are still there stay, so the handles an assistive technology holds stay good.
+    NSMutableArray<NSNumber*>* stale = [NSMutableArray array];
+    if (removedIDs.has_value()) {
+        for (auto id : *removedIDs) {
+            if (_accessibilityElements[@(id)] && !manager->node(id))
+                [stale addObject:@(id)];
+        }
+    } else {
+        for (NSNumber* key in _accessibilityElements) {
+            if (!manager->node(key.longLongValue))
+                [stale addObject:key];
+        }
+    }
+    for (NSNumber* key in stale) {
+        [_accessibilityElements[key] invalidate];
+        [_accessibilityElements removeObjectForKey:key];
+    }
+    // NB: No notification for the update itself: VoiceOver would move its cursor back to the top of the page.
+    if (!announceLoad && !reportFocus)
+        return;
+    if (!self.holdsKeyboardFocus)
+        return;
+    if (announceLoad)
+        NSAccessibilityPostNotification(self, @"AXLoadComplete");
+    NSAccessibilityHandleFocusChanged();
+}
+
+- (void)accessibilityFocusDidChange:(i64)nodeID
+{
+    // A page can move its focus at any time, from a timer for example; that's only told while the page has the keyboard.
+    if (!self.holdsKeyboardFocus)
+        return;
+    if (id element = [self accessibilityElementForNodeID:nodeID]) {
+        NSAccessibilityPostNotification(element, NSAccessibilityFocusedUIElementChangedNotification);
+        NSAccessibilityHandleFocusChanged();
+    }
+}
+
+- (BOOL)holdsKeyboardFocus
+{
+    return self.window.isKeyWindow && self.window.firstResponder == self;
+}
+
+// An assistive technology asking about the page is the sign that one runs, and the tree is fetched from then on.
+- (void)noteAssistiveTechnology
+{
+    if (auto* view = _tab.engineView)
+        view->assistive_technology_did_appear();
+}
+
+- (id)accessibilityElementForNodeID:(int64_t)nodeID
+{
+    if (auto* existing = _accessibilityElements[@(nodeID)])
+        return existing;
+    auto* manager = self.accessibilityManager;
+    if (!manager || !manager->node(nodeID))
+        return nil;
+    if (!_accessibilityElements)
+        _accessibilityElements = [NSMutableDictionary dictionary];
+    auto* element = [[LadybirdAccessibilityElement alloc] initWithNodeID:nodeID manager:manager view:self];
+    _accessibilityElements[@(nodeID)] = element;
+    return element;
+}
+
+// The tree's bounds are in CSS pixels, and WebContent folds the zoom level into its device scale, so a CSS pixel is
+// zoom_level points (see the Qt frontend's WebContentViewAccessibility.mm).
+- (double)accessibilityZoomLevel
+{
+    auto* view = _tab.engineView;
+    return view ? view->state().zoom_level : 1.0;
+}
+
+- (NSRect)accessibilityScreenRectForViewRect:(NSRect)viewRect
+{
+    if (!self.window)
+        return NSZeroRect;
+    auto zoom = self.accessibilityZoomLevel;
+    auto zoomed = NSMakeRect(viewRect.origin.x * zoom, viewRect.origin.y * zoom, viewRect.size.width * zoom, viewRect.size.height * zoom);
+    return [self.window convertRectToScreen:[self convertRect:zoomed toView:nil]];
+}
+
+- (NSRect)accessibilityViewRectForScreenPoint:(NSPoint)screenPoint
+{
+    if (!self.window)
+        return NSZeroRect;
+    auto window_rect = [self.window convertRectFromScreen:NSMakeRect(screenPoint.x, screenPoint.y, 0, 0)];
+    auto point = [self convertPoint:window_rect.origin fromView:nil];
+    auto zoom = self.accessibilityZoomLevel;
+    return NSMakeRect(point.x / zoom, point.y / zoom, 0, 0);
+}
+
+- (void)performAccessibilityAction:(NSString*)action forNodeID:(int64_t)nodeID
+{
+    auto* view = _tab.engineView;
+    if (!view)
+        return;
+    // An assistive technology that moves the focus into the page moves the keyboard there too, as a click does.
+    if ([action isEqualToString:@"focus"] && self.window.firstResponder != self && self.acceptsFirstResponder)
+        [self.window makeFirstResponder:self];
+    view->perform_accessibility_action(nodeID, WebView::ns_string_to_string(action));
+}
+
+- (NSURL*)accessibilityPageURL
+{
+    return _tab.url;
+}
+
+- (NSArray*)accessibilityChildren
+{
+    [self noteAssistiveTechnology];
+    auto* manager = self.accessibilityManager;
+    auto const* root = manager && !manager->is_empty() ? manager->root() : nullptr;
+    if (!root)
+        return @[];
+    id element = [self accessibilityElementForNodeID:root->id];
+    return element ? @[ element ] : @[];
+}
+
+- (NSArray*)accessibilityChildrenInNavigationOrder
+{
+    return [self accessibilityChildren];
+}
+
+- (id)accessibilityFocusedUIElement
+{
+    auto* manager = self.accessibilityManager;
+    auto const* root = manager && !manager->is_empty() ? manager->root() : nullptr;
+    if (!root)
+        return self;
+    // The focused element, or else the AXWebArea, which VoiceOver reads from the top on a page load.
+    if (auto focused = manager->focused_node_id(); focused.has_value()) {
+        if (id element = [self accessibilityElementForNodeID:*focused])
+            return element;
+    }
+    return [self accessibilityElementForNodeID:root->id] ?: self;
+}
+
+- (id)accessibilityHitTest:(NSPoint)point
+{
+    [self noteAssistiveTechnology];
+    auto* manager = self.accessibilityManager;
+    if (!manager || manager->is_empty())
+        return self;
+    auto rect = [self accessibilityViewRectForScreenPoint:point];
+    auto const* hit = manager->hit_test({ static_cast<int>(rect.origin.x), static_cast<int>(rect.origin.y) });
+    // Unnamed generic boxes and paragraphs are skipped for what holds them.
+    while (hit) {
+        auto role = hit->role.view();
+        if (!((role == "generic"sv || role == "paragraph"sv) && hit->name.is_empty()))
+            break;
+        if (hit->parent_id == -1)
+            return self;
+        hit = manager->node(hit->parent_id);
+    }
+    return hit ? ([self accessibilityElementForNodeID:hit->id] ?: self) : self;
+}
+
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+- (NSArray*)accessibilityParameterizedAttributeNames
+{
+    return @[ @"AXUIElementsForSearchPredicate", @"AXUIElementCountForSearchPredicate", @"AXIndexForChildUIElement" ];
+}
+
+- (id)accessibilityAttributeValue:(NSString*)attribute forParameter:(id)parameter
+{
+    if ([attribute isEqualToString:@"AXIndexForChildUIElement"]) {
+        auto index = [[self accessibilityChildren] indexOfObjectIdenticalTo:parameter];
+        return index != NSNotFound ? @(index) : nil;
+    }
+    // VoiceOver's searches (its rotor, say) go to the web area.
+    auto* manager = self.accessibilityManager;
+    auto const* root = manager ? manager->root() : nullptr;
+    if (!root)
+        return nil;
+    id element = [self accessibilityElementForNodeID:root->id];
+    if ([element respondsToSelector:@selector(accessibilityAttributeValue:forParameter:)])
+        return [element accessibilityAttributeValue:attribute forParameter:parameter];
+    return nil;
+}
+
+#pragma clang diagnostic pop
+
 // NB: An NSView is not in the accessibility tree unless it says it is an element.
-// FIXME: Expose the page's own accessibility tree under this element.
 - (BOOL)isAccessibilityElement
 {
     return YES;
@@ -265,6 +479,12 @@ static constexpr CGFloat swipe_indicator_travel = 16;
     view->on_input_method_state_change = [weak_self] {
         [weak_self inputMethodStateChanged];
     };
+    view->on_accessibility_tree_update = [weak_self](bool announce_load, bool report_focus, Optional<Vector<i64>> const& removed_ids) {
+        [weak_self accessibilityTreeDidUpdate:announce_load reportFocus:report_focus removedIDs:removed_ids];
+    };
+    view->on_accessibility_focus_change = [weak_self](i64 node_id) {
+        [weak_self accessibilityFocusDidChange:node_id];
+    };
     view->on_finish_handling_mouse_event = [weak_self](Web::MouseEvent const& event, Web::EventResult result) {
         if (result != Web::EventResult::NothingToScroll)
             return;
@@ -297,6 +517,7 @@ static constexpr CGFloat swipe_indicator_travel = 16;
 - (void)detachFromTab
 {
     [self finishComposition];
+    [self invalidateAccessibilityElements];
     if (_tab.pageView == self)
         _tab.pageView = nil;
     if (auto* view = _tab.engineView) {
@@ -307,6 +528,8 @@ static constexpr CGFloat swipe_indicator_travel = 16;
         view->on_tooltip_change = nullptr;
         view->on_input_method_state_change = nullptr;
         view->on_finish_handling_mouse_event = nullptr;
+        view->on_accessibility_tree_update = nullptr;
+        view->on_accessibility_focus_change = nullptr;
         // A tab that goes to the background lets go of the pointer.
         if (_pointerLocked) {
             [self pointerLockDidChange:NO];

@@ -330,6 +330,10 @@ struct ExternalURLConfirmationCard: View {
 struct TranslateButton: View {
     let tab: TabModel
 
+    private static func symbol(_ name: String) -> NSImage {
+        NSImage(systemSymbolName: name, accessibilityDescription: "Translate") ?? NSImage()
+    }
+
     var body: some View {
         Menu {
             if let bridgeTab = tab.bridgeTab {
@@ -353,9 +357,10 @@ struct TranslateButton: View {
                 }
             }
         } label: {
-            // NB: A titled label, so that the menu button is named "Translate" rather than for its symbol.
-            Label("Translate", systemImage: tab.isTranslated ? "translate" : "character.bubble")
-                .labelStyle(.iconOnly)
+            // NB: The menu's button takes its accessibility description from its image's, not from SwiftUI's label, so the
+            //     image itself is described as "Translate" rather than for its symbol.
+            Image(nsImage: Self.symbol(tab.isTranslated ? "translate" : "character.bubble"))
+                .renderingMode(.template)
                 .foregroundStyle(tab.isTranslated ? Color.accentColor : .white.opacity(0.7))
                 .symbolEffect(.pulse, isActive: tab.isDownloadingTranslationLanguages)
         }

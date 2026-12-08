@@ -16,6 +16,7 @@
 #include <AK/kmalloc.h>
 #include <Hub/HubClientEndpoint.h>
 #include <LibGfx/Bitmap.h>
+#include <LibWebView/AccessibilityTreeManager.h>
 #include <LibGfx/Color.h>
 #include <LibGfx/Cursor.h>
 #include <LibWebCommon/HTML/ActivateTab.h>
@@ -270,6 +271,21 @@ public:
     // Screenshots (LAD-43). The Hub asks for one with on_request_screenshot; the UI lets the user select part of the
     // frame, which take_frame_snapshot gives it, and the Hub saves what was chosen to the downloads.
     Function<void()> on_request_screenshot;
+
+    // The page's accessibility tree (LAD-44), as the Qt frontend's WebContentView keeps it: fetched only once an
+    // assistive technology asked the browser about a page, then kept up to date with every change WebContent sends.
+    WebView::AccessibilityTreeManager& accessibility_manager() { return *m_accessibility_manager; }
+    // An assistive technology asked about this page: from now on, every page's tree is fetched.
+    void assistive_technology_did_appear();
+    void did_receive_accessibility_tree(u64 sequence, WebView::EncodedAccessibilityTree const&);
+    void did_change_accessibility_tree(u64 base_sequence, u64 sequence, WebView::EncodedAccessibilityTreeDelta const&);
+    void did_change_accessibility_focus(i64 node_id);
+    void did_finish_load_for_accessibility();
+    void perform_accessibility_action(i64 node_id, String action);
+    // announce_load: a page's first tree, which announces the load. report_focus: the first tree an assistive technology
+    // that arrived mid-page gets. removed_ids: the nodes a change removed, or none after a whole tree.
+    Function<void(bool announce_load, bool report_focus, Optional<Vector<i64>> const& removed_ids)> on_accessibility_tree_update;
+    Function<void(i64 node_id)> on_accessibility_focus_change;
     void take_frame_snapshot(Function<void(RefPtr<Gfx::Bitmap const>)>);
     void did_take_frame_snapshot(u64 request_id, Optional<Gfx::ShareableBitmap>);
     void save_screenshot(Gfx::Bitmap const&);
@@ -298,6 +314,13 @@ private:
     Hub::ViewState m_state;
     RefPtr<Gfx::Bitmap const> m_favicon;
     HashMap<u64, Function<void(RefPtr<Gfx::Bitmap const>)>> m_pending_frame_snapshots;
+    void fetch_accessibility_tree();
+    void did_update_accessibility_tree(Optional<Vector<i64>> removed_ids);
+    OwnPtr<WebView::AccessibilityTreeManager> m_accessibility_manager;
+    bool m_requested_accessibility_tree { false };
+    bool m_accessibility_whole_tree_pending { false };
+    bool m_posted_initial_accessibility_focus { false };
+    bool m_report_accessibility_focus_with_next_tree { false };
     u64 m_next_frame_snapshot_id { 1 };
     u32 m_remote_layer_context_id { 0 };
     Gfx::IntSize m_viewport_size;

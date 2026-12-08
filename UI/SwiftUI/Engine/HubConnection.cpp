@@ -948,9 +948,29 @@ void SwiftUIHubConnection::web_ui_closed(u64 web_ui_id)
 }
 
 // A page's favicon can come before its load ends, so the history gets it again then, for the page it ended at.
+void SwiftUIHubConnection::view_accessibility_tree_received(u64 view_id, u64 sequence, WebView::EncodedAccessibilityTree tree)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_receive_accessibility_tree(sequence, tree);
+}
+
+void SwiftUIHubConnection::view_accessibility_tree_changed(u64 view_id, u64 base_sequence, u64 sequence, WebView::EncodedAccessibilityTreeDelta delta)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_accessibility_tree(base_sequence, sequence, delta);
+}
+
+void SwiftUIHubConnection::view_accessibility_focus_changed(u64 view_id, i64 node_id)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_accessibility_focus(node_id);
+}
+
 void SwiftUIHubConnection::view_load_finish(u64 view_id, URL::URL url)
 {
     auto* view = SwiftUIView::find(view_id);
+    if (view)
+        view->did_finish_load_for_accessibility();
     auto* data = BrowserData::the();
     if (!view || !data || view->is_private())
         return;

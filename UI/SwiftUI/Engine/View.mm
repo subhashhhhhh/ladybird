@@ -11,6 +11,7 @@
 #include <LibCore/Resource.h>
 #include <LibGfx/Palette.h>
 #include <LibGfx/SystemTheme.h>
+#include <LibWebView/StringConversionsMacOS.h>
 #include <UI/Qt/PlatformColors.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
@@ -116,12 +117,30 @@ ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::adopt(u64 view_id, bool website
     return view;
 }
 
+// Whether an assistive technology, such as VoiceOver, has asked the browser about a page (LAD-44). Until one has, no
+// page's accessibility tree is fetched: building it costs every page.
+static bool s_assistive_technology_is_active = false;
+
 SwiftUIView::SwiftUIView(u64 view_id, Hub::ViewState state, bool is_private)
     : m_view_id(view_id)
     , m_is_private(is_private)
     , m_state(move(state))
+    , m_accessibility_manager(make<WebView::AccessibilityTreeManager>())
 {
     s_views.set(m_view_id, this);
+    // Live regions are announced whichever tab they're in, as in the Qt frontend.
+    m_accessibility_manager->on_live_region_changed = [](String text, String live_value) {
+        if (text.is_empty())
+            return;
+        auto* announcement = WebView::string_to_ns_string(text);
+        auto priority = live_value == "assertive"sv ? NSAccessibilityPriorityHigh : NSAccessibilityPriorityMedium;
+        NSAccessibilityPostNotificationWithUserInfo(NSApp.mainWindow ?: (id)NSApp, NSAccessibilityAnnouncementRequestedNotification,
+            @{ NSAccessibilityAnnouncementKey : announcement, NSAccessibilityPriorityKey : @(priority) });
+    };
+    if (s_assistive_technology_is_active) {
+        m_posted_initial_accessibility_focus = false;
+        fetch_accessibility_tree();
+    }
     // NB: Only normal tabs go in the session store. A private tab's history stays in its page.
     if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !is_private)
         hub->async_view_set_reports_session_history(m_view_id, true);
@@ -179,6 +198,8 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_exit_fullscreen_window = nullptr;
     view->on_pointer_lock_change = nullptr;
     view->on_request_screenshot = nullptr;
+    view->on_accessibility_tree_update = nullptr;
+    view->on_accessibility_focus_change = nullptr;
     view->m_pending_frame_snapshots.clear();
     view->on_picture_in_picture_control_activated = nullptr;
     view->on_cancel_permission_prompt = nullptr;
@@ -667,6 +688,98 @@ void SwiftUIView::exit_pointer_lock()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_exit_pointer_lock(m_view_id);
+}
+
+void SwiftUIView::assistive_technology_did_appear()
+{
+    s_assistive_technology_is_active = true;
+    if (m_requested_accessibility_tree)
+        return;
+    // As the Qt frontend's accessibilityActiveChanged(): no load announcement, and a page that's already loaded reports
+    // where its focus is with its first tree.
+    m_posted_initial_accessibility_focus = true;
+    m_report_accessibility_focus_with_next_tree = !m_state.is_loading;
+    fetch_accessibility_tree();
+}
+
+void SwiftUIView::fetch_accessibility_tree()
+{
+    m_requested_accessibility_tree = true;
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_request_accessibility_tree(m_view_id);
+}
+
+void SwiftUIView::did_receive_accessibility_tree(u64 sequence, WebView::EncodedAccessibilityTree const& tree)
+{
+    auto nodes = tree.decode();
+    if (nodes.is_error()) {
+        dbgln("Unable to decode the accessibility tree: {}", nodes.error());
+        return;
+    }
+    m_accessibility_whole_tree_pending = false;
+    m_accessibility_manager->update_tree(nodes.release_value(), sequence);
+    did_update_accessibility_tree({});
+}
+
+void SwiftUIView::did_change_accessibility_tree(u64 base_sequence, u64 sequence, WebView::EncodedAccessibilityTreeDelta const& encoded_delta)
+{
+    // Once the whole tree has been asked for, every change before it arrives is to a tree this view doesn't hold.
+    if (m_accessibility_whole_tree_pending)
+        return;
+    auto delta = encoded_delta.decode();
+    auto removed_ids = delta.is_error() ? Optional<Vector<i64>> {} : m_accessibility_manager->apply_delta(delta.value(), base_sequence, sequence);
+    if (!removed_ids.has_value()) {
+        // A change that doesn't fit the tree held: start over from the whole tree.
+        m_accessibility_whole_tree_pending = true;
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_view_request_accessibility_tree(m_view_id);
+        return;
+    }
+    did_update_accessibility_tree(removed_ids.release_value());
+}
+
+void SwiftUIView::did_change_accessibility_focus(i64 node_id)
+{
+    if (m_accessibility_manager->is_empty())
+        return;
+    m_accessibility_manager->set_focused_node(node_id);
+    if (on_accessibility_focus_change)
+        on_accessibility_focus_change(node_id);
+}
+
+void SwiftUIView::did_finish_load_for_accessibility()
+{
+    // Each load announces its page once.
+    m_posted_initial_accessibility_focus = false;
+    m_report_accessibility_focus_with_next_tree = false;
+    if (!s_assistive_technology_is_active)
+        return;
+    // Once asked for, WebContent sends every change to the tree, a new document's whole tree included.
+    if (m_requested_accessibility_tree) {
+        if (!m_accessibility_whole_tree_pending)
+            did_update_accessibility_tree(Vector<i64> {});
+        return;
+    }
+    fetch_accessibility_tree();
+}
+
+void SwiftUIView::did_update_accessibility_tree(Optional<Vector<i64>> removed_ids)
+{
+    auto has_tree = !m_accessibility_manager->is_empty();
+    auto announce_load = !m_posted_initial_accessibility_focus && has_tree;
+    if (announce_load)
+        m_posted_initial_accessibility_focus = true;
+    auto report_focus = m_report_accessibility_focus_with_next_tree && has_tree;
+    if (report_focus)
+        m_report_accessibility_focus_with_next_tree = false;
+    if (on_accessibility_tree_update)
+        on_accessibility_tree_update(announce_load, report_focus, removed_ids);
+}
+
+void SwiftUIView::perform_accessibility_action(i64 node_id, String action)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_perform_accessibility_action(m_view_id, node_id, move(action), {});
 }
 
 void SwiftUIView::take_frame_snapshot(Function<void(RefPtr<Gfx::Bitmap const>)> callback)
