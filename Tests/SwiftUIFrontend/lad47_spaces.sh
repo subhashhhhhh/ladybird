@@ -338,8 +338,8 @@ section "5. Moving a tab to another Space"
 go_space Personal
 show_row "Ticker two"
 until_ 5 is "$B/named-ticker.html?two" read_ tab-url
-expect "rows-offer-move-to-the-other-space" "actions: $(row_actions 'Ticker two')" bash -c "'$D' $P nth tab-row \$('$D' $P read-all tab-row | grep -n -x 'Ticker two' | cut -d: -f1) actions | grep -q -x 'Move to Space 2'"
-expect "rows-offer-no-move-to-their-own-space" "actions: $(row_actions 'Ticker two')" bash -c "! '$D' $P nth tab-row 1 actions | grep -q -x 'Move to Personal'"
+expect "rows-offer-move-to-the-other-space" "actions: $(row_actions 'Ticker two')" bash -c "'$D' $P nth tab-row \$('$D' $P read-all tab-row | grep -n -x 'Ticker two' | cut -d: -f1) actions | grep -q -E '(^|Name:)Move to Space 2( [|]|$)'"
+expect "rows-offer-no-move-to-their-own-space" "actions: $(row_actions 'Ticker two')" bash -c "! '$D' $P nth tab-row 1 actions | grep -q -E '(^|Name:)Move to Personal( [|]|$)'"
 r_before="$(rows)"; two_loads="$(requests '/named-ticker.html?two')"
 row_act "Ticker two" "Move to Space 2"
 expect "moved-tab-leaves-the-list" "rows: $(row_titles)" until_ 5 bash -c "[[ \$('$D' $P count tab-row) == $((r_before - 1)) ]] && ! '$D' $P read-all tab-row | grep -q -x 'Ticker two'"
@@ -374,7 +374,7 @@ expect "space-title-shows-the-new-name" "space-title: '$(read_ space-title)'" un
 expect "sidebar-file-keeps-name-icon-theme" "spaces in Sidebar.json: $(sj "[x for w in j['windows'].values() for x in w['spaces']]")" \
     until_ 5 is True sj "[(x['icon'], x['theme'].lower()) for w in j['windows'].values() for x in w['spaces'] if x['name'] == 'Work'] == [('🎯', 'sunset')]"
 go_space Personal
-expect "rows-offer-move-to-the-new-name" "actions: $(row_actions 'Page C')" bash -c "'$D' $P nth tab-row 1 actions | grep -q -x 'Move to Work'"
+expect "rows-offer-move-to-the-new-name" "actions: $(row_actions 'Page C')" bash -c "'$D' $P nth tab-row 1 actions | grep -q -E '(^|Name:)Move to Work( [|]|$)'"
 go_space Work
 space_act Work "Edit Space"
 editor_open
