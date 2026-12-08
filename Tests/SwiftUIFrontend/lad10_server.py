@@ -122,6 +122,10 @@ PAGES = {
     "/input.html": INPUT_PAGE,
     "/ticker.html": page("Ticker", "<script>setInterval(() => fetch('/tick?' + Date.now()), 200)</script>"),
     "/reload-count.html": None,  # Built per request.
+    # /named-ticker.html?<name>: titled "Ticker <name>", fetches /tick-<name> every 200 ms, so each tab's page can be
+    # told apart in the request log.
+    "/named-ticker.html": page("Ticker", "<script>const n = location.search.slice(1); document.title = 'Ticker ' + n; "
+                                         "setInterval(() => fetch('/tick-' + n + '?' + Date.now()), 200)</script>"),
 }
 RELOAD_COUNT = {"n": 0}
 
@@ -156,7 +160,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(404, "no default favicon", "text/plain")
         if path in ("/report", "/raf", "/event"):
             return self.send(204, "", "text/plain")
-        if path == "/tick":
+        if path == "/tick" or path.startswith("/tick-"):
             return self.send(204, "", "text/plain")
         if path == "/redirect":
             return self.send(302, "", headers=[("Location", "/b.html")])

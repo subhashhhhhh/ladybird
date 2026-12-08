@@ -149,15 +149,24 @@ window_id() {
 }
 # capture <name>: captures our window only, to $WORK/<name>.png. Uses the window's current size from AX, or the size given.
 capture() {
-    local w="${2:-}" h="${3:-}"
+    local w="${2:-}" h="${3:-}" wx wy px py pw ph
     if [[ -z "$w" ]]; then read -r _ _ w h <<<"$("$D" "$P" window-frame 2>/dev/null)"; fi
     local wid
     wid="$(window_id "$w" "$h")"
     [[ -n "$wid" ]] && screencapture -x -o -l"$wid" "$WORK/$1.png" 2>/dev/null
+    # Pixel checks look only inside the page view, in the capture's pixels: when the app is in front, the window's
+    # buttons are red, yellow and green too.
+    read -r wx wy _ _ <<<"$("$D" "$P" window-frame 2>/dev/null)"
+    read -r px py pw ph <<<"$("$D" "$P" frame page-view 2>/dev/null)"
+    if [[ -n "${px:-}" && -n "${wx:-}" ]]; then
+        echo "$(((px - wx) * SCALE)) $(((py - wy) * SCALE)) $((pw * SCALE)) $((ph * SCALE))" >"$WORK/$1.region"
+    else
+        : >"$WORK/$1.region"
+    fi
 }
 GREEN="0 255 0"; RED="255 0 0"; YELLOW="255 255 0"; MAGENTA="255 0 255"; BLUE="0 0 255"
-bbox() { "$I" "$WORK/$1.png" bbox $2 80 2>/dev/null; }
-count() { "$I" "$WORK/$1.png" count $2 80 2>/dev/null; }
+bbox() { IMAGEPROBE_REGION="$(cat "$WORK/$1.region" 2>/dev/null)" "$I" "$WORK/$1.png" bbox $2 80 2>/dev/null; }
+count() { IMAGEPROBE_REGION="$(cat "$WORK/$1.region" 2>/dev/null)" "$I" "$WORK/$1.png" count $2 80 2>/dev/null; }
 
 # check_page <name> <label>: in the capture, the page fills a card with its four markers in their own corners at their
 # own size (40 CSS px), clipped to rounded corners. Sets CARD to the page's "x y w h" in pixels.

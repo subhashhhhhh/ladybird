@@ -5,6 +5,7 @@
 //   ImageProbe <png> pixel <x> <y>              prints "r g b" of one pixel
 //   ImageProbe <png> bbox <r> <g> <b> [tol]     prints "x y width height" of the pixels of that color (exit 1 if none)
 //   ImageProbe <png> count <r> <g> <b> [tol]    prints how many pixels have that color
+// With IMAGEPROBE_REGION="x y w h" in the environment, bbox and count look only inside that rectangle of the image.
 
 import AppKit
 
@@ -47,8 +48,14 @@ case "bbox", "count":
     guard args.count >= 6, let r = Int(args[3]), let g = Int(args[4]), let b = Int(args[5]) else { fail("\(args[2]) <r> <g> <b> [tol]", 2) }
     let tol = args.count >= 7 ? Int(args[6]) ?? 8 : 8
     var minX = Int.max, minY = Int.max, maxX = -1, maxY = -1, n = 0
-    for y in 0..<height {
-        for x in 0..<width where matches(rgb(x, y), r, g, b, tol) {
+    var x0 = 0, y0 = 0, x1 = width, y1 = height
+    if let region = ProcessInfo.processInfo.environment["IMAGEPROBE_REGION"], !region.isEmpty {
+        let v = region.split(separator: " ").compactMap { Int($0) }
+        guard v.count == 4 else { fail("IMAGEPROBE_REGION must be \"x y w h\"", 2) }
+        x0 = max(0, v[0]); y0 = max(0, v[1]); x1 = min(width, v[0] + v[2]); y1 = min(height, v[1] + v[3])
+    }
+    for y in y0..<max(y0, y1) {
+        for x in x0..<max(x0, x1) where matches(rgb(x, y), r, g, b, tol) {
             n += 1
             minX = min(minX, x); minY = min(minY, y); maxX = max(maxX, x); maxY = max(maxY, y)
         }

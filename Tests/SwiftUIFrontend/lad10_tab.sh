@@ -127,6 +127,20 @@ wait_state() {
     done
 }
 submit() { "$D" "$P" submit address-field "$1"; }
+# Not while being edited, the address field shows the site (LAD-13): for http(s), the host and port.
+SITE="127.0.0.1:$PORT"
+LSITE="localhost:$PORT"
+L="http://localhost:$PORT"
+# full_url_on_focus <url>: focusing the field puts the full URL in it for editing; then focus moves to the page (AppKit fields refuse AXFocused=false).
+full_url_on_focus() {
+    "$D" "$P" focus address-field >/dev/null 2>&1
+    sleep 0.4
+    local v
+    v="$(read_ address-field)"
+    "$D" "$P" focus page-view >/dev/null 2>&1
+    sleep 0.3
+    [[ "$v" == "$1" ]]
+}
 press() { "$D" "$P" press "$1"; }
 show() { echo "url='$(read_ tab-url)' title='$(read_ tab-title)' field='$(read_ address-field)' state='$(read_ tab-state)'"; }
 # load_and_wait <url> <title>: submits the URL and waits up to 10 s for the title, then for the tab to be idle.
@@ -149,7 +163,7 @@ done
 expect "launch-with-url-shows-a-window-every-time" "$windows_ok of 3 launches showed a window" test "$windows_ok" -eq 3
 expect "launch-url-loads-every-time" "$loaded_ok of 3 launches showed $B/a.html titled 'Page A'" test "$loaded_ok" -eq 3
 expect "launch-url-reached-the-server" "requests for /a.html: $(requests /a.html)" test "$(requests /a.html)" -ge 3
-expect "address-field-shows-the-launch-url" "$(show)" wait_for 3 address-field "$B/a.html"
+expect "address-field-shows-the-launch-site" "$(show)" wait_for 3 address-field "$SITE"
 expect "nothing-to-go-back-or-forward-to-at-launch" "back $("$D" "$P" enabled tab-back) forward $("$D" "$P" enabled tab-forward)" \
     bash -c "[[ \"\$('$D' $P enabled tab-back)\" == no && \"\$('$D' $P enabled tab-forward)\" == no ]]"
 expect "idle-after-launch-load" "$(read_ tab-state)" wait_state 5 ' idle '
@@ -160,14 +174,16 @@ section "2. The address field"
 submit "$B/b.html"
 expect "typed-url-loads" "$(show)" wait_for 10 tab-title "Page B"
 expect "typed-url-shows-in-the-card" "$(show)" wait_for 3 tab-url "$B/b.html"
-expect "address-field-shows-the-loaded-url" "$(show)" wait_for 3 address-field "$B/b.html"
+expect "address-field-shows-the-loaded-site" "$(show)" wait_for 3 address-field "$SITE"
+expect "focused-address-field-shows-the-full-url" "field on focus: $(show)" full_url_on_focus "$B/b.html"
+expect "address-field-shows-the-site-again-after-focus" "$(show)" wait_for 3 address-field "$SITE"
 
 submit "127.0.0.1:$PORT/c.html"
 expect "host-and-port-without-scheme-loads-over-http" "$(show)" wait_for 10 tab-url "$B/c.html"
 
 submit "localhost:$PORT/a.html"
 expect "localhost-and-port-loads-over-http" "$(show)" wait_for 10 tab-url "http://localhost:$PORT/a.html"
-expect "address-field-shows-the-url-not-what-was-typed" "$(show)" wait_for 3 address-field "http://localhost:$PORT/a.html"
+expect "address-field-shows-the-site-not-what-was-typed" "$(show)" wait_for 3 address-field "$LSITE"
 
 submit "   $B/b.html   "
 expect "surrounding-spaces-are-ignored" "$(show)" wait_for 10 tab-url "$B/b.html"
@@ -184,10 +200,11 @@ expect "app-alive-after-text-that-is-not-a-url" "the app ended" kill -0 "$P"
 # The field follows the page's URL after every load, not only most of the time.
 mismatches=""
 for i in 1 2 3 4 5; do
-    for u in "$B/a.html" "$B/c.html#part-$i"; do
+    for u in "$B/a.html" "$L/c.html#part-$i"; do
+        site="$SITE"; [[ "$u" == "$L"* ]] && site="$LSITE"
         submit "$u"
         wait_for 10 tab-url "$u" >/dev/null
-        wait_for 3 address-field "$u" >/dev/null || mismatches+="[$u: field '$(read_ address-field)'] "
+        wait_for 3 address-field "$site" >/dev/null || mismatches+="[$u: field '$(read_ address-field)'] "
     done
 done
 expect "address-field-follows-every-load" "$mismatches" test -z "$mismatches"
@@ -222,7 +239,8 @@ expect "forward-disabled-at-the-newest-page" "$(read_ tab-state)" test "$("$D" "
 press tab-back
 expect "back-goes-to-the-previous-page" "$(show)" wait_for 10 tab-title "Page B"
 expect "back-updates-the-url" "$(show)" wait_for 3 tab-url "$B/b.html"
-expect "back-updates-the-address-field" "$(show)" wait_for 3 address-field "$B/b.html"
+expect "back-updates-the-address-field" "$(show)" wait_for 3 address-field "$SITE"
+expect "back-focused-field-shows-the-full-url" "$(show)" full_url_on_focus "$B/b.html"
 expect "forward-enabled-after-back" "$(read_ tab-state)" wait_state 3 'forward yes'
 
 press tab-back
@@ -247,7 +265,7 @@ expect "reload-button-is-labelled-reload-when-idle" "label: '$(read_ tab-reload)
 expect "back-button-is-labelled" "label: '$(read_ tab-back)'" bash -c "grep -qi 'back' <<<\"\$0\"" "$(read_ tab-back)"
 expect "forward-button-is-labelled" "label: '$(read_ tab-forward)'" bash -c "grep -qi 'forward' <<<\"\$0\"" "$(read_ tab-forward)"
 
-submit "$B/slow-4000.html"
+submit "$L/slow-4000.html"
 expect "loading-shows-while-the-server-is-slow" "$(read_ tab-state)" wait_state 2 ' loading '
 expect "reload-button-is-labelled-stop-while-loading" "label: '$(read_ tab-reload)'" \
     bash -c "grep -qi 'stop' <<<\"\$0\"" "$(read_ tab-reload)"
@@ -256,7 +274,7 @@ expect "stop-ends-loading" "$(read_ tab-state)" wait_state 2 ' idle '
 sleep 4.5
 expect "stopped-load-does-not-arrive-later" "$(show)" test "$(read_ tab-title)" == "Page A"
 expect "stopped-load-leaves-the-url" "$(show)" test "$(read_ tab-url)" == "$B/a.html"
-expect "address-field-shows-the-page-after-stop" "the tab shows $B/a.html; $(show)" test "$(read_ address-field)" == "$B/a.html"
+expect "address-field-shows-the-page-after-stop" "the tab shows $B/a.html; $(show)" wait_for 3 address-field "$SITE"
 
 submit "$B/slow-1500.html"
 expect "slow-load-starts-loading" "$(read_ tab-state)" wait_state 2 ' loading '
@@ -292,7 +310,7 @@ pushes_before="$(requests /pushed-by-script)"
 load_and_wait "$B/push-state.html" "Push state" >/dev/null
 expect "pushstate-url-shows" "$(show)" wait_for 5 tab-url "$B/pushed-by-script"
 expect "pushstate-loads-nothing" "requests for /pushed-by-script: $(requests /pushed-by-script)" test "$(requests /pushed-by-script)" -eq "$pushes_before"
-expect "pushstate-shows-in-the-address-field" "$(show)" wait_for 3 address-field "$B/pushed-by-script"
+expect "pushstate-shows-in-the-focused-address-field" "$(show)" full_url_on_focus "$B/pushed-by-script"
 expect "pushstate-allows-back" "$(read_ tab-state)" wait_state 3 'back yes'
 
 fragments_before="$(requests /fragment.html)"

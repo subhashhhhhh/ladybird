@@ -8,6 +8,7 @@
 //   AXDriver <pid> submit <identifier> <text>  focuses a text field in its window, sets its value and confirms it, as
 //                                              typing and Return would
 //   AXDriver <pid> type <identifier> <text>    the same without confirming: the field keeps focus and the text
+//   AXDriver <pid> focus | unfocus <identifier>  gives a text field the window's focus, or takes it away
 //   AXDriver <pid> press <identifier>          presses a button
 //   AXDriver <pid> windows                     prints the number of the app's windows
 //   AXDriver <pid> close-window                presses the close button of the app's first window
@@ -24,6 +25,22 @@
 //   AXDriver <pid> reopen                      sends this app (only) the reopen event a Dock click sends
 //   AXDriver <pid> quit                        sends this app (only) the quit event, as Quit in its menu would
 //   AXDriver <pid> dump                        prints every element with an identifier
+//   AXDriver <pid> count <identifier>          prints how many elements have that identifier
+//   AXDriver <pid> read-all <identifier>       prints the text of each of them, one per line, in order
+//   AXDriver <pid> selected <identifier>       prints the 1-based positions of those that are selected (AXSelected),
+//                                              space-separated
+//   AXDriver <pid> nth <identifier> <n> <command> [child-identifier] [text]
+//                                              runs read, exists, press, select, frame, actions (prints its action
+//                                              names) or "act <name>" (performs the action whose name contains <name>)
+//                                              on the nth (1-based) such element, or, given a child identifier, on
+//                                              that element inside it
+//   AXDriver <pid> focused <identifier>        prints "yes" if the element has its window's focus, else "no"
+//   AXDriver <pid> frontmost                   prints the pid of the frontmost app (any pid will do as <pid>)
+//   AXDriver <pid> window-title                prints the first window's title
+//   AXDriver <pid> window-buttons              prints the frames of the first window's close, minimize and zoom buttons
+//   AXDriver <pid> menu <menu title> <item title>  presses an item of the app's menu bar, as clicking it would
+//   AXDriver <pid> menu-items <menu title>     prints that menu's items: "title<TAB>shortcut<TAB>on|off", one per line;
+//                                              "*" lists every menu's, each line starting with the menu's title
 //
 // Every command that acts checks that the frontmost app is the same before and after, and fails if the app came to the
 // front (exit 3).
@@ -84,6 +101,28 @@ func find(_ identifier: String) -> AXUIElement? {
     return found
 }
 
+func findAll(_ identifier: String, in roots: [AXUIElement]? = nil) -> [AXUIElement] {
+    var found: [AXUIElement] = []
+    for root in roots ?? windows() {
+        _ = walk(root) { element in
+            if (attribute(element, "AXIdentifier") as? String) == identifier { found.append(element) }
+            return false
+        }
+    }
+    return found
+}
+
+func menuItem(_ menuTitle: String, _ itemTitle: String?) -> (AXUIElement, [AXUIElement]) {
+    guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { fail("no menu bar") }
+    for top in children(bar as! AXUIElement) where (attribute(top, kAXTitleAttribute) as? String) == menuTitle {
+        let items = children(top).flatMap { children($0) }
+        guard let itemTitle else { return (top, items) }
+        for item in items where (attribute(item, kAXTitleAttribute) as? String) == itemTitle { return (item, items) }
+        fail("no item \(itemTitle) in menu \(menuTitle)")
+    }
+    fail("no menu \(menuTitle)")
+}
+
 func text(_ element: AXUIElement) -> String {
     for name in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] {
         if let s = attribute(element, name) as? String, !s.isEmpty { return s }
@@ -133,6 +172,14 @@ case "submit", "type":
         RunLoop.current.run(until: Date().addingTimeInterval(0.2))
         let confirm = AXUIElementPerformAction(field, kAXConfirmAction as CFString)
         if confirm != .success { fail("could not confirm: \(confirm.rawValue)") }
+    }
+case "focus", "unfocus":
+    guard args.count == 4 else { fail("\(command) <identifier>", 2) }
+    let field = element(args[3])
+    acting {
+        let value = command == "focus" ? kCFBooleanTrue : kCFBooleanFalse
+        let result = AXUIElementSetAttributeValue(field, kAXFocusedAttribute as CFString, value!)
+        if result != .success { fail("could not \(command): \(result.rawValue)") }
     }
 case "press":
     guard args.count == 4 else { fail("press <identifier>", 2) }
@@ -229,6 +276,105 @@ case "dump":
             return false
         }
     }
+case "count":
+    guard args.count == 4 else { fail("count <identifier>", 2) }
+    print(findAll(args[3]).count)
+case "read-all":
+    guard args.count == 4 else { fail("read-all <identifier>", 2) }
+    for element in findAll(args[3]) { print(text(element)) }
+case "selected":
+    guard args.count == 4 else { fail("selected <identifier>", 2) }
+    let all = findAll(args[3])
+    print(all.indices.filter { (attribute(all[$0], kAXSelectedAttribute) as? Bool) == true }.map { String($0 + 1) }.joined(separator: " "))
+case "nth":
+    guard args.count >= 6, let n = Int(args[4]), n >= 1 else { fail("nth <identifier> <n> <command> [child-identifier]", 2) }
+    let all = findAll(args[3])
+    guard n <= all.count else { fail("only \(all.count) elements with identifier \(args[3])") }
+    var target = all[n - 1]
+    let childIndex = args[5] == "act" ? 7 : 6
+    if args.count > childIndex {
+        guard let child = findAll(args[childIndex], in: [target]).first else { fail("no \(args[childIndex]) in \(args[3]) \(n)") }
+        target = child
+    }
+    var names: CFArray?
+    AXUIElementCopyActionNames(target, &names)
+    let actionNames = (names as? [String]) ?? []
+    switch args[5] {
+    case "read": print(text(target))
+    case "exists": exit(0)
+    case "frame":
+        guard let p = attribute(target, kAXPositionAttribute), let z = attribute(target, kAXSizeAttribute) else { fail("no frame") }
+        var point = CGPoint.zero, size = CGSize.zero
+        AXValueGetValue(p as! AXValue, .cgPoint, &point)
+        AXValueGetValue(z as! AXValue, .cgSize, &size)
+        print("\(Int(point.x)) \(Int(point.y)) \(Int(size.width)) \(Int(size.height))")
+    case "press":
+        acting {
+            let result = AXUIElementPerformAction(target, kAXPressAction as CFString)
+            if result != .success { fail("could not press: \(result.rawValue)") }
+        }
+    case "actions":
+        for name in actionNames { print(name.replacingOccurrences(of: "\n", with: " | ")) }
+    case "act":
+        guard args.count > 6, let name = actionNames.first(where: { $0.contains(args[6]) }) else { fail("no such action; it has: \(actionNames)") }
+        acting {
+            let result = AXUIElementPerformAction(target, name as CFString)
+            if result != .success { fail("could not perform \(name): \(result.rawValue)") }
+        }
+    case "select":
+        acting {
+            let result = AXUIElementSetAttributeValue(target, kAXSelectedAttribute as CFString, kCFBooleanTrue)
+            if result != .success { fail("could not select: \(result.rawValue)") }
+        }
+    default: fail("nth: unknown command \(args[5])", 2)
+    }
+case "focused":
+    guard args.count == 4 else { fail("focused <identifier>", 2) }
+    print((attribute(element(args[3]), kAXFocusedAttribute) as? Bool ?? false) ? "yes" : "no")
+case "frontmost":
+    print(frontmost())
+case "window-title":
+    guard let window = windows().first else { fail("no window") }
+    print(attribute(window, kAXTitleAttribute) as? String ?? "")
+case "window-buttons":
+    guard let window = windows().first else { fail("no window") }
+    for name in [kAXCloseButtonAttribute, kAXMinimizeButtonAttribute, kAXZoomButtonAttribute] {
+        guard let b = attribute(window, name), let p = attribute(b as! AXUIElement, kAXPositionAttribute),
+              let z = attribute(b as! AXUIElement, kAXSizeAttribute) else { fail("no \(name)") }
+        var point = CGPoint.zero, size = CGSize.zero
+        AXValueGetValue(p as! AXValue, .cgPoint, &point)
+        AXValueGetValue(z as! AXValue, .cgSize, &size)
+        print("\(Int(point.x)) \(Int(point.y)) \(Int(size.width)) \(Int(size.height))")
+    }
+case "menu":
+    guard args.count == 5 else { fail("menu <menu title> <item title>", 2) }
+    let (item, _) = menuItem(args[3], args[4])
+    if (attribute(item, kAXEnabledAttribute) as? Bool) == false { fail("\(args[4]) is disabled", 5) }
+    acting {
+        let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        if result != .success { fail("could not press: \(result.rawValue)") }
+    }
+case "menu-items":
+    guard args.count == 4 else { fail("menu-items <menu title>", 2) }
+    let mods: [Int: String] = [0: "⌘", 1: "⇧⌘", 2: "⌥⌘", 3: "⌥⇧⌘", 4: "⌃⌘", 5: "⌃⇧⌘", 8: "", 9: "⇧", 12: "⌃", 13: "⌃⇧"]
+    var menus: [(String, [AXUIElement])] = []
+    if args[3] == "*" {
+        guard let bar = attribute(app, kAXMenuBarAttribute), CFGetTypeID(bar) == AXUIElementGetTypeID() else { fail("no menu bar") }
+        for top in children(bar as! AXUIElement) {
+            menus.append((attribute(top, kAXTitleAttribute) as? String ?? "?", children(top).flatMap { children($0) }))
+        }
+    } else {
+        menus = [("", menuItem(args[3], nil).1)]
+    }
+    for (menuTitle, items) in menus { for item in items {
+        guard let title = attribute(item, kAXTitleAttribute) as? String, !title.isEmpty else { continue }
+        let key = attribute(item, kAXMenuItemCmdCharAttribute) as? String ?? ""
+        let m = (attribute(item, kAXMenuItemCmdModifiersAttribute) as? Int) ?? 0
+        let glyph = attribute(item, kAXMenuItemCmdGlyphAttribute) as? Int ?? 0
+        let enabled = (attribute(item, kAXEnabledAttribute) as? Bool) ?? true
+        let shortcut = key.isEmpty && glyph == 0 ? "" : (mods[m] ?? "m\(m)") + (key.isEmpty ? "g\(glyph)" : key == "\t" ? "Tab" : key)
+        print("\(menuTitle.isEmpty ? "" : menuTitle + "\t")\(title)\t\(shortcut)\t\(enabled ? "on" : "off")")
+    } }
 default:
     fail("unknown command \(command)", 2)
 }
