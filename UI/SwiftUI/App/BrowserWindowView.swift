@@ -1058,19 +1058,24 @@ private struct RowMouseView: NSViewRepresentable {
                 }
                 ancestor = current.superview
             }
+            // NB: Each view's place in the window, exactly: its bounds where they are visible, in window coordinates.
             var best: TrackingView?
-            var candidates = 0
+            var bestArea = CGFloat.infinity
+            var described: [String] = []
             for entry in views {
                 guard let view = entry.view, view.window === window, !view.isHiddenOrHasHiddenAncestor, let superview = view.superview else { continue }
-                let point = view.convert(event.locationInWindow, from: nil)
-                guard view.visibleRect.contains(point) else { continue }
-                candidates += 1
+                let rectInWindow = view.convert(view.visibleRect.intersection(view.bounds), to: nil)
+                guard !rectInWindow.isEmpty, rectInWindow.contains(event.locationInWindow) else { continue }
+                let titles = view.menuItems.compactMap { $0.action == nil ? nil : $0.title }.prefix(1).joined()
+                described.append("\(titles) \(Int(rectInWindow.minX)),\(Int(rectInWindow.minY)) \(Int(rectInWindow.width))x\(Int(rectInWindow.height))")
                 guard view.isDescendant(of: hit) || hit.isDescendant(of: superview) else { continue }
-                if best == nil || view.visibleRect.width * view.visibleRect.height < best!.visibleRect.width * best!.visibleRect.height {
+                let area = rectInWindow.width * rectInWindow.height
+                if area < bestArea {
                     best = view
+                    bestArea = area
                 }
             }
-            RightClickDiagnostics.record("at \(event.locationInWindow): hit \(chain.prefix(6).joined(separator: " < ")); \(candidates) under the point; menu \(best.map { $0.menuItems.compactMap { $0.action == nil ? nil : $0.title }.joined(separator: ", ") } ?? "none")")
+            RightClickDiagnostics.record("at \(event.locationInWindow): hit \(chain.prefix(6).joined(separator: " < ")); under the point: \(described.joined(separator: "; ")); menu \(best.map { $0.menuItems.compactMap { $0.action == nil ? nil : $0.title }.joined(separator: ", ") } ?? "none")")
             return best
         }
 
