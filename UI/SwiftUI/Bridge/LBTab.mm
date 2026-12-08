@@ -8,6 +8,7 @@
 #include <LibURL/Parser.h>
 #include <LibWebView/StringConversionsMacOS.h>
 #include <LibWebView/URL.h>
+#include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
 
 #import "LBTabInternal.h"
@@ -115,8 +116,11 @@ NSImage* LBImageFromBitmap(Gfx::Bitmap const& bitmap)
 {
     if (!_view)
         return NO;
-    // FIXME: Search with the user's search engine when the input isn't a URL, once the app reads the Hub's settings.
-    auto url = WebView::sanitize_url(WebView::ns_string_to_string(input), {}, WebView::AppendTLD::No);
+    // Text that isn't a URL searches with the user's search engine, if they chose one.
+    Optional<WebView::SearchEngine> search_engine;
+    if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected(); hub && hub->settings())
+        search_engine = hub->settings()->search_engine_settings().engine;
+    auto url = WebView::sanitize_url(WebView::ns_string_to_string(input), search_engine, WebView::AppendTLD::No);
     if (!url.has_value())
         return NO;
     _view->load(*url);
@@ -202,6 +206,18 @@ NSImage* LBImageFromBitmap(Gfx::Bitmap const& bitmap)
     if (url.scheme().is_empty())
         return nil;
     return ns_url(url);
+}
+
+- (nullable NSString*)siteForDisplay
+{
+    if (!_view)
+        return nil;
+    auto const& url = _view->state().url;
+    if (url.scheme().is_empty())
+        return nil;
+    if (url.scheme().is_one_of("http"sv, "https"sv))
+        return WebView::string_to_ns_string(WebView::authority_for_display(url));
+    return WebView::string_to_ns_string(url.serialize());
 }
 
 - (BOOL)isLoading

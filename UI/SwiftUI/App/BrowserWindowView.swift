@@ -32,6 +32,8 @@ struct BrowserWindowView: View {
         }
         .background(Color(red: 0.16, green: 0.35, blue: 0.27))
         .ignoresSafeArea()
+        // The title bar is hidden, but the Window menu, Mission Control and the Dock still show the window's title.
+        .navigationTitle(windowTitle)
         .onAppear {
             LBEnvironment.startHeartbeat(withInterval: 1) { count in
                 heartbeat = count
@@ -53,6 +55,15 @@ struct BrowserWindowView: View {
             tab?.close()
             tab = nil
         }
+    }
+}
+
+extension BrowserWindowView {
+    private var windowTitle: String {
+        guard let tab else { return "Ladybird" }
+        if !tab.title.isEmpty { return tab.title }
+        if !tab.siteForDisplay.isEmpty { return tab.siteForDisplay }
+        return "New Tab"
     }
 }
 
@@ -94,25 +105,35 @@ private struct SidebarView: View {
             .foregroundStyle(.white.opacity(0.85))
             .disabled(tab == nil)
 
-            TextField("Search or enter address", text: $address)
-                .textFieldStyle(.plain)
-                .foregroundStyle(.white)
+            HStack(spacing: 6) {
+                PageStatusIcon(tab: tab)
+                TextField("Search or enter address", text: $address)
+                    .textFieldStyle(.plain)
+                    .foregroundStyle(.white)
+                    .focused($addressIsFocused)
+                    .accessibilityIdentifier("address-field")
+                    .onSubmit {
+                        if tab?.load(userInput: address) ?? false {
+                            addressIsFocused = false
+                        }
+                    }
+            }
                 .padding(.horizontal, 10)
                 .frame(height: 32)
                 .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-                .focused($addressIsFocused)
-                .accessibilityIdentifier("address-field")
-                .onSubmit {
-                    if tab?.load(userInput: address) ?? false {
-                        addressIsFocused = false
-                    }
-                }
-                // The field shows the tab's URL whenever the user isn't editing it: when the URL changes, when a load ends
-                // without changing it (as after Stop), and when the user leaves the field without loading what they typed.
+                // The field shows the tab's site whenever the user isn't editing it: when the URL changes, when a load
+                // ends without changing it (as after Stop), and when the user leaves the field without loading what they
+                // typed. Editing starts from the whole URL.
                 // NB: What the user is typing is not replaced by the page changing under them.
                 .onChange(of: tab?.url) { _, _ in showTabURLUnlessEditing() }
                 .onChange(of: tab?.isLoading) { _, _ in showTabURLUnlessEditing() }
-                .onChange(of: addressIsFocused) { _, _ in showTabURLUnlessEditing() }
+                .onChange(of: addressIsFocused) { _, isFocused in
+                    if isFocused {
+                        address = tab?.url?.absoluteString ?? ""
+                    } else {
+                        showTabURLUnlessEditing()
+                    }
+                }
                 .disabled(tab == nil)
 
             Spacer()
@@ -125,7 +146,34 @@ private struct SidebarView: View {
 
     private func showTabURLUnlessEditing() {
         guard !addressIsFocused else { return }
-        address = tab?.url?.absoluteString ?? ""
+        address = tab?.siteForDisplay ?? ""
+    }
+}
+
+// At the start of the address field: a spinner while the page loads, and its icon once it has.
+private struct PageStatusIcon: View {
+    let tab: TabModel?
+
+    var body: some View {
+        Group {
+            if tab?.isLoading ?? false {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.white)
+                    .accessibilityLabel("Loading")
+                    .accessibilityIdentifier("loading-indicator")
+            } else if let favicon = tab?.favicon {
+                Image(nsImage: favicon)
+                    .resizable()
+                    .interpolation(.high)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: "globe")
+                    .foregroundStyle(.white.opacity(0.6))
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(width: 16, height: 16)
     }
 }
 

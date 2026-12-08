@@ -103,6 +103,9 @@ typedef NS_ENUM(NSInteger, LBHubState) {
 @property (readonly, copy) NSString* title;
 // What the tab shows, or nil before anything is.
 @property (readonly, copy, nullable) NSURL* url;
+// The site the tab shows, as the address field shows it while the user isn't editing it: the host of a web page, without
+// "www.", or the whole URL of any other page. Nil before the tab shows anything.
+@property (readonly, copy, nullable) NSString* siteForDisplay;
 @property (readonly) BOOL isLoading;
 @property (readonly) BOOL canGoBack;
 @property (readonly) BOOL canGoForward;

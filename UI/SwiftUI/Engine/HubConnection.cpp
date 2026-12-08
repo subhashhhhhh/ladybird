@@ -5,6 +5,7 @@
  */
 
 #include <AK/Format.h>
+#include <AK/JsonValue.h>
 #include <LibCore/Process.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
@@ -130,6 +131,24 @@ void SwiftUIHubConnection::view_leave_tooltip_area(u64 view_id)
 {
     if (auto* view = SwiftUIView::find(view_id))
         view->did_change_tooltip({});
+}
+
+void SwiftUIHubConnection::did_change_settings(StringView settings_json)
+{
+    auto settings = JsonValue::from_string(settings_json);
+    if (settings.is_error() || !settings.value().is_object()) {
+        warnln("The Hub sent settings that are not a JSON object");
+        return;
+    }
+    if (m_settings)
+        m_settings->replace_with_json(settings.value(), WebView::Settings::PersistChange::No);
+    else
+        m_settings = make<WebView::Settings>(WebView::Settings::create_from_json(settings.value()));
+}
+
+void SwiftUIHubConnection::settings_changed(ByteString settings_json, u64)
+{
+    did_change_settings(settings_json);
 }
 
 void SwiftUIHubConnection::die()

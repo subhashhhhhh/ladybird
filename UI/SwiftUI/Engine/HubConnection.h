@@ -7,7 +7,9 @@
 #pragma once
 
 #include <AK/HashTable.h>
+#include <AK/OwnPtr.h>
 #include <AK/Vector.h>
+#include <LibWebView/Settings.h>
 #include <UI/SwiftUI/HubClientDefaults.h>
 
 namespace Ladybird {
@@ -27,6 +29,10 @@ public:
 
     // The Hub has answered initialize(), so from now on the UI cannot go on without it.
     void did_initialize();
+
+    // The browser's settings, which the Hub keeps, as it last sent them. Null until it has.
+    WebView::Settings const* settings() const { return m_settings.ptr(); }
+    void did_change_settings(StringView settings_json);
 
     // The names of the messages that arrived with no handler, in the order they first arrived.
     Vector<StringView> const& ignored_message_names() const { return m_ignored_message_names; }
@@ -60,10 +66,16 @@ private:
     virtual void view_did_hold_synchronized_resize_frame(u64, u64) override { }
     virtual void view_did_commit_synchronized_resize(u64, u64) override { }
 
+    // ^HubClientEndpoint: the settings, as they change.
+    // FIXME: The UI changes no settings yet. Once it does, keep its changes that the Hub has not applied yet, as the Qt
+    //        frontend's HubConnection::settings_changed does.
+    virtual void settings_changed(ByteString settings_json, u64 last_applied_change_id) override;
+
     // ^IPC::ConnectionBase
     virtual void die() override;
 
     bool m_did_initialize { false };
+    OwnPtr<WebView::Settings> m_settings;
     HashTable<StringView> m_ignored_messages;
     Vector<StringView> m_ignored_message_names;
 };

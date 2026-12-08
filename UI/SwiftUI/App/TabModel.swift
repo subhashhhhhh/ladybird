@@ -14,6 +14,7 @@ import Observation
 final class TabModel {
     private(set) var title = ""
     private(set) var url: URL?
+    private(set) var siteForDisplay = ""
     private(set) var isLoading = false
     private(set) var canGoBack = false
     private(set) var canGoForward = false
@@ -72,6 +73,7 @@ final class TabModel {
     private func refresh() {
         title = tab.title
         url = tab.url
+        siteForDisplay = tab.siteForDisplay ?? ""
         isLoading = tab.isLoading
         canGoBack = tab.canGoBack
         canGoForward = tab.canGoForward

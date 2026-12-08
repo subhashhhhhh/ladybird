@@ -165,6 +165,7 @@ ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)
     }
 
     connection->did_initialize();
+    connection->did_change_settings(state_or_error.value().settings_json);
     launch.connection = move(connection);
     launch.process = move(process);
     launch.initial_state = state_or_error.release_value();
