@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+    <dict>
+        <key>NSPrincipalClass</key>
+        <string>NSApplication</string>
+        <key>CFBundleIconFile</key>
+        <string>app_icon.icns</string>
+        <key>CFBundlePackageType</key>
+        <string>APPL</string>
+        <key>CFBundleName</key>
+        <string>Ladybird SwiftUI</string>
+        <key>CFBundleDisplayName</key>
+        <string>Ladybird SwiftUI</string>
+        <key>CFBundleExecutable</key>
+        <string>ladybird-swiftui</string>
+        <key>CFBundleIdentifier</key>
+        <string>${LADYBIRD_SWIFTUI_BUNDLE_IDENTIFIER}</string>
+        <key>CFBundleShortVersionString</key>
+        <string>${LADYBIRD_BROWSER_VERSION}</string>
+        <key>CFBundleVersion</key>
+        <string>${LADYBIRD_BROWSER_VERSION}</string>
+        <key>LSMinimumSystemVersion</key>
+        <string>${CMAKE_OSX_DEPLOYMENT_TARGET}</string>
+        <key>NSHighResolutionCapable</key>
+        <true/>
+    </dict>
+</plist>

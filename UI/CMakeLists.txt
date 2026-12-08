@@ -285,3 +285,11 @@ endif()
 if(NOT CMAKE_SKIP_INSTALL_RULES)
     include(cmake/InstallRules.cmake)
 endif()
+
+# FORK: The SwiftUI frontend builds next to Qt, into its own bundle (UI/SwiftUI).
+if (APPLE)
+    option(LADYBIRD_ENABLE_SWIFTUI "Build the SwiftUI frontend next to the Qt one" ON)
+    if (LADYBIRD_ENABLE_SWIFTUI)
+        add_subdirectory("SwiftUI")
+    endif()
+endif()
