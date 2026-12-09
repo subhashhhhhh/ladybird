@@ -215,7 +215,6 @@ later_any() { later_events "$1" "$2" "$3" | grep -q -- "$4"; }            # kind
 no_stray() { ! later_events input i v | grep -q -E '´é|eé|ée'; }
 later_events() { later_ | grep "^/event?kind=$1&id=$2&" | python3 -I -c 'import sys, urllib.parse as u; [print(u.parse_qs(l.strip().split("?", 1)[1], keep_blank_values=True).get(sys.argv[1], [""])[0]) for l in sys.stdin]' "${3:-v}"; }
 
-menu_items() { "$D" "$P" app-children 2>/dev/null | grep -c '^AXMenu' ; }
 row_labels() { "$D" "$P" labels tab-row 2>/dev/null | paste -sd '|' -; }
 descendants() { local c; for c in $(pgrep -P "$1"); do echo "$c"; descendants "$c"; done; }
 hub_of() { local c; for c in $(descendants "$1"); do [[ "$(ps -o comm= -p "$c" 2>/dev/null)" == *ladybird-hub ]] && { echo "$c"; return; }; done; }
@@ -230,11 +229,20 @@ r0="$(row_labels)"; n0="$("$D" "$P" count tab-row)"
 sleep 1.5
 expect "the-app-survives-the-links-menu" "pid $P gone" kill -0 "$P"
 expect "nothing-is-chosen-without-a-press" "rows: '$r0' then '$(row_labels)'" bash -c "[[ \$('$D' $P count tab-row) -eq $n0 ]]"
-expect "the-menu-is-there" "app children: $("$D" "$P" app-children 2>/dev/null | cut -f1 | paste -sd ' ' -)" until_ 3 bash -c "'$D' $P app-children | grep -q '^AXMenu'"
-"$D" "$P" context-press "Open Link in New Tab" >/dev/null 2>&1
-expect "open-link-in-new-tab-opens-it" "rows: $(row_labels)" until_ 10 bash -c "'$D' $P labels tab-row | grep -q -x 'Kilo page'"
-expect "the-app-is-still-up" "pid $P gone" kill -0 "$P"
-expect "the-new-tab-is-the-link" "requests: $(grep -c '^/w/kilo.html' "$WORK/requests.log") for /w/kilo.html" bash -c "grep -q '^/w/kilo.html' '$WORK/requests.log'"
+# In the background a context menu never shows to AX (AppKit needs the app active), so choosing from it is focused.
+if [[ "${FOCUS_OK:-}" == 1 ]]; then
+    X="$WORK/inputposter"
+    xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/InputPoster.swift" -o "$X" >/dev/null 2>&1 || fail "inputposter-compiles"
+    "$X" activate "$P" >/dev/null 2>&1; for _ in $(seq 1 40); do [[ "$("$X" frontmost)" == "$P" ]] && break; "$X" activate "$P" >/dev/null 2>&1; sleep 0.25; done
+    "$D" "$P" tree-menu page-view AXLink "Open Kilo" >/dev/null 2>&1
+    expect "the-menu-shows-to-assistive-apps" "app children: $("$D" "$P" app-children 2>/dev/null | cut -f1 | paste -sd ' ' -)" until_ 3 bash -c "'$D' $P app-children | cut -f1 | grep -q -x AXMenu"
+    "$D" "$P" context-press "Open Link in New Tab" >/dev/null 2>&1
+    expect "open-link-in-new-tab-opens-it" "rows: $(row_labels)" until_ 10 bash -c "'$D' $P labels tab-row | grep -q -x 'Kilo page'"
+    expect "the-app-is-still-up" "pid $P gone" kill -0 "$P"
+    expect "the-new-tab-is-the-link" "requests: $(grep -c '^/w/kilo.html' "$WORK/requests.log") for /w/kilo.html" bash -c "grep -q '^/w/kilo.html' '$WORK/requests.log'"
+else
+    echo "  NOT RUN (choosing from the menu): a context menu needs the app in front. Run with FOCUS_OK=1, with the user's OK."
+fi
 
 section "2. The engine stops"
 
