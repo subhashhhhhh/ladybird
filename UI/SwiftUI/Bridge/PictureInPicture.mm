@@ -23,11 +23,13 @@ static constexpr CGFloat screen_edge_margin = 16;
 @implementation LBPictureInPicturePanel {
     NSPoint _pressLocation;
     BOOL _isPressed;
+    BOOL _wasClicked;
 }
 
+// NB: The window opens without the keyboard, which stays in the browser window; it takes it once the user clicks it.
 - (BOOL)canBecomeKeyWindow
 {
-    return YES;
+    return _wasClicked;
 }
 
 // NB: A press that moves drags the window, and one that doesn't goes to the page, as to its controls.
@@ -35,6 +37,7 @@ static constexpr CGFloat screen_edge_margin = 16;
 {
     switch (event.type) {
     case NSEventTypeLeftMouseDown:
+        _wasClicked = YES;
         _isPressed = YES;
         _pressLocation = event.locationInWindow;
         break;
