@@ -2131,8 +2131,19 @@ private struct RowMouseView: NSViewRepresentable {
 enum TabDragItem {
     private static let prefix = "ladybird-tab:\(ProcessInfo.processInfo.processIdentifier):"
 
+    // Every browser window, for the drag's log: number, frame (AppKit's, from the bottom left), Spaces, shown or not,
+    // and whether it holds the tab.
+    static func logWindows(holding tab: TabModel?) {
+        for model in BrowserController.shared.allWindows {
+            let frame = model.nsWindow?.frame ?? .zero
+            let holds = tab.map { model.contains(viewID: $0.id) } ?? false
+            BrowserController.log("  window \(model.nsWindow?.windowNumber ?? 0): frame \(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))×\(Int(frame.height)), visible \(model.nsWindow?.isVisible ?? false), key \(model.nsWindow?.isKeyWindow ?? false), popup \(model.isPopup), private \(model.isPrivate), Spaces \(model.spaces.map(\.name).joined(separator: "/")), active \(model.activeSpace.name), tabs \(model.tabs.count), holds the tab \(holds)")
+        }
+    }
+
     static func itemProvider(for tab: TabModel) -> NSItemProvider {
-        BrowserController.log("tab drag starts: tab \(tab.id), pinned \(tab.isPinned)")
+        BrowserController.log("tab drag starts: tab \(tab.id), pinned \(tab.isPinned), pointer at \(Int(NSEvent.mouseLocation.x)),\(Int(NSEvent.mouseLocation.y)); windows:")
+        logWindows(holding: tab)
         let provider = NSItemProvider(object: "\(prefix)\(tab.id)" as NSString)
         if let url = tab.url {
             provider.registerObject(url as NSURL, visibility: .all)
@@ -2183,7 +2194,8 @@ enum TabDragItem {
                 let frame = model.nsWindow?.frame ?? .zero
                 return "window \(model.nsWindow?.windowNumber ?? 0) at \(Int(frame.minX)),\(Int(frame.minY)) with Spaces \(model.spaces.map(\.name).joined(separator: "/")), active \(model.activeSpace.name)"
             }
-            BrowserController.log("tab dropped in \(describe(window)); the tab is in \(describe(source)); the pointer at \(Int(NSEvent.mouseLocation.x)),\(Int(NSEvent.mouseLocation.y))")
+            BrowserController.log("tab dropped in \(describe(window)); the tab is in \(describe(source)); the pointer at \(Int(NSEvent.mouseLocation.x)),\(Int(NSEvent.mouseLocation.y)); windows:")
+            logWindows(holding: tab)
             guard let tab else { return }
             switch destination {
             case .list(let index):
