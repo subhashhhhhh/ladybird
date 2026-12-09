@@ -284,18 +284,35 @@ struct CommandBar: View {
         window.commandBarDraft = nil
         query = opensForNewTab ? initial : ""
         setText(initial)
+        let startedAt = Date()
         frequentSites = window.isPrivate ? [] : LBCommandBarData.frequentSites(Self.maximumFrequentSites + 8)
+        Self.log("start: frequent sites in \(Int(Date().timeIntervalSince(startedAt) * 1000)) ms")
         keepEarlyKeys()
-        // NB: The page view has the keyboard, and keeps it from SwiftUI's focus unless AppKit lets go of it first.
+        focusField(startedAt: startedAt, attempt: 0)
+    }
+
+    // NB: The page view has the keyboard, and keeps it from SwiftUI's focus unless AppKit lets go of it first. Focus
+    //     set before the field is in the window does nothing, so it is set again until the field has the keyboard.
+    private func focusField(startedAt: Date, attempt: Int) {
+        let requests = window.commandBarRequests
         DispatchQueue.main.async {
             if window.nsWindow?.firstResponder is LBPageView {
                 window.nsWindow?.makeFirstResponder(nil)
             }
             fieldIsFocused = true
-            if hasHadFocus {
+            if hasHadFocus, attempt == 0 {
                 suggestions.beginEditing(text, isPrivate: window.isPrivate, window: window.nsWindow)
             }
             DispatchQueue.main.async {
+                guard requests == window.commandBarRequests else { return }
+                if !(window.nsWindow?.firstResponder is NSTextView), attempt < 20 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+                        guard requests == window.commandBarRequests else { return }
+                        focusField(startedAt: startedAt, attempt: attempt + 1)
+                    }
+                    return
+                }
+                Self.log("start: field has the keyboard \(window.nsWindow?.firstResponder is NSTextView) after \(Int(Date().timeIntervalSince(startedAt) * 1000)) ms, \(attempt + 1) tries")
                 let editor = window.nsWindow?.firstResponder as? NSTextView
                 editor?.selectAll(nil)
                 if !query.isEmpty {
