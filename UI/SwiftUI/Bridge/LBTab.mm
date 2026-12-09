@@ -1025,7 +1025,10 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
             on_answer(false);
             return;
         }
-        // NB: A request still waiting is refused, as only one card shows.
+        if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogWindows"])
+            fprintf(stderr, "Windows: paste request received, one waiting already %d\n", static_cast<bool>(strong_self->_pasteAnswer));
+        // NB: A request still waiting is refused, as only one card shows. The engine itself joins a second request of
+        //     the same site to the one waiting, which then answers both, so such a second never comes here.
         if (strong_self->_pasteAnswer)
             strong_self->_pasteAnswer(false);
         strong_self->_pasteAnswer = move(on_answer);
@@ -1902,6 +1905,8 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
         return;
     auto answer = move(_pasteAnswer);
     _pasteAnswer = nullptr;
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogWindows"])
+        fprintf(stderr, "Windows: paste request answered %s\n", allowed ? "allowed" : "refused");
     answer(allowed);
     if (self.onPasteRequestChange)
         self.onPasteRequestChange();
