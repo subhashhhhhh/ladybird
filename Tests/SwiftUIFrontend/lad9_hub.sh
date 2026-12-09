@@ -253,14 +253,17 @@ fi
 # ---------------------------------------------------------------------------------------------------------------------
 section "3. LAD-9: when one side dies, the other follows"
 
-# The Hub dies: the UI has nothing left to show, and ends (as the Qt frontend does).
+# The Hub dies: its helpers end; the UI stays to say the engine stopped and offer Relaunch or Quit (LAD-30b).
 if start_app && [[ -n "$HUB_PID" ]]; then
     sleep 3
     tree="$(descendants "$HUB_PID")"
     kill -9 "$HUB_PID"
-    left="$(wait_gone 15 "$APP_PID" $tree)"
-    expect "hub-killed-app-and-helpers-end" "still running 15 s after the Hub died: $(for p in $left; do echo -n "$(basename "$(exe_of "$p")")($p) "; done)" test -z "$left"
-    for p in $left; do kill -9 "$p" 2>/dev/null; done
+    # Since LAD-30b the app stays to say the engine stopped ("hub-lost-alert", checked in lad30b), so only the
+    # helpers must end; the app is ended here.
+    left="$(wait_gone 15 $tree)"
+    expect "hub-killed-helpers-end" "still running 15 s after the Hub died: $(for p in $left; do echo -n "$(basename "$(exe_of "$p")")($p) "; done)" test -z "$left"
+    expect "hub-killed-the-app-stays-to-say-so" "the app (pid $APP_PID) ended with the Hub" kill -0 "$APP_PID"
+    for p in $left "$APP_PID"; do kill -9 "$p" 2>/dev/null; done
 else
     fail "hub-killed-setup" "could not start the app with a Hub"
 fi
