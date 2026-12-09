@@ -157,7 +157,11 @@ target_link_libraries(ladybird_swiftui PRIVATE ladybird_swiftui_bridge "-framewo
 target_link_options(ladybird_swiftui PRIVATE "LINKER:-weak_framework,Translation")
 
 # The bundle's Info.plist.
-set(LADYBIRD_SWIFTUI_BUNDLE_IDENTIFIER "org.spinne.Spinne")
+# NB: The build is the development copy, with an identity of its own: its settings, saved windows, permissions and
+#     passkeys never touch those of the Spinne the user installed, which Scripts/install-spinne.sh makes
+#     org.spinne.Spinne, with the "Spinne Passkeys" keychain service.
+set(LADYBIRD_SWIFTUI_BUNDLE_IDENTIFIER "org.spinne.Spinne.Development")
+set(LADYBIRD_SWIFTUI_PASSKEY_KEYCHAIN_SERVICE "Spinne Passkeys (Development)")
 set(ladybird_swiftui_info_plist "${CMAKE_CURRENT_BINARY_DIR}/Info.plist")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Info.plist" "${ladybird_swiftui_info_plist}")
 set_property(TARGET ladybird_swiftui APPEND PROPERTY LINK_DEPENDS "${ladybird_swiftui_info_plist}")

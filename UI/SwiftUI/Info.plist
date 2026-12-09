@@ -31,7 +31,7 @@
         <string>Spinne needs your location to provide it to websites that request geolocation access.</string>
         <!-- The keychain service the browser keeps its passkeys under, apart from the Qt frontend's (LAD-36). -->
         <key>LadybirdPasskeyKeychainService</key>
-        <string>Spinne Passkeys</string>
+        <string>${LADYBIRD_SWIFTUI_PASSKEY_KEYCHAIN_SERVICE}</string>
         <key>NSBluetoothAlwaysUsageDescription</key>
         <string>Spinne uses Bluetooth to find your phone when you create or use a passkey on the phone for a website.</string>
         <key>NSCameraUsageDescription</key>

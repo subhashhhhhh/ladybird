@@ -115,6 +115,12 @@ done || true)
 [[ -z "$leftovers" ]] || die "some still look in the build: $leftovers"
 [[ -z "$(find "$staging" -type l -lname "$build_dir*")" ]] || die "a link into the build is left in the app"
 
+# The installed copy is the user's Spinne, not the build's development copy: its own identity, so its settings,
+# windows, permissions and passkeys are never the development copy's, and the signature names it.
+plist="$staging/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier org.spinne.Spinne" "$plist" || die "unable to set the app's identifier"
+/usr/libexec/PlistBuddy -c "Set :LadybirdPasskeyKeychainService Spinne Passkeys" "$plist" || die "unable to set the passkey service"
+
 # Signed again from the inside out: the libraries, the helpers with what they were signed with, then the app.
 for library in "$staging"/Contents/lib/*; do
     codesign -f -s "$identity" "$library" 2>/dev/null
@@ -126,6 +132,7 @@ for program in "$staging"/Contents/MacOS/*; do
 done
 codesign -f -s "$identity" --preserve-metadata=entitlements,flags "$staging" 2>/dev/null
 codesign --verify --deep --strict "$staging" || die "the app's signature doesn't verify"
+[[ "$(codesign -d -r- "$staging" 2>&1)" == *'identifier "org.spinne.Spinne"'* ]] || die "the app's signature doesn't name org.spinne.Spinne"
 
 # The app goes in place in one step, and an old one goes only once the new one is there.
 if [[ -e "$destination" ]]; then
