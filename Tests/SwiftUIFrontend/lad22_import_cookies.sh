@@ -292,7 +292,13 @@ do_cookies() {
     until_ 60 bash -c "r=\$('$D' $P read import-result 2>/dev/null); [[ -n \$r && \$r != '$before' && \$r != *ing…* ]]"
 }
 # jar <db>: "domain|name" of every stored cookie (after a quit, which flushes them).
-jar() { local t; [[ -f "$1" ]] || return 0; for t in $(sqlite3 -readonly "$1" ".tables" 2>/dev/null | tr -s ' ' '\n' | grep -E 'Cookies$'); do sqlite3 -readonly "$1" "select domain || '|' || name from \"$t\"" 2>/dev/null; done | sort -u; }
+# NB: A WAL database: a read-only open fails once SQLite has removed its -wal and -shm at a clean close (see lad26), so
+#     read a copy.
+jar() {
+    local t c="$WORK/jar-copy"; [[ -f "$1" ]] || return 0
+    rm -rf "$c"; mkdir -p "$c"; cp "$1" "$c/db"; [[ -f "$1-wal" ]] && cp "$1-wal" "$c/db-wal"
+    for t in $(sqlite3 "$c/db" ".tables" 2>/dev/null | tr -s ' ' '\n' | grep -E 'Cookies$'); do sqlite3 "$c/db" "select domain || '|' || name from \"$t\"" 2>/dev/null; done | sort -u
+}
 shared_db="$PROFILE/data/Ladybird.db"
 container_dbs() { find "$PROFILE/data/Containers" -name Ladybird.db 2>/dev/null; }
 FIREFOX_VALUES_ONLY="ff=1|ms=2|none=n|lbd=l|old=3|part=p|container=c"
@@ -352,7 +358,12 @@ for c in sid pref both esc; do
     expect "chrome-$c-is-in-the-jar" "jar: $(grep example <<<"$j" | paste -sd ' ' -)" bash -c "grep -q -E \"\\|\$1\$\" <<<\"\$0\"" "$j" "$c"
 done
 expect "chrome-chips-is-left-out" "jar: $(grep example <<<"$j" | paste -sd ' ' -)" bash -c "! grep -q 'embed.example|chips' <<<\"\$0\"" "$j"
-expect "the-session-cookie-stays-a-session-cookie" "jar: $(grep example <<<"$j" | paste -sd ' ' -)" bash -c "! grep -q 'session.example|tmp' <<<\"\$0\"" "$j"
+# The jar saves session cookies too, marked not persistent (the engine keeps them across a relaunch, as for session
+# restore); the imported one must be marked so.
+tmp_flag="$(c="$WORK/jar-copy"; rm -rf "$c"; mkdir -p "$c"; cp "$shared_db" "$c/db"; for t in $(sqlite3 "$c/db" .tables | tr -s ' ' '\n' | grep -E 'Cookies$'); do sqlite3 "$c/db" "select persistent from \"$t\" where name = 'tmp' and domain like '%session.example'"; done | head -1)"
+expect "the-session-cookie-stays-a-session-cookie" "tmp's persistent flag: '$tmp_flag'" test "$tmp_flag" == 0
+pref_flag="$(c="$WORK/jar-copy"; for t in $(sqlite3 "$c/db" .tables | tr -s ' ' '\n' | grep -E 'Cookies$'); do sqlite3 "$c/db" "select persistent from \"$t\" where name = 'pref'"; done | head -1)"
+expect "a-lasting-cookie-stays-lasting" "pref's persistent flag: '$pref_flag'" test "$pref_flag" == 1
 
 section "4. Into a separate Space's own jar"
 
