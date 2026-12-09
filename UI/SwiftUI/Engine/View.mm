@@ -205,6 +205,12 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->m_pending_frame_snapshots.clear();
     view->on_picture_in_picture_control_activated = nullptr;
     view->on_cancel_permission_prompt = nullptr;
+    view->on_request_passkey_choice = nullptr;
+    view->on_request_security_key_prompt = nullptr;
+    view->on_update_phone_prompt = nullptr;
+    view->on_request_pin = nullptr;
+    view->on_show_passkey_message = nullptr;
+    view->on_dismiss_passkey_prompt = nullptr;
     view->on_request_dictionary_lookup = nullptr;
     view->on_unhandled_key_event = nullptr;
     view->on_cursor_change = nullptr;

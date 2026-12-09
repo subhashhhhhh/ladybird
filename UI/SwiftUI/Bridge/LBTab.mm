@@ -406,6 +406,240 @@ struct PendingPermissionPrompt {
     Function<void(Web::Permissions::PromptOutcome)> on_outcome;
 };
 
+// MARK: Passkey prompts
+
+static constexpr NSInteger shortest_security_key_pin = 4;
+static uint64_t s_next_passkey_step_id = 1;
+
+@interface LBPasskeyPrompt () {
+@public
+    LBPasskeyStep _step;
+    uint64_t _stepID;
+    NSString* _title;
+    NSString* _body;
+    NSArray<NSString*>* _options;
+    NSArray<NSNumber*>* _optionKinds;
+    NSInteger _separatedOptionIndex;
+    BOOL _leavesKeyboardToPage;
+    NSData* _qrCode;
+    NSInteger _qrCodeSize;
+    NSString* _phoneStatus;
+    NSString* _pinFieldName;
+    NSInteger _shortestPin;
+    BOOL _asksForNewPin;
+    NSString* _pinError;
+    BOOL _isWaiting;
+}
+@end
+
+@implementation LBPasskeyPrompt
+- (instancetype)initWithStep:(LBPasskeyStep)step title:(NSString*)title body:(nullable NSString*)body
+{
+    if (!(self = [super init]))
+        return nil;
+    _step = step;
+    _stepID = s_next_passkey_step_id++;
+    _title = [title copy];
+    _body = [body copy];
+    _options = @[];
+    _optionKinds = @[];
+    _separatedOptionIndex = -1;
+    return self;
+}
+
+// The same step, for a change within it.
+- (LBPasskeyPrompt*)copyOfStep
+{
+    LBPasskeyPrompt* copy = [[LBPasskeyPrompt alloc] init];
+    copy->_step = _step;
+    copy->_stepID = _stepID;
+    copy->_title = _title;
+    copy->_body = _body;
+    copy->_options = _options;
+    copy->_optionKinds = _optionKinds;
+    copy->_separatedOptionIndex = _separatedOptionIndex;
+    copy->_leavesKeyboardToPage = _leavesKeyboardToPage;
+    copy->_qrCode = _qrCode;
+    copy->_qrCodeSize = _qrCodeSize;
+    copy->_phoneStatus = _phoneStatus;
+    copy->_pinFieldName = _pinFieldName;
+    copy->_shortestPin = _shortestPin;
+    copy->_asksForNewPin = _asksForNewPin;
+    copy->_pinError = _pinError;
+    copy->_isWaiting = _isWaiting;
+    return copy;
+}
+
+- (LBPasskeyStep)step { return _step; }
+- (uint64_t)stepID { return _stepID; }
+- (NSString*)title { return _title; }
+- (NSString*)body { return _body; }
+- (NSArray<NSString*>*)options { return _options; }
+- (NSArray<NSNumber*>*)optionKinds { return _optionKinds; }
+- (NSInteger)separatedOptionIndex { return _separatedOptionIndex; }
+- (BOOL)leavesKeyboardToPage { return _leavesKeyboardToPage; }
+- (NSData*)qrCode { return _qrCode; }
+- (NSInteger)qrCodeSize { return _qrCodeSize; }
+- (NSString*)phoneStatus { return _phoneStatus; }
+- (NSString*)pinFieldName { return _pinFieldName; }
+- (NSInteger)shortestPin { return _shortestPin; }
+- (BOOL)asksForNewPin { return _asksForNewPin; }
+- (NSString*)pinError { return _pinError; }
+- (BOOL)isWaiting { return _isWaiting; }
+@end
+
+static LBPasskeyPrompt* passkey_choice_prompt(WebView::PasskeyChoiceKind kind, NSString* site, Vector<Utf16String> const& options)
+{
+    if (options.is_empty()) {
+        return [[LBPasskeyPrompt alloc] initWithStep:LBPasskeyStepChoice
+                                               title:[NSString stringWithFormat:@"No passkey for %@", site]
+                                                body:@"Passkeys from other browsers and from iCloud Keychain are not available in Ladybird. Sign in another way, then create a passkey here."];
+    }
+    auto is_other_ways = kind == WebView::PasskeyChoiceKind::OtherWaysToSignIn || kind == WebView::PasskeyChoiceKind::OtherWaysToCreate || kind == WebView::PasskeyChoiceKind::PasskeysNotRead;
+    auto is_for_new_passkey = kind == WebView::PasskeyChoiceKind::Authenticator || kind == WebView::PasskeyChoiceKind::OtherWaysToCreate;
+    NSString* body = is_for_new_passkey ? @"Choose where to keep the passkey." : @"Choose a passkey to sign in with.";
+    if (is_other_ways)
+        body = @"Ladybird could not confirm that it is you.";
+    if (kind == WebView::PasskeyChoiceKind::PasskeysNotRead)
+        body = @"Ladybird could not read your passkeys from the keychain.";
+    auto* prompt = [[LBPasskeyPrompt alloc] initWithStep:LBPasskeyStepChoice
+                                                   title:[NSString stringWithFormat:is_for_new_passkey ? @"Create a passkey for %@" : @"Sign in to %@", site]
+                                                    body:body];
+    NSMutableArray<NSString*>* names = [NSMutableArray array];
+    NSMutableArray<NSNumber*>* kinds = [NSMutableArray array];
+    for (size_t index = 0; index < options.size(); ++index) {
+        auto is_last = index + 1 == options.size();
+        auto option_kind = LBPasskeyOptionKindAccount;
+        if (is_for_new_passkey || is_other_ways)
+            option_kind = index == 0 ? LBPasskeyOptionKindPasskey : LBPasskeyOptionKindSecurityKey;
+        else if (kind == WebView::PasskeyChoiceKind::AccountOrSecurityKey && is_last)
+            option_kind = LBPasskeyOptionKindSecurityKey;
+        // The security key is another way to sign in than the passkeys above it.
+        if (option_kind == LBPasskeyOptionKindSecurityKey && !is_for_new_passkey && !is_other_ways && prompt->_separatedOptionIndex < 0)
+            prompt->_separatedOptionIndex = static_cast<NSInteger>(index);
+        [names addObject:WebView::utf16_string_to_ns_string(options[index])];
+        [kinds addObject:@(option_kind)];
+    }
+    prompt->_options = names;
+    prompt->_optionKinds = kinds;
+    prompt->_leavesKeyboardToPage = kind == WebView::PasskeyChoiceKind::AccountForFormControl;
+    return prompt;
+}
+
+static Optional<NSInteger> qr_code_size(ByteBuffer const& modules)
+{
+    // NB: A QR code has from 21 to 177 modules on a side.
+    for (NSInteger size = 21; size <= 177; size += 4) {
+        if (modules.size() == static_cast<size_t>(size * size))
+            return size;
+    }
+    return {};
+}
+
+static LBPasskeyPrompt* security_key_prompt(WebView::SecurityKeyPromptKind kind, NSString* site, ByteBuffer const& qr_code)
+{
+    auto size = qr_code_size(qr_code);
+    auto* prompt = [[LBPasskeyPrompt alloc] initWithStep:LBPasskeyStepSecurityKey
+                                                   title:[NSString stringWithFormat:kind == WebView::SecurityKeyPromptKind::SignIn ? @"Sign in to %@" : @"Create a passkey for %@", site]
+                                                    body:size.has_value() ? @"Scan this code with the camera of your phone, or connect your security key and touch it." : @"Connect your security key and touch it."];
+    if (size.has_value()) {
+        prompt->_qrCode = [NSData dataWithBytes:qr_code.data() length:qr_code.size()];
+        prompt->_qrCodeSize = *size;
+    }
+    return prompt;
+}
+
+static NSString* phone_status_text(WebView::PhonePromptState state)
+{
+    switch (state) {
+    case WebView::PhonePromptState::ShowsQRCode:
+        return nil;
+    case WebView::PhonePromptState::BluetoothIsOff:
+        return @"Turn on Bluetooth on this computer to use your phone.";
+    case WebView::PhonePromptState::BluetoothIsNotAllowed:
+        return @"Allow Ladybird to use Bluetooth in the settings of this computer to use your phone.";
+    case WebView::PhonePromptState::NoBluetooth:
+        return @"This computer has no Bluetooth, so it cannot use your phone.";
+    case WebView::PhonePromptState::Connecting:
+        return @"Connecting to your phone…";
+    case WebView::PhonePromptState::WaitingForUser:
+        return @"Continue on your phone.";
+    }
+    return nil;
+}
+
+static LBPasskeyPrompt* pin_prompt(WebView::PinPromptReason reason, NSString* site)
+{
+    NSString* title;
+    NSString* body;
+    NSString* field_name;
+    NSInteger shortest = WebView::shortest_browser_pin;
+    switch (reason) {
+    case WebView::PinPromptReason::SecurityKeyRequired:
+    case WebView::PinPromptReason::SecurityKeyWrong:
+        title = @"Enter the PIN of your security key";
+        body = [NSString stringWithFormat:@"Your security key needs its PIN for %@.", site];
+        field_name = @"PIN of the security key";
+        shortest = shortest_security_key_pin;
+        break;
+    case WebView::PinPromptReason::NewBrowserPin:
+        title = @"Choose a PIN for your passkeys";
+        body = [NSString stringWithFormat:@"Ladybird asks for this PIN each time you use a passkey that it keeps. Use at least %zu characters. If you forget the PIN, those passkeys are lost.", WebView::shortest_browser_pin];
+        field_name = @"New PIN for your passkeys";
+        break;
+    case WebView::PinPromptReason::BrowserPinRequired:
+    case WebView::PinPromptReason::BrowserPinWrong:
+        title = @"Enter the PIN of your passkeys";
+        body = [NSString stringWithFormat:@"Ladybird needs the PIN of your passkeys for %@.", site];
+        field_name = @"PIN of your passkeys";
+        break;
+    }
+    auto* prompt = [[LBPasskeyPrompt alloc] initWithStep:LBPasskeyStepPin title:title body:body];
+    prompt->_pinFieldName = field_name;
+    prompt->_shortestPin = shortest;
+    prompt->_asksForNewPin = reason == WebView::PinPromptReason::NewBrowserPin;
+    if (reason == WebView::PinPromptReason::BrowserPinWrong)
+        prompt->_pinError = @"That PIN was not correct. Try again. If you forgot the PIN, remove your passkeys in Settings to choose a new one.";
+    else if (reason == WebView::PinPromptReason::SecurityKeyWrong)
+        prompt->_pinError = @"That PIN was not correct. Try again.";
+    return prompt;
+}
+
+static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, NSString* site)
+{
+    NSString* title = @"";
+    NSString* body = nil;
+    switch (message) {
+    case WebView::PasskeyMessage::SecurityKeyHasNoPasskey:
+        title = [NSString stringWithFormat:@"No passkey for %@ on this security key", site];
+        body = @"Sign in another way, or use the security key that has your passkey for this site.";
+        break;
+    case WebView::PasskeyMessage::SecurityKeyAlreadyHasPasskey:
+        title = @"This security key already has your passkey";
+        body = [NSString stringWithFormat:@"It has a passkey for your account on %@, so it needs no other.", site];
+        break;
+    case WebView::PasskeyMessage::SecurityKeyPinBlocked:
+        title = @"This security key takes no more PINs";
+        body = @"Remove the key and connect it again to try once more. After too many wrong PINs, a key must be reset before it works again.";
+        break;
+    case WebView::PasskeyMessage::SecurityKeyNotSupported:
+        title = [NSString stringWithFormat:@"This security key cannot do what %@ asks for", site];
+        break;
+    case WebView::PasskeyMessage::PhoneHasNoPasskey:
+        title = [NSString stringWithFormat:@"No passkey for %@ on this phone", site];
+        body = @"Sign in another way, or use the device that has your passkey for this site.";
+        break;
+    case WebView::PasskeyMessage::PhoneAlreadyHasPasskey:
+        title = @"This phone already has your passkey";
+        body = [NSString stringWithFormat:@"It has a passkey for your account on %@, so it needs no other.", site];
+        break;
+    case WebView::PasskeyMessage::PhoneNotSupported:
+        title = [NSString stringWithFormat:@"This phone cannot do what %@ asks for", site];
+        break;
+    }
+    return [[LBPasskeyPrompt alloc] initWithStep:LBPasskeyStepMessage title:title body:body];
+}
+
 @interface LBBlockedResource ()
 - (instancetype)initWithHost:(NSString*)host kind:(NSString*)kind;
 @end
@@ -430,6 +664,11 @@ struct PendingPermissionPrompt {
     u64 _screenshotGeneration;
     // The sites' permission prompts, the first shown (LAD-35). Each is answered once.
     Vector<PendingPermissionPrompt> _permissionPrompts;
+    // The passkey ceremony's step shown (LAD-36), and what answers it, as the Qt frontend's PasskeyPopover keeps them.
+    LBPasskeyPrompt* _passkeyPrompt;
+    Function<void(Optional<u32>)> _passkeyOnChoice;
+    Function<void(Optional<String>)> _passkeyOnPin;
+    Function<void()> _passkeyOnCancel;
     LBPermissionPrompt* _permissionPrompt;
     // What the page waits on the user for: a dialog, or one of its form controls' pickers. Each is answered once.
     Optional<LBPageDialogKind> _pendingDialog;
@@ -763,6 +1002,51 @@ struct PendingPermissionPrompt {
         strong_self->_permissionPrompts.remove_all_matching([&](auto const& pending) { return pending.request.is_same_request_as(request); });
         if (was_shown)
             [strong_self permissionPromptsDidChange];
+    };
+    _view->on_request_passkey_choice = [weak_self](WebView::PasskeyChoiceKind kind, String const& rp_id, Vector<Utf16String> const& options, Function<void(Optional<u32>)> on_choice) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self) {
+            on_choice({});
+            return;
+        }
+        [strong_self beginPasskeyStep:passkey_choice_prompt(kind, WebView::string_to_ns_string(rp_id), options)];
+        strong_self->_passkeyOnChoice = move(on_choice);
+    };
+    _view->on_request_security_key_prompt = [weak_self](WebView::SecurityKeyPromptKind kind, String const& rp_id, ByteBuffer const& qr_code, Function<void()> on_cancel) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self) {
+            on_cancel();
+            return;
+        }
+        [strong_self beginPasskeyStep:security_key_prompt(kind, WebView::string_to_ns_string(rp_id), qr_code)];
+        strong_self->_passkeyOnCancel = move(on_cancel);
+    };
+    _view->on_update_phone_prompt = [weak_self](WebView::PhonePromptState state) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self || !strong_self->_passkeyPrompt || strong_self->_passkeyPrompt.step != LBPasskeyStepSecurityKey || !strong_self->_passkeyPrompt.qrCode)
+            return;
+        auto* prompt = [strong_self->_passkeyPrompt copyOfStep];
+        prompt->_phoneStatus = phone_status_text(state);
+        [strong_self setPasskeyPrompt:prompt];
+    };
+    _view->on_request_pin = [weak_self](WebView::PinPromptReason reason, String const& rp_id, Function<void(Optional<String>)> on_pin) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self) {
+            on_pin({});
+            return;
+        }
+        [strong_self beginPasskeyStep:pin_prompt(reason, WebView::string_to_ns_string(rp_id))];
+        strong_self->_passkeyOnPin = move(on_pin);
+    };
+    _view->on_show_passkey_message = [weak_self](WebView::PasskeyMessage message, String const& rp_id) {
+        LBTab* strong_self = weak_self;
+        if (strong_self)
+            [strong_self beginPasskeyStep:passkey_message_prompt(message, WebView::string_to_ns_string(rp_id))];
+    };
+    _view->on_dismiss_passkey_prompt = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self)
+            [strong_self dismissPasskeyPrompt];
     };
     _view->on_fullscreen_window = [weak_self] {
         LBTab* strong_self = weak_self;
@@ -1224,6 +1508,96 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
         _view->exit_pointer_lock();
 }
 
+// MARK: Passkeys
+
+- (LBPasskeyPrompt*)passkeyPrompt
+{
+    return _passkeyPrompt;
+}
+
+- (void)setPasskeyPrompt:(LBPasskeyPrompt*)prompt
+{
+    _passkeyPrompt = prompt;
+    if (self.onPasskeyPromptChange)
+        self.onPasskeyPromptChange();
+}
+
+// Answers what the step waits on with nothing, as when the user leaves it, or a step takes its place.
+- (void)givePasskeyStepNoAnswer
+{
+    auto on_choice = move(_passkeyOnChoice);
+    auto on_pin = move(_passkeyOnPin);
+    auto on_cancel = move(_passkeyOnCancel);
+    if (on_choice)
+        on_choice({});
+    if (on_pin)
+        on_pin({});
+    if (on_cancel)
+        on_cancel();
+}
+
+- (void)beginPasskeyStep:(LBPasskeyPrompt*)prompt
+{
+    // A step that takes the place of one the user did not answer leaves that one without an answer.
+    [self givePasskeyStepNoAnswer];
+    [self setPasskeyPrompt:prompt];
+}
+
+- (void)waitForNextPasskeyStep
+{
+    if (!_passkeyPrompt || _passkeyPrompt.isWaiting)
+        return;
+    auto* prompt = [_passkeyPrompt copyOfStep];
+    prompt->_isWaiting = YES;
+    [self setPasskeyPrompt:prompt];
+}
+
+- (void)choosePasskeyOption:(NSInteger)index
+{
+    if (!_passkeyOnChoice || index < 0 || index >= static_cast<NSInteger>(_passkeyPrompt.options.count))
+        return;
+    auto on_choice = move(_passkeyOnChoice);
+    [self waitForNextPasskeyStep];
+    on_choice(static_cast<u32>(index));
+}
+
+- (void)submitPasskeyPin:(NSString*)pin
+{
+    if (!_passkeyOnPin)
+        return;
+    auto on_pin = move(_passkeyOnPin);
+    [self waitForNextPasskeyStep];
+    on_pin(WebView::ns_string_to_string(pin));
+}
+
+- (void)leavePasskeyPrompt
+{
+    if (!_passkeyPrompt && !_passkeyOnChoice && !_passkeyOnPin && !_passkeyOnCancel)
+        return;
+    _passkeyPrompt = nil;
+    [self givePasskeyStepNoAnswer];
+    if (self.onPasskeyPromptChange)
+        self.onPasskeyPromptChange();
+}
+
+- (void)dismissPasskeyPrompt
+{
+    if (!_passkeyPrompt || _passkeyPrompt.step == LBPasskeyStepMessage)
+        return;
+    // The prompt for the touch of a security key answers only when the user cancels it, and here the user did not.
+    _passkeyOnCancel = nullptr;
+    [self givePasskeyStepNoAnswer];
+    [self waitForNextPasskeyStep];
+    // The next step of the ceremony can be on its way, and then takes the place of this one.
+    auto step_id = _passkeyPrompt.stepID;
+    __weak LBTab* weak_self = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self->_passkeyPrompt && strong_self->_passkeyPrompt.stepID == step_id)
+            [strong_self leavePasskeyPrompt];
+    });
+}
+
 - (void)permissionPromptsDidChange
 {
     _permissionPrompt = _permissionPrompts.is_empty() ? nil : [[LBPermissionPrompt alloc] initWithRequest:_permissionPrompts.first().request];
@@ -1524,6 +1898,7 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
     for (auto& pending : prompts)
         pending.on_outcome(Web::Permissions::PromptOutcome::Ignored);
     _permissionPrompt = nil;
+    [self leavePasskeyPrompt];
     // NB: The Hub destroys the page now, so it stops running.
     Ladybird::SwiftUIView::close(move(_view));
 }

@@ -130,6 +130,7 @@ add_executable(ladybird_swiftui
     App/DownloadsButton.swift
     App/Bookmarks.swift
     App/PermissionPrompt.swift
+    App/PasskeyPrompt.swift
     App/TaskManager.swift
     App/DebugMenu.swift
     # NB: Qt's bridge to Apple's Translation framework, which has no Objective-C API. Its classes are TranslatorMac.mm's.

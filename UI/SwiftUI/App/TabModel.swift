@@ -116,6 +116,8 @@ final class TabModel: Identifiable {
     // "No matches" (nil while there is no query, or the page hasn't answered).
     // The site's permission prompt shown over the page, if any (LAD-35).
     private(set) var permissionPrompt: LBPermissionPrompt?
+    // The step of a passkey ceremony to show (LAD-36), or nil.
+    private(set) var passkeyPrompt: LBPasskeyPrompt?
     // A page asks to open a link in another app (LAD-42). One at a time: another while one shows is turned down.
     struct ExternalURLConfirmation: Identifiable {
         let id = UUID()
@@ -272,6 +274,12 @@ final class TabModel: Identifiable {
                     return
                 }
                 self.externalURLConfirmation = ExternalURLConfirmation(title: title, message: message, url: url, openTitle: openTitle, answer: answer)
+            }
+        }
+        tab.onPasskeyPromptChange = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.passkeyPrompt = self.tab.passkeyPrompt
             }
         }
         tab.onPermissionPromptChange = { [weak self] in
@@ -554,6 +562,18 @@ final class TabModel: Identifiable {
 
     func answerPermissionPrompt(_ outcome: LBPermissionOutcome, deviceIndex: Int) {
         tab.answerPermissionPrompt(outcome, deviceIndex: deviceIndex)
+    }
+
+    func choosePasskeyOption(_ index: Int) {
+        tab.choosePasskeyOption(index)
+    }
+
+    func submitPasskeyPin(_ pin: String) {
+        tab.submitPasskeyPin(pin)
+    }
+
+    func leavePasskeyPrompt() {
+        tab.leavePasskeyPrompt()
     }
 
     func permissionPromptWasShown() {

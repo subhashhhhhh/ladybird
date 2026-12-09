@@ -29,6 +29,11 @@
         <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
         <key>NSLocationWhenInUseUsageDescription</key>
         <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
+        <!-- The keychain service the browser keeps its passkeys under, apart from the Qt frontend's (LAD-36). -->
+        <key>LadybirdPasskeyKeychainService</key>
+        <string>Spinne Passkeys</string>
+        <key>NSBluetoothAlwaysUsageDescription</key>
+        <string>Ladybird uses Bluetooth to find your phone when you create or use a passkey on the phone for a website.</string>
         <key>NSCameraUsageDescription</key>
         <string>Ladybird needs access to your camera to provide video capture to websites that request it.</string>
         <key>CFBundleDocumentTypes</key>

@@ -105,6 +105,51 @@ typedef NS_ENUM(NSInteger, LBPermissionOutcome) {
 @property (readonly) NSInteger defaultDeviceIndex;
 @end
 
+// A step of a passkey ceremony (LAD-36), as the Qt frontend's PasskeyPopover words it.
+typedef NS_ENUM(NSInteger, LBPasskeyStep) {
+    // Options to choose from: accounts, or where to keep a new passkey. With none, the site has no passkey here.
+    LBPasskeyStepChoice,
+    // Touch a security key, or scan the QR code with a phone.
+    LBPasskeyStepSecurityKey,
+    LBPasskeyStepPin,
+    // Why the ceremony can't go on.
+    LBPasskeyStepMessage,
+};
+
+typedef NS_ENUM(NSInteger, LBPasskeyOptionKind) {
+    LBPasskeyOptionKindAccount,
+    LBPasskeyOptionKindPasskey,
+    LBPasskeyOptionKindSecurityKey,
+};
+
+@interface LBPasskeyPrompt : NSObject
+@property (readonly) LBPasskeyStep step;
+// A new one for each step: the prompt shows a step anew when it changes.
+@property (readonly) uint64_t stepID;
+@property (readonly, copy) NSString* title;
+@property (readonly, copy, nullable) NSString* body;
+// A choice's options, and each one's kind (an LBPasskeyOptionKind).
+@property (readonly, copy) NSArray<NSString*>* options;
+@property (readonly, copy) NSArray<NSNumber*>* optionKinds;
+// The index of the option that a line sets apart from those above it (a security key, below the accounts), or -1.
+@property (readonly) NSInteger separatedOptionIndex;
+// The user is in a form control of the page and can go on typing there: the prompt doesn't take the keyboard.
+@property (readonly) BOOL leavesKeyboardToPage;
+// A security key step's QR code for a phone: one byte a module, row by row, non-zero for dark; its side. Or nil.
+@property (readonly, copy, nullable) NSData* qrCode;
+@property (readonly) NSInteger qrCodeSize;
+// How far it is with a phone, shown instead of the QR code once a phone has it. Or nil.
+@property (readonly, copy, nullable) NSString* phoneStatus;
+// A PIN step: the field's name for assistive apps, the fewest characters, whether it's a new PIN (typed twice), and
+// that the PIN given before was wrong.
+@property (readonly, copy, nullable) NSString* pinFieldName;
+@property (readonly) NSInteger shortestPin;
+@property (readonly) BOOL asksForNewPin;
+@property (readonly, copy, nullable) NSString* pinError;
+// The user answered, and the next step is on its way.
+@property (readonly) BOOL isWaiting;
+@end
+
 // What the content blocker does on the page (LAD-24), as WebView::ContentBlockingState.
 typedef NS_ENUM(NSInteger, LBContentBlockingState) {
     LBContentBlockingStateUnavailable,
@@ -567,6 +612,13 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)answerPermissionPrompt:(LBPermissionOutcome)outcome deviceIndex:(NSInteger)deviceIndex;
 // Opens the system's privacy settings for what the notice is about.
 - (void)openSystemSettingsForPermissionPrompt;
+// The step of a passkey ceremony to show (LAD-36), or nil. Changes call onPasskeyPromptChange.
+@property (readonly, nullable) LBPasskeyPrompt* passkeyPrompt;
+@property (copy, nullable) void (^onPasskeyPromptChange)(void);
+- (void)choosePasskeyOption:(NSInteger)index;
+- (void)submitPasskeyPin:(NSString*)pin;
+// The user leaves the step: Cancel, OK, Escape, or a click elsewhere.
+- (void)leavePasskeyPrompt;
 // Translation (LAD-43): whether the page is offered to be translated, and what to.
 @property (readonly) BOOL translationOffered;
 @property (readonly) BOOL isTranslated;

@@ -18,6 +18,7 @@
 #include <LibGfx/Bitmap.h>
 #include <LibWebView/AccessibilityTreeManager.h>
 #include <LibWebView/ContentBlocking.h>
+#include <LibWebView/PasskeyPrompts.h>
 #include <LibWebView/TabPerformanceStats.h>
 #include <LibGfx/Color.h>
 #include <LibGfx/Cursor.h>
@@ -112,6 +113,15 @@ public:
     Function<void(WebView::PermissionPromptRequest const&, Function<void(Web::Permissions::PromptOutcome)>)> on_request_permission;
     // The page no longer asks, as when it navigated away: the prompt for this request goes, unanswered.
     Function<void(WebView::PermissionPromptRequest const&)> on_cancel_permission_prompt;
+    // A passkey ceremony (LAD-36), as the Qt frontend's PasskeyPopover shows its steps. Each answer is given once: an
+    // empty one leaves the step. The touch of a security key answers only when the user cancels.
+    Function<void(WebView::PasskeyChoiceKind, String const& rp_id, Vector<Utf16String> const& options, Function<void(Optional<u32>)>)> on_request_passkey_choice;
+    Function<void(WebView::SecurityKeyPromptKind, String const& rp_id, ByteBuffer const& qr_code, Function<void()> on_cancel)> on_request_security_key_prompt;
+    Function<void(WebView::PhonePromptState)> on_update_phone_prompt;
+    Function<void(WebView::PinPromptReason, String const& rp_id, Function<void(Optional<String>)>)> on_request_pin;
+    Function<void(WebView::PasskeyMessage, String const& rp_id)> on_show_passkey_message;
+    // The ceremony no longer waits on the step shown: it ended, or its next step is on the way.
+    Function<void()> on_dismiss_passkey_prompt;
     // A page asks to open a link in another app (as mailto:). The answer says whether the user agreed (LAD-42).
     Function<void(URL::URL const&, URL::Origin const&, String const& application_name, Function<void(bool)>)> on_request_external_url_confirmation;
     void did_show_permission_prompt(WebView::PermissionPromptRequest const&);

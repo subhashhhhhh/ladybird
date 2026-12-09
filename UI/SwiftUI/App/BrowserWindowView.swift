@@ -274,7 +274,12 @@ private struct PageCard: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                         .zIndex(2)
                 }
-                if let prompt = tab.permissionPrompt {
+                if let prompt = tab.passkeyPrompt {
+                    PasskeyPromptCard(tab: tab, prompt: prompt)
+                        .id(prompt.stepID)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .zIndex(1)
+                } else if let prompt = tab.permissionPrompt {
                     PermissionPromptCard(tab: tab, prompt: prompt)
                         .id(ObjectIdentifier(prompt))
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
