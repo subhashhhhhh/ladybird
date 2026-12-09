@@ -330,12 +330,19 @@ bar_shut
 open_new; bar_type "x"
 ncmd="$(bar_rows | grep -c '^command|')"
 expect "at-most-five-commands" "command rows: $ncmd; $(shown_rows)" test "${ncmd:-0}" -le 5
-# Commands are offered only when available: Reopen Closed Tab is in the bar exactly when the menu has it on.
-bar_type "reopen"; sleep 0.3
-in_bar=no; "$D" "$P" labels command-bar-row 2>/dev/null | grep -q -x 'Reopen Closed Tab' && in_bar=yes
-in_menu=no; "$D" "$P" menu-items File 2>/dev/null | grep -q -E $'^Reopen Closed Tab\t.*\ton$' && in_menu=yes
-expect "offered-exactly-when-the-menu-has-it-on" "bar $in_bar, menu $in_menu" test "$in_bar" == "$in_menu"
+# Commands are offered only when available. Reopen Closed Tab: not before a tab is closed, then yes. (The File item
+# stays on regardless: its state isn't observable, so only the bar is checked.)
+bar_type "reopen"
+expect "no-reopen-with-nothing-closed" "rows: $(shown_rows)" bash -c "sleep 0.3; ! '$D' $P labels command-bar-row | grep -q -x 'Reopen Closed Tab'"
 close_bar
+rc="$(rows)"
+"$D" "$P" nth tab-row "$rc" act "Close Tab" >/dev/null 2>&1
+until_ 5 is "$((rc - 1))" rows
+open_new; bar_type "reopen"
+expect "reopen-once-a-tab-is-closed" "rows: $(shown_rows)" until_ 3 bash -c "'$D' $P labels command-bar-row | grep -q -x 'Reopen Closed Tab'"
+choose '^command\|Reopen Closed Tab\|'
+expect "and-it-reopens-it" "rows $((rc - 1)) then $(rows)" until_ 10 is "$rc" rows
+bar_shut
 # Every command row is a real menu item somewhere (one registry). The menu's toggle "Tabs on the Right" is
 # "Put Tabs on the Left/Right" in the bar, and the Space rows are the bar's own.
 open_new; bar_type "tab"
@@ -372,6 +379,18 @@ go_space Personal
 open_new; bar_type "switch reading"
 choose '^command\|Switch to Space Reading\|'
 expect "switch-to-space-switches" "active '$(active)'" until_ 5 is "Reading" active
+go_space Personal
+
+# Show Next/Previous Tab need more than one visible tab: Reading has one now.
+go_space Reading
+until_ 5 is 1 rows || { while [[ "$(rows)" -gt 1 ]]; do "$D" "$P" nth tab-row "$(rows)" act "Close Tab" >/dev/null 2>&1; sleep 0.5; done; }
+open_new; bar_type "show"
+expect "no-next-or-previous-tab-with-one-tab" "rows: $(shown_rows)" bash -c "sleep 0.3; ! '$D' $P labels command-bar-row | grep -q -E -x 'Show (Next|Previous) Tab'"
+close_bar
+open_new; "$D" "$P" submit command-bar-field "$B/b.html" >/dev/null 2>&1; until_ 10 is 2 rows
+open_new; bar_type "show next"
+expect "next-tab-with-two" "rows: $(shown_rows)" until_ 3 bash -c "'$D' $P labels command-bar-row | grep -q -x 'Show Next Tab'"
+close_bar
 go_space Personal
 
 # A separate Space: tabs can't move into it.
