@@ -112,7 +112,9 @@ struct CommandBar: View {
                     .onExitCommand { escape() }
                     .onChange(of: text) { _, newText in
                         // NB: Not while an input method composes, as after a dead key: the text isn't the user's yet.
-                        guard fieldIsFocused, newText != textSetByApp, !isComposing else { return }
+                        //     Text that arrives before the field has the keyboard, as from an assistive app, counts:
+                        //     the rows follow whatever the field holds.
+                        guard newText != textSetByApp, !isComposing else { return }
                         query = newText
                         userChoseRow = false
                         chosenRow = nil
