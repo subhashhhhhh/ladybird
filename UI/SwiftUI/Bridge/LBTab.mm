@@ -1152,6 +1152,13 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         LBPageView* page_view = strong_self.pageView;
         if (!page_view || !page_view.window)
             return;
+        // For the tester's checks: -LadybirdLogContextMenu YES says on stderr what the engine asked a menu for.
+        if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogContextMenu"]) {
+            static constexpr char const* kinds[] = { "page", "link", "image", "media" };
+            warnln("ContextMenu: kind {}, link {}, navigation {}, selected text {}, lookup {}, editable {}, at {}",
+                kinds[to_underlying(request.kind)], request.link_navigation.has_value(), request.navigation.has_value(),
+                request.selected_text.has_value(), request.dictionary_lookup.has_value(), request.is_editable, request.widget_position);
+        }
         auto* spaces = strong_self.linkMenuSpaces ? strong_self.linkMenuSpaces() : nil;
         auto* menu = Ladybird::create_page_context_menu(strong_self->_view->view_id(), request, strong_self.isPrivate, spaces, strong_self.onOpenLinkInSpace);
         strong_self->_contextMenuLog = describe_context_menu(menu);
