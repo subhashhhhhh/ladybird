@@ -150,8 +150,8 @@ private struct TabCommands: Commands {
             Divider()
             BookmarkMenuItems(items: BookmarksModel.shared.rootItems)
         }
-        // The welcome again (LAD-59).
-        CommandGroup(replacing: .help) {
+        // The welcome again (LAD-59), after what the Help menu already has.
+        CommandGroup(after: .help) {
             CommandMenuButton(BrowserCommands.showWelcome, context)
         }
         CommandGroup(before: .windowList) {

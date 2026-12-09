@@ -65,6 +65,8 @@ final class WelcomeModel {
     }
     private(set) var counts: [String: BrowserImport.Counts] = [:]
     private(set) var importStatus: String?
+    // The sources brought in during this welcome: going back to the chapter and on again never brings them in twice.
+    private(set) var broughtIn: Set<String> = []
 
     var selectedSource: BrowserImport.Source? { sources.first { $0.id == selectedSourceID } ?? sources.first }
 
@@ -110,6 +112,7 @@ final class WelcomeModel {
         theme = window.activeSpace.theme
         wantsDefaultBrowser = false
         importStatus = nil
+        broughtIn = []
         counts = [:]
         sources = BrowserImport.findSources()
         selectedSourceID = sources.first?.id
@@ -183,7 +186,7 @@ final class WelcomeModel {
     var primaryTitle: String {
         switch position.chapter {
         case .welcome: "Get Started"
-        case .bring: "Bring In"
+        case .bring: selectedSource.map { broughtIn.contains($0.id) } == true ? "Continue" : "Bring In"
         case .links: "Make Default"
         case .finish: "Start Browsing"
         default: "Continue"
@@ -250,7 +253,8 @@ final class WelcomeModel {
     // Everything the browser gives without asking for a file: macOS asks for its key only now. The import goes on
     // behind the welcome.
     private func bringIn() {
-        guard let source = selectedSource, let window else { return }
+        guard let source = selectedSource, let window, !broughtIn.contains(source.id) else { return }
+        broughtIn.insert(source.id)
         importStatus = "Bringing things over from \(source.browser)…"
         let options = BrowserImporter.Options(bookmarks: true, history: true, cookies: source.family != .safari,
             passwords: source.family == .chromium)
