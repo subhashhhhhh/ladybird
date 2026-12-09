@@ -362,7 +362,7 @@ final class WindowModel {
     // Opens a link from another app: in its site's Space if it has a rule, shown, or else in the active Space.
     func openExternalURL(_ url: URL) {
         let site = SiteRules.site(of: url)
-        BrowserController.log("external link: site \(site ?? "none"), rule \(site.flatMap { SiteRules.shared.rule(for: $0) } != nil), space \(site.flatMap { space(forSiteRuleOf: $0)?.name } ?? "none"), active \(activeSpace.name)")
+        BrowserController.log("external link: site \(site ?? "none"), rule \(site.flatMap { SiteRules.shared.rule(for: $0) } != nil), space \(site.flatMap { space(forSiteRuleOf: $0)?.name } ?? "none"), active \(activeSpace.name), of \(spaces.count) Spaces (\(spaces.filter { $0.containerID != nil }.count) separate), windows \(BrowserController.shared.allWindows.count)")
         if let site = SiteRules.site(of: url), let space = space(forSiteRuleOf: site), space.id != activeSpaceID {
             switchToSpace(space.id, composingIfEmpty: false)
         }
@@ -1873,9 +1873,15 @@ final class BrowserController: NSObject, LBTabOpener {
     // Links and files other apps and Finder open with the browser while it runs (LAD-42), as the Qt frontend's
     // on_open_file: a tab of the normal window used last, in front, or a new window.
     func openExternalURLs(_ urls: [URL]) {
-        Self.log("links from another app: \(urls.count), a normal window \(lastActiveWindow(isPrivate: false) != nil)")
+        // NB: The normal window in front, which is the one the user last used, if the app has been used since it
+        //     launched; while it hasn't, as when opened in the background, no window has become active, and the one
+        //     registered last may be one the session restored behind it, of other Spaces.
+        let front = NSApp.orderedWindows.lazy.compactMap { nsWindow in
+            self.allWindows.first { $0.nsWindow === nsWindow && !$0.isPrivate && !$0.isPopup }
+        }.first
+        Self.log("links from another app: \(urls.count), a normal window \(lastActiveWindow(isPrivate: false) != nil), front \(front != nil), same \(front === lastActiveWindow(isPrivate: false))")
         guard !urls.isEmpty else { return }
-        guard let window = lastActiveWindow(isPrivate: false) else {
+        guard let window = front ?? lastActiveWindow(isPrivate: false) else {
             let tabs = urls.compactMap { url -> TabModel? in
                 guard let tab = TabModel(isPrivate: false) else { return nil }
                 tab.load(url)
