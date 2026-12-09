@@ -534,7 +534,7 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     k escape
     expect "back-to-welcome" "$(state)" until_ 3 is "welcome:0" wv
     k escape
-    expect "escape-on-the-first-beat-stays" "$(state)" bash -c "sleep 0.5; [[ \$('$D' $P nth welcome 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2; exit }') == welcome:0 ]]"
+    expect "escape-on-the-first-beat-stays" "$(state)" bash -c "sleep 0.5; [[ \$('$D' $P nth welcome 1 attrs | awk -F '\t' '\$1 == \"AXValue\" || \$1 == \"AXValueDescription\" { print \$2; exit }') == welcome:0 ]]"
     go quiet; gone_w 5
     quit_
     forget_prefs
