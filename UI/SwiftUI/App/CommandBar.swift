@@ -548,8 +548,10 @@ struct CommandBar: View {
             rows.append(best.0)
             tabs.removeFirst()
         }
-        if let search = omnibox.firstIndex(where: { $0.suggestion?.kind == .search }) {
-            rows.append(omnibox.remove(at: search))
+        // NB: The row for the text as typed, its address or its search, rather than whichever search row comes first,
+        //     which may be one the search engine suggested.
+        if let typed = omnibox.firstIndex(where: { $0.suggestion?.isVerbatim == true }) ?? omnibox.firstIndex(where: { $0.suggestion?.kind == .search }) {
+            rows.append(omnibox.remove(at: typed))
         }
         rows += commands.prefix(Self.maximumCommandRows).map { BarRow(command: $0.0) }
         rows += tabs.map(\.0)
@@ -656,6 +658,14 @@ struct CommandBar: View {
             return
         }
         let rows = self.rows
+        // NB: Return never takes a suggestion of the search engine the user didn't choose: one that arrived as they
+        //     typed could be first, before the rows for the text they ended with.
+        if let index = selectedRow(in: rows), !userChoseRow, case .suggestion(_, let suggestion) = rows[index].kind,
+            suggestion.kind == .search, !suggestion.isVerbatim, siteChip == nil, !isInActions {
+            Self.log("confirm: the first row is the search engine's suggestion, so the text goes as typed")
+            go(text)
+            return
+        }
         if let index = selectedRow(in: rows) {
             perform(rows[index])
         } else if isInActions || text.trimmingCharacters(in: .whitespaces).isEmpty {

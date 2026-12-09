@@ -761,6 +761,8 @@ typedef NS_ENUM(NSInteger, LBSuggestionKind) {
 @property (nonatomic, readonly, copy, nullable) NSString* title;
 @property (nonatomic, readonly, copy, nullable) NSString* subtitle;
 @property (nonatomic, readonly, copy, nullable) NSData* faviconPNG;
+// The row for the text as typed: its address, or the search for it. Not a suggestion the search engine made.
+@property (nonatomic, readonly) BOOL isVerbatim;
 @end
 
 // What the address field does as the user types in it: suggestions from the history, the bookmarks and the search

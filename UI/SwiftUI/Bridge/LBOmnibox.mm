@@ -118,6 +118,7 @@ static String ak_string(NSString* string)
         break;
     }
     _text = ns_string(suggestion.text);
+    _isVerbatim = suggestion.is_verbatim;
     if (suggestion.title.has_value() && !suggestion.title->is_empty())
         _title = ns_string(*suggestion.title);
     if (suggestion.subtitle.has_value() && !suggestion.subtitle->is_empty())
