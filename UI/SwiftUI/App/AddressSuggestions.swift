@@ -54,6 +54,7 @@ final class AddressSuggestions {
 
     // The user changed the text, as typing does.
     func textEdited(_ text: String, cursorAtEnd: Bool) {
+        Self.log("text edited: \(text.count), caret at end \(cursorAtEnd), showing \(isShowingText), editing \(omnibox != nil)")
         guard !isShowingText else { return }
         omnibox?.textEdited(text, cursorAtEnd: cursorAtEnd)
     }
@@ -92,6 +93,7 @@ final class AddressSuggestions {
     //     completion instead of over it.
     static func show(_ shown: String, selectionStart: Int?, in editor: NSTextView) -> String? {
         if NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: false) != nil {
+            log("completion waits for a key: shown \(shown.count), selection from \(selectionStart ?? -1)")
             return nil
         }
         let current = editor.string as NSString
@@ -106,7 +108,10 @@ final class AddressSuggestions {
             let typed = current.substring(to: typedLength)
             guard selectionStart == typedLength, shownText.length >= typedLength,
                 shownText.substring(to: typedLength).lowercased() == typed.lowercased()
-            else { return nil }
+            else {
+                log("completion doesn't fit: field \(current.length), selection \(selection.location)+\(selection.length), typed \(typedLength), shown \(shownText.length), selection from \(selectionStart)")
+                return nil
+            }
             range = NSRange(location: typedLength, length: current.length - typedLength)
             replacement = shownText.substring(from: typedLength)
             selectedFrom = typedLength
@@ -120,16 +125,28 @@ final class AddressSuggestions {
             replacement = shown
             selectedFrom = shownText.length
         }
-        guard editor.shouldChangeText(in: range, replacementString: replacement) else { return nil }
+        guard editor.shouldChangeText(in: range, replacementString: replacement) else {
+            log("completion refused by the field")
+            return nil
+        }
         editor.replaceCharacters(in: range, with: replacement)
         let length = (editor.string as NSString).length
         editor.setSelectedRange(NSRange(location: min(selectedFrom, length), length: length - min(selectedFrom, length)))
         let text = editor.string
         editor.didChangeText()
+        log("completion shown: field \(length), selected from \(min(selectedFrom, length))")
         return text
     }
 
+    // With -LadybirdLogAddressField YES, how the address fields complete, on stderr: lengths only, never what is typed.
+    static func log(_ message: @autoclosure () -> String) {
+        if UserDefaults.standard.bool(forKey: "LadybirdLogAddressField") {
+            FileHandle.standardError.write(Data("AddressField: \(message())\n".utf8))
+        }
+    }
+
     private func show(_ text: String, selectionStart: Int?) {
+        Self.log("omnibox shows: \(text.count), selection from \(selectionStart ?? -1), has a field \(onShowText != nil)")
         isShowingText = true
         onShowText?(text, selectionStart)
         isShowingText = false

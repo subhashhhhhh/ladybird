@@ -726,6 +726,7 @@ private struct SidebarView: View {
                     // NB: Setting the text would end a composition the user is in the middle of.
                     guard !addressIsComposing else { return }
                     guard let editor = window.nsWindow?.firstResponder as? NSTextView, addressIsFocused else {
+                        AddressSuggestions.log("sidebar sets its text: editor \(window.nsWindow?.firstResponder is NSTextView), focused \(addressIsFocused)")
                         setAddress(text)
                         return
                     }
