@@ -950,6 +950,9 @@ static constexpr CGFloat swipe_indicator_travel = 16;
         return;
     }
     auto key_event = Ladybird::key_event_from_ns(Web::KeyEvent::Type::KeyDown, event);
+    // Escape closes the passkey card or permission prompt over the page, which the page has kept the keyboard from.
+    if (key_event.key == Web::UIEvents::KeyCode::Key_Escape && key_event.modifiers == Web::UIEvents::Mod_None && !self.hasMarkedText && [_tab closePromptForEscape])
+        return;
     // Escape stops a page that is loading, as in the Qt frontend.
     // NB: Not while composing, which Escape cancels.
     if (key_event.key == Web::UIEvents::KeyCode::Key_Escape && key_event.modifiers == Web::UIEvents::Mod_None && _tab.isLoading && !self.hasMarkedText) {

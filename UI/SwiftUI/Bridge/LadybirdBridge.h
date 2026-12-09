@@ -658,6 +658,9 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)permissionPromptWasShown;
 // Answers the prompt shown, with the device picked (an index into deviceNames, or -1), and shows the next.
 - (void)answerPermissionPrompt:(LBPermissionOutcome)outcome deviceIndex:(NSInteger)deviceIndex;
+// Escape in the page closes the passkey card or the permission prompt over it, as it does when the card has the
+// keyboard. YES if one closed.
+- (BOOL)closePromptForEscape;
 // Opens the system's privacy settings for what the notice is about.
 - (void)openSystemSettingsForPermissionPrompt;
 // The step of a passkey ceremony to show (LAD-36), or nil. Changes call onPasskeyPromptChange.

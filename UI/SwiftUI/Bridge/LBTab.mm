@@ -1804,6 +1804,19 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
         _view->did_show_permission_prompt(_permissionPrompts.first().request);
 }
 
+- (BOOL)closePromptForEscape
+{
+    if (_passkeyPrompt) {
+        [self leavePasskeyPrompt];
+        return YES;
+    }
+    if (_permissionPrompt) {
+        [self answerPermissionPrompt:LBPermissionOutcomeDismissed deviceIndex:-1];
+        return YES;
+    }
+    return NO;
+}
+
 - (void)answerPermissionPrompt:(LBPermissionOutcome)outcome deviceIndex:(NSInteger)deviceIndex
 {
     if (_permissionPrompts.is_empty())
