@@ -110,8 +110,15 @@ final class WindowModel {
     }
     // The new tab page a new window opened with, which takes what is typed while the address field is still open for it.
     private weak var startTab: TabModel?
-    // Counts the requests to put the keyboard in the address field, which the sidebar follows.
-    private(set) var addressFieldFocusRequests = 0
+    // The command bar (LAD-55): one box over the page to type an address, a search, an open tab's name or a command
+    // into. It opens for a new tab (⌘T) or for the tab shown (⌘L), and is nil while closed.
+    enum CommandBarTarget {
+        case newTab
+        case currentTab
+    }
+    private(set) var commandBarTarget: CommandBarTarget?
+    // Counts the requests to open the bar, which starts it over even while it is open.
+    private(set) var commandBarRequests = 0
 
     // The AppKit window this model's view is in, once it is on screen.
     weak var nsWindow: NSWindow? {
@@ -198,18 +205,32 @@ final class WindowModel {
 
     // MARK: Opening tabs
 
-    // Puts the keyboard in the address field, to type a new tab's URL into.
+    // Opens the command bar, to type a new tab's address or search into.
     func composeNewTab() {
         isComposingNewTab = true
-        peekSidebar()
-        addressFieldFocusRequests += 1
+        commandBarTarget = .newTab
+        commandBarRequests += 1
     }
 
-    // Puts the keyboard in the address field, to type over the current tab's URL.
+    // Opens the command bar on the current tab's address, to type over it.
     func focusAddressField() {
         isComposingNewTab = false
-        peekSidebar()
-        addressFieldFocusRequests += 1
+        commandBarTarget = selectedTab == nil ? .newTab : .currentTab
+        commandBarRequests += 1
+    }
+
+    // Closes the command bar, having done what was chosen or nothing, and gives the keyboard back to the page. A new
+    // tab is still being composed if the keyboard went to the sidebar's address field instead.
+    func closeCommandBar(focusingPage: Bool = true, keepsComposing: Bool = false) {
+        guard commandBarTarget != nil else { return }
+        commandBarTarget = nil
+        if !keepsComposing {
+            isComposingNewTab = false
+        }
+        addressIsFocused = false
+        if focusingPage {
+            focusPage()
+        }
     }
 
     // MARK: Compact mode (LAD-49)

@@ -22,6 +22,9 @@ final class AddressSuggestions {
     var onShowText: ((String, Int?) -> Void)?
     // Where the user chose to go: the text, and its address.
     var onCommit: ((String, URL?) -> Void)?
+    // Sees each key first, for a field that lists rows of its own besides the omnibox's, as the command bar does: true
+    // takes the key, false passes it on, and nil leaves it to the omnibox.
+    @ObservationIgnored var keyInterceptor: ((NSEvent) -> Bool?)?
 
     @ObservationIgnored private var omnibox: LBOmnibox?
     @ObservationIgnored private var keyMonitor: Any?
@@ -67,6 +70,21 @@ final class AddressSuggestions {
         omnibox?.popupDismissed()
     }
 
+    // The row the omnibox has chosen, if any, and whether there is a completion to take.
+    var omniboxHasSelection: Bool { selectedRow != nil }
+
+    func acceptCompletion() -> Bool {
+        omnibox?.acceptCompletion() ?? false
+    }
+
+    func selectNextSuggestion() -> Bool {
+        omnibox?.selectNextSuggestion() ?? false
+    }
+
+    func selectPreviousSuggestion() -> Bool {
+        omnibox?.selectPreviousSuggestion() ?? false
+    }
+
     private func show(_ text: String, selectionStart: Int?) {
         isShowingText = true
         onShowText?(text, selectionStart)
@@ -102,6 +120,9 @@ final class AddressSuggestions {
     }
 
     private func handle(_ event: NSEvent) -> Bool {
+        if let keyInterceptor, let taken = keyInterceptor(event) {
+            return taken
+        }
         guard let omnibox, omnibox.isAvailable else { return false }
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         guard modifiers.isEmpty else { return false }
@@ -148,9 +169,19 @@ struct AddressSuggestionList: View {
     }
 }
 
-private struct SuggestionRow: View {
+struct SuggestionRow: View {
     let row: LBSuggestion
     let isSelected: Bool
+
+    // The row's kind, as assistive apps and the tester's checks read it.
+    private var kindName: String {
+        switch row.kind {
+        case .history: "history"
+        case .bookmark: "bookmark"
+        case .search: "search"
+        default: "address"
+        }
+    }
 
     private var symbol: String {
         switch row.kind {
@@ -191,6 +222,7 @@ private struct SuggestionRow: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: row.title ?? row.text))
         .accessibilityHint(Text(verbatim: row.text))
+        .accessibilityValue(kindName)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityIdentifier("address-suggestion")
     }

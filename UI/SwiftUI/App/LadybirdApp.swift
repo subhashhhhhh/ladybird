@@ -75,89 +75,51 @@ private struct TabCommands: Commands {
 
     private var hasSpaces: Bool { window.map { !$0.isPrivate } ?? false }
 
+    private var context: CommandContext {
+        let openWindow = openWindow
+        return CommandContext(window: window, openWindow: { openWindow(id: $0) })
+    }
+
+    // NB: Each item is a command of BrowserCommands, which the command bar lists too (LAD-55).
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
-            Button("New Tab") { window?.composeNewTab() }
-                .keyboardShortcut("t")
-                .disabled(window == nil)
-            Button("New Window") { BrowserController.shared.openNewWindow() }
-                .keyboardShortcut("n")
-            Button("New Private Window") { BrowserController.shared.openNewWindow(isPrivate: true) }
-                .keyboardShortcut("n", modifiers: [.command, .shift])
-            Button("Open Location…") { window?.focusAddressField() }
-                .keyboardShortcut("l")
-                .disabled(window == nil)
+            CommandMenuButton(BrowserCommands.newTab, context)
+            CommandMenuButton(BrowserCommands.newWindow, context)
+            CommandMenuButton(BrowserCommands.newPrivateWindow, context)
+            CommandMenuButton(BrowserCommands.openLocation, context)
         }
         CommandGroup(after: .newItem) {
-            Button("Close Tab") {
-                guard let window else { return }
-                if let tab = window.selectedTab {
-                    window.closeAskingPage(tab)
-                } else {
-                    window.requestWindowClose()
-                }
-            }
-            .keyboardShortcut("w")
-            .disabled(window == nil)
-            Button("Close Window") { window?.requestWindowClose() }
-                .keyboardShortcut("w", modifiers: [.command, .shift])
-                .disabled(window == nil)
-            // NB: Not disabled from LBSession.hasClosedUnits, which SwiftUI wouldn't see change.
-            Button("Reopen Closed Tab") { BrowserController.shared.reopenClosed(from: window) }
-                .keyboardShortcut("t", modifiers: [.command, .shift])
+            CommandMenuButton(BrowserCommands.closeTab, context)
+            CommandMenuButton(BrowserCommands.closeWindow, context)
+            CommandMenuButton(BrowserCommands.reopenClosedTab, context)
         }
         CommandGroup(before: .toolbar) {
-            Button("Reload Page") { window?.selectedTab?.reload() }
-                .keyboardShortcut("r")
-                .disabled(window?.selectedTab == nil)
-            Button("Reload Page Without Cache") { window?.selectedTab?.reloadBypassingCache() }
-                .keyboardShortcut("r", modifiers: [.command, .shift])
-                .disabled(window?.selectedTab == nil)
-            Button("Stop Loading") { window?.selectedTab?.stopLoading() }
-                .keyboardShortcut(".")
-                .disabled(!(window?.selectedTab?.isLoading ?? false))
+            CommandMenuButton(BrowserCommands.reload, context)
+            CommandMenuButton(BrowserCommands.reloadWithoutCache, context)
+            CommandMenuButton(BrowserCommands.stopLoading, context)
             Divider()
-            Button("Back") { window?.selectedTab?.goBack() }
-                .keyboardShortcut("[")
-                .disabled(!(window?.selectedTab?.canGoBack ?? false))
-            Button("Forward") { window?.selectedTab?.goForward() }
-                .keyboardShortcut("]")
-                .disabled(!(window?.selectedTab?.canGoForward ?? false))
+            CommandMenuButton(BrowserCommands.back, context)
+            CommandMenuButton(BrowserCommands.forward, context)
             Divider()
-            // NB: ⌘=, as + needs Shift on most keyboards.
-            Button("Zoom In") { window?.selectedTab?.zoomIn() }
-                .keyboardShortcut("=")
-                .disabled(window?.selectedTab == nil)
-            Button("Zoom Out") { window?.selectedTab?.zoomOut() }
-                .keyboardShortcut("-")
-                .disabled(window?.selectedTab == nil)
-            Button("Actual Size") { window?.selectedTab?.resetZoom() }
-                .keyboardShortcut("0")
-                .disabled(window?.selectedTab == nil)
+            CommandMenuButton(BrowserCommands.zoomIn, context)
+            CommandMenuButton(BrowserCommands.zoomOut, context)
+            CommandMenuButton(BrowserCommands.actualSize, context)
             Divider()
-            Button("View Page Source") { window?.selectedTab?.viewSource() }
-                .keyboardShortcut("u", modifiers: [.command, .option])
-                .disabled(!(window?.selectedTab?.canViewSource ?? false))
+            CommandMenuButton(BrowserCommands.viewSource, context)
+            // NB: Check marks in the menu; the command bar names what each does instead.
             Toggle("Compact Mode", isOn: Binding(get: { SidebarLayout.shared.isCompact }, set: { SidebarLayout.shared.isCompact = $0 }))
-                .keyboardShortcut("s")
+                .keyboardShortcut(BrowserCommands.compactMode.shortcut)
             Toggle("Tabs on the Right", isOn: Binding(get: { SidebarLayout.shared.isOnRight }, set: { SidebarLayout.shared.isOnRight = $0 }))
-            Button("Take Screenshot…") { window?.selectedTab?.startScreenshot() }
-                .disabled(window?.selectedTab == nil)
+                .keyboardShortcut(BrowserCommands.tabsOnRight.shortcut)
+            CommandMenuButton(BrowserCommands.screenshot, context)
             Divider()
-            // NB: For Firefox's developer tools to connect (LAD-45). The bar over the page tells the port while it's on.
-            Button(NotificationBarsModel.shared.devToolsPort == nil ? "Enable DevTools" : "Disable DevTools") { LBHub.toggleDevTools() }
+            CommandMenuButton(BrowserCommands.devTools, context)
             Divider()
         }
         CommandGroup(after: .textEditing) {
-            Button("Find…") { window?.selectedTab?.openFindBar() }
-                .keyboardShortcut("f")
-                .disabled(window?.selectedTab == nil)
-            Button("Find Next") { window?.selectedTab?.findNext() }
-                .keyboardShortcut("g")
-                .disabled(window?.selectedTab == nil)
-            Button("Find Previous") { window?.selectedTab?.findPrevious() }
-                .keyboardShortcut("g", modifiers: [.command, .shift])
-                .disabled(window?.selectedTab == nil)
+            CommandMenuButton(BrowserCommands.find, context)
+            CommandMenuButton(BrowserCommands.findNext, context)
+            CommandMenuButton(BrowserCommands.findPrevious, context)
         }
         CommandGroup(after: .pasteboard) {
             // NB: For the page, and for a text field, each of which handles pasteAsPlainText:.
@@ -165,84 +127,48 @@ private struct TabCommands: Commands {
                 .keyboardShortcut("v", modifiers: [.command, .option, .shift])
         }
         CommandGroup(replacing: .appSettings) {
-            Button("Settings…") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:settings")!) }
-                .keyboardShortcut(",")
+            CommandMenuButton(BrowserCommands.settings, context)
         }
         CommandMenu("History") {
-            Button("Show All History") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:history")!) }
-                .keyboardShortcut("y")
-            Button("Clear Browsing Data…") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:settings#clearBrowsingData")!) }
-                .keyboardShortcut(.delete, modifiers: [.command, .shift])
+            CommandMenuButton(BrowserCommands.history, context)
+            CommandMenuButton(BrowserCommands.clearBrowsingData, context)
         }
         CommandMenu("Bookmarks") {
-            Button(window.flatMap { w in w.selectedTab?.url.map { BookmarksModel.shared.isBookmarked($0) } } == true ? "Edit Bookmark…" : "Bookmark This Page…") {
-                window?.toggleBookmarkEditor()
-            }
-            .keyboardShortcut("d")
-            .disabled(window?.selectedTab?.url == nil)
-            Button("Show All Bookmarks") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:bookmarks")!) }
-                .keyboardShortcut("b", modifiers: [.command, .option])
+            CommandMenuButton(BrowserCommands.bookmark, context)
+            CommandMenuButton(BrowserCommands.showBookmarks, context)
             Divider()
             BookmarkMenuItems(items: BookmarksModel.shared.rootItems)
         }
         CommandGroup(before: .windowList) {
-            Button("Downloads") { BrowserController.shared.activateOrOpenTab(with: URL(string: "about:downloads")!) }
-                .keyboardShortcut("l", modifiers: [.command, .option])
-            Button("Task Manager") { openWindow(id: "task-manager") }
+            CommandMenuButton(BrowserCommands.downloads, context)
+            CommandMenuButton(BrowserCommands.taskManager, context)
             Divider()
         }
         CommandMenu("Tabs") {
-            Button("Show Next Tab") { window?.selectNextTab(by: 1) }
-                .keyboardShortcut(.tab, modifiers: .control)
-            Button("Show Previous Tab") { window?.selectNextTab(by: -1) }
-                .keyboardShortcut(.tab, modifiers: [.control, .shift])
+            CommandMenuButton(BrowserCommands.nextTab, context)
+            CommandMenuButton(BrowserCommands.previousTab, context)
             Divider()
             ForEach(1...9, id: \.self) { number in
                 Button(number == 9 ? "Show Last Tab" : "Show Tab \(number)") { window?.selectTab(number: number) }
                     .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command)
             }
             Divider()
-            Button("Move Tab to New Window") {
-                if let tab = window?.selectedTab {
-                    BrowserController.shared.moveToNewWindow(tab)
-                }
-            }
-            .disabled(window?.selectedTab == nil)
-            Button(window?.selectedTab?.isPinned == true ? "Unpin Tab" : "Pin Tab") {
-                guard let window, let tab = window.selectedTab else { return }
-                if tab.isPinned {
-                    window.unpin(tab)
-                } else {
-                    window.pin(tab)
-                }
-            }
-            .disabled(window?.selectedTab == nil)
-            Button("Clear Tabs") { window?.closeUnpinnedTabs() }
-                .disabled(window?.listTabs.isEmpty ?? true)
+            CommandMenuButton(BrowserCommands.duplicateTab, context)
+            CommandMenuButton(BrowserCommands.moveTabToNewWindow, context)
+            CommandMenuButton(BrowserCommands.pinTab, context)
+            CommandMenuButton(BrowserCommands.clearTabs, context)
             Divider()
             // Spaces (LAD-47). A private window has one only.
-            Button("Next Space") { window?.switchToAdjacentSpace(by: 1) }
-                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
-                .disabled(!hasSpaces)
-            Button("Previous Space") { window?.switchToAdjacentSpace(by: -1) }
-                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
-                .disabled(!hasSpaces)
+            CommandMenuButton(BrowserCommands.nextSpace, context)
+            CommandMenuButton(BrowserCommands.previousSpace, context)
             ForEach(1...9, id: \.self) { number in
                 Button("Show Space \(number)") { window?.switchToSpace(number: number) }
                     .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .control)
                     .disabled(!hasSpaces)
             }
-            Button("New Space") { window?.addSpace() }
-                .keyboardShortcut("n", modifiers: [.control, .shift])
-                .disabled(!hasSpaces)
-            Button("Edit Space…") { window?.editingSpaceID = window?.activeSpaceID }
-                .disabled(!hasSpaces)
-            Button("Delete Space") {
-                if let window {
-                    window.requestDeleteSpace(window.activeSpaceID)
-                }
-            }
-            .disabled(!hasSpaces || (window?.spaces.count ?? 0) < 2)
+            CommandMenuButton(BrowserCommands.newSpace, context)
+            CommandMenuButton(BrowserCommands.editSpace, context)
+            CommandMenuButton(BrowserCommands.deleteSpace, context)
         }
     }
 }

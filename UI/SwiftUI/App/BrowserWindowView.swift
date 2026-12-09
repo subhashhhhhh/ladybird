@@ -129,6 +129,18 @@ struct BrowserWindowView: View {
                 .id(request.id)
             }
         }
+        // The command bar (LAD-55), over the page and the sidebar both, so it is the same in compact mode.
+        .overlay(alignment: .top) {
+            if window.commandBarTarget != nil {
+                ZStack(alignment: .top) {
+                    Color.black.opacity(0.15)
+                        .onTapGesture { window.closeCommandBar() }
+                        .accessibilityHidden(true)
+                    CommandBar(window: window)
+                        .padding(.top, 90)
+                }
+            }
+        }
         .alert(
             "Delete “\(window.spaces.first { $0.id == window.spacePendingDeletion }?.name ?? "")”?",
             isPresented: Binding(get: { window.spacePendingDeletion != nil }, set: { if !$0 { window.spacePendingDeletion = nil } })
@@ -629,24 +641,20 @@ private struct SidebarView: View {
                 showTabSiteUnlessEditing()
             }
             .onChange(of: addressIsFocused) { _, focused in window.addressIsFocused = focused }
-            .onChange(of: window.addressFieldFocusRequests) { _, _ in
-                addressIsFocused = true
-                setAddress(window.isComposingNewTab ? "" : editableURL)
-                // ⌘L selects the whole field, even when the keyboard is in it already, so what is typed replaces it.
-                // NB: After SwiftUI has put the text in the field editor.
-                DispatchQueue.main.async {
-                    (window.nsWindow?.firstResponder as? NSTextView)?.selectAll(nil)
-                }
-            }
             .onChange(of: addressIsFocused) { _, isFocused in
                 if isFocused {
+                    // The sidebar's field takes over from the command bar, composing the same new tab if it was.
+                    window.closeCommandBar(focusingPage: false, keepsComposing: true)
                     if !window.isComposingNewTab {
                         setAddress(editableURL)
                     }
                     suggestions.beginEditing(address, isPrivate: window.isPrivate, window: window.nsWindow)
                 } else {
                     suggestions.endEditing()
-                    window.isComposingNewTab = false
+                    // NB: Not while the command bar is open for a new tab, as the keyboard leaving here for it does.
+                    if window.commandBarTarget == nil {
+                        window.isComposingNewTab = false
+                    }
                     showTabSiteUnlessEditing()
                 }
             }
@@ -723,6 +731,8 @@ private struct SidebarView: View {
     }
 
     private func submit(_ input: String) {
+        // NB: An assistive app can submit the field without its having the keyboard, as while the command bar is open.
+        defer { window.closeCommandBar(focusingPage: false) }
         if window.isComposingNewTab {
             if window.openNewTab(userInput: input) {
                 addressIsFocused = false
