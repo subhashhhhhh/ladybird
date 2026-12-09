@@ -240,8 +240,8 @@ struct BrowserWindowView: View {
     }
 
     // The first window opens a tab for each URL the app was launched with, and shows the first, as the Qt frontend
-    // does. Until the profile's first run is complete, the Hub puts about:welcome first: it then waits in its own tab,
-    // and the first URL the user asked for is shown.
+    // does. Until the profile's first run is complete, the Hub puts upstream's about:welcome first, or makes it the only
+    // URL; Spinne welcomes the user in a flow of its own over the window (LAD-59), so that tab is left out.
     private func openInitialTabs() {
         struct Once { @MainActor static var done = false }
         guard window.tabs.isEmpty else { return }
@@ -253,7 +253,15 @@ struct BrowserWindowView: View {
         Once.done = true
         // NB: --new-window --private makes the first window private.
         window.isPrivate = LBHub.initialWindowIsPrivate
-        let urls = LBHub.initialURLs
+        var urls = LBHub.initialURLs
+        // NB: A launch given only about:welcome asked for it, and gets it.
+        if LBHub.initialURLsWereGiven {
+            if urls.count > 1, urls.first?.absoluteString == "about:welcome" {
+                urls.removeFirst()
+            }
+        } else {
+            urls.removeAll { $0.absoluteString == "about:welcome" }
+        }
         BrowserController.log("first window: private \(window.isPrivate), launch URLs \(urls.count), given \(LBHub.initialURLsWereGiven), tabs \(window.tabs.count)")
 
         // The windows the last run left open come back (LAD-17). They replace the start page, so only URLs the launch was
@@ -262,8 +270,7 @@ struct BrowserWindowView: View {
         BrowserController.log("first window: session windows to restore \(plan.count), into this one \(!window.isPrivate)")
         SidebarStore.shared.launchRestores(windowIDs: plan.map(\.sessionWindowID), tabIDs: plan.flatMap { $0.tabs.map(\.sessionTabID) })
         if !plan.isEmpty {
-            // NB: The Welcome page the Hub puts first until the first run is complete is among the restored tabs already.
-            let givenURLs = !window.isPrivate && LBHub.initialURLsWereGiven ? urls.filter { $0.absoluteString != "about:welcome" } : []
+            let givenURLs = !window.isPrivate && LBHub.initialURLsWereGiven ? urls : []
             if window.isPrivate {
                 BrowserController.shared.launchFrontWindow = window
             }
@@ -277,9 +284,8 @@ struct BrowserWindowView: View {
         }
 
         BrowserController.log("first window: opening \(urls.count) launch tabs, private \(window.isPrivate)")
-        let shown = urls.firstIndex { $0.absoluteString != "about:welcome" } ?? 0
         for (index, url) in urls.enumerated() {
-            window.openNewTab(url: url, activate: index == shown)
+            window.openNewTab(url: url, activate: index == 0)
         }
         BrowserController.log("first window: has \(window.tabs.count) tabs, shows one \(window.selectedTab != nil), has an NSWindow \(window.nsWindow != nil)")
         if urls.isEmpty {
