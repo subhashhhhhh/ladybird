@@ -173,7 +173,6 @@ struct BrowserWindowView: View {
                 WelcomeOverlay(window: window)
             }
         }
-        .onAppear { WelcomeModel.shared.windowAppeared(window) }
         // Moving a tab into another container reopens it there (LAD-54), so the user agrees first.
         .alert(
             "Reopen the tab in “\(window.spaces.first { $0.id == window.containerMoveRequest?.spaceID }?.name ?? "")”?",
@@ -221,6 +220,8 @@ struct BrowserWindowView: View {
             // NB: A window opened for tabs (⌘N, a popup, a tab moved out) starts with them.
             BrowserController.shared.register(window)
             openInitialTabs()
+            // NB: After the window knows whether it is private, which a private launch decides in openInitialTabs().
+            WelcomeModel.shared.windowAppeared(window)
             // NB: Sent once the window shows what it starts out with, as the Qt frontend does after opening its windows.
             LBHub.notifyUIDidStart()
         }
