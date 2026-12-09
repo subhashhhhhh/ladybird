@@ -235,7 +235,14 @@ bar_open() { has command-bar; }
 bar_shut() { until_ 5 bash -c "! '$D' $P exists command-bar"; }
 # The field's AXValue only: "read" falls back to the AX label, which is the placeholder.
 bar_field() { "$D" "$P" nth command-bar-field 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; }
-bar_type() { "$D" "$P" type command-bar-field "$1" >/dev/null 2>&1; sleep 0.6; }
+# bar_type: types into a bar that has just opened; types again if the text didn't land (the field can still be settling).
+bar_type() {
+    local i
+    for i in 1 2 3; do
+        "$D" "$P" type command-bar-field "$1" >/dev/null 2>&1; sleep 0.6
+        [[ "$(bar_field)" == "$1"* ]] && return 0
+    done
+}
 # bar_rows: one line per row, "value|label|hint".
 bar_rows() {
     local n i; n="$("$D" "$P" count command-bar-row 2>/dev/null)"; n="${n:-0}"
