@@ -42,10 +42,18 @@ static ErrorOr<ByteString> hub_executable_path()
 // Spinne keeps its own profile, apart from the Qt browser's ("developer" or "default"), so the two can run side by side,
 // each with its own Hub, and neither sees the other's bookmarks, history or settings: in a folder named for it, with
 // its settings, data and cache inside, as LibWebView lays out a profile given by its path.
+// A build's own app (org.spinne.Spinne.Development) has a profile of its own too, apart from the installed Spinne's. On
+// one profile, a build launched without --profile-path would have taken the user's: its Hub would have handed its
+// URLs to the user's running Spinne, or opened the user's tabs, bookmarks and cookies itself.
+static bool is_development_build()
+{
+    return ![NSBundle.mainBundle.bundleIdentifier isEqualToString:@"org.spinne.Spinne"];
+}
+
 static NSString* default_profile_path()
 {
     auto* support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-    return [support URLByAppendingPathComponent:@"Spinne" isDirectory:YES].path;
+    return [support URLByAppendingPathComponent:is_development_build() ? @"Spinne Development" : @"Spinne" isDirectory:YES].path;
 }
 
 // The profile that Spinne had before it had its name: LibWebView's "swiftui" profile, in the system's folders for
@@ -189,7 +197,8 @@ ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)
     Vector<ByteString> hub_arguments;
     if (!chooses_profile(browser_arguments)) {
         auto* profile_path = default_profile_path();
-        copy_profile_from_before_the_name(profile_path);
+        if (!is_development_build())
+            copy_profile_from_before_the_name(profile_path);
         hub_arguments.append(ByteString::formatted("--profile-path={}", [profile_path UTF8String]));
     }
     hub_arguments.extend(browser_arguments);
