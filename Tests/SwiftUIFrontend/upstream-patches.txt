@@ -14,3 +14,5 @@ Meta/CMake/cmake_options.cmake	b50a1d9244: LADYBIRD_ENABLE_UPDATE_CHECK default 
 Libraries/LibWebView/Application.cpp	3d533540a6: FORK: (LAD-23) content blocker lists resolve !#include, and the uBlock Origin lists in the catalog
 Libraries/LibWebView/Application.h	3d533540a6: FORK: (LAD-23) content blocker lists resolve !#include, and the uBlock Origin lists in the catalog
 Libraries/LibWebView/Settings.cpp	3d533540a6: FORK: (LAD-23) content blocker lists resolve !#include, and the uBlock Origin lists in the catalog
+Services/WebContent/ConnectionFromClient.cpp	5981b0f1d2: an AX press or click on page content gets user activation (target=_blank links open for assistive apps)
+Libraries/LibWebView/ViewImplementation.cpp	5981b0f1d2: the Hub counts an AX press or click as user activation for the page
