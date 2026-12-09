@@ -587,6 +587,8 @@ enum BrowserImport {
         var skipped = 0
         // Passwords that couldn't be decrypted.
         var unreadable = 0
+        // The sites the user told the other browser never to save passwords for, which Spinne won't offer either.
+        var neverSaveOrigins: [String] = []
     }
 
     // Chromium's Login Data, and Login Data For Account (the passwords kept in the browser's account), decrypted with
@@ -607,6 +609,15 @@ enum BrowserImport {
                 Row(url: row.text(0), username: row.text(1), encrypted: row.blob(2))
             }
         }
+        var neverSave = Set<String>()
+        for file in files {
+            for url in try query(file, "SELECT origin_url FROM logins WHERE blacklisted_by_user = 1", { $0.text(0) }) {
+                if let url = URL(string: url), let origin = PasswordStore.origin(of: url) {
+                    neverSave.insert(origin)
+                }
+            }
+        }
+        read.neverSaveOrigins = neverSave.sorted()
         guard !rows.isEmpty else { return read }
         let key = try chromiumCookieKey(for: source)
         var seen = Set<String>()

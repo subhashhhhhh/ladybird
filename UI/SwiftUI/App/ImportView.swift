@@ -274,6 +274,15 @@ struct ImportView: View {
         if let logins {
             do {
                 let outcome = try PasswordStore.shared.importLogins(logins.logins)
+                let newNeverSave = logins.neverSaveOrigins.filter { !PasswordStore.shared.exceptions.contains($0) }
+                for origin in newNeverSave {
+                    PasswordStore.shared.addException(origin)
+                }
+                if !newNeverSave.isEmpty {
+                    notes.append(newNeverSave.count == 1
+                        ? "Spinne won’t offer to save passwords for 1 site that \(source.browser) never saved them for."
+                        : "Spinne won’t offer to save passwords for \(newNeverSave.count.formatted()) sites that \(source.browser) never saved them for.")
+                }
                 if outcome.added > 0 {
                     parts.append(outcome.added == 1 ? "1 password" : "\(outcome.added.formatted()) passwords")
                 }
