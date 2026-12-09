@@ -1945,6 +1945,19 @@ private struct RowMouseView: NSViewRepresentable {
             RightClickDiagnostics.record("monitor installed")
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
                 let isRightClick = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
+                // NB: A press on a row of a window that isn't in front would only bring the window forward, so a tab
+                //     couldn't be dragged out of it, as from a window left with one tab after another took the rest.
+                //     The window comes forward first, and the press then acts as in the window in front, as in Safari.
+                if !isRightClick, let window = event.window, !window.isKeyWindow {
+                    nonisolated(unsafe) let event = event
+                    MainActor.assumeIsolated {
+                        if view(under: event) != nil {
+                            BrowserController.log("a press on a sidebar row of a window not in front brings it forward")
+                            window.makeKeyAndOrderFront(nil)
+                        }
+                    }
+                    return event
+                }
                 guard isRightClick else { return event }
                 // NB: AppKit calls local monitors on the main thread.
                 nonisolated(unsafe) let event = event
