@@ -189,6 +189,8 @@ private:
     virtual void view_did_submit_sign_in_form(u64 view_id, URL::URL url, String username, String password) override;
     virtual void view_did_interact_with_sign_in_field(u64 view_id, URL::URL url, Gfx::IntRect field_rect) override;
     virtual void view_did_check_for_sign_in_form(u64 view_id, bool shows_sign_in_form) override;
+    virtual void view_link_hover(u64 view_id, URL::URL url) override;
+    virtual void view_link_unhover(u64 view_id) override;
     virtual void capture_request_authorization(WebView::CaptureDevice) override;
     virtual void view_fullscreen_window(u64 view_id) override;
     virtual void app_did_enable_devtools(u16 port) override;

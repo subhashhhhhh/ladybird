@@ -180,6 +180,8 @@ final class TabModel: Identifiable {
     private(set) var findQuery = ""
     private(set) var findIsCaseSensitive = false
     private(set) var findResult: String?
+    // The link the pointer is over, shown at the foot of the page.
+    private(set) var hoveredLink: String?
     // Counts up for each ⌘F, so that the bar's field takes the keyboard again, with its text selected.
     private(set) var findFocusRequests = 0
 
@@ -321,6 +323,9 @@ final class TabModel: Identifiable {
         }
         tab.onSubmitSignInForm = { [weak self] url, username, password in
             MainActor.assumeIsolated { self?.signInFormWasSubmitted(url: url, username: username, password: password) }
+        }
+        tab.onLinkHover = { [weak self] url in
+            MainActor.assumeIsolated { self?.hoveredLink = url }
         }
         tab.onCheckForSignInForm = { [weak self] showsSignInForm in
             MainActor.assumeIsolated { self?.signInCheckFinished(showsSignInForm: showsSignInForm) }
@@ -747,6 +752,10 @@ final class TabModel: Identifiable {
     private func refresh() {
         let wasLoading = isLoading
         title = tab.title
+        // NB: A page that goes elsewhere under the pointer may not say it left the link.
+        if tab.url != url {
+            hoveredLink = nil
+        }
         url = tab.url
         siteForDisplay = tab.siteForDisplay ?? ""
         isLoading = tab.isLoading

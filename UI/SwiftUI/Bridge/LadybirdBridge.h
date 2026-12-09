@@ -580,6 +580,8 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (copy, nullable) void (^onSubmitSignInForm)(NSURL* url, NSString* username, NSString* password);
 @property (copy, nullable) void (^onInteractWithSignInField)(NSURL* url, NSRect fieldRect);
 @property (copy, nullable) void (^onCheckForSignInForm)(BOOL showsSignInForm);
+// The link the pointer is over, as text, and nil as it leaves it.
+@property (copy, nullable) void (^onLinkHover)(NSString* _Nullable url);
 - (void)fillSignInFormForURL:(NSURL*)url username:(NSString*)username password:(NSString*)password;
 - (void)checkForSignInForm;
 

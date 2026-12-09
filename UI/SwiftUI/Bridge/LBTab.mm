@@ -1009,6 +1009,16 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         if (strong_self && strong_self.onCheckForSignInForm)
             strong_self.onCheckForSignInForm(shows_sign_in_form);
     };
+    _view->on_link_hover = [weak_self](URL::URL const& url) {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onLinkHover)
+            strong_self.onLinkHover(WebView::string_to_ns_string(url.serialize()));
+    };
+    _view->on_link_unhover = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onLinkHover)
+            strong_self.onLinkHover(nil);
+    };
     _view->on_request_permission = [weak_self](WebView::PermissionPromptRequest const& request, Function<void(Web::Permissions::PromptOutcome)> on_outcome) {
         LBTab* strong_self = weak_self;
         if (!strong_self) {

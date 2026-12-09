@@ -468,6 +468,18 @@ void SwiftUIHubConnection::view_did_check_for_sign_in_form(u64 view_id, bool sho
         view->on_check_for_sign_in_form(shows_sign_in_form);
 }
 
+void SwiftUIHubConnection::view_link_hover(u64 view_id, URL::URL url)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_link_hover)
+        view->on_link_hover(url);
+}
+
+void SwiftUIHubConnection::view_link_unhover(u64 view_id)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_link_unhover)
+        view->on_link_unhover();
+}
+
 void SwiftUIHubConnection::view_request_dictionary_lookup(u64 view_id, WebView::DictionaryLookup lookup, Gfx::IntPoint position)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_request_dictionary_lookup)

@@ -383,6 +383,13 @@ private struct PageCard: View {
                 }
                 PageOverlay(tab: tab, window: window)
                     .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                if let link = tab.hoveredLink, !window.isPageFullscreen {
+                    LinkStatus(link: link)
+                        .padding(6)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                        .allowsHitTesting(false)
+                        .zIndex(5)
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -405,6 +412,30 @@ private struct PageCard: View {
                 .fill(Color(nsColor: .windowBackgroundColor))
                 .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
         }
+    }
+}
+
+// Where the link under the pointer goes, at the foot of the page, as every browser shows it.
+private struct LinkStatus: View {
+    let link: String
+
+    var body: some View {
+        GeometryReader { proxy in
+            Text(link)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                .frame(maxWidth: proxy.size.width * 0.6, alignment: .leading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("link-status")
     }
 }
 

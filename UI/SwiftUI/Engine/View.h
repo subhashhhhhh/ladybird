@@ -117,6 +117,9 @@ public:
     Function<void(URL::URL const&, String const& username, String const& password)> on_submit_sign_in_form;
     Function<void(URL::URL const&, Gfx::IntRect)> on_interact_with_sign_in_field;
     Function<void(bool)> on_check_for_sign_in_form;
+    // The pointer went over a link, and off it.
+    Function<void(URL::URL const&)> on_link_hover;
+    Function<void()> on_link_unhover;
     // A right click in the page, or the menu key: the menu to show, at request.widget_position in device pixels.
     Function<void(WebView::ContextMenuRequest const&)> on_request_context_menu;
 
