@@ -157,8 +157,8 @@ static void log_windows(NSString* message)
     [super accessibilitySetValue:value forAttribute:attribute];
 }
 
-// The element's frame on the screen, in AppKit's screen coordinates: the position assistive apps get is from the top of
-// the main screen.
+// The element's frame on the screen, in AppKit's screen coordinates, as the shared element gives its position: the
+// corner of its frame AppKit calls the origin (AppKit turns it top-down for assistive apps).
 - (NSRect)screenFrame
 {
     // NB: The element answers through the attribute methods, as the Qt frontend's does.
@@ -169,10 +169,9 @@ static void log_windows(NSString* message)
 #pragma clang diagnostic pop
     if (![position isKindOfClass:NSValue.class] || ![size isKindOfClass:NSValue.class])
         return NSZeroRect;
-    auto top_left = [position pointValue];
+    auto origin = [position pointValue];
     auto extent = [size sizeValue];
-    auto main_height = NSScreen.screens.firstObject.frame.size.height;
-    return NSMakeRect(top_left.x, main_height - top_left.y - extent.height, extent.width, extent.height);
+    return NSMakeRect(origin.x, origin.y, extent.width, extent.height);
 }
 
 // Show Menu (VoiceOver's VO-⇧-M): the element's context menu, as a right-click at its middle would open it.
@@ -431,12 +430,17 @@ static void log_windows(NSString* message)
 //     would send it, down and up, at the middle of the part of the element in view. The menu then runs as for the mouse.
 - (void)showContextMenuAtScreenRect:(NSRect)screenRect
 {
-    if (!self.window || !_tab.engineView)
+    if (!self.window || !_tab.engineView) {
+        log_windows(@"accessibility Show Menu: no window or page");
         return;
+    }
     auto window_rect = [self.window convertRectFromScreen:screenRect];
-    auto view_rect = NSIntersectionRect([self convertRect:window_rect fromView:nil], self.bounds);
-    if (NSIsEmptyRect(view_rect))
+    auto element_rect = [self convertRect:window_rect fromView:nil];
+    auto view_rect = NSIntersectionRect(element_rect, self.bounds);
+    if (NSIsEmptyRect(view_rect)) {
+        log_windows([NSString stringWithFormat:@"accessibility Show Menu: the element at %@ in the page view is outside it, %@", NSStringFromRect(element_rect), NSStringFromRect(self.bounds)]);
         return;
+    }
     auto location = [self convertPoint:NSMakePoint(NSMidX(view_rect), NSMidY(view_rect)) toView:nil];
     log_windows([NSString stringWithFormat:@"accessibility Show Menu at %.0f,%.0f of the page", NSMidX(view_rect), NSMidY(view_rect)]);
     for (NSEventType type : { NSEventTypeRightMouseDown, NSEventTypeRightMouseUp }) {
