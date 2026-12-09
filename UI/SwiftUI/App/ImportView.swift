@@ -191,7 +191,9 @@ struct ImportView: View {
         let options = BrowserImporter.Options(bookmarks: importsBookmarks, history: importsHistory, cookies: importsCookies,
             passwords: wantsPasswords, passwordsFile: csvFile, noPasswordsFileChosen: noFileChosen)
         Task {
-            let outcome = await BrowserImporter.run(from: source, options, container: window.containerOfActiveSpace)
+            let outcome = await BrowserImporter.run(from: source, options, container: window.containerOfActiveSpace) { step in
+                result = step
+            }
             isImporting = false
             needsFullDiskAccess = outcome.needsFullDiskAccess
             passwordsFile = outcome.passwordsFileToOffer

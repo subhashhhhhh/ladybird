@@ -56,6 +56,7 @@ BrowserData::BrowserData(ByteString const& data_directory, bool uses_sql_databas
             return false;
         m_favicon_store = TRY(WebView::FaviconStore::create(database));
         m_history_store = TRY(WebView::HistoryStore::create(database));
+        m_history_database = database;
         return true;
     }();
     if (!created.is_error() && created.value()) {

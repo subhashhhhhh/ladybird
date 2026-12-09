@@ -30,7 +30,11 @@ enum BrowserImporter {
         var failed = false
     }
 
-    static func run(from source: BrowserImport.Source, _ options: Options, container: String?) async -> Outcome {
+    // How many visits are written at a time, in one transaction, before the app gets a turn (LAD-64).
+    static let visitBatch = 2_000
+
+    // progress: what is happening, as "History: N of M pages", while it goes on.
+    static func run(from source: BrowserImport.Source, _ options: Options, container: String?, progress: (@MainActor (String) -> Void)? = nil) async -> Outcome {
         let wantsBookmarks = options.bookmarks
         let wantsHistory = options.history
         let wantsCookies = options.cookies
@@ -73,7 +77,7 @@ enum BrowserImporter {
             }
             return Read(bookmarks: bookmarks, visits: visits, cookies: cookies, logins: logins, failure: failure)
         }.value
-        return finish(source: source, read, container: container, csvFile: csvFile, noFileChosen: options.noPasswordsFileChosen)
+        return await finish(source: source, read, container: container, csvFile: csvFile, noFileChosen: options.noPasswordsFileChosen, progress: progress)
     }
 
     private struct Read: @unchecked Sendable {
@@ -84,7 +88,8 @@ enum BrowserImporter {
         var failure: Error?
     }
 
-    private static func finish(source: BrowserImport.Source, _ read: Read, container: String?, csvFile: URL?, noFileChosen: Bool) -> Outcome {
+    private static func finish(source: BrowserImport.Source, _ read: Read, container: String?, csvFile: URL?, noFileChosen: Bool,
+        progress: (@MainActor (String) -> Void)?) async -> Outcome {
         let bookmarks = read.bookmarks
         let visits = read.visits
         let cookies = read.cookies
@@ -103,7 +108,16 @@ enum BrowserImporter {
             parts.append(bookmarkCount == 1 ? "1 bookmark" : "\(bookmarkCount.formatted()) bookmarks")
         }
         if !visits.isEmpty {
-            let count = LBImport.importVisits(withURLs: visits.map(\.url), titles: visits.map(\.title), dates: visits.map(\.date))
+            // NB: In batches, each one transaction, with a turn for the app between them, so that it never freezes.
+            var count = 0
+            let started = Date()
+            for start in stride(from: 0, to: visits.count, by: visitBatch) {
+                let batch = visits[start..<min(start + visitBatch, visits.count)]
+                count += LBImport.importVisits(withURLs: batch.map(\.url), titles: batch.map(\.title), dates: batch.map(\.date))
+                progress?("History: \(min(start + visitBatch, visits.count).formatted()) of \(visits.count.formatted()) pages")
+                await Task.yield()
+            }
+            BrowserController.log("imported \(count) visits in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
             if let newest = visits.map(\.date).max() {
                 BrowserImport.setLastImportedVisit(newest, from: source)
             }

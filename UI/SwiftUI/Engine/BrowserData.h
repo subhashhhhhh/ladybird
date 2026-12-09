@@ -13,6 +13,10 @@
 #include <LibWebView/HistoryStore.h>
 #include <UI/Qt/BookmarkStore.h>
 
+namespace Database {
+class Database;
+}
+
 namespace Ladybird {
 
 // What the browser keeps of the pages visited, in the UI process as the Qt frontend keeps it: the history, the
@@ -27,6 +31,8 @@ public:
     static BrowserData* the();
 
     WebView::HistoryStore& history_store() { return *m_history_store; }
+    // The database the history is kept in, if it is kept on disk: an import writes many visits in one transaction of it.
+    Database::Database* history_database() { return m_history_database.ptr(); }
     WebView::FaviconStore& favicon_store() { return *m_favicon_store; }
     BookmarkStore& bookmark_store() { return *m_bookmark_store; }
 
@@ -40,6 +46,7 @@ private:
 
     OwnPtr<WebView::FaviconStore> m_favicon_store;
     OwnPtr<WebView::HistoryStore> m_history_store;
+    RefPtr<Database::Database> m_history_database;
     OwnPtr<WebView::AutocompleteService> m_autocomplete_service;
     OwnPtr<BookmarkStore> m_bookmark_store;
 };

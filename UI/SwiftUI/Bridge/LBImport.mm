@@ -7,6 +7,7 @@
 #include <AK/JsonArray.h>
 #include <AK/JsonParser.h>
 #include <AK/JsonValue.h>
+#include <LibDatabase/Database.h>
 #include <LibURL/Parser.h>
 #include <LibWebView/HistoryVisitTransition.h>
 #include <LibHTTP/Cookie/Cookie.h>
@@ -100,16 +101,29 @@ static String string_from_ns_string(NSString* string)
     if (!data || urls.count != titles.count || urls.count != dates.count)
         return 0;
     NSInteger imported = 0;
-    for (NSUInteger i = 0; i < urls.count; ++i) {
-        auto url = URL::Parser::basic_parse(string_from_ns_string(urls[i]));
-        if (!url.has_value())
-            continue;
-        Optional<String> title;
-        if (titles[i].length > 0)
-            title = string_from_ns_string(titles[i]);
-        auto visited_at = UnixDateTime::from_milliseconds_since_epoch(static_cast<i64>(dates[i].timeIntervalSince1970 * 1000));
-        data->history_store().record_visit(*url, move(title), visited_at, WebView::HistoryVisitTransition::Other);
-        ++imported;
+    auto record_all = [&] {
+        for (NSUInteger i = 0; i < urls.count; ++i) {
+            auto url = URL::Parser::basic_parse(string_from_ns_string(urls[i]));
+            if (!url.has_value())
+                continue;
+            Optional<String> title;
+            if (titles[i].length > 0)
+                title = string_from_ns_string(titles[i]);
+            auto visited_at = UnixDateTime::from_milliseconds_since_epoch(static_cast<i64>(dates[i].timeIntervalSince1970 * 1000));
+            data->history_store().record_visit(*url, move(title), visited_at, WebView::HistoryVisitTransition::Other);
+            ++imported;
+        }
+    };
+    // NB: In one transaction, the visits are written at once rather than each on its own, many times faster (LAD-64).
+    if (auto* database = data->history_database()) {
+        auto result = database->transaction([&]() -> ErrorOr<void> {
+            record_all();
+            return {};
+        });
+        if (result.is_error())
+            dbgln("Importing visits: {}", result.error());
+    } else {
+        record_all();
     }
     return imported;
 }

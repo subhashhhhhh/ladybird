@@ -84,7 +84,8 @@ enum BrowserImport {
     }
 
     // The most recent pages taken from a history: about as much as Chrome keeps (90 days).
-    static let maximumVisits = 20_000
+    // NB: Every page, up to a bound that only guards against a damaged file (LAD-64).
+    static let maximumVisits = 1_000_000
 
     static var home: URL {
         if let override = UserDefaults.standard.string(forKey: "LadybirdImportHome"), !override.isEmpty {

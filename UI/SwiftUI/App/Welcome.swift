@@ -289,7 +289,9 @@ final class WelcomeModel {
         let options = BrowserImporter.Options(bookmarks: true, history: true, cookies: source.family != .safari,
             passwords: source.family == .chromium)
         Task {
-            let outcome = await BrowserImporter.run(from: source, options, container: window.containerOfActiveSpace)
+            let outcome = await BrowserImporter.run(from: source, options, container: window.containerOfActiveSpace) { [weak self] step in
+                self?.importStatus = "Bringing things over from \(source.browser)… \(step)"
+            }
             importStatus = outcome.summary
         }
     }
