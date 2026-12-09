@@ -11,7 +11,9 @@
 #include <AK/NonnullOwnPtr.h>
 #include <AK/OwnPtr.h>
 #include <AK/RefCounted.h>
+#include <AK/Optional.h> // FORK: LAD-26
 #include <AK/RefPtr.h>
+#include <AK/String.h> // FORK: LAD-26
 #include <AK/Time.h>
 #include <AK/Types.h>
 #include <AK/Vector.h>
@@ -43,6 +45,9 @@ public:
     ~BrowsingSession();
 
     IsPrivate is_private() const { return m_is_private; }
+
+    // FORK: A container's session has its ID; the ordinary and private ones have none (LAD-26).
+    Optional<String> container_id;
 
     // No two sessions of the application share an ID.
     u64 id() const { return m_id; }

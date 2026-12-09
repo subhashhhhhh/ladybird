@@ -1460,6 +1460,9 @@ Web::HTML::CrossProcessId Application::allocate_ui_process_cross_process_id()
 
 NonnullRefPtr<BrowsingSession> Application::session_for_new_view(IsPrivate is_private)
 {
+    // FORK: A container's view, and all it brings, stay in the container (LAD-26).
+    if (auto session = the().m_session_for_new_views; session && session->is_private() == is_private)
+        return session.release_nonnull();
     if (is_private == IsPrivate::No)
         return *the().m_default_session;
 
@@ -1948,6 +1951,9 @@ ErrorOr<NonnullRefPtr<WebContentPage>> Application::open_page_for_new_tab(IsPriv
         m_spare_web_content_process = nullptr;
 
     RefPtr<WebContentClient> web_content_client;
+    // FORK: A container's tab never takes the spare process, which is the ordinary session's (LAD-26).
+    if (auto session = m_session_for_new_views; session && session->container_id.has_value() && is_private == IsPrivate::No)
+        return TRY(create_web_content_client(*session, allocate_page_id()))->open_initial_page_for_new_top_level_traversable();
     if (is_private == IsPrivate::Yes) {
         web_content_client = TRY(create_web_content_client(session_for_new_view(IsPrivate::Yes), allocate_page_id()));
     } else if (m_spare_web_content_process) {
@@ -3157,6 +3163,8 @@ NonnullRefPtr<Core::Promise<Application::BrowsingDataSizes>> Application::estima
                 service_worker_sizes.total += cache_storage_sizes.total;
             }
 
+            auto container_sizes = estimate_container_site_data_size_accessed_since(since); // FORK: LAD-26
+
             BrowsingDataSizes sizes;
 
             sizes.cache_size_since_requested_time = cache_sizes.since_requested_time;
@@ -3164,6 +3172,8 @@ NonnullRefPtr<Core::Promise<Application::BrowsingDataSizes>> Application::estima
 
             sizes.site_data_size_since_requested_time = cookie_sizes.since_requested_time + storage_sizes.since_requested_time + indexed_db_sizes.since_requested_time + service_worker_sizes.since_requested_time;
             sizes.total_site_data_size = cookie_sizes.total + storage_sizes.total + indexed_db_sizes.total + service_worker_sizes.total;
+            sizes.site_data_size_since_requested_time += container_sizes.since_requested_time; // FORK: LAD-26
+            sizes.total_site_data_size += container_sizes.total; // FORK: LAD-26
 
             promise->resolve(sizes);
         })
@@ -3219,6 +3229,7 @@ NonnullRefPtr<Core::Promise<Empty>> Application::clear_browsing_data(ClearBrowsi
             IndexedDBRegistry::the().clear_site_data_since(*private_session, options.since);
             private_session->service_worker_registry->clear_site_data_since(options.since);
         }
+        clear_container_site_data_since(options.since); // FORK: LAD-26
     }
 
     if (did_change_history)
@@ -3425,6 +3436,7 @@ void Application::schedule_permission_expiry()
     consider(*m_default_session->permission_manager);
     if (auto private_session = m_private_session.strong_ref())
         consider(*private_session->permission_manager);
+    for_each_container_session([&](BrowsingSession& session) { consider(*session.permission_manager); }); // FORK: LAD-26
 
     if (!deadline.has_value()) {
         if (m_permission_expiry_timer)
@@ -3438,12 +3450,19 @@ void Application::schedule_permission_expiry()
             m_default_session->permission_manager->run_expiry();
             if (auto private_session = m_private_session.strong_ref())
                 private_session->permission_manager->run_expiry();
+            for_each_container_session([](BrowsingSession& session) { session.permission_manager->run_expiry(); }); // FORK: LAD-26
             schedule_permission_expiry();
         });
     }
     // NB: The timer's resolution is a millisecond, so wait one more to land at or after the deadline.
     m_permission_expiry_timer->restart(delay + AK::Duration::from_milliseconds(1));
 }
+
+// FORK: A container's permissions reach the UI as the ordinary session's do (LAD-26).
+void Application::observe_container_permissions(PermissionManager& manager) // FORK: LAD-26
+{ // FORK: LAD-26
+    manager.register_observer(*m_permission_manager_observer); // FORK: LAD-26
+} // FORK: LAD-26
 
 void Application::permission_settings_changed(Badge<ApplicationSettingsObserver>)
 {
@@ -3454,6 +3473,7 @@ void Application::update_os_location_authorization()
 {
     auto denied = m_geolocation_provider && m_geolocation_provider->authorization() == Core::GeolocationAuthorization::Denied;
     m_default_session->permission_manager->set_os_denies_geolocation(denied);
+    for_each_container_session([&](BrowsingSession& session) { session.permission_manager->set_os_denies_geolocation(denied); }); // FORK: LAD-26
 }
 
 Core::GeolocationAuthorization Application::geolocation_authorization()
@@ -3483,6 +3503,7 @@ void Application::update_permission_defaults()
         }();
 
         m_default_session->permission_manager->set_global_default(name, state);
+        for_each_container_session([&](BrowsingSession& session) { session.permission_manager->set_global_default(name, state); }); // FORK: LAD-26
     }
 }
 

@@ -136,6 +136,8 @@ void RequestServerManager::for_each_instance(Function<IterationDecision(RequestS
 ErrorOr<NonnullRefPtr<RequestServerInstance>> RequestServerManager::launch(NonnullRefPtr<BrowsingSession> session, Optional<Utf16String> site)
 {
     auto cache_path = site.has_value() ? cache_path_for_site(*site) : Application::request_server_options().cache_path;
+    if (session->container_id.has_value()) // FORK: LAD-26
+        cache_path = container_cache_path(*session, site); // FORK: LAD-26
     auto instance = adopt_ref(*new RequestServerInstance(session, move(site), move(cache_path)));
     TRY(launch_process(*instance));
     m_instances.append(instance);

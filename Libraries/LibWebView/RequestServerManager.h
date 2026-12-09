@@ -147,6 +147,11 @@ private:
 
     ByteString sites_directory() const;
     ByteString cache_path_for_site(Utf16String const& site) const;
+    // FORK: A container's HTTP cache is its own, for a site and for none (LAD-26).
+    ByteString container_cache_path(BrowsingSession const&, Optional<Utf16String> const& site) const; // FORK: LAD-26
+public: // FORK: LAD-26
+    ErrorOr<void> remove_container_site_caches(StringView container_id); // FORK: LAD-26
+private: // FORK: LAD-26
     ByteBuffer load_or_create_site_cache_key() const;
     bool is_live_cache_path(ByteString const&) const;
     Vector<ByteString> dormant_site_cache_paths();

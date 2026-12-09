@@ -656,6 +656,23 @@ Messages::HubServer::InitializeResponse ConnectionFromUI::initialize()
 
 Messages::HubServer::CreateViewResponse ConnectionFromUI::create_view(Hub::NewViewRequest request)
 {
+    // FORK: A container's view, and the pages and processes made for it now, are the container's (LAD-26).
+    RefPtr<WebView::BrowsingSession> container_session; // FORK: LAD-26
+    if (request.container_id.has_value()) { // FORK: LAD-26
+        auto session = Application::the().container_session(*request.container_id); // FORK: LAD-26
+        if (session.is_error()) { // FORK: LAD-26
+            // FORK: Never the ordinary session in its place: the tab would keep what it was meant to keep apart.
+            warnln("Unable to open container {}: {}", *request.container_id, session.error()); // FORK: LAD-26
+            Hub::ViewState state {}; // FORK: LAD-26
+            state.url = URL::about_blank(); // FORK: LAD-26
+            state.displayed_url = URL::about_blank(); // FORK: LAD-26
+            state.permission_origin = URL::Origin::create_opaque(); // FORK: LAD-26
+            state.crash_overlay_active = true; // FORK: LAD-26
+            return { 0, move(state) }; // FORK: LAD-26
+        } // FORK: LAD-26
+        container_session = session.release_value(); // FORK: LAD-26
+    } // FORK: LAD-26
+    WebView::Application::ScopedSessionForNewViews session_scope { container_session }; // FORK: LAD-26
     auto* view = Application::the().create_view_for_new_tab({
         .is_private = request.is_private,
         .device_pixel_ratio = request.device_pixel_ratio,

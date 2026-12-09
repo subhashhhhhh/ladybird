@@ -123,6 +123,8 @@ struct Hub::NewViewRequest {
     Optional<u64> owner_view_id;
     bool websites_prefer_dark;
     bool is_tab;
+    // FORK: The container the view is in, if it is in one (LAD-26).
+    Optional<String> container_id;
 }
 
 // What the UI asks of the Hub.

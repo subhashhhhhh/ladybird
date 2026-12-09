@@ -8,6 +8,7 @@ set(SOURCES
     AuthenticatorManager.cpp
     BluetoothAdvertScanner.cpp
     ContentBlockerScriptlets.cpp # FORK: LAD-25
+    ContainerSessions.cpp # FORK: LAD-26
     Autocomplete.cpp
     AutocompleteMuxer.cpp
     AutocompleteRanker.cpp

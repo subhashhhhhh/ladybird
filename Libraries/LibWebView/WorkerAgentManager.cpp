@@ -591,7 +591,21 @@ void WorkerAgentManager::post_broadcast_channel_message(Web::HTML::PostedBroadca
         .shared_store_lifeline = move(posted_message.shared_store_lifeline),
     };
 
+    // FORK: Nothing posted in one session reaches another, such as a container (LAD-26).
+    BrowsingSession const* source_session = nullptr; // FORK: LAD-26
+    WebContentClient::for_each_client([&](auto& client) { // FORK: LAD-26
+        if (&client == &source_connection) // FORK: LAD-26
+            source_session = &client.session(); // FORK: LAD-26
+        return IterationDecision::Continue; // FORK: LAD-26
+    }); // FORK: LAD-26
+    for (auto const& client : m_clients) { // FORK: LAD-26
+        if (client.ptr() == &source_connection) // FORK: LAD-26
+            source_session = client->session().ptr(); // FORK: LAD-26
+    } // FORK: LAD-26
+
     WebContentClient::for_each_client([&](auto& client) {
+        if (&client.session() != source_session) // FORK: LAD-26
+            return IterationDecision::Continue; // FORK: LAD-26
         if (&client == &source_connection || client.is_private() != is_private)
             return IterationDecision::Continue;
         if (client.hosts_an_environment_with_storage_key(source_storage_key))
@@ -600,6 +614,8 @@ void WorkerAgentManager::post_broadcast_channel_message(Web::HTML::PostedBroadca
     });
 
     for_each_client_with_inside_settings([&](WebWorkerClient& client, CanonicalWorkerEnvironmentSettingsObject const& inside_settings) {
+        if (client.session().ptr() != source_session) // FORK: LAD-26
+            return IterationDecision::Continue; // FORK: LAD-26
         if (&client != &source_connection && client.is_private() == is_private && obtain_a_storage_key_for_non_storage_purposes(inside_settings) == source_storage_key)
             client.async_broadcast_channel_message(message);
         return IterationDecision::Continue;

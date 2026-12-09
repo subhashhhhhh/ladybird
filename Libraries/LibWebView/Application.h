@@ -220,6 +220,29 @@ public:
 
     static NonnullRefPtr<BrowsingSession> session_for_new_view(IsPrivate);
 
+    // FORK: Containers (LAD-26): sessions of their own, kept apart from the ordinary one and from each other, each with
+    //       its own cookies, storage, caches and permissions on disk. An ID names one; it is made the first time a view
+    //       asks for it.
+    static bool is_valid_container_id(StringView); // FORK: LAD-26
+    ErrorOr<NonnullRefPtr<BrowsingSession>> container_session(String const& id); // FORK: LAD-26
+    // FORK: Forgets a container and removes all it kept. Its views must be closed first (LAD-26).
+    ErrorOr<void> delete_container(String const& id); // FORK: LAD-26
+    // FORK: While one lives, views, pages and their processes made for a session that isn't private take this one
+    //       instead of the ordinary one. A container's tab and the frames, pop-ups and processes it brings stay in it.
+    class [[nodiscard]] ScopedSessionForNewViews { // FORK: LAD-26
+    public: // FORK: LAD-26
+        explicit ScopedSessionForNewViews(RefPtr<BrowsingSession>); // FORK: LAD-26
+        ~ScopedSessionForNewViews(); // FORK: LAD-26
+    private: // FORK: LAD-26
+        RefPtr<BrowsingSession> m_previous; // FORK: LAD-26
+    }; // FORK: LAD-26
+    template<typename Callback> // FORK: LAD-26
+    void for_each_container_session(Callback callback) // FORK: LAD-26
+    { // FORK: LAD-26
+        for (auto& it : m_container_sessions) // FORK: LAD-26
+            callback(*it.value); // FORK: LAD-26
+    } // FORK: LAD-26
+
     // Whether the windows and tabs of this run are kept for the next one. A headless run, a browser that WebDriver drives,
     // and one that logs process statistics never join a browser already running on their profile, so they keep none.
     bool persists_sessions() const { return m_persists_sessions; }
@@ -767,6 +790,13 @@ private:
     OwnPtr<DownloadStore> m_download_store;
     RefPtr<BrowsingSession> m_default_session;
     WeakPtr<BrowsingSession> m_private_session;
+    HashMap<String, NonnullRefPtr<BrowsingSession>> m_container_sessions; // FORK: LAD-26
+    RefPtr<BrowsingSession> m_session_for_new_views; // FORK: LAD-26
+    ErrorOr<NonnullRefPtr<BrowsingSession>> create_container_session(String const& id); // FORK: LAD-26
+    void observe_container_permissions(PermissionManager&); // FORK: LAD-26
+    Vector<String> container_ids_on_disk() const; // FORK: LAD-26
+    Requests::CacheSizes estimate_container_site_data_size_accessed_since(UnixDateTime); // FORK: LAD-26
+    void clear_container_site_data_since(UnixDateTime); // FORK: LAD-26
     HashMap<int, WeakPtr<BrowsingSession>> m_request_server_client_sessions;
 
     // The RequestServer clients of the UI process itself, which may use the cookies of any site.

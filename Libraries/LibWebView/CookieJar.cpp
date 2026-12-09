@@ -17,6 +17,7 @@
 #include <LibURL/PublicSuffixData.h>
 #include <LibURL/Site.h>
 #include <LibURL/URL.h>
+#include <LibWebView/BrowsingSession.h> // FORK: LAD-26
 #include <LibWebView/CookieJar.h>
 #include <LibWebView/ViewImplementation.h>
 
@@ -835,6 +836,9 @@ void CookieJar::TransientStorage::send_cookie_changed_notifications(ReadonlySpan
 {
     ViewImplementation::for_each_view([&](ViewImplementation& view) {
         if (view.is_private() != m_is_private)
+            return IterationDecision::Continue;
+        // FORK: Another session's view, such as a container's, never hears of this jar's cookies (LAD-26).
+        if (!view.session().cookie_jar || &view.session().cookie_jar->m_transient_storage != this)
             return IterationDecision::Continue;
 
         auto retrieval_host_canonical = HTTP::Cookie::canonicalize_domain(view.url());

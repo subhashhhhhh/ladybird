@@ -67,6 +67,8 @@ public:
 
     static NonnullOwnPtr<PermissionManager> create_for_ordinary_session(ByteString persistence_path);
     static NonnullOwnPtr<PermissionManager> create_for_private_session(PermissionManager& ordinary_session);
+    // FORK: A container's, in a run that keeps nothing on disk: like an ordinary session's, but saved nowhere (LAD-26).
+    static NonnullOwnPtr<PermissionManager> create_for_unsaved_container(); // FORK: LAD-26
 
     virtual ~PermissionManager() override;
 
