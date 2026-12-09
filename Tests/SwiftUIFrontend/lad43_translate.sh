@@ -251,7 +251,7 @@ section "2. Screenshots"
 
 "$D" "$P" menu-items View 2>/dev/null >"$WORK/view.txt"
 expect "view-has-take-screenshot-after-page-source" "View: $(cut -f1 "$WORK/view.txt" | paste -sd ';' -)" \
-    bash -c "cut -f1 '$WORK/view.txt' | grep -A1 -x 'View Page Source' | tail -1 | grep -q -x 'Take Screenshot…'"
+    bash -c "cut -f1 '$WORK/view.txt' | sed -n '/^View Page Source\$/,\$p' | grep -q -x 'Take Screenshot…'"
 expect "no-screenshot-overlay-at-first" "screenshot-selection is there" bash -c "! '$D' $P exists screenshot-selection"
 
 if [[ "${FOCUS_OK:-}" != 1 ]]; then
