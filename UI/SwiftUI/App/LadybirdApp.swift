@@ -250,7 +250,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
         func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        MainActor.assumeIsolated {
+        QuitWatchdog.start()
+        return MainActor.assumeIsolated {
             let controller = BrowserController.shared
             // The windows stay open in the session store as they close, for the next launch.
             LBSession.applicationQuitting()
@@ -260,6 +261,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             controller.runQuitPreflight { approved in
                 guard approved else {
+                    QuitWatchdog.stop()
                     LBSession.applicationQuitAborted()
                     controller.isQuitting = false
                     NSApp.reply(toApplicationShouldTerminate: false)
@@ -289,5 +291,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateNow
+    }
+}
+
+// A quit ends even when the Hub hangs: asking whether a page wants to be asked before it goes is a call to the Hub that
+// waits for its answer, and a Hub stuck (as on a system prompt for the Downloads folder that no one answers) left the app
+// waiting with it, and it never quit. While a quit goes on, a thread of its own checks that the main thread still
+// answers; once it hasn't for a while, the app ends, and the process reaper ends the helpers. A quit waiting on the user,
+// as on a page's "Leave this page?", keeps the main thread answering, so it waits as long as the user takes.
+enum QuitWatchdog {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var generation = 0
+    nonisolated(unsafe) private static var lastAnswer = Date()
+    private static let patience: TimeInterval = 6
+
+    static func start() {
+        lock.lock()
+        generation += 1
+        let running = generation
+        lastAnswer = Date()
+        lock.unlock()
+        let thread = Thread {
+            while true {
+                Thread.sleep(forTimeInterval: 0.5)
+                lock.lock()
+                let current = generation
+                let silence = Date().timeIntervalSince(lastAnswer)
+                lock.unlock()
+                guard current == running else { return }
+                if silence > patience {
+                    FileHandle.standardError.write(Data("Ladybird: the app stopped answering while it quit; quitting now\n".utf8))
+                    _exit(0)
+                }
+                DispatchQueue.main.async {
+                    lock.lock()
+                    lastAnswer = Date()
+                    lock.unlock()
+                }
+            }
+        }
+        thread.name = "Quit watchdog"
+        thread.start()
+    }
+
+    // The quit was called off.
+    static func stop() {
+        lock.lock()
+        generation += 1
+        lock.unlock()
     }
 }
