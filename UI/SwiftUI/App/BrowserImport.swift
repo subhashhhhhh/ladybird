@@ -318,6 +318,31 @@ enum BrowserImport {
         return rows
     }
 
+    // MARK: What was imported before
+
+    // The newest visit taken from each source, by its folder, so that importing its history again takes only what is
+    // newer and never doubles it. Kept in the profile, as Imports.json.
+    private static var importsFile: URL? {
+        LBSession.dataDirectory.map { URL(fileURLWithPath: $0).appending(path: "Imports.json") }
+    }
+
+    @MainActor
+    static func lastImportedVisit(from source: Source) -> Date? {
+        guard let file = importsFile, let data = try? Data(contentsOf: file),
+            let dates = try? JSONDecoder().decode([String: Double].self, from: data), let seconds = dates[source.id] else { return nil }
+        return Date(timeIntervalSince1970: seconds)
+    }
+
+    @MainActor
+    static func setLastImportedVisit(_ date: Date, from source: Source) {
+        guard let file = importsFile else { return }
+        var dates = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode([String: Double].self, from: $0) } ?? [:]
+        dates[source.id] = date.timeIntervalSince1970
+        if let data = try? JSONEncoder().encode(dates) {
+            try? data.write(to: file, options: .atomic)
+        }
+    }
+
     // MARK: Writing
 
     // Bookmarks.json's own form, for LBImport.

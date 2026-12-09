@@ -29,15 +29,30 @@ struct ImportView: View {
                 Text("No other browser’s profile was found.")
                     .foregroundStyle(.secondary)
             } else {
-                Picker("From", selection: $selectedID) {
+                // NB: Rows rather than a pop-up menu, whose menu assistive apps can't reach while the app is in the background.
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("From").font(.subheadline.weight(.semibold))
                     ForEach(sources) { source in
-                        Text(verbatim: source.name).tag(Optional(source.id))
+                        let isSelected = source.id == selectedID
+                        Button {
+                            selectedID = source.id
+                            result = nil
+                            needsFullDiskAccess = false
+                        } label: {
+                            HStack {
+                                Image(systemName: isSelected ? "largecircle.fill.circle" : "circle")
+                                    .foregroundStyle(isSelected ? Color.accentColor : .secondary)
+                                Text(verbatim: source.name)
+                                Spacer()
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(Text(verbatim: source.name))
+                        .accessibilityValue(isSelected ? "selected" : "")
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
+                        .accessibilityIdentifier("import-source-row")
                     }
-                }
-                .accessibilityIdentifier("import-source-picker")
-                .onChange(of: selectedID) { _, _ in
-                    result = nil
-                    needsFullDiskAccess = false
                 }
                 Toggle("Bookmarks", isOn: $importsBookmarks)
                     .accessibilityIdentifier("import-bookmarks-toggle")
@@ -94,6 +109,7 @@ struct ImportView: View {
         needsFullDiskAccess = false
         let wantsBookmarks = importsBookmarks
         let wantsHistory = importsHistory
+        let importedBefore = BrowserImport.lastImportedVisit(from: source)
         // NB: The files are read away from the main thread; what was read goes into our stores on it.
         Task.detached(priority: .userInitiated) {
             var bookmarks: [BrowserImport.Bookmark] = []
@@ -104,7 +120,8 @@ struct ImportView: View {
                     bookmarks = try BrowserImport.readBookmarks(from: source)
                 }
                 if wantsHistory {
-                    visits = try BrowserImport.readHistory(from: source)
+                    // Only what is newer than the last import of this source, so a second import doesn't double it.
+                    visits = try BrowserImport.readHistory(from: source).filter { visit in importedBefore.map { visit.date > $0 } ?? true }
                 }
             } catch {
                 failure = error
@@ -131,6 +148,9 @@ struct ImportView: View {
         }
         if !visits.isEmpty {
             let count = LBImport.importVisits(withURLs: visits.map(\.url), titles: visits.map(\.title), dates: visits.map(\.date))
+            if let newest = visits.map(\.date).max() {
+                BrowserImport.setLastImportedVisit(newest, from: source)
+            }
             if count > 0 {
                 parts.append(count == 1 ? "1 page of history" : "\(count.formatted()) pages of history")
             }
