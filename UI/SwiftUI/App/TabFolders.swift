@@ -25,23 +25,30 @@ struct TabFolder: Identifiable, Equatable {
 enum SidebarListItem: Identifiable {
     case folder(TabFolder, depth: Int)
     case tab(TabModel, depth: Int)
+    // Tabs shown side by side, as one row (LAD-53).
+    case split(TabSplit, [TabModel], depth: Int)
 
     var id: String {
         switch self {
         case .folder(let folder, _): "folder-\(folder.id)"
         case .tab(let tab, _): "tab-\(tab.id)"
+        case .split(let split, _, _): "split-\(split.id)"
         }
     }
 
     var depth: Int {
         switch self {
-        case .folder(_, let depth), .tab(_, let depth): depth
+        case .folder(_, let depth), .tab(_, let depth), .split(_, _, let depth): depth
         }
     }
 
-    var tab: TabModel? {
-        if case .tab(let tab, _) = self { return tab }
-        return nil
+    // The tabs of the row: none for a folder's.
+    var tabs: [TabModel] {
+        switch self {
+        case .folder: []
+        case .tab(let tab, _): [tab]
+        case .split(_, let tabs, _): tabs
+        }
     }
 }
 
@@ -108,6 +115,7 @@ extension WindowModel {
         }
 
         var items: [SidebarListItem] = []
+        var emittedSplits = Set<String>()
         func walk(_ key: String, depth: Int, hidden: Bool) {
             for child in children[key] ?? [] {
                 switch child {
@@ -117,9 +125,21 @@ extension WindowModel {
                     }
                     walk(folder.id, depth: depth + 1, hidden: hidden || folder.isCollapsed)
                 case .tab(let tab, _):
+                    // The tabs of a split make one row, where the first of them is.
+                    if let split = split(containing: tab.id) {
+                        if emittedSplits.contains(split.id) { continue }
+                        emittedSplits.insert(split.id)
+                        let members = split.tabIDs.compactMap { id in listTabs.first { $0.id == id } }
+                        if !hidden || all || members.contains(where: { $0.id == selectedTabID }) {
+                            items.append(.split(split, members, depth: depth))
+                        }
+                        continue
+                    }
                     if !hidden || all || tab.id == selectedTabID {
                         items.append(.tab(tab, depth: depth))
                     }
+                case .split:
+                    break
                 }
             }
         }
@@ -129,7 +149,7 @@ extension WindowModel {
 
     // The Space's tabs take the order the folders give them, so that a folder's tabs follow one another.
     func arrangeFolders() {
-        reorderList(sidebarItems(all: true).compactMap(\.tab))
+        reorderList(sidebarItems(all: true).flatMap(\.tabs))
     }
 
     // MARK: Changes
@@ -217,12 +237,14 @@ extension WindowModel {
     // folder's row. At the end, it's in no folder. A folder's row stays where its tabs put it.
     func moveSidebarItem(from source: Int, to destination: Int) {
         let shown = sidebarItems()
-        guard shown.indices.contains(source), let tab = shown[source].tab, destination != source, destination != source + 1 else { return }
+        guard shown.indices.contains(source), !shown[source].tabs.isEmpty, destination != source, destination != source + 1 else { return }
+        let moving = shown[source].tabs
         var folderID: String?
         if destination < shown.count {
             switch shown[destination] {
             case .tab(let below, _): folderID = below.folderID
             case .folder(let below, _): folderID = below.parentID
+            case .split(_, let below, _): folderID = below.first?.folderID
             }
         }
         // NB: Over every row, as a hidden folder's tabs are in the list too.
@@ -231,8 +253,10 @@ extension WindowModel {
         let target = destination < shown.count ? all.firstIndex { $0.id == shown[destination].id } ?? all.count : all.count
         let item = all.remove(at: from)
         all.insert(item, at: target > from ? target - 1 : target)
-        tab.folderID = folderID
-        reorderList(all.compactMap(\.tab))
+        for tab in moving {
+            tab.folderID = folderID
+        }
+        reorderList(all.flatMap(\.tabs))
         arrangeFolders()
         saveSidebar()
     }

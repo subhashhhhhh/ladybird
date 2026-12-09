@@ -583,6 +583,9 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (nonatomic, readonly) NSSize viewportSize;
 // Called on the main thread when the two properties above change.
 @property (nonatomic, copy, nullable) void (^onFrameChange)(void);
+// Called when a mouse button goes down in the view, before the page gets it: a pane of a split view becomes the
+// window's current one (LAD-53).
+@property (nonatomic, copy, nullable) void (^onMouseDown)(void);
 
 @end
 

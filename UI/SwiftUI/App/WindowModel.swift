@@ -158,6 +158,8 @@ final class WindowModel {
     // The folders of the Spaces' lists (LAD-51), and the one whose name is being edited.
     var folders: [TabFolder] = []
     var renamingFolderID: String?
+    // The tabs shown side by side (LAD-53).
+    var splits: [TabSplit] = []
     var spacePendingDeletion: String?
 
     init() {
@@ -465,7 +467,7 @@ final class WindowModel {
     // Puts a tab of the active Space's list before a row of the sidebar's list, in the folder of that row.
     func moveTab(_ tab: TabModel, toListIndex destination: Int) {
         let rows = sidebarItems()
-        guard let index = rows.firstIndex(where: { $0.tab?.id == tab.id }) else { return }
+        guard let index = rows.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }) else { return }
         moveSidebarItem(from: index, to: min(max(destination, 0), rows.count))
     }
 
@@ -673,6 +675,8 @@ final class WindowModel {
 
     // What Sidebar.json keeps of this window: its Spaces and folders, and the Space and folder of each tab.
     func saveSidebar() {
+        // NB: Called after every change to the list, so a split never keeps a tab that left it.
+        pruneSplits()
         guard sessionWindowID != 0, !isPrivate else { return }
         var record = SidebarStore.WindowRecord()
         record.spaces = spaces.map(\.record)

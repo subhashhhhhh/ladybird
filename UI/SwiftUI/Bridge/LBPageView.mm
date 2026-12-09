@@ -1312,6 +1312,8 @@ static NSString* plain_string(id string)
     auto button = Ladybird::mouse_button_from_ns(event);
     if (button == Web::UIEvents::MouseButton::None)
         return;
+    if (self.onMouseDown)
+        self.onMouseDown();
     [self.window makeFirstResponder:self];
     [self sendMouseEvent:event type:Web::MouseEvent::Type::MouseDown button:button];
 }

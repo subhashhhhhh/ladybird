@@ -41,8 +41,39 @@ struct BrowserWindowView: View {
                             .frame(width: 240)
                     }
 
-                    PageCard(tab: window.selectedTab, window: window, frameModel: frameModel, cornerRadius: window.isPageFullscreen ? 0 : 10)
-                        .padding(pageCardInsets)
+                    Group {
+                        // The tabs of a split side by side (LAD-53); a page full screen fills the screen alone.
+                        if let split = window.shownSplit, !window.isPageFullscreen {
+                            SplitPages(window: window, split: split) { tab, isCurrent in
+                                PageCard(tab: tab, window: window, frameModel: frameModel, onMouseDown: { window.select(tab) })
+                                    .overlay {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .strokeBorder(Color.accentColor.opacity(isCurrent ? 0.8 : 0), lineWidth: 2)
+                                            .allowsHitTesting(false)
+                                    }
+                                    .overlay(alignment: .topTrailing) {
+                                        Button { window.removeFromSplit(tab) } label: {
+                                            Image(systemName: "rectangle.split.2x1.slash")
+                                                .font(.system(size: 11, weight: .medium))
+                                                .padding(5)
+                                                .background(.regularMaterial, in: Circle())
+                                        }
+                                        .buttonStyle(.borderless)
+                                        .padding(6)
+                                        .help("Remove from Split View")
+                                        .accessibilityLabel("Remove from Split View")
+                                        .accessibilityIdentifier("split-pane-close-button")
+                                    }
+                                    .accessibilityElement(children: .contain)
+                                    .accessibilityLabel(tab.displayTitle)
+                                    .accessibilityAddTraits(isCurrent ? .isSelected : [])
+                                    .accessibilityIdentifier("split-pane")
+                            }
+                        } else {
+                            PageCard(tab: window.selectedTab, window: window, frameModel: frameModel, cornerRadius: window.isPageFullscreen ? 0 : 10)
+                        }
+                    }
+                    .padding(pageCardInsets)
 
                     // Tabs on the right (LAD-52).
                     if !window.isPageFullscreen, !window.usesCompactSidebar, SidebarLayout.shared.isOnRight {
@@ -215,6 +246,7 @@ private struct PageCard: View {
     let window: WindowModel
     let frameModel: PageFrameModel
     var cornerRadius: CGFloat = 10
+    var onMouseDown: (() -> Void)?
 
     var body: some View {
         ZStack {
@@ -223,7 +255,7 @@ private struct PageCard: View {
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("no-tab-hint")
             }
-            PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius)
+            PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius, onMouseDown: onMouseDown)
                 .opacity(tab == nil ? 0 : 1)
             // What the page asks of the user shows over it, and only while its tab is shown.
             if let tab, tab.showsCrashScreen {
@@ -793,6 +825,16 @@ private struct TabListView: View {
                                 .listRowSeparator(.hidden)
                                 .listRowBackground(Color.clear)
                                 .id(tab.id)
+                        case .split(let split, let tabs, let depth):
+                            SplitRow(window: window, split: split, tabs: tabs, row: { tab in
+                                TabRow(window: window, tab: tab, isSelected: tab.id == window.selectedTabID, otherSpaces: window.spaces.filter { $0.id != tab.spaceID }, folders: folderChoices(for: tab), select: { window.select(tab) }, close: { window.closeAskingPage(tab) }, pin: { window.pin(tab) }, moveToSpace: { window.move(tab, toSpace: $0) }, newFolder: { window.newFolder(with: tab) }, moveToFolder: { window.move(tab, toFolder: $0) })
+                            })
+                                .padding(.leading, CGFloat(depth) * 14)
+                                .itemProvider { tabs.first.map { TabDragItem.itemProvider(for: $0) } }
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .id(item.id)
                         case .folder(let folder, let depth):
                             FolderRow(window: window, folder: folder)
                                 .padding(.leading, CGFloat(depth) * 14)
@@ -925,6 +967,29 @@ private struct FolderRow: View {
     }
 }
 
+// The tabs of a split as one row of the sidebar's list (LAD-53): a row of each, side by side, in one frame.
+private struct SplitRow<Row: View>: View {
+    let window: WindowModel
+    let split: TabSplit
+    let tabs: [TabModel]
+    @ViewBuilder let row: (TabModel) -> Row
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(tabs) { tab in
+                row(tab)
+            }
+        }
+        .padding(2)
+        .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(.white.opacity(0.18), lineWidth: 1))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Split View")
+        .accessibilityAction(named: "Close Split View") { window.closeSplitView(split.id) }
+        .accessibilityIdentifier("tab-split")
+    }
+}
+
 private struct TabRow: View {
     struct FolderChoices {
         var isInFolder: Bool
@@ -952,6 +1017,17 @@ private struct TabRow: View {
             items.append(.init(title: "Remove from Folder") { moveToFolder(nil) })
         }
         return items
+    }
+
+    // Into a split with the tab the window shows, or out of the tab's own split.
+    private var splitMenuItems: [RowMouseView.MenuItem] {
+        if window.split(containing: tab.id) != nil {
+            return [.init(title: "Remove from Split View") { window.removeFromSplit(tab) }]
+        }
+        if window.canSplit(tab) {
+            return [.init(title: "Open in Split View") { window.openInSplitView(tab) }]
+        }
+        return []
     }
 
     var body: some View {
@@ -990,6 +1066,7 @@ private struct TabRow: View {
             .separator,
             .init(title: "Pin Tab", action: pin),
             .init(title: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) },
+        ] + splitMenuItems + [
             .separator,
         ] + folderMenuItems + (otherSpaces.isEmpty ? [] : [.separator] + otherSpaces.map { space in
             .init(title: "Move to \(space.name)") { moveToSpace(space.id) }
@@ -1023,6 +1100,11 @@ private struct TabRow: View {
             }
             if folders.isInFolder {
                 Button("Remove from Folder") { moveToFolder(nil) }
+            }
+            if window.split(containing: tab.id) != nil {
+                Button("Remove from Split View") { window.removeFromSplit(tab) }
+            } else if window.canSplit(tab) {
+                Button("Open in Split View") { window.openInSplitView(tab) }
             }
         }
         .accessibilityIdentifier("tab-row")

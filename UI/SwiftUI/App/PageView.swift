@@ -25,6 +25,8 @@ struct PageView: NSViewRepresentable {
     let tab: TabModel?
     let frameModel: PageFrameModel
     var cornerRadius: CGFloat = 10
+    // A click in the page, as in a pane of a split view that isn't the current one.
+    var onMouseDown: (() -> Void)?
 
     func makeNSView(context: Context) -> LBPageView {
         let view = LBPageView(frame: .zero)
@@ -38,11 +40,13 @@ struct PageView: NSViewRepresentable {
             }
         }
         view.tab = tab?.bridgeTab
+        view.onMouseDown = onMouseDown
         return view
     }
 
     func updateNSView(_ view: LBPageView, context: Context) {
         view.cornerRadius = cornerRadius
+        view.onMouseDown = onMouseDown
         if view.tab !== tab?.bridgeTab {
             view.tab = tab?.bridgeTab
         }
@@ -51,5 +55,6 @@ struct PageView: NSViewRepresentable {
     static func dismantleNSView(_ view: LBPageView, coordinator: ()) {
         view.tab = nil
         view.onFrameChange = nil
+        view.onMouseDown = nil
     }
 }
