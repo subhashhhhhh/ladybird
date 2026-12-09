@@ -712,6 +712,11 @@ private struct SidebarView: View {
             .frame(height: 28)
             .contentShape(Rectangle())
             .contextMenu { SidebarMenu(window: window) }
+            // NB: The context menu's Edit Theme, for VoiceOver and other assistive apps, which don't see SwiftUI's context
+            //     menus.
+            .accessibilityElement(children: .contain)
+            .accessibilityAction(named: "Edit Theme") { window.startEditingTheme() }
+            .accessibilityIdentifier("sidebar-top-row")
             // The sidebar's Edit Theme: the same theme picker as a new Space's, beside the sidebar. The window shows the
             // theme as it changes; a click outside keeps it, and Escape puts the old one back.
             .popover(isPresented: Binding(get: { window.editingThemeSpaceID != nil }, set: { if !$0 { window.finishEditingTheme() } }),
