@@ -1407,6 +1407,7 @@ final class SidebarLayout {
 
     private static let compactKey = "LadybirdCompactMode"
     private static let rightKey = "LadybirdSidebarOnRight"
+    private static let edgeToEdgeKey = "LadybirdPageEdgeToEdge"
 
     var isCompact = UserDefaults.standard.bool(forKey: SidebarLayout.compactKey) {
         didSet {
@@ -1419,6 +1420,13 @@ final class SidebarLayout {
         didSet {
             UserDefaults.standard.set(isOnRight, forKey: Self.rightKey)
             layoutDidChange()
+        }
+    }
+
+    // The page fills the window beside the sidebar, without the margin and rounded corners of a card (LAD-59).
+    var isPageEdgeToEdge = UserDefaults.standard.bool(forKey: SidebarLayout.edgeToEdgeKey) {
+        didSet {
+            UserDefaults.standard.set(isPageEdgeToEdge, forKey: Self.edgeToEdgeKey)
         }
     }
 

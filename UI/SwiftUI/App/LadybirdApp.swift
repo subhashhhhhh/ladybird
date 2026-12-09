@@ -150,6 +150,10 @@ private struct TabCommands: Commands {
             Divider()
             BookmarkMenuItems(items: BookmarksModel.shared.rootItems)
         }
+        // The welcome again (LAD-59).
+        CommandGroup(replacing: .help) {
+            CommandMenuButton(BrowserCommands.showWelcome, context)
+        }
         CommandGroup(before: .windowList) {
             CommandMenuButton(BrowserCommands.downloads, context)
             CommandMenuButton(BrowserCommands.taskManager, context)

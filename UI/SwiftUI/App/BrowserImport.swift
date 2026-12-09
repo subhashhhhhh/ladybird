@@ -359,6 +359,43 @@ enum BrowserImport {
         "Chromium": "Chromium Safe Storage",
     ]
 
+    // What a browser holds, counted without decrypting anything and so without asking for its key (LAD-59): nil for
+    // what can't be counted, as Safari's files without Full Disk Access, or passwords Spinne can only take from a file.
+    struct Counts: Equatable {
+        var bookmarks: Int?
+        var history: Int?
+        var passwords: Int?
+        var cookieSites: Int?
+
+        var isEmpty: Bool { [bookmarks, history, passwords, cookieSites].allSatisfy { ($0 ?? 0) == 0 } }
+    }
+
+    static func counts(for source: Source) -> Counts {
+        func count(_ file: String, _ sql: String) -> Int? {
+            (try? query(source.directory.appending(path: file), sql) { $0.int(0) })?.first.map(Int.init)
+        }
+        var counts = Counts()
+        counts.bookmarks = (try? readBookmarks(from: source))?.reduce(0) { $0 + $1.bookmarkCount }
+        switch source.family {
+        case .chromium:
+            counts.history = count("History", "SELECT COUNT(*) FROM urls WHERE hidden = 0 AND last_visit_time > 0").map { min($0, maximumVisits) }
+            var logins = Set<String>()
+            for file in ["Login Data", "Login Data For Account"] {
+                let rows = try? query(source.directory.appending(path: file),
+                    "SELECT origin_url, username_value FROM logins WHERE blacklisted_by_user = 0 AND origin_url LIKE 'http%'") { "\($0.text(0)) \($0.text(1))" }
+                logins.formUnion(rows ?? [])
+            }
+            counts.passwords = logins.count
+            counts.cookieSites = count("Cookies", "SELECT COUNT(DISTINCT LTRIM(host_key, '.')) FROM cookies")
+        case .firefox:
+            counts.history = count("places.sqlite", "SELECT COUNT(*) FROM moz_places WHERE hidden = 0 AND last_visit_date IS NOT NULL").map { min($0, maximumVisits) }
+            counts.cookieSites = count("cookies.sqlite", "SELECT COUNT(DISTINCT LTRIM(host, '.')) FROM moz_cookies")
+        case .safari:
+            counts.history = count("History.db", "SELECT COUNT(*) FROM history_items").map { min($0, maximumVisits) }
+        }
+        return counts
+    }
+
     static func readCookies(from source: Source) throws -> [Cookie] {
         let now = Date()
         let cookies: [Cookie]

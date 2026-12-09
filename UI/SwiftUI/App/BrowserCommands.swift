@@ -177,6 +177,8 @@ enum BrowserCommands {
     }
     static let passwords = BrowserCommand("passwords", "Passwords…", keywords: ["passwords", "sign-ins", "logins", "keychain"],
         shortcut: KeyboardShortcut("p", modifiers: [.command, .option])) { $0.openWindow("passwords") }
+    static let showWelcome = BrowserCommand("show-welcome", "Welcome to Spinne", keywords: ["welcome", "tour", "introduction", "onboarding"],
+        isAvailable: { window in window.map { !$0.isPrivate } ?? false }) { WelcomeModel.shared.replay(in: $0.window) }
     static let taskManager = BrowserCommand("task-manager", "Task Manager", keywords: ["processes", "memory"]) { $0.openWindow("task-manager") }
 
     // MARK: Tabs
@@ -235,7 +237,7 @@ enum BrowserCommands {
         reload, reloadWithoutCache, stopLoading, back, forward, zoomIn, zoomOut, actualSize, viewSource, compactMode,
         tabsOnRight, screenshot, devTools,
         find, findNext, findPrevious,
-        settings, passwords, history, clearBrowsingData, bookmark, showBookmarks, importFromBrowser, downloads, taskManager,
+        settings, passwords, history, clearBrowsingData, bookmark, showBookmarks, importFromBrowser, downloads, taskManager, showWelcome,
         nextTab, previousTab, duplicateTab, moveTabToNewWindow, pinTab, clearTabs,
         nextSpace, previousSpace, newSpace, editSpace, deleteSpace,
     ]

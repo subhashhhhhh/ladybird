@@ -23,6 +23,9 @@ struct BrowserWindowView: View {
     private var pageCardInsets: EdgeInsets {
         if window.isPageFullscreen { return EdgeInsets() }
         let onRight = SidebarLayout.shared.isOnRight
+        if SidebarLayout.shared.isPageEdgeToEdge {
+            return EdgeInsets(top: onRight ? 30 : 0, leading: 0, bottom: 0, trailing: 0)
+        }
         let compact = window.usesCompactSidebar
         return EdgeInsets(top: onRight ? 30 : 8, leading: onRight || compact ? 8 : 0, bottom: 8, trailing: !onRight || compact ? 8 : 0)
     }
@@ -70,7 +73,8 @@ struct BrowserWindowView: View {
                                     .accessibilityIdentifier("split-pane")
                             }
                         } else {
-                            PageCard(tab: window.selectedTab, window: window, frameModel: frameModel, cornerRadius: window.isPageFullscreen ? 0 : 10)
+                            PageCard(tab: window.selectedTab, window: window, frameModel: frameModel,
+                                cornerRadius: window.isPageFullscreen || SidebarLayout.shared.isPageEdgeToEdge ? 0 : 10)
                         }
                     }
                     .padding(pageCardInsets)
@@ -143,7 +147,7 @@ struct BrowserWindowView: View {
         }
         // The command bar (LAD-55), over the page and the sidebar both, so it is the same in compact mode.
         .overlay(alignment: .top) {
-            if window.commandBarTarget != nil {
+            if window.commandBarTarget != nil, !WelcomeModel.shared.isShowing(in: window) {
                 // Its top at 22% of the way down, 652 wide or 774 on a wide window, as Ardia's (LAD-58). The list hangs
                 // below it, so the field never moves. It opens and closes without motion.
                 GeometryReader { geometry in
@@ -163,6 +167,13 @@ struct BrowserWindowView: View {
                 .transaction { $0.animation = nil }
             }
         }
+        // The welcome on first launch (LAD-59), over everything.
+        .overlay {
+            if WelcomeModel.shared.isShowing(in: window) {
+                WelcomeOverlay(window: window)
+            }
+        }
+        .onAppear { WelcomeModel.shared.windowAppeared(window) }
         // Moving a tab into another container reopens it there (LAD-54), so the user agrees first.
         .alert(
             "Reopen the tab in “\(window.spaces.first { $0.id == window.containerMoveRequest?.spaceID }?.name ?? "")”?",

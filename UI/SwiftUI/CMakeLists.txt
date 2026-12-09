@@ -115,6 +115,7 @@ add_custom_command(
 
 add_executable(ladybird_swiftui
     App/LadybirdApp.swift
+    App/Welcome.swift
     App/WindowModel.swift
     App/BrowserWindowView.swift
     App/TabModel.swift
@@ -130,6 +131,7 @@ add_executable(ladybird_swiftui
     App/BrowserCommands.swift
     App/SiteRules.swift
     App/BrowserImport.swift
+    App/Importer.swift
     App/ImportView.swift
     App/Passwords.swift
     App/PasswordStore.swift
