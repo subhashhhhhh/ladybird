@@ -11,6 +11,7 @@
 #include <LibURL/Parser.h>
 #include <LibWebView/StringConversionsMacOS.h>
 #include <UI/Qt/SessionStore.h>
+#include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
 
 #import "LBSession.h"
@@ -486,12 +487,14 @@ void LBSessionTabHistoryChanged(int64_t session_tab_id, WebView::SessionHistoryS
 
 + (void)applicationQuitting
 {
+    Ladybird::SwiftUIHubConnection::set_application_quitting(true);
     if (s_store)
         s_store->application_quitting();
 }
 
 + (void)applicationQuitAborted
 {
+    Ladybird::SwiftUIHubConnection::set_application_quitting(false);
     if (s_store)
         s_store->application_quit_aborted();
 }

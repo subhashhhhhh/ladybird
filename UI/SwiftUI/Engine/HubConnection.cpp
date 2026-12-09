@@ -1162,11 +1162,23 @@ void SwiftUIHubConnection::settings_changed(ByteString settings_json, u64 last_a
         on_settings_change();
 }
 
+static bool s_application_quitting = false;
+
+void SwiftUIHubConnection::set_application_quitting(bool quitting)
+{
+    s_application_quitting = quitting;
+}
+
 void SwiftUIHubConnection::die()
 {
     // NB: A Hub that ends before answering initialize() has just found that there is nothing for us to do.
     if (!m_did_initialize)
         return;
+
+    if (!s_application_quitting && on_hub_lost) {
+        on_hub_lost();
+        return;
+    }
 
     // The UI has nothing left to show without the Hub. This matches the Qt frontend.
     Core::Process::terminate_immediately(1);

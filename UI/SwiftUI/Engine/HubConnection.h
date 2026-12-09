@@ -41,6 +41,11 @@ public:
     Optional<bool> gpu_painting_since_launch;
     // Either changed: the bars over the page follow.
     Function<void()> on_devtools_change;
+    // The Hub went away while the app wasn't quitting, as when it drops the app after a message it couldn't parse. The
+    // app tells the user and offers to relaunch, rather than vanishing. Unset, the app ends, as the Qt frontend does.
+    Function<void()> on_hub_lost;
+    // The app is quitting, so the Hub going away is expected. Cleared if the quit is cancelled.
+    static void set_application_quitting(bool);
 
     static ByteString picker_request_log();
     static ByteString spell_check_summary();

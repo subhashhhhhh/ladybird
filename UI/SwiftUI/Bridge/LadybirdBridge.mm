@@ -7,6 +7,7 @@
 #include <AK/ByteString.h>
 #include <AK/OwnPtr.h>
 #include <LibCore/EventLoop.h>
+#include <LibCore/Process.h>
 #include <LibCore/System.h>
 #include <LibCore/Timer.h>
 #include <LibURL/Parser.h>
@@ -20,6 +21,7 @@
 #include <UI/Qt/DownloadPresentation.h>
 
 #import "LBTabInternal.h"
+#import "LBSession.h"
 #import "LadybirdBridge.h"
 
 // The main thread's Core::EventLoop. It never runs exec(): AppKit runs the main run loop, and the loop's timers,
@@ -171,9 +173,60 @@ static BOOL is_yes(WebView::IsPrivate is_private)
     return is_private == WebView::IsPrivate::Yes;
 }
 
+// Starts the app again with the arguments it was launched with, once this process has ended, so the two never share
+// the profile. In front only if this copy was.
+static void relaunch_after_exit()
+{
+    auto* arguments = [NSMutableArray arrayWithObjects:@"-c",
+        @"while kill -0 \"$1\" 2>/dev/null; do sleep 0.1; done; shift; exec /usr/bin/open \"$@\"", @"sh",
+        [NSString stringWithFormat:@"%d", NSProcessInfo.processInfo.processIdentifier], @"-n", nil];
+    if (!NSApp.isActive)
+        [arguments addObject:@"-g"];
+    [arguments addObject:NSBundle.mainBundle.bundlePath];
+    auto* own_arguments = NSProcessInfo.processInfo.arguments;
+    if (own_arguments.count > 1) {
+        [arguments addObject:@"--args"];
+        [arguments addObjectsFromArray:[own_arguments subarrayWithRange:NSMakeRange(1, own_arguments.count - 1)]];
+    }
+    auto* task = [[NSTask alloc] init];
+    task.executableURL = [NSURL fileURLWithPath:@"/bin/sh"];
+    task.arguments = arguments;
+    NSError* error = nil;
+    if (![task launchAndReturnError:&error])
+        NSLog(@"Spinne: Could not relaunch: %@", error);
+}
+
+// The Hub is gone, and with it every page: the app says so, and offers to start again, which brings the tabs back from
+// the session store, rather than vanishing.
+static void show_hub_lost_alert()
+{
+    static bool s_shown = false;
+    if (s_shown)
+        return;
+    s_shown = true;
+    auto* alert = [[NSAlert alloc] init];
+    alert.alertStyle = NSAlertStyleCritical;
+    alert.messageText = @"Spinne’s engine stopped";
+    alert.informativeText = @"Pages can no longer load or respond. Relaunch Spinne to get your tabs back.";
+    [alert addButtonWithTitle:@"Relaunch Spinne"];
+    [alert addButtonWithTitle:@"Quit"];
+    alert.window.identifier = @"hub-lost-alert";
+    auto response = [alert runModal];
+    [LBSession markCleanExit];
+    if (response == NSAlertFirstButtonReturn)
+        relaunch_after_exit();
+    Core::Process::terminate_immediately(1);
+}
+
 // What the Hub asks of the app's tabs goes to the tab opener, which the app sets.
 static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
 {
+    connection.on_hub_lost = [] {
+        // NB: Not inside the connection's own handling of its end.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            show_hub_lost_alert();
+        });
+    };
     connection.on_open_url_in_new_tab = [](URL::URL url, Optional<u64> source_view_id, Web::HTML::ActivateTab activate_tab, WebView::IsPrivate is_private) {
         if (!s_tab_opener)
             return;
