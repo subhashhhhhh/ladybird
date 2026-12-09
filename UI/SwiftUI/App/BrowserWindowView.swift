@@ -1060,6 +1060,11 @@ private struct SidebarTabList: View {
                             .onDrag { item.tab.map { TabDragItem.itemProvider(for: $0) } ?? NSItemProvider() }
                             .id(item.id)
                     }
+                    // NB: The room below a short list, where a drop lands at its end, is a view of its own: stretched by
+                    //     the frame below instead, the list gave a row's accessibility frame its height.
+                    Color.clear
+                        .frame(height: max(0, 96 - CGFloat(items.count) * Self.rowHeight))
+                        .accessibilityHidden(true)
                 }
                 .overlay(alignment: .topLeading) {
                     // Where a drag would put the tab.
