@@ -16,7 +16,11 @@ mod rust_panic;
 
 pub(crate) mod cow_column;
 pub(crate) mod cow_map;
+#[cfg(not(test))]
+pub mod encoding_declaration_prescan;
 pub mod encoding_detection;
+#[cfg(not(test))]
+pub mod encoding_sniffing;
 pub(crate) mod fork;
 pub(crate) mod fork_vec;
 #[cfg(test)]
@@ -24,6 +28,8 @@ mod gc_test_stubs;
 #[cfg(test)]
 mod gfx_test_stubs;
 pub(crate) mod heap_size;
+#[cfg(not(test))]
+pub mod incremental_document_parser;
 #[cfg(test)]
 mod url_test_stubs;
 pub(crate) use libcompositing_rust::fast_hash;
@@ -31,7 +37,7 @@ pub(crate) use libcompositing_rust::fast_hash;
 pub(crate) mod animations;
 pub(crate) mod css;
 pub mod dom;
-pub(crate) mod html;
+pub mod html;
 pub(crate) mod layout;
 pub(crate) mod mathml;
 pub(crate) mod paint_stage;
@@ -58,6 +64,7 @@ pub fn css_property_names() -> impl Iterator<Item = &'static str> {
         .iter()
         .map(|(name, _)| *name)
 }
+pub use css::canvas_values;
 pub use css::serialize::TextSink;
 pub use css::typed_om;
 pub use painting::svg_filter::build_canvas_filter;
@@ -85,6 +92,32 @@ pub fn parse_simple_color_utf16(source: &[u16]) -> Option<[u8; 4]> {
 /// rendering intent does. https://html.spec.whatwg.org/multipage/canvas.html#predefinedcolorspace
 pub fn srgb_color_in_predefined_color_space(color: [u8; 4], predefined_color_space: u8) -> [u8; 4] {
     css::color_resolution::srgb_color_in_predefined_color_space(color, predefined_color_space)
+}
+
+/// https://drafts.csswg.org/css-images-3/#default-sizing
+/// The concrete object size of an object with the natural width, height and aspect ratio (as raw CSSPixels values) and
+/// no specified size, against the default object size, in whole pixels.
+pub fn concrete_object_size_without_specified_size(
+    natural_width: Option<i32>,
+    natural_height: Option<i32>,
+    natural_aspect_ratio: Option<(i32, i32)>,
+    default_object_size: (i32, i32),
+) -> (i32, i32) {
+    use css::css_pixels::{CssPixelSize, CssPixels};
+    use layout::replaced_sizing::{Fraction, SizeWithAspectRatio, run_default_sizing_algorithm};
+    let natural = SizeWithAspectRatio {
+        width: natural_width.map(CssPixels::from_raw),
+        height: natural_height.map(CssPixels::from_raw),
+        aspect_ratio: natural_aspect_ratio.map(|(numerator, denominator)| {
+            Fraction::of(CssPixels::from_raw(numerator), CssPixels::from_raw(denominator))
+        }),
+    };
+    let default_object_size = CssPixelSize::new(
+        CssPixels::from_integer(i64::from(default_object_size.0)),
+        CssPixels::from_integer(i64::from(default_object_size.1)),
+    );
+    let size = run_default_sizing_algorithm(None, None, &natural, default_object_size);
+    (size.width.to_int(), size.height.to_int())
 }
 
 // NB: Only C++ calls into the HTML tokenizer and parser, so nothing in this crate names them. Linking the crate keeps

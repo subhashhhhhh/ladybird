@@ -55,7 +55,6 @@
 #include <LibWeb/HTML/HTMLSummaryElement.h>
 #include <LibWeb/HTML/HTMLTextAreaElement.h>
 #include <LibWeb/HTML/HTMLVideoElement.h>
-#include <LibWeb/HTML/ImageRequest.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
 #include <LibWeb/HTML/NavigableContainer.h>
@@ -1463,7 +1462,10 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
     document->update_layout(DOM::UpdateLayoutReason::EventHandlerHandleMouseWheel);
     Layout::Node* scroll_chain_start = nullptr;
     if (has_committed_root_box()) {
-        scroll_chain_start = validated_latched_wheel_event_target_layout_node(read, *document);
+        if (auto pointer_lock_target = this->pointer_lock_target())
+            scroll_chain_start = pointer_lock_target->layout_node(read);
+        if (!scroll_chain_start)
+            scroll_chain_start = validated_latched_wheel_event_target_layout_node(read, *document);
         if (!scroll_chain_start) {
             if (auto fresh_hit_test_target = target_for_mouse_position(visual_viewport_position); fresh_hit_test_target.has_value()) {
                 scroll_chain_start = fresh_hit_test_target->layout_node(read);
@@ -1475,6 +1477,8 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
     }
 
     auto device_position = m_navigable->page().css_to_device_point(visual_viewport_position);
+    auto scroll_chain = scroll_chain_start ? wheel_scroll_chain_from(*scroll_chain_start) : Vector<Web::AsyncScrollNodeStableID> {};
+    auto last_scroll_request_ids = m_navigable->note_wheel_step_let_through(scroll_chain);
     Compositing::WheelStepLetThrough step {
         .document_id = document->unique_id(),
         .wheel_gesture_mark = *wheel_gesture_mark,
@@ -1482,7 +1486,8 @@ EventResult EventHandler::handle_mousewheel(CSSPixelPoint visual_viewport_positi
         .delta_in_css_pixels = { static_cast<float>(wheel_delta_x), static_cast<float>(wheel_delta_y) },
         .wheel_delta_precision = wheel_delta_precision,
         .scroll_gesture_phase = scroll_gesture_phase,
-        .scroll_chain = scroll_chain_start ? wheel_scroll_chain_from(*scroll_chain_start) : Vector<Web::AsyncScrollNodeStableID> {},
+        .scroll_chain = move(scroll_chain),
+        .last_scroll_request_ids = move(last_scroll_request_ids),
     };
     auto answer = m_navigable->compositor_context().wheel_event_let_through(step, operation_tracking);
     record_input_routing(answer.routing_decision.value_or(InputRoutingDecision::NoAnswerFromCompositor), answer.routed_scroller, {}, InputTraceStage::CompositorForMainThread);
@@ -4531,7 +4536,7 @@ void EventHandler::show_context_menu(GC::Ref<DOM::Node> target, CSSPixelPoint vi
             link_navigation = HTML::prepare_navigation_from_document(*document, *link_url, link->hyperlink_referrer_policy());
 
         Optional<String> image_mime_type;
-        if (auto request = image_element->current_request().shared_resource_request())
+        if (auto request = image_element->current_shared_resource_request())
             image_mime_type = request->image_mime_type();
 
         auto navigation = HTML::prepare_navigation_from_document(image_element->document(), image_url.release_value(), ReferrerPolicy::ReferrerPolicy::EmptyString);

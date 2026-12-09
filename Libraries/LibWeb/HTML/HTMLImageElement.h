@@ -26,6 +26,18 @@
 
 namespace Web::HTML {
 
+class HTMLImageElement;
+// What decode() in Rust reads of an img element and its current request.
+struct ImageDecodeFacts {
+    bool node_document_is_fully_active;
+    bool has_lazy_load_resumption_steps;
+    bool has_shared_resource_request;
+    u8 state;
+    u32 serial;
+};
+extern "C" ImageDecodeFacts web_html_image_element_decode_facts(HTMLImageElement const&);
+extern "C" void web_html_image_element_wait_for_lazy_load(HTMLImageElement&, GC::Cell*);
+
 class HTMLImageElement final
     : public HTMLElement
     , public LazyLoadingElement<HTMLImageElement>
@@ -37,7 +49,7 @@ class HTMLImageElement final
 public:
     static double rust_image_step(DOM::Node*, DOM::RustFFI::ImageStep, size_t string, DOM::Node* other);
     static size_t rust_image_request_step(DOM::Node*, DOM::RustFFI::ImageRequestStep, void* request, size_t string, double number, DOM::Node* document);
-    static void rust_queue_image_continuation(DOM::Node*, DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const*);
+    static u64 rust_queue_image_continuation(DOM::Node*, DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const*);
 
     virtual ~HTMLImageElement() override;
 
@@ -85,9 +97,6 @@ public:
     // https://html.spec.whatwg.org/multipage/embedded-content.html#dom-img-currentsrc
     Utf16String current_src() const;
 
-    // https://html.spec.whatwg.org/multipage/embedded-content.html#dom-img-decode
-    void decode(GC::Ref<WebIDL::Promise>) const;
-
     GC::Ptr<HTMLMapElement> associated_map_element();
 
     // The first img element in tree order that uses the image map the area element `area` belongs to, and matches the
@@ -95,13 +104,8 @@ public:
     static GC::Ptr<HTMLImageElement> first_associated_with_area(HTMLElement const& area, Function<bool(HTMLImageElement&)> const& predicate);
     static void repaint_images_associated_with_area(HTMLElement const& area);
 
-    virtual Optional<ARIA::Role> default_role() const override;
-
     // https://html.spec.whatwg.org/multipage/images.html#update-the-image-data
     void update_the_image_data(bool restart_the_animations = false, bool maybe_omit_events = false);
-
-    // https://html.spec.whatwg.org/multipage/rendering.html#restart-the-animation
-    void restart_the_animation();
 
     // NB: The next update of the image data presents this resource instead of fetching the image.
     void set_resource_from_navigation_response(GC::Ref<SharedResourceRequest>);
@@ -110,11 +114,10 @@ public:
     DOM::Element const& dimension_attribute_source() const;
     void set_dimension_attribute_source(DOM::Element const*);
 
-    ImageRequest& current_request() { return *m_current_request; }
-    ImageRequest const& current_request() const { return *m_current_request; }
-
-    // https://html.spec.whatwg.org/multipage/images.html#upgrade-the-pending-request-to-the-current-request
-    void upgrade_pending_request_to_current_request();
+    // https://html.spec.whatwg.org/multipage/images.html#img-req-state
+    // The state of the current request, an IMAGE_REQUEST_STATE_*.
+    u8 current_request_state() const { return current_request().state; }
+    GC::Ptr<SharedResourceRequest> current_shared_resource_request() const;
 
     // https://html.spec.whatwg.org/multipage/embedded-content.html#allows-auto-sizes
     bool allows_auto_sizes() const;
@@ -136,7 +139,12 @@ public:
     virtual void visit_edges(Cell::Visitor&) override;
 
 private:
-    void associated_image_request_became_completely_available(ImageRequest const&);
+    friend ImageDecodeFacts web_html_image_element_decode_facts(HTMLImageElement const&);
+    friend void web_html_image_element_wait_for_lazy_load(HTMLImageElement&, GC::Cell*);
+
+    // What libweb_rust keeps of the current request, an initial one before the img element has its current request.
+    DOM::RustFFI::ImageRequestFacts const& current_request() const;
+    bool current_request_is_available() const;
 
     CSSPixelSize density_corrected_natural_width_and_height() const;
     struct Dimensions {
@@ -170,13 +178,10 @@ private:
         Superseded,
     };
     void settle_decodes_waiting_for_lazy_load(LazyLoadOutcome);
-    void retire_lazy_load_continuation();
-    bool use_available_image(DOM::RustFFI::ImageRequestStep, Utf16String const& url_string, float pixel_density);
     GC::Ref<GC::Function<void()>> continuation(DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const&);
-    void await_the_fetch(DOM::RustFFI::ImageContinuationState const&);
+    u64 await_the_fetch(DOM::RustFFI::ImageContinuationState const&);
     NonnullRefPtr<Fetch::Infrastructure::Request> create_image_fetch_request(DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const&);
     CORSSettingAttribute cors_setting() const { return static_cast<CORSSettingAttribute>(m_image_core.cors_setting); }
-    void stop_delaying_the_load_event_for_aborted_requests();
     void update_image_document_zoom();
 
     void create_alt_text_shadow_tree();
@@ -198,12 +203,7 @@ private:
     // NB: Parsing a sizes attribute records this through a const img, so it is mutable.
     mutable Optional<CSSPixels> m_last_auto_sizes_width;
 
-    // https://html.spec.whatwg.org/multipage/images.html#current-request
     GC::Ptr<SharedResourceRequest> m_resource_from_navigation_response;
-    GC::Ptr<ImageRequest> m_current_request;
-
-    // https://html.spec.whatwg.org/multipage/images.html#pending-request
-    GC::Ptr<ImageRequest> m_pending_request;
 
     GC::Ptr<DOM::Text> m_alt_text_node;
     // The box kind last published for the image, which its box was built with unless it is marked to be built again.
@@ -218,8 +218,9 @@ private:
     // Each img element has a dimension attribute source, which must initially be the img element itself.
     GC::Ptr<DOM::Element const> m_dimension_attribute_source;
 
-    // NB: decode() calls on a deferred lazy image, which wait until its lazy load resumption steps run.
-    Vector<GC::Ref<GC::Function<void(LazyLoadOutcome)>>> m_decodes_waiting_for_lazy_load;
+    // NB: decode() calls on a deferred lazy image, which wait until its lazy load resumption steps run. Each is a cell
+    //     of the Rust bindings, see Bindings/Rust/src/html/html_image_element.rs.
+    Vector<GC::Ref<GC::Cell>> m_decodes_waiting_for_lazy_load;
 
     GC::Ptr<HTMLMapElement> m_cached_associated_map_element;
     Optional<u64> m_cached_associated_map_element_dom_tree_version;

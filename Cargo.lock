@@ -2305,6 +2305,7 @@ dependencies = [
  "libgc_api",
  "libgfx_rust",
  "libipc_rust",
+ "libtextcodec_rust",
  "liburl_rust",
  "libweb_html_tokenizer",
  "libwebcommon_rust",
@@ -4120,6 +4121,16 @@ dependencies = [
  "indexmap",
  "wasm-encoder",
  "wasmparser",
+]
+
+[[package]]
+name = "wasm_callback_test"
+version = "0.1.0"
+dependencies = [
+ "ak",
+ "ladybird_allocator",
+ "libwasm_engine",
+ "rustc-demangle",
 ]
 
 [[package]]

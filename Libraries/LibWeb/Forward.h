@@ -64,7 +64,7 @@ class Page;
 class PageClient;
 class Resource;
 class ResourceLoader;
-class XMLDocumentBuilder;
+class XMLParser;
 
 enum class InvalidateDisplayList;
 enum class TraversalDecision;
@@ -601,6 +601,12 @@ class DOMRectReadOnly;
 
 }
 
+namespace Web::HTML::Parser {
+
+struct EndState;
+
+}
+
 namespace Web::HTML {
 
 enum class CheckIfUnloadingIsCanceledResult;
@@ -688,8 +694,6 @@ class HTMLOutputElement;
 class HTMLParagraphElement;
 class HTMLParamElement;
 class HTMLParser;
-class HTMLParserEndState;
-class SpeculativeHTMLParser;
 class HTMLPictureElement;
 class HTMLPreElement;
 class HTMLProgressElement;
@@ -718,9 +722,6 @@ class HTMLUnknownElement;
 class HTMLVideoElement;
 class ImageBitmap;
 class ImageBitmapRenderingContext;
-class ImageData;
-class ImageRequest;
-class ListOfAvailableImages;
 class LocalNavigable;
 class LocalTraversableNavigable;
 class Location;
@@ -736,7 +737,6 @@ struct NavigationAPIMethodTracker;
 class NavigationObserver;
 class Navigator;
 class OffscreenCanvas;
-class OffscreenCanvasRenderingContext2D;
 class PluginArray;
 class PreloadEntry;
 struct PreloadKey;
@@ -773,7 +773,6 @@ class WorkletGlobalScope;
 class WorkerLocation;
 class WorkerNavigator;
 
-using CanvasColorType = Bindings::CanvasColorType;
 using CanvasDirection = Bindings::CanvasDirection;
 using CanvasLineCap = Bindings::CanvasLineCap;
 using CanvasLineJoin = Bindings::CanvasLineJoin;
@@ -1010,7 +1009,6 @@ class SVGAnimationElement;
 class SVGCircleElement;
 class SVGClipPathElement;
 class SVGComponentTransferFunctionElement;
-class SVGDecodedImageData;
 class SVGDefsElement;
 class SVGDescElement;
 class SVGElement;
@@ -1105,7 +1103,6 @@ class PeriodicWave;
 
 namespace Web::WebGL {
 
-struct ContextAttributes;
 class WebGL2RenderingContext;
 class WebGLRenderingContext;
 class WebGLRenderingContextBase;

@@ -3117,6 +3117,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         "ToggleAttributeForce".to_string(),
         "LocatedNamespace".to_string(),
         "LocatedNamespaceKind".to_string(),
+        "DecodedImageKind".to_string(),
+        "DecodedImageDataFacts".to_string(),
+        "VectorSizing".to_string(),
+        "VectorNaturalSize".to_string(),
+        "VectorImagePaint".to_string(),
+        "DocumentStateChange".to_string(),
+        "AnimatedImageFactsForTesting".to_string(),
     ];
     for (rust_name, cpp_name) in [
         ("NodeCell", "Web::DOM::Node"),
@@ -3260,6 +3267,9 @@ fn main() -> Result<(), Box<dyn Error>> {
             manifest_dir.join("src/html/constraint_validation.rs"),
             manifest_dir.join("src/html/html_element.rs"),
             manifest_dir.join("src/html/autocomplete.rs"),
+            manifest_dir.join("src/html/available_images.rs"),
+            manifest_dir.join("src/html/bitmap_image.rs"),
+            manifest_dir.join("src/html/decoded_image.rs"),
             manifest_dir.join("src/html/inner_text.rs"),
             manifest_dir.join("src/html/microsyntaxes.rs"),
             manifest_dir.join("src/html/text_directive.rs"),
@@ -3821,10 +3831,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     let mut html_config = base_config.clone();
     html_config.namespaces = Some(vec!["Web".to_string(), "HTML".to_string(), "Parser".to_string()]);
     html_config.export.include = [
-        "rust_detect_encoding",
-        "rust_html_extract_character_encoding_from_meta_element",
+        "RustFfiEncodingSniffingInput",
+        "rust_html_run_encoding_sniffing_algorithm",
         "rust_html_get_an_xml_encoding",
-        "rust_html_prescan_for_utf16_xml_declaration",
         "rust_html_run_prescan_byte_stream_algorithm",
         "rust_html_run_bom_sniff",
     ]
@@ -3833,7 +3842,10 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     generate_ffi_header(
         html_config,
-        &[manifest_dir.join("src/encoding_detection.rs")],
+        &[
+            manifest_dir.join("src/encoding_detection.rs"),
+            manifest_dir.join("src/encoding_sniffing.rs"),
+        ],
         &out_dir,
         Path::new("HTML/Parser/RustFFI.h"),
     );

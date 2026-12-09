@@ -367,15 +367,11 @@ pub(crate) fn show(main_thread: &mut MainThread<'_>, this: NodeRef) -> Result<()
         .set(focused_element.map(NodeRef::pointer));
 
     // 8. Let document be this's node document.
-    // 9. Let hideUntil be the result of running topmost popover ancestor given this, document's showing hint popover
-    //    list, null, and false.
-    // 10. If hideUntil is null, then set hideUntil to the result of running topmost popover ancestor given this,
-    //     document's showing auto popover list, null, and false.
-    // 11. If hideUntil is null, then set hideUntil to document.
-    // 12. Run hide all popovers until given hideUntil, false, and true.
-    popover::hide_all_popovers_until_topmost_popover_ancestor(main_thread, this);
+    // 9. Let hideUntil be the result of running topmost popover ancestor given this, null, and false.
+    // 10. Run hide popovers until given document, hideUntil, false, and true.
+    popover::hide_popovers_until_topmost_popover_ancestor(main_thread, this);
 
-    // 13. Run the dialog focusing steps given this.
+    // 11. Run the dialog focusing steps given this.
     focus::run_dialog_focusing_steps(main_thread, this);
 
     Ok(())
@@ -475,15 +471,11 @@ fn show_a_modal_dialog(
         .set(focused_element.map(NodeRef::pointer));
 
     // 17. Let document be subject's node document.
-    // 18. Let hideUntil be the result of running topmost popover ancestor given subject, document's showing hint
-    //     popover list, null, and false.
-    // 19. If hideUntil is null, then set hideUntil to the result of running topmost popover ancestor given subject,
-    //     document's showing auto popover list, null, and false.
-    // 20. If hideUntil is null, then set hideUntil to document.
-    // 21. Run hide all popovers until given hideUntil, false, and true.
-    popover::hide_all_popovers_until_topmost_popover_ancestor(main_thread, subject);
+    // 18. Let hideUntil be the result of running topmost popover ancestor given subject, null, and false.
+    // 19. Run hide popovers until given document, hideUntil, false, and true.
+    popover::hide_popovers_until_topmost_popover_ancestor(main_thread, subject);
 
-    // 22. Run the dialog focusing steps given subject.
+    // 20. Run the dialog focusing steps given subject.
     focus::run_dialog_focusing_steps(main_thread, subject);
 
     Ok(())
@@ -560,6 +552,25 @@ pub(crate) fn set_return_value(this: NodeRef, value: ak::Utf16String) {
     // SAFETY: Nothing borrows the return value across a change to it.
     let old_value = unsafe { core::ptr::replace(dialog_core(&this).return_value.get(), value) };
     drop(old_value);
+}
+
+/// https://html.spec.whatwg.org/multipage/interactive-elements.html#dom-dialog-closedby
+pub(crate) fn closed_by(main_thread: &MainThread<'_>, this: NodeRef) -> ak::Utf16String {
+    // The closedBy getter steps are to return the keyword corresponding to the computed closed-by state given this.
+    let keyword = match computed_closed_by_state(main_thread, this) {
+        ClosedByState::Any => "any",
+        ClosedByState::CloseRequest => "closerequest",
+        ClosedByState::None => "none",
+    };
+    ak::Utf16String::from_ascii(keyword.as_bytes())
+}
+
+/// https://html.spec.whatwg.org/multipage/interactive-elements.html#dom-dialog-closedby
+/// https://html.spec.whatwg.org/multipage/common-dom-interfaces.html#xattr-reflectsetter
+pub(crate) fn set_closed_by(main_thread: &mut MainThread<'_>, this: NodeRef, value: ak::Utf16String) {
+    // NB: closedBy is [ReflectSetter], whose setter steps set the closedby content attribute to the given value.
+    let local_name = ak::Utf16FlyString::from_utf8("closedby");
+    set_an_attribute_value(main_thread, this, local_name.raw_identity(), value, 0, 0);
 }
 
 /// https://html.spec.whatwg.org/multipage/interactive-elements.html#close-the-dialog

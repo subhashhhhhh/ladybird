@@ -31,7 +31,6 @@
 #include <LibWeb/HTML/Focus.h>
 #include <LibWeb/HTML/FormAssociatedElement.h>
 #include <LibWeb/HTML/HTMLMediaElement.h>
-#include <LibWeb/HTML/ListOfAvailableImages.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
 #include <LibWeb/HTML/NavigableContainer.h>
 #include <LibWeb/HTML/Scripting/Agent.h>
@@ -1141,6 +1140,19 @@ void EventLoop::update_the_rendering()
         document->update_animations_and_send_events(relative_frame_timestamp_for(*document));
     };
 
+    // AD-HOC: The documents of SVG images aren't in docs, but their animations run as the rendering updates. Running
+    //         animations keep asking for frames, so only the documents that asked since the last update need it.
+    if (!m_decoded_svg_documents_that_requested_frames.is_empty()) {
+        GC::RootVector<GC::Ref<DOM::Document>> decoded_svg_documents;
+        for (auto* document : m_decoded_svg_documents_that_requested_frames)
+            decoded_svg_documents.append(*document);
+        m_decoded_svg_documents_that_requested_frames.clear();
+        for (auto& document : decoded_svg_documents) {
+            SVG::ScopedSVGImageDocument scope { *document, SVG::ScopedSVGImageDocument::FrameRequests::RouteToCurrentImage };
+            document->update_animations_and_send_events(relative_frame_timestamp_for(*document));
+        }
+    }
+
     // AD-HOC: Marquee elements move their contents in each rendering update, as animations do.
     for (auto& document : docs)
         document->run_marquee_frames(relative_frame_timestamp_for(*document));
@@ -2018,7 +2030,7 @@ void EventLoop::add_stats(JsonObject& values) const
         // NB: Unless script still holds its objects, a destroyed document that survives a collection is leaked.
         if (document->has_been_destroyed())
             ++destroyed_documents;
-        available_images += document->list_of_available_images().size();
+        available_images += DOM::RustFFI::rust_html_available_images_count(&document->list_of_available_images());
         shared_image_requests += document->shared_resource_requests().size();
         style_sheets += document->style_scope().style_sheets().size();
         font_faces += document->fonts()->set_size();
@@ -2040,6 +2052,13 @@ void EventLoop::unregister_document(Badge<DOM::Document>, DOM::Document& documen
     // This runs from the document's finalizer, so the GC may already have cleared our weak pointer to it, as well as to
     // any other document dying in the same collection.
     m_documents.remove_all_matching([&](auto const& entry) { return !entry || entry.ptr().ptr() == &document; });
+    m_decoded_svg_documents_that_requested_frames.remove(&document);
+}
+
+void EventLoop::decoded_svg_document_with_animations_did_request_frame(DOM::Document& document)
+{
+    VERIFY(document.is_decoded_svg());
+    m_decoded_svg_documents_that_requested_frames.set(&document);
 }
 
 void EventLoop::document_navigable_did_change(Badge<DOM::Document>)
