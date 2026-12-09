@@ -293,7 +293,7 @@ section "2. Importing Zen"
 h0="$(history_count)"
 do_import "Zen — default-release" on on
 r="$(result)"
-expect "zen-counts" "result: '$r'" bash -c "[[ \$0 == *'4 bookmarks'* && \$0 == *'5 pages'* && \$0 == *'Zen — default-release'* ]]" "$r"
+expect "zen-counts" "result: '$r'" bash -c "[[ \$0 == *'4 bookmarks'* && \$0 == *'4 pages'* && \$0 == *'Zen — default-release'* ]]" "$r"
 expect "zen-gets-its-folder" "folders: $(imported_folders)" bash -c "[[ \$0 == *'Imported from Zen — default-release/'* ]]" "$(imported_folders)"
 # Its 5 visits are 4 distinct pages.
 expect "zen-history-lands" "pages $h0 then $(history_count)" test "$(( $(history_count) - h0 ))" -ge 4
@@ -303,7 +303,7 @@ section "3. Importing Ardia"
 h1="$(history_count)"
 do_import "Ardia" on on
 r="$(result)"
-expect "ardia-counts" "result: '$r'" bash -c "[[ \$0 == *'5 bookmarks'* && \$0 == *'2,504 pages'* && \$0 == *Ardia* ]]" "$r"
+expect "ardia-counts" "result: '$r'" bash -c "[[ \$0 == *'5 bookmarks'* && \$0 == *'2,503 pages'* && \$0 == *Ardia* ]]" "$r"
 expect "ardia-gets-its-folder" "folders: $(imported_folders)" bash -c "[[ \$0 == *'Imported from Ardia/'* ]]" "$(imported_folders)"
 expect "ardia-history-lands" "pages $h1 then $(history_count)" test "$(( $(history_count) - h1 ))" -ge 2500
 expect "the-newest-ardia-page-is-there" "no https://newest.example/ in history" history_has "https://newest.example/"

@@ -290,7 +290,8 @@ section "2. Importing Chrome — Personal"
 h0="$(history_count)"
 do_import "Chrome — Personal" on on
 r="$(result)"
-expect "the-result-counts-them" "result: '$r'" bash -c "[[ \$0 == *'5 bookmarks'* && \$0 == *'2,504 pages'* && \$0 == *'Chrome — Personal'* ]]" "$r"
+# Pages kept: Chrome's 2,504 rows hold one the history doesn't keep, and Firefox's 5 visits are 4 pages.
+expect "the-result-counts-them" "result: '$r'" bash -c "[[ \$0 == *'5 bookmarks'* && \$0 == *'2,503 pages'* && \$0 == *'Chrome — Personal'* ]]" "$r"
 expect "bookmarks-go-into-one-folder-at-the-end" "folders: $(imported_folders); top level: $(marks | grep -v '^ ' | paste -sd '|' -)" \
     bash -c "[[ \$0 == 'Imported from Chrome — Personal/' ]]" "$(marks | grep -v '^ ' | tail -1)"
 m="$(marks)"
@@ -320,7 +321,7 @@ section "4. The other sources"
 
 do_import "Firefox" on on
 r="$(result)"
-expect "firefox-counts" "result: '$r'" bash -c "[[ \$0 == *'4 bookmarks'* && \$0 == *'5 pages'* ]]" "$r"
+expect "firefox-counts" "result: '$r'" bash -c "[[ \$0 == *'4 bookmarks'* && \$0 == *'4 pages'* ]]" "$r"
 do_import "Safari" on on
 r="$(result)"
 expect "safari-counts" "result: '$r'" bash -c "[[ \$0 == *'3 bookmarks'* && \$0 == *'3 pages'* ]]" "$r"

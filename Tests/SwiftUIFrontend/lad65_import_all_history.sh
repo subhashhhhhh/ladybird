@@ -316,7 +316,7 @@ r="$(result)"
 echo "       took ${ELAPSED}s; the slowest AX answer during it ${SLOWEST}ms"
 expect "zen-imports-every-page" "result: '$r'; pages $h0 then $(history_count), source has $Z_ALL" test "$(( $(history_count) - h0 ))" -ge "$((N))"
 # The number follows the Mac's own grouping (1,50,005 in India, 150,005 elsewhere), so compare its digits.
-expect "zen-says-how-many" "result: '$r'" bash -c "[[ \$(tr -d ',. \u00a0' <<<\"\$0\") == *150005pages* ]]" "$r"
+expect "zen-says-how-many" "result: '$r'" bash -c "[[ \$(tr -cd '0-9' <<<\"\$0\") == 150004 && \$0 == *'pages of history'* ]]" "$r"
 expect "zen-in-under-2-minutes" "took ${ELAPSED}s" test "$ELAPSED" -lt 120
 expect "the-app-answers-while-importing" "slowest AX answer ${SLOWEST}ms" test "${SLOWEST:-99999}" -lt 2000
 expect "the-oldest-zen-page-is-there" "no https://zen-$N.example/page" history_has "https://zen-$N.example/page"
