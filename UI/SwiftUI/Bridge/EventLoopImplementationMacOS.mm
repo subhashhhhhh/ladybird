@@ -392,7 +392,9 @@ static void socket_notifier(CFSocketRef socket, CFSocketCallBackType notificatio
 
     // This manual process of enabling the callbacks also seems to require waking the event loop,
     // otherwise it hangs indefinitely in any ongoing pump(PumpMode::WaitForEvents) invocation.
-    post_application_event();
+    // NB: Only a pump() that waits needs waking. With none, as while AppKit tracks a menu or a resize, an event posted
+    //     here would only stay in AppKit's queue, one per activation, for whoever pumps next.
+    end_pump_wait_after_callback();
 }
 
 void EventLoopManagerMacOS::register_notifier(Core::Notifier& notifier)
