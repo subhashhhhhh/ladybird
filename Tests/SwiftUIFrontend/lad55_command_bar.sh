@@ -676,6 +676,7 @@ for _ in $(seq 1 20); do f="$(find "$PROFILE7" -name CommandBarLearning.json 2>/
 expect "learning-is-saved-in-the-profile" "no CommandBarLearning.json under $PROFILE7" test -s "$LJ"
 expect "a-pick-counts-one" "file: $(cat "$LJ" 2>/dev/null)" is 1 learned duplicate
 open_new; bar_type "show"
+until_ 3 bash -c "'$D' $P labels command-bar-row 2>/dev/null | grep -q ."; sleep 0.4
 shown_cmds="$(bar_rows | grep -c '^command|')"
 first_cmd="$(bar_rows | grep '^command|' | head -1 | cut -d'|' -f2)"
 before="$(learned_values)"
