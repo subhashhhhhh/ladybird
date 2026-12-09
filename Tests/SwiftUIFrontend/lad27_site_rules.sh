@@ -246,7 +246,7 @@ row_act() { local n; n="$("$D" "$P" read-all tab-row 2>/dev/null | grep -n -x -F
 in_space() { go_space "$1" >/dev/null 2>&1; "$D" "$P" read-all tab-row 2>/dev/null | grep -q -x -F -- "$2"; }  # space, row title
 rules() { sj 'sorted((r.get("site"), r.get("spaceName"), bool(r.get("container"))) for r in j.get("siteRules", []))'; }
 rule_sites() { sj '" ".join(sorted(r.get("site", "") for r in j.get("siteRules", [])))'; }
-editor_rules() { "$D" "$P" labels space-site-rule 2>/dev/null | sed 's/, Remove .*//' | paste -sd '|' -; }
+editor_rules() { "$D" "$P" labels space-site-rule 2>/dev/null | paste -sd '|' -; }  # each rule is labelled just its site
 cget() { grep "^/event?kind=cget&who=$1&" "$WORK/requests.log" | tail -1; }
 cookie_of() { cget "$1" | sed -E 's/.*[?&]cookie=([^&]*).*/\1/'; }
 
@@ -345,9 +345,11 @@ space_act Work "Edit Space"; editor_open
 "$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
 expect "done-saves-them" "sites: $(rule_sites)" until_ 3 is "127.0.0.1 example.test localhost" rule_sites
 space_act Work "Edit Space"; editor_open
-n="$("$D" "$P" labels space-site-rule | sed 's/, Remove .*//' | grep -n -x 'example.test' | head -1 | cut -d: -f1)"
-# The remove button is merged into the rule's element, as its action "Remove <site>" (no element of its own).
-"$D" "$P" nth space-site-rule "${n:-99}" act "Remove example.test" >/dev/null 2>&1; sleep 0.3
+n="$("$D" "$P" labels space-site-rule | grep -n -x 'example.test' | head -1 | cut -d: -f1)"
+expect "each-rule-has-its-own-remove-button" "rules $("$D" "$P" count space-site-rule 2>&1), remove buttons $("$D" "$P" count space-site-rule-remove-button 2>&1)" \
+    bash -c "[[ \$('$D' $P count space-site-rule) -ge 1 && \$('$D' $P count space-site-rule) == \$('$D' $P count space-site-rule-remove-button) ]]"
+expect "labelled-remove-site" "labels: $("$D" "$P" labels space-site-rule-remove-button 2>/dev/null | paste -sd '|' -)" bash -c "'$D' $P labels space-site-rule-remove-button | grep -q -x 'Remove example.test'"
+"$D" "$P" nth space-site-rule-remove-button "${n:-99}" press >/dev/null 2>&1; sleep 0.3
 "$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
 expect "remove-then-done-drops-it" "sites: $(rule_sites)" until_ 3 is "127.0.0.1 localhost" rule_sites
 
