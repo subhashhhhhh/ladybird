@@ -150,6 +150,9 @@ using WebView::ContextMenuKind;
 using WebView::ContextMenuMediaAction;
 using WebView::ContextMenuRequest;
 
+// NB: A block captures a C++ reference as the reference, not as a copy of what it refers to, so an item's block that
+//     used a reference parameter read the request after it was gone, when the item was chosen: "Open Link in New
+//     Tab" sent the Hub a URL it couldn't parse, and the Hub dropped the app. Each block here captures copies.
 static NSMenuItem* add_item(NSMenu* menu, NSString* title, void (^block)(void), BOOL enabled = YES)
 {
     auto* action = [[LBContextMenuAction alloc] initWithBlock:block];
@@ -192,7 +195,7 @@ static void add_copy_url_item(NSMenu* menu, NSString* title, URL::URL const& url
 
 // A URL from the menu is the page's, a link's or an image's, so it's navigated to from the page, unless the user
 // selected it as text.
-static void add_open_in_new_tab_item(NSMenu* menu, u64 view_id, NSString* title, URL::URL const& url, Optional<Web::HTML::PreparedNavigationDescriptor> const& navigation)
+static void add_open_in_new_tab_item(NSMenu* menu, u64 view_id, NSString* title, URL::URL url, Optional<Web::HTML::PreparedNavigationDescriptor> navigation)
 {
     add_item(menu, title, ^{
         auto* connection = hub();
@@ -205,7 +208,7 @@ static void add_open_in_new_tab_item(NSMenu* menu, u64 view_id, NSString* title,
     });
 }
 
-static void add_open_url_items(NSMenu* menu, u64 view_id, bool is_private, URL::URL const& url, Optional<Web::HTML::PreparedNavigationDescriptor> const& navigation)
+static void add_open_url_items(NSMenu* menu, u64 view_id, bool is_private, URL::URL url, Optional<Web::HTML::PreparedNavigationDescriptor> navigation)
 {
     add_open_in_new_tab_item(menu, view_id, @"Open Link in New Tab", url, navigation);
     if (!is_private) {
@@ -234,7 +237,7 @@ static void add_open_url_items(NSMenu* menu, u64 view_id, bool is_private, URL::
     });
 }
 
-static void add_download_item(NSMenu* menu, u64 view_id, NSString* title, URL::URL const& url, bool prompt_for_path, Optional<String> image_mime_type = {})
+static void add_download_item(NSMenu* menu, u64 view_id, NSString* title, URL::URL url, bool prompt_for_path, Optional<String> image_mime_type = {})
 {
     add_item(menu, title, ^{
         if (auto* connection = hub())
@@ -411,7 +414,7 @@ static NSMenu* create_selected_text_link_menu(u64 view_id, bool is_private, Cont
 static NSMenu* create_image_menu(u64 view_id, bool is_private, ContextMenuRequest const& request)
 {
     auto* menu = [[NSMenu alloc] initWithTitle:@"Image"];
-    auto const& navigation = *request.navigation;
+    auto navigation = *request.navigation;
     if (request.link_navigation.has_value()) {
         add_link_items(menu, view_id, is_private, *request.link_navigation);
         add_separator(menu);
