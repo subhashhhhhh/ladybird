@@ -648,6 +648,7 @@ static void log_windows(NSString* message)
         view->on_accessibility_focus_change = nullptr;
         // A tab that goes to the background lets go of the pointer.
         if (_pointerLocked) {
+            log_windows(@"pointer lock let go: the tab went to the background");
             [self pointerLockDidChange:NO];
             [_tab exitPointerLock];
         }
@@ -1408,6 +1409,7 @@ static NSString* plain_string(id string)
         return;
     // Only the window in front, with the keyboard, can hold the pointer.
     if (locked && !self.window.isKeyWindow) {
+        log_windows(@"pointer lock refused: the window hasn't the keyboard");
         [_tab exitPointerLock];
         return;
     }
@@ -1441,6 +1443,7 @@ static NSString* plain_string(id string)
 {
     if (!_pointerLocked)
         return;
+    log_windows(@"pointer lock let go: the window lost the keyboard");
     [self pointerLockDidChange:NO];
     [_tab exitPointerLock];
 }

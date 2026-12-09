@@ -1153,6 +1153,8 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         LBTab* strong_self = weak_self;
         if (!strong_self)
             return;
+        if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogWindows"])
+            fprintf(stderr, "Windows: the engine says the pointer is %s\n", locked ? "locked" : "let go");
         strong_self->_pointerLockHost = locked ? (host.is_empty() ? @"This page" : WebView::string_to_ns_string(host)) : nil;
         [strong_self.pageView pointerLockDidChange:locked];
         if (strong_self.onPointerLockChange)
@@ -1607,6 +1609,8 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
 
 - (void)exitPointerLock
 {
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogWindows"])
+        fprintf(stderr, "Windows: the UI tells the engine to let the pointer go\n");
     if (_view && _pointerLockHost)
         _view->exit_pointer_lock();
 }
