@@ -393,7 +393,7 @@ expect "next-tab-with-two" "rows: $(shown_rows)" until_ 3 bash -c "'$D' $P label
 close_bar
 go_space Personal
 
-# A separate Space: tabs can't move into it.
+# A separate Space: moving a tab into it reopens the tab there, after asking (LAD-54).
 "$D" "$P" press new-space-button >/dev/null 2>&1; editor_open
 "$D" "$P" type space-name-field "Apart" >/dev/null 2>&1
 "$D" "$P" press space-keeps-sites-apart-toggle >/dev/null 2>&1; sleep 0.3
@@ -403,7 +403,7 @@ submit "$B/a.html?apart" >/dev/null 2>&1; sleep 1
 go_space Personal
 open_new; bar_type "apart"
 expect "offers-switch-to-a-separate-space" "rows: $(shown_rows)" until_ 3 has_row '^command\|Switch to Space Apart\|'
-expect "but-no-move-into-it" "rows: $(shown_rows)" bash -c "! '$D' $P labels command-bar-row | grep -q -x 'Move Tab to Apart'"
+expect "move-into-it-asks-first" "rows: $(shown_rows)" bash -c "'$D' $P labels command-bar-row | grep -q -x 'Move Tab to Apart…' && ! '$D' $P labels command-bar-row | grep -q -x 'Move Tab to Apart'"
 close_bar
 
 # A new tab from the bar opens in the active Space's container.
@@ -415,6 +415,32 @@ open_new; "$D" "$P" submit command-bar-field "$L/c/get.html?personal" >/dev/null
 until_ 15 bash -c "grep -q '^/event?kind=cget&who=personal' '$WORK/requests.log'"
 leak="$(grep '^/event?kind=cget' "$WORK/requests.log" | grep 'personal' | grep -c 'apart')"
 expect "a-new-tab-from-the-bar-stays-in-its-space" "personal tab saw apart's data $leak times: $(grep '^/event?kind=cget' "$WORK/requests.log" | tail -2)" test "${leak:-0}" -eq 0
+
+# Moving a tab into Apart: it asks; Cancel leaves it; Reopen closes it here and opens its URL at the end of Apart's
+# list, in Apart's container, without switching Space.
+typed_here() { open_new; "$D" "$P" submit command-bar-field "$1" >/dev/null 2>&1; bar_shut; }
+typed_here "$L/c/get.html?moved"
+until_ 15 bash -c "grep -q '^/event?kind=cget&who=moved&' '$WORK/requests.log'"
+pm="$(rows)"; am_before="$(grep -c '^/event?kind=cget&who=moved&' "$WORK/requests.log")"
+open_new; bar_type "move apart"
+choose '^command\|Move Tab to Apart…\|'
+expect "it-asks" "no container-move-confirm-button" until_ 5 has container-move-confirm-button
+expect "naming-the-space" "alert: $("$D" "$P" dump 2>/dev/null | grep -o 'Reopen the tab in[^"]*' | head -1)" bash -c "'$D' $P dump | grep -q 'Reopen the tab in “Apart”?'"
+"$D" "$P" press container-move-cancel-button >/dev/null 2>&1
+expect "cancel-closes-the-alert" "container-move-confirm-button still there" until_ 5 bash -c "! '$D' $P exists container-move-confirm-button"
+expect "and-leaves-the-tab" "rows $pm then $(rows); $(show)" bash -c "[[ \$('$D' $P count tab-row) == $pm ]] && '$D' $P read-all tab-row | grep -q -x 'Container get'"
+open_new; bar_type "move apart"
+choose '^command\|Move Tab to Apart…\|'
+until_ 5 has container-move-confirm-button
+"$D" "$P" press container-move-confirm-button >/dev/null 2>&1
+expect "reopen-closes-it-here" "rows $pm then $(rows)" until_ 5 is "$((pm - 1))" rows
+expect "the-window-stays-on-its-space" "active '$(active)'" is Personal active
+until_ 15 bash -c "[[ \$(grep -c '^/event?kind=cget&who=moved&' '$WORK/requests.log') -gt $am_before ]]"
+mc="$(grep '^/event?kind=cget&who=moved&' "$WORK/requests.log" | tail -1 | sed -E 's/.*[?&]cookie=([^&]*).*/\1/')"
+expect "it-reopens-in-the-target-container" "reopened tab saw cookie '$mc'" test "$mc" == apart
+go_space Apart
+expect "at-the-end-of-aparts-list" "Apart rows: $(row_titles)" bash -c "[[ \$('$D' $P read-all tab-row | tail -1) == 'Container get' ]]"
+go_space Personal
 
 section "6. The omnibox"
 
