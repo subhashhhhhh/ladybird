@@ -295,7 +295,15 @@ else
     read -r _ _ ww wh <<<"$("$D" "$P" window-frame)"
     wid="$("$Wp" "$P" | awk -v w="$ww" -v h="$wh" '$1 == w && $2 == h {print $3; exit}')"
     region() { local wx wy px py pw ph; read -r wx wy _ _ <<<"$("$D" "$P" window-frame)"; read -r px py pw ph <<<"$(frame page-view)"; echo "$((px - wx + 20)) $((py - wy + 80)) 400 120"; }
-    reds() { screencapture -x -o -l"$wid" "$WORK/s.png" 2>/dev/null; IMAGEPROBE_REGION="$(region)" "$I" "$WORK/s.png" count 230 30 30 70 2>/dev/null; rm -f "$WORK/s.png"; }
+    # The capture is in pixels (2x on a Retina screen) and region() is in points, so scale it by the capture's width over
+    # the window's.
+    reds() {
+        screencapture -x -o -l"$wid" "$WORK/s.png" 2>/dev/null
+        local iw ww k; iw="$(sips -g pixelWidth "$WORK/s.png" 2>/dev/null | awk '/pixelWidth/ { print $2 }')"
+        read -r _ _ ww _ <<<"$("$D" "$P" window-frame)"; k=$(( (${iw:-0} + ${ww:-1} / 2) / ${ww:-1} )); [[ $k -lt 1 ]] && k=1
+        local x y w h; read -r x y w h <<<"$(region)"
+        IMAGEPROBE_REGION="$((x * k)) $((y * k)) $((w * k)) $((h * k))" "$I" "$WORK/s.png" count 230 30 30 70 2>/dev/null; rm -f "$WORK/s.png"
+    }
     underlined() { [[ "$(reds)" -gt 10 ]]; }
     "$X" type "$P" "the cat "; sleep 2
     r0="$(reds)"

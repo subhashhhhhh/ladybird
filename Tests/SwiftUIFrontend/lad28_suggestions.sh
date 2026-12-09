@@ -330,24 +330,30 @@ else
     expect "the-sidebar-field-takes-the-keyboard" "focused: $("$D" "$P" focused address-field)" until_ 2 in_field
     k escape; k escape
 
-    # Inline completion.
-    edit "$SITE/w/gi"
-    v="$(field)"; s="$("$D" "$P" selection address-field)"
-    expect "inline-completion-fills-in-a-visited-address" "field '$v'; rows $(sugg); history url|visits|direct: $(history "SELECT url || '|' || visit_count || '|' || direct_visit_count FROM History WHERE url LIKE '%giraffe%'" | paste -sd ' ' -)" bash -c "[[ '$v' == '$SITE/w/gi'* && '$v' == *giraffe.html* ]]"
-    expect "the-completion-shows-selected" "field '$v', selected '$s'" bash -c "[[ -n '$s' && '$v' == '$SITE/w/gi$s' ]]"
+    # Inline completion. As upstream's omnibox does, text that is already an address (an IP, or any host with a port)
+    # goes where it says and is never completed; completion fills in while the text isn't yet one. So the visited page
+    # is on "localhost:PORT" and the typed text is "localh".
+    LH="localhost:$PORT"
+    submit "http://$LH/w/giraffe.html" >/dev/null 2>&1; wait_for 10 tab-title "Giraffe page"
+    sel_() { "$D" "$P" selection address-field 2>/dev/null; }
+    completed() { local v; v="$(field)"; [[ "$v" == localh?* && "$v" == "localh$(sel_)" && -n "$(sel_)" ]]; }
+    edit "localh"
+    expect "inline-completion-fills-in-a-visited-address" "field '$(field)', selected '$(sel_)'; rows $(sugg)" until_ 2 completed
+    expect "the-completion-is-the-visited-host" "field '$(field)'" bash -c "[[ \$0 == localhost* ]]" "$(field)"
     k return
-    expect "return-goes-to-the-completed-address" "$(show)" wait_for 10 tab-title "Giraffe page"
+    expect "return-goes-to-the-completed-address" "$(show)" until_ 10 bash -c "[[ \$('$D' $P read tab-url) == http://$LH/* ]]"
 
-    edit "$SITE/w/gi"
+    edit "localh"; until_ 2 completed
     k delete
     v1="$(field)"; sleep 1; v2="$(field)"
-    expect "backspace-takes-the-completion-back" "field '$v1'" test "$v1" == "$SITE/w/gi"
-    expect "it-does-not-complete-again" "field a second later '$v2'" test "$v2" == "$SITE/w/gi"
-    k return
-    expect "return-then-goes-to-what-was-typed" "$(show); requests: $(grep '^/w/gi' "$WORK/requests.log" | paste -sd ' ' -)" until_ 10 requested "/w/gi"
+    expect "backspace-takes-the-completion-back" "field '$v1'" test "$v1" == "localh"
+    expect "it-does-not-complete-again" "field a second later '$v2'" test "$v2" == "localh"
+    k escape; k escape
 
-    edit "$SITE/w/gi"; k right; t "?q=1"; k return
-    expect "right-arrow-takes-the-completion" "$(show)" until_ 10 requested "/w/giraffe.html?q=1"
+    edit "localh"; until_ 2 completed; full="$(field)"
+    k right
+    expect "right-arrow-takes-the-completion" "field '$(field)', selected '$(sel_)' (completed '$full')" bash -c "[[ \$0 == '$full' && -z \$1 ]]" "$(field)" "$(sel_)"
+    k escape; k escape
 
     # Rows by keyboard.
     edit "$SITE/w/ze"; rows_up

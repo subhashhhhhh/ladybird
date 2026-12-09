@@ -243,7 +243,7 @@ else
     menu_at() { "$X" click "$P" $((px + $1)) $((py + $2)) 1; until_ 2 menu_up; sleep 0.3; }
     # The last menu's items, "|"-separated, "(off)" glued to its item.
     items() { read_ context-menu-log | sed -E 's/^context-menu: *//; s/ *\(off\)/(off)/g; s/ *\| */|/g'; }
-    items_are() { [[ "$(items)" == "$1" ]]; }
+    items_are() { local i; for i in 1 2 3 4 5 6 7 8 9 10; do [[ "$(items)" == "$1" ]] && return 0; sleep 0.2; done; return 1; }  # the log can lag the menu
     items_start() { [[ "$(items)" == "$1"* ]]; }
     pick() { "$X" type "$P" "$1"; sleep 0.3; k return; sleep 0.5; }
     close_menu() { menu_up && k escape; }
@@ -254,7 +254,7 @@ else
     # A plain page, without history.
     menu_at 500 400
     expect "right-click-opens-a-menu" "on screen: $("$D" "$P" cg-windows | tr '\n' ';')" menu_up
-    expect "plain-page-menu" "items '$(items)'" items_are "Back(off)|Forward(off)|Reload|-|View Page Source"
+    expect "plain-page-menu" "items '$(items)'" items_are "Back(off)|Forward(off)|Reload|-|View Page Source|-|Take Screenshot…"
     n0="$(requests /context.html)"
     pick "Reload"
     expect "reload-reloads" "requests $n0 then $(requests /context.html)" until_ 5 bash -c "[[ \$(grep -c -x /context.html '$WORK/requests.log') -gt $n0 ]]"
@@ -262,11 +262,12 @@ else
     r0="$(rows)"
     menu_at 500 400; pick "View Page Source"
     expect "view-page-source-opens-a-tab" "rows $r0 then $(rows)" until_ 5 bash -c "[[ \$('$D' $P count tab-row) -eq $((r0 + 1)) ]]"
-    k 1 cmd; sleep 0.5; wait_for 5 tab-title "Context"
+    # New tabs go to the top of the sidebar (as in Arc), so ⌘1 is the source tab: close it to return to Context.
+    k w cmd; sleep 0.5; wait_for 5 tab-title "Context"
 
     # A word: Look Up first, with no separator after it (as in Qt). ⌃⌘D looks up the word under the pointer.
     menu_at 130 30
-    expect "a-word-menu-starts-with-look-up" "items '$(items)'" items_are "Look Up|Back(off)|Forward(off)|Reload|-|View Page Source"
+    expect "a-word-menu-starts-with-look-up" "items '$(items)'" items_are "Look Up|Back(off)|Forward(off)|Reload|-|View Page Source|-|Take Screenshot…"
     pick "Look Up"; sleep 1
     expect "look-up-does-not-crash" "pid $P gone" kill -0 "$P"
     k escape; front

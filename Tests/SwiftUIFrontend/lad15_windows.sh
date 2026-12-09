@@ -140,7 +140,8 @@ front() { "$X" activate "$P" 2>/dev/null; until_ 10 is "$P" "$X" frontmost; }
 # ---------------------------------------------------------------------------------------------------------------------
 section "1. ⌘N and ⇧⌘W"
 
-P="$(start "$B/named-ticker.html?m")"
+# Two tabs, so that moving Ticker m out leaves its window open (a fresh profile no longer gets a Welcome tab).
+P="$(start "$B/named-ticker.html?m" "$B/a.html")"
 [[ -z "$P" ]] && { fail "app-launches" "never started"; exit 1; }
 STARTED_PIDS+=" $P"
 until_ 30 is "Ticker m" "$D" "$P" read tab-title || { fail "app-launches" "never showed Ticker m"; exit 1; }

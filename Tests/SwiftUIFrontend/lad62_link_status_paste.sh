@@ -145,6 +145,9 @@ section "1. A page asks to read the clipboard"
 
 launch -ApplePersistenceIgnoreState YES --profile-path "$PROFILE" "$B/paste.html" || { fail "app-starts"; exit 1; }
 until_ 30 has address-field
+# The engine asks only on a user's gesture, so the page asks when its button is pressed.
+ask_() { until_ 10 title_is "Paste asking"; "$D" "$P" tree-press page-view AXButton "Ask to paste" >/dev/null 2>&1; }
+ask_
 expect "the-card-shows" "$(show)" until_ 10 has paste-request
 expect "it-has-a-title" "title '$(read_ paste-request-title)'" test -n "$(read_ paste-request-title)"
 expect "it-offers-paste" "no paste-request-allow" has paste-request-allow
@@ -153,13 +156,13 @@ expect "the-page-waits" "$(show)" title_is "Paste asking"
 "$D" "$P" press paste-request-deny >/dev/null 2>&1
 expect "deny-closes-the-card" "card still there" until_ 3 bash -c "! '$D' $P exists paste-request"
 expect "deny-refuses-the-page" "$(show)" until_ 5 title_is "Paste 1:NotAllowedError"
-go "$B/paste.html?twice"
+go "$B/paste.html?twice"; ask_
 until_ 10 has paste-request
 expect "a-second-request-refuses-the-first" "$(show)" until_ 5 bash -c "'$D' $P read tab-title | grep -q '1:NotAllowedError'"
 expect "one-card-at-a-time" "cards $("$D" "$P" count paste-request)" test "$("$D" "$P" count paste-request 2>/dev/null)" == 1
 "$D" "$P" press paste-request-deny >/dev/null 2>&1
 expect "and-the-second-is-refused-too" "$(show)" until_ 5 title_is "Paste 1:NotAllowedError 2:NotAllowedError"
-go "$B/paste.html"
+go "$B/paste.html"; ask_
 until_ 10 has paste-request
 go "$B/a.html"
 expect "leaving-the-page-removes-the-card" "card still there; $(show)" until_ 5 bash -c "! '$D' $P exists paste-request"
@@ -183,13 +186,13 @@ else
     expect "hovering-a-link-shows-its-address" "link-status '$(read_ link-status)'" until_ 3 bash -c "'$D' $P read link-status | grep -q 'hover-target.html'"
     read -r lx ly lw lh <<<"$("$D" "$P" frame link-status 2>/dev/null)"
     expect "it-sits-at-the-bottom-left" "card $lx $ly $lw $lh, page $px $py $pw $ph" test "${lx:-0}" -lt "$((px + pw / 4))" -a "$((${ly:-0} + ${lh:-0}))" -gt "$((py + ph * 3 / 4))"
-    "$X" move "$P" $((px + 120)) $((py + 260)); sleep 0.3; "$X" move "$P" $((px + 125)) $((py + 262))
+    "$X" move "$P" $((px + 120)) $((py + 215)); sleep 0.3; "$X" move "$P" $((px + 125)) $((py + 218))
     read -r lx ly lw lh <<<"$("$D" "$P" frame link-status 2>/dev/null)"
     expect "a-long-address-stays-within-60-percent" "card width ${lw:-?}, page $pw; '$(read_ link-status | head -c 80)'" test "${lw:-0}" -gt 0 -a "${lw:-0}" -le "$((pw * 61 / 100))"
     "$X" move "$P" $((px + pw - 40)) $((py + ph - 40)); sleep 0.3; "$X" move "$P" $((px + pw - 45)) $((py + ph - 45))
     expect "leaving-the-link-clears-it" "link-status '$(read_ link-status)'" until_ 3 bash -c "! '$D' $P exists link-status"
     # Escape refuses a paste request.
-    go "$B/paste.html"; until_ 10 has paste-request
+    go "$B/paste.html"; ask_; until_ 10 has paste-request
     front; "$X" click "$P" $((px + pw / 2)) $((py + ph / 2)); sleep 0.3
     k escape
     expect "escape-refuses-a-paste-request" "$(show)" until_ 5 title_is "Paste 1:NotAllowedError"

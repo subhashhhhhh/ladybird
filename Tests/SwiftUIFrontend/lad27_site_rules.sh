@@ -324,7 +324,7 @@ go_space Personal
 typed "$B/new-tab-opener.html"
 expect "typed-127-goes-to-reading" "active '$(active)'" until_ 10 is Reading active
 wait_for 10 tab-title "New tab opener"
-go_space Personal
+# The opener now lives in Reading (the rule above sent it there); its link to Kilo leaves for Kilo's own Space.
 nk="$("$D" "$P" read-all tab-row | grep -c -x 'Kilo page')"
 "$D" "$P" nth tab-row "$("$D" "$P" read-all tab-row | grep -n -x 'New tab opener' | head -1 | cut -d: -f1)" press >/dev/null 2>&1
 wait_for 10 tab-title "New tab opener"

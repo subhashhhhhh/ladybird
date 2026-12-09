@@ -159,7 +159,14 @@ case "frontmost":
     print(frontmostPid())
 case "move":
     requireFront(args[2])
-    post(CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: number(3), y: number(4)), mouseButton: .left))
+    // Set the deltas from where the pointer is, as a real mouse does: while the cursor is held (pointer lock), the
+    // position stays put and only the deltas say how far it moved.
+    let to = CGPoint(x: number(3), y: number(4))
+    let from = CGEvent(source: nil)?.location ?? to
+    let move = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: to, mouseButton: .left)
+    move?.setIntegerValueField(.mouseEventDeltaX, value: Int64((to.x - from.x).rounded()))
+    move?.setIntegerValueField(.mouseEventDeltaY, value: Int64((to.y - from.y).rounded()))
+    post(move)
     pause(50)
 case "click":
     requireFront(args[2])
