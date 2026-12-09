@@ -141,6 +141,7 @@ private struct TabCommands: Commands {
             CommandMenuButton(BrowserCommands.passwords, context)
         }
         CommandMenu("History") {
+            CommandMenuButton(BrowserCommands.home, context)
             CommandMenuButton(BrowserCommands.history, context)
             CommandMenuButton(BrowserCommands.clearBrowsingData, context)
         }

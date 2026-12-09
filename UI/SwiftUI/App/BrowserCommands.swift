@@ -159,6 +159,9 @@ enum BrowserCommands {
     static let settings = BrowserCommand("settings", "Settings…", keywords: ["preferences", "options"], shortcut: KeyboardShortcut(",")) { _ in
         open("about:settings")
     }
+    // The tab goes to the start page, as Safari's and upstream's Qt browser's Home (LAD-57).
+    static let home = BrowserCommand("home", "Home", keywords: ["start page", "new tab page"],
+        shortcut: KeyboardShortcut("h", modifiers: [.command, .shift]), isAvailable: hasTab) { $0.window?.selectedTab?.load(LBHub.newTabPageURL) }
     static let history = BrowserCommand("history", "Show All History", shortcut: KeyboardShortcut("y")) { _ in open("about:history") }
     static let clearBrowsingData = BrowserCommand("clear-browsing-data", "Clear Browsing Data…", keywords: ["cookies", "cache", "delete history"],
         shortcut: KeyboardShortcut(.delete, modifiers: [.command, .shift])) { _ in open("about:settings#clearBrowsingData") }
@@ -237,7 +240,7 @@ enum BrowserCommands {
         reload, reloadWithoutCache, stopLoading, back, forward, zoomIn, zoomOut, actualSize, viewSource, compactMode,
         tabsOnRight, screenshot, devTools,
         find, findNext, findPrevious,
-        settings, passwords, history, clearBrowsingData, bookmark, showBookmarks, importFromBrowser, downloads, taskManager, showWelcome,
+        settings, passwords, home, history, clearBrowsingData, bookmark, showBookmarks, importFromBrowser, downloads, taskManager, showWelcome,
         nextTab, previousTab, duplicateTab, moveTabToNewWindow, pinTab, clearTabs,
         nextSpace, previousSpace, newSpace, editSpace, deleteSpace,
     ]
