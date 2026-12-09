@@ -200,7 +200,12 @@ static void log_windows(NSString* message)
     log_windows([NSString stringWithFormat:@"accessibility Show Menu asked of node %lld, frame %@", self.nodeID, NSStringFromRect(frame)]);
     if (NSIsEmptyRect(frame))
         return NO;
-    [self.pageView showContextMenuAtScreenRect:frame];
+    // NB: The assistive app waits for the action to return; the menu then opens on a later turn, so it never waits on
+    //     the menu's own loop.
+    __weak LBPageView* page_view = self.pageView;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [page_view showContextMenuAtScreenRect:frame];
+    });
     return YES;
 }
 

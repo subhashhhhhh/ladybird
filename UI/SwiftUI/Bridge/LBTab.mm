@@ -1231,7 +1231,13 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         if (@available(macOS 15.2, *))
             menu.automaticallyInsertsWritingToolsItems = NO;
         dispatch_async(dispatch_get_main_queue(), ^{
+            auto logs = [NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogContextMenu"];
+            auto opened = NSProcessInfo.processInfo.systemUptime;
+            if (logs)
+                warnln("ContextMenu: opens, app active {}, window key {}", NSApp.isActive, page_view.window.isKeyWindow);
             [menu popUpMenuPositioningItem:nil atLocation:point inView:page_view];
+            if (logs)
+                warnln("ContextMenu: closed after {} ms, chose {}", static_cast<int>((NSProcessInfo.processInfo.systemUptime - opened) * 1000), menu.highlightedItem ? WebView::ns_string_to_string(menu.highlightedItem.title) : "nothing"_string);
             // The menu's tracking takes the right button's release, which the page then never gets, so it would still
             // see the button held. Send it the release once the button is up.
             auto* window = page_view.window;
