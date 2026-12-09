@@ -542,7 +542,8 @@ chosen_row() { bar_rows | grep -E ', selected$' | head -1; }
 first_other() { bar_rows | cut -d'|' -f1 | grep -n -v -x 'site-search' | head -1 | cut -d: -f1; }
 row_kinds() { bar_rows | cut -d'|' -f1 | paste -sd ' ' -; }
 go_hint() { "$D" "$P" labels command-bar-go-hint 2>/dev/null; }
-bar_value() { "$D" "$P" nth command-bar 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; }
+# A SwiftUI group's accessibilityValue arrives as AXValueDescription; take either.
+bar_value() { "$D" "$P" nth command-bar 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" || $1 == "AXValueDescription" { print $2; exit }'; }
 # within <a> <b> <tolerance>
 within() { awk -v a="$1" -v b="$2" -v t="$3" 'BEGIN { exit !(a != "" && b != "" && a - b <= t && b - a <= t) }'; }
 # learned <pattern>: the learning file's count for the first command id matching (case ignored); empty if none.
@@ -668,7 +669,9 @@ close_bar
 
 # Learning: +1 for the command picked, −1 for the other commands shown, within ±5, in the profile.
 open_new; bar_type "duplicate"; choose '^command\|Duplicate Tab\|'; bar_shut
-expect "learning-is-saved-in-the-profile" "no $LJ" until_ 5 test -s "$LJ"
+# The file sits beside Sessions.db, somewhere inside the profile.
+for _ in $(seq 1 20); do f="$(find "$PROFILE7" -name CommandBarLearning.json 2>/dev/null | head -1)"; [[ -s "$f" ]] && { LJ="$f"; break; }; sleep 0.25; done
+expect "learning-is-saved-in-the-profile" "no CommandBarLearning.json under $PROFILE7" test -s "$LJ"
 expect "a-pick-counts-one" "file: $(cat "$LJ" 2>/dev/null)" is 1 learned duplicate
 open_new; bar_type "show"
 shown_cmds="$(bar_rows | grep -c '^command|')"

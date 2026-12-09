@@ -253,7 +253,7 @@ tree_sum() { (cd "$HOME_COPY" && find . -print0 | sort -z | xargs -0 stat -f '%N
 HOME_SUM="$(tree_sum)"
 SECRET=(-LadybirdImportSafeStorageSecret ardia-fixture-secret)
 
-ax_value() { "$D" "$P" nth "$1" 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; }
+ax_value() { "$D" "$P" nth "$1" 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" || $1 == "AXValueDescription" { print $2; exit }'; }
 wv() { ax_value welcome; }
 wtitle() { read_ welcome-chapter-title; }
 wline() { read_ welcome-chapter-line; }
@@ -269,10 +269,12 @@ go() { local v; v="$(wv)"; "$D" "$P" press "welcome-$1-button" >/dev/null 2>&1; 
 state() { echo "at '$(wv)' title '$(wtitle)' primary '$(primary)' quiet '$(quiet)' dashes '$(dashes)' back $(back_on && echo on || echo off)"; }
 picked() { [[ "$(ax_value "$1")" == selected ]]; }
 choose_w() { "$D" "$P" press "$1" >/dev/null 2>&1; until_ 3 picked "$1"; }
-wjson() { cat "$PROFILE/Welcome.json" 2>/dev/null; }
+# Welcome.json sits beside Sessions.db, somewhere inside the profile.
+wpath() { find "$PROFILE" -name Welcome.json 2>/dev/null | head -1; }
+wjson() { local f; f="$(wpath)"; [[ -n "$f" ]] && cat "$f" 2>/dev/null; }
 # finished: Welcome.json has its "finished" key with an ISO date (a file holding only "broughtIn" isn't finished).
-finished() { python3 -I -c 'import json, re, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if re.match(r"\d{4}-\d\d-\d\dT", str(d.get("finished", ""))) else 1)' "$PROFILE/Welcome.json" 2>/dev/null; }
-brought_in() { python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1])).get("broughtIn", [])))' "$PROFILE/Welcome.json" 2>/dev/null || echo 0; }
+finished() { python3 -I -c 'import json, re, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if re.match(r"\d{4}-\d\d-\d\dT", str(d.get("finished", ""))) else 1)' "$(wpath)" 2>/dev/null; }
+brought_in() { python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1])).get("broughtIn", [])))' "$(wpath)" 2>/dev/null || echo 0; }
 # The theme names in Sidebar.json, lowercased (presets are stored as their lowercased names).
 themes() { sidebar_json | tr 'A-Z' 'a-z'; }
 sidebar_json() { find "$PROFILE" -name Sidebar.json 2>/dev/null | head -1 | xargs cat 2>/dev/null; }
@@ -301,7 +303,7 @@ expect "with-a-title-and-a-line" "$(state) line '$(wline)'" test -n "$(wtitle)" 
 expect "get-started" "$(state)" is "Get Started" primary
 expect "and-skip" "$(state)" is "Skip" quiet
 expect "back-is-off-on-the-first-beat" "$(state)" bash -c "[[ \$('$D' $P enabled welcome-back-button 2>/dev/null) != yes ]]"
-expect "nothing-written-yet" "Welcome.json: $(wjson)" test ! -e "$PROFILE/Welcome.json"
+expect "nothing-written-yet" "Welcome.json: $(wjson)" test ! -e "$(wpath)"
 go primary
 expect "get-started-goes-to-everything" "$(state)" is "everything:0" wv
 expect "continue" "$(state)" is "Continue" primary
@@ -338,7 +340,7 @@ others="$("$D" "$P" dump 2>/dev/null | grep -o 'welcome-space-color-[A-Za-z]*' |
 ncolors="$("$D" "$P" dump 2>/dev/null | grep -o 'welcome-space-color-[A-Za-z]*' | sort -u | wc -l | tr -d ' ')"
 expect "several-colours-to-pick-from" "colours: $ncolors" test "$ncolors" -ge 3
 expect "one-colour-at-a-time" "also selected: $others" test -z "$others"
-expect "choices-are-held-not-written" "side '$(pref LadybirdSidebarOnRight)', edge '$(pref LadybirdPageEdgeToEdge)', Welcome.json '$(wjson)'" bash -c "[[ -z \$0 && -z \$1 && ! -e '$PROFILE/Welcome.json' ]]" "$(pref LadybirdSidebarOnRight)" "$(pref LadybirdPageEdgeToEdge)"
+expect "choices-are-held-not-written" "side '$(pref LadybirdSidebarOnRight)', edge '$(pref LadybirdPageEdgeToEdge)', Welcome.json '$(wjson)'" bash -c "[[ -z \$0 && -z \$1 && ! -e '$(wpath)' ]]" "$(pref LadybirdSidebarOnRight)" "$(pref LadybirdPageEdgeToEdge)"
 expect "the-spaces-colour-isnt-written-yet" "Sidebar.json has $LCOLOR" bash -c "! grep -q '\"$LCOLOR\"' <<<\"\$0\"" "$(themes)"
 go primary
 if [[ "$(wv)" == links:* ]]; then
@@ -403,7 +405,7 @@ expect "the-sidebar-stays-left" "address field x $ax, window x $wx w $ww" test "
 quit_
 launch_w "$WORK/p-skip-flag" -LadybirdSkipWelcome YES
 expect "the-skip-flag-shows-nothing" "welcome there" bash -c "sleep 4; ! '$D' $P exists welcome"
-expect "and-writes-nothing" "Welcome.json: $(wjson)" test ! -e "$PROFILE/Welcome.json"
+expect "and-writes-nothing" "Welcome.json: $(wjson)" test ! -e "$(wpath)"
 quit_
 forget_prefs
 
@@ -417,11 +419,11 @@ expect "with-a-browser-found-bring-comes-after-everything" "$(state)" bash -c "[
 expect "bring-in-and-start-fresh" "$(state)" bash -c "[[ \$0 == 'Bring In' && \$1 == 'Start Fresh' ]]" "$(primary)" "$(quiet)"
 ns="$("$D" "$P" count welcome-import-source-row 2>/dev/null)"
 if [[ "${ns:-0}" -gt 1 ]]; then
-    sel="$(for i in $(seq 1 "$ns"); do [[ "$("$D" "$P" nth welcome-import-source-row "$i" attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2 }')" == selected ]] && echo "$i"; done | wc -l | tr -d ' ')"
+    sel="$(for i in $(seq 1 "$ns"); do [[ "$("$D" "$P" nth welcome-import-source-row "$i" attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" || $1 == "AXValueDescription" { print $2 }')" == selected ]] && echo "$i"; done | wc -l | tr -d ' ')"
     expect "one-source-is-selected" "$ns sources, $sel selected" test "$sel" -eq 1
 fi
 expect "four-counts" "count rows: $("$D" "$P" labels welcome-import-count 2>/dev/null | paste -sd ';' -)" bash -c "[[ \$('$D' $P labels welcome-import-count | paste -sd ';' -) == 'Bookmarks;History;Passwords;Sign-ins' ]]"
-counts() { local i; for i in 1 2 3 4; do "$D" "$P" nth welcome-import-count "$i" attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; done | paste -sd ' ' -; }
+counts() { local i; for i in 1 2 3 4; do "$D" "$P" nth welcome-import-count "$i" attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" || $1 == "AXValueDescription" { print $2; exit }'; done | paste -sd ' ' -; }
 expect "they-finish-counting" "counts '$(counts)'" until_ 20 bash -c "v=\$(for i in 1 2 3 4; do '$D' $P nth welcome-import-count \$i attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2; exit }'; done | paste -sd ' ' -); [[ -n \$v && \$v != *counting* ]]"
 expect "each-is-a-number-or-none" "counts '$(counts)'" bash -c "for c in \$0; do [[ \$c =~ ^([0-9]+|none)$ ]] || exit 1; done" "$(counts)"
 expect "some-bookmarks-to-bring" "counts '$(counts)'" bash -c "[[ \${0%% *} =~ ^[1-9] ]]" "$(counts)"
@@ -433,8 +435,8 @@ expect "the-import-lands-behind-it" "history $(history_count), folders '$(import
 sleep 3
 h1="$(history_count)"; f1="$(imported_folders)"
 expect "bring-in-is-recorded-at-once" "Welcome.json: $(wjson)" test "$(brought_in)" -ge 1
-expect "but-not-as-finished" "Welcome.json: $(wjson)" bash -c "! python3 -I -c 'import json, sys; sys.exit(0 if \"finished\" in json.load(open(sys.argv[1])) else 1)' '$PROFILE/Welcome.json'"
-expect "the-record-holds-only-paths" "Welcome.json: $(wjson)" bash -c "! grep -q -i -E 'https?:|bookmark|password|cookie' '$PROFILE/Welcome.json'"
+expect "but-not-as-finished" "Welcome.json: $(wjson)" bash -c "! python3 -I -c 'import json, sys; sys.exit(0 if \"finished\" in json.load(open(sys.argv[1])) else 1)' '$(wpath)'"
+expect "the-record-holds-only-paths" "Welcome.json: $(wjson)" bash -c "! grep -q -i -E 'https?:|bookmark|password|cookie' '$(wpath)'"
 go back
 expect "back-to-bring" "$(state)" bash -c "[[ \$0 == bring:* ]]" "$(wv)"
 expect "now-it-says-continue" "$(state)" is "Continue" primary
