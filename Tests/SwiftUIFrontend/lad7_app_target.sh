@@ -411,6 +411,31 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------
+section "9. The user's installed copy (/Applications/Spinne.app), looked at only"
+
+# The user browses with a copy made by UI/SwiftUI/Scripts/install-spinne.sh. It must stand alone: a build must never
+# change what it loads. This section never launches, quits or signals it.
+INSTALLED="/Applications/Spinne.app"
+if [[ ! -d "$INSTALLED" ]]; then
+    echo "  (skipped: no $INSTALLED)"
+else
+    expect "installed-signature-verifies" "$(codesign --verify --deep --strict "$INSTALLED" 2>&1 | tail -2 | tr '\n' ' ')" codesign --verify --deep --strict "$INSTALLED"
+    req_build="$(codesign -dr - "$APP" 2>&1 | sed -n 's/^designated => //p')"
+    req_inst="$(codesign -dr - "$INSTALLED" 2>&1 | sed -n 's/^designated => //p')"
+    expect "installed-is-the-same-app-to-macos" "build: '$req_build'; installed: '$req_inst'" test -n "$req_inst" -a "$req_inst" = "$req_build"
+    expect "installed-lib-is-a-real-folder" "$INSTALLED/Contents/lib is a symlink or missing" bash -c "test -d '$INSTALLED/Contents/lib' && test ! -L '$INSTALLED/Contents/lib'"
+    : >"$WORK/installed-bad.txt"
+    while IFS= read -r f; do
+        file -b "$f" | grep -q Mach-O || continue
+        otool -L "$f" 2>/dev/null | tail -n +2 | grep -q -E "$SOURCE_DIR|Build/|vcpkg_installed" && echo "links: $f" >>"$WORK/installed-bad.txt"
+        otool -l "$f" 2>/dev/null | grep -A2 LC_RPATH | grep -q -E "path /(Users|private|tmp|opt)" && echo "rpath: $f" >>"$WORK/installed-bad.txt"
+    done < <(find "$INSTALLED/Contents" -type f \( -perm -u+x -o -name '*.dylib' \))
+    expect "installed-loads-nothing-from-the-build" "$(head -3 "$WORK/installed-bad.txt" | tr '\n' ';')" test ! -s "$WORK/installed-bad.txt"
+    expect "installed-has-every-helper" "missing: $(for h in "${HELPERS[@]}"; do [[ -x "$INSTALLED/Contents/MacOS/$h" ]] || printf '%s ' "$h"; done)" \
+        bash -c 'for h in "$@"; do [[ -x "'"$INSTALLED"'/Contents/MacOS/$h" ]] || exit 1; done' _ "${HELPERS[@]}"
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 if [[ $FAILED -gt 0 ]]; then
     printf 'Failed:\n'
