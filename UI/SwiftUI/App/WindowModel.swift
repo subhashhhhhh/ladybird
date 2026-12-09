@@ -116,6 +116,9 @@ final class WindowModel {
     // The AppKit window this model's view is in, once it is on screen.
     weak var nsWindow: NSWindow? {
         didSet {
+            if oldValue == nil, nsWindow != nil {
+                giveKeyboardToPageAtOpen()
+            }
             applyPendingPlacement()
             applyPendingSessionGeometry()
             // NB: Once the window is on screen, so a window that is never moved still comes back where it was.
@@ -405,6 +408,21 @@ final class WindowModel {
             bookmarkEditor = BookmarkEditorRequest(kind: .editBookmark(bookmark))
         } else {
             bookmarkEditor = BookmarkEditorRequest(kind: .addPage(tab))
+        }
+    }
+
+    // A window opens with the keyboard in its page, unless it opens to type a new tab's address.
+    // NB: AppKit gives a new window's keyboard to the first control that takes it, which is the address field now that
+    //     the tab list is no table, and the field then kept the site it first showed, as while the user edits it.
+    private func giveKeyboardToPageAtOpen() {
+        for delay in [0.0, 0.3] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self, let nsWindow = self.nsWindow, !self.isComposingNewTab else { return }
+                    guard nsWindow.firstResponder == nil || nsWindow.firstResponder === nsWindow || nsWindow.firstResponder is NSText else { return }
+                    self.focusPage()
+                }
+            }
         }
     }
 
