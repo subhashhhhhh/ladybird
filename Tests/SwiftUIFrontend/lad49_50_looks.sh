@@ -8,7 +8,7 @@
 # old theme, Done saves it (to Sidebar.json) and it survives a relaunch. The builder must not edit this file. If a check
 # is wrong, message the tester.
 #
-# Background except sections 1 and 3 (FOCUS_OK=1). The suite restores the app's defaults at the end.
+# Background except section 3 (FOCUS_OK=1). The suite restores the build's defaults at the end.
 #
 # Not tested: hover at the window's edge, the live preview and color contrast (they need captures of a key window).
 #
@@ -247,11 +247,11 @@ win() { "$D" "$P" window-frame 2>/dev/null; }
 colors() { "$D" "$P" count space-theme-color 2>/dev/null; }
 on_() { [[ "$("$D" "$P" enabled "$1" 2>/dev/null)" == yes ]]; }
 
-# Compact mode is a setting the user's own Spinne shares (same bundle id): turning it on here would turn it on in their
-# window too. So section 1 runs only with FOCUS_OK=1 (the user away); otherwise every launch forces it off.
-if [[ "${FOCUS_OK:-}" == 1 ]]; then LOOK_ARGS=(-LadybirdSidebarOnRight NO); else LOOK_ARGS=(-LadybirdCompactMode NO -LadybirdSidebarOnRight NO); fi
+# The build is org.spinne.Spinne.Development, so its settings are its own, never the user's (their Spinne is
+# org.spinne.Spinne). Compact mode is left free here; every other suite forces it off.
+LOOK_ARGS=(-LadybirdSidebarOnRight NO)
 
-if [[ "${FOCUS_OK:-}" == 1 ]]; then
+if true; then
 section "1. Compact mode (accessibility)"
 
 relaunch "$B/a.html" || fail "app-starts"

@@ -236,7 +236,7 @@ X="$WORK/inputposter"
 xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/InputPoster.swift" -o "$X" >/dev/null 2>&1 || fail "inputposter-compiles"
 trap '[[ -s "$WORK/clipboard.saved" ]] && "$X" clipboard-restore "$WORK/clipboard.saved"; cleanup' EXIT
 
-if [[ "${FOCUS_OK:-}" == 1 ]]; then LOOK_ARGS=(-LadybirdCompactMode NO); else LOOK_ARGS=(-LadybirdCompactMode NO -LadybirdSidebarOnRight NO); fi
+LOOK_ARGS=(-LadybirdCompactMode NO)
 
 section "1. Tab actions"
 
@@ -273,9 +273,8 @@ expect "it-keeps-the-tab" "rows: $(row_titles)" row_shown "Delta page"
 expect "it-keeps-tabs-in-folders" "rows: $(row_titles)" row_shown "Page C"
 expect "it-keeps-pinned-tiles" "tiles: $("$D" "$P" read-all pinned-tile | paste -sd '|' -)" bash -c "'$D' $P read-all pinned-tile | grep -q -x 'Page A'"
 
-# Tabs on the Right is a setting the user's own Spinne shares (same bundle id): turning it on here would move their
-# sidebar too. So section 2 runs only with FOCUS_OK=1 (the user away); otherwise every launch forces it off.
-if [[ "${FOCUS_OK:-}" == 1 ]]; then
+# The build's settings are its own (org.spinne.Spinne.Development), so Tabs on the Right is tested in the background.
+if true; then
 section "2. Tabs on the Right"
 
 "$D" "$P" menu-items View 2>/dev/null >"$WORK/view.txt"
