@@ -616,6 +616,9 @@ private struct SidebarView: View {
     @State private var suggestions = AddressSuggestions()
     // The text the app put in the field, rather than the user: no edit, so the omnibox isn't told of it.
     @State private var addressSetByApp = ""
+    // The field took the keyboard without SwiftUI's focus following, as when an assistive app focuses it, and the user's
+    // first edit tells of it: editing starts from what they typed, not from the tab's address.
+    @State private var addressFocusFollowsEdit = false
 
     private var tab: TabModel? { window.selectedTab }
 
@@ -702,7 +705,15 @@ private struct SidebarView: View {
                     }
                     .onChange(of: address) { _, text in
                         // NB: Not while an input method composes, as after a dead key: the text isn't the user's yet.
-                        guard addressIsFocused, text != addressSetByApp, !addressIsComposing else { return }
+                        guard text != addressSetByApp, !addressIsComposing else { return }
+                        guard addressIsFocused else {
+                            if addressEditorIsActive {
+                                AddressSuggestions.log("sidebar field edited before its focus followed")
+                                addressFocusFollowsEdit = true
+                                addressIsFocused = true
+                            }
+                            return
+                        }
                         suggestions.textEdited(text, cursorAtEnd: addressCursorIsAtEnd)
                     }
                 if !window.isComposingNewTab, !addressIsFocused {
@@ -730,7 +741,7 @@ private struct SidebarView: View {
                 suggestions.onShowText = { text, selectionStart in
                     // NB: Setting the text would end a composition the user is in the middle of.
                     guard !addressIsComposing else { return }
-                    guard let editor = window.nsWindow?.firstResponder as? NSTextView, addressIsFocused else {
+                    guard let editor = window.nsWindow?.firstResponder as? NSTextView, addressIsFocused || addressEditorIsActive else {
                         AddressSuggestions.log("sidebar sets its text: editor \(window.nsWindow?.firstResponder is NSTextView), focused \(addressIsFocused)")
                         setAddress(text)
                         return
@@ -761,10 +772,15 @@ private struct SidebarView: View {
                 if isFocused {
                     // The sidebar's field takes over from the command bar, composing the same new tab if it was.
                     window.closeCommandBar(focusingPage: false, keepsComposing: true)
-                    if !window.isComposingNewTab {
+                    let followsEdit = addressFocusFollowsEdit
+                    addressFocusFollowsEdit = false
+                    if !window.isComposingNewTab, !followsEdit {
                         setAddress(editableURL)
                     }
                     suggestions.beginEditing(address, isPrivate: window.isPrivate, window: window.nsWindow)
+                    if followsEdit {
+                        suggestions.textEdited(address, cursorAtEnd: addressCursorIsAtEnd)
+                    }
                 } else {
                     suggestions.endEditing()
                     // NB: Not while the command bar is open for a new tab, as the keyboard leaving here for it does.
@@ -838,6 +854,12 @@ private struct SidebarView: View {
     // Whether an input method is composing in the field, as after a dead key.
     private var addressIsComposing: Bool {
         (window.nsWindow?.firstResponder as? NSTextView)?.hasMarkedText() ?? false
+    }
+
+    // Whether the keyboard is in this field, whatever SwiftUI's focus says: an assistive app can focus it without that.
+    private var addressEditorIsActive: Bool {
+        guard let editor = window.nsWindow?.firstResponder as? NSTextView, let field = editor.delegate as? NSTextField else { return false }
+        return field.accessibilityIdentifier() == "address-field"
     }
 
     // Whether the caret is at the end of the field, or what is selected reaches it, as an inline completion does.
