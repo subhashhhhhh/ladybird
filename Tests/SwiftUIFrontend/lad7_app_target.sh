@@ -453,6 +453,46 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------
+section "10. The build's own default profile"
+
+# Launched with no --profile-path, the build must use "Spinne Development", never the user's "Spinne" profile: a
+# browser that finds a profile in use hands its URLs to the one that owns it, which would be the user's Spinne. Only
+# launched once the build is known to carry the fix; otherwise it fails without launching.
+USER_PROFILE="$HOME/Library/Application Support/Spinne"
+DEV_PROFILE="$HOME/Library/Application Support/Spinne Development"
+if ! grep -a -q "Spinne Development" "$APP/Contents/MacOS/$EXE_NAME"; then
+    fail "build-has-its-own-default-profile" "no \"Spinne Development\" in $EXE_NAME: not launched without --profile-path"
+elif [[ $LAUNCH != 1 ]]; then
+    echo "  (skipped: --no-launch)"
+elif pgrep -f "bin/Spinne.app/Contents/MacOS/$EXE_NAME" >/dev/null; then
+    fail "default-profile-launch" "a build is already running; quit it and rerun"
+else
+    pass "build-has-its-own-default-profile"
+    dev_existed=0; [[ -e "$DEV_PROFILE" ]] && dev_existed=1
+    # The user may be browsing, so their profile changes on its own: look at its lock and pid files, and at what the
+    # build and its helpers hold open.
+    snap() { find "$USER_PROFILE" -maxdepth 2 \( -iname '*lock*' -o -iname '*.pid' \) -print0 2>/dev/null | xargs -0 cat 2>/dev/null | shasum | cut -c1-16; }
+    user_before="$(snap)"
+    open -n -g "$APP" 2>"$WORK/default-open.log"
+    pid=""; for _ in $(seq 1 45); do pid="$(pgrep -f "bin/Spinne.app/Contents/MacOS/$EXE_NAME" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
+    expect "default-profile-launch" "no process: $(cat "$WORK/default-open.log")" test -n "$pid"
+    if [[ -n "$pid" ]]; then
+        expect "it-uses-spinne-development" "no $DEV_PROFILE after 30 s" bash -c "for _ in \$(seq 1 30); do [[ -d '$DEV_PROFILE' ]] && exit 0; sleep 1; done; exit 1"
+        sleep 3
+        expect "it-stays-running-on-its-own" "pid $pid gone (handed off to another browser?)" kill -0 "$pid"
+        held="$(for q in "$pid" $(pgrep -P "$pid"); do lsof -p "$q" -Fn 2>/dev/null; done | grep -F "n$USER_PROFILE/" | head -3 | tr '\n' ' ')"
+        expect "it-opens-nothing-in-the-users-profile" "open: $held" test -z "$held"
+        [[ -x "$WORK/axd" ]] || xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/AXDriver.swift" -o "$WORK/axd" >/dev/null 2>&1
+        "$WORK/axd" "$pid" quit >/dev/null 2>&1
+        for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
+        kill -0 "$pid" 2>/dev/null && kill "$pid" 2>/dev/null
+        sleep 1
+    fi
+    expect "the-users-profile-is-untouched" "lock or pid files under $USER_PROFILE changed" test "$user_before" == "$(snap)"
+    [[ $dev_existed == 0 && -d "$DEV_PROFILE" ]] && rm -rf "$DEV_PROFILE"
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
 printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
 if [[ $FAILED -gt 0 ]]; then
     printf 'Failed:\n'
