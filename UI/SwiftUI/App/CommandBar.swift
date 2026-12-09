@@ -20,8 +20,8 @@ struct CommandBar: View {
     var width: CGFloat = 652
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var text = ""
     // The text the app put in the field, rather than the user: no edit, so the omnibox isn't told of it.
     @State private var textSetByApp = ""
@@ -142,6 +142,7 @@ struct CommandBar: View {
                             }
                         }
                         .padding(.horizontal, Self.listInset)
+                        .padding(.top, 2)
                         .padding(.bottom, Self.listInset)
                     }
                     .frame(maxHeight: CGFloat(Self.maximumRows) * (Self.rowHeight + Self.rowSpacing) + Self.listInset)
@@ -170,31 +171,34 @@ struct CommandBar: View {
                     }
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(.secondary)
-                    .padding(.leading, 10)
-                    .padding(.trailing, 4)
-                    .frame(height: 26)
-                    .background(Color.primary.opacity(0.06), in: Capsule())
+                    .padding(.leading, 12)
+                    .padding(.trailing, 7)
+                    .frame(height: 32)
+                    .modifier(FootCapsule(isDark: colorScheme == .dark, reduceTransparency: reduceTransparency))
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel(Text(verbatim: "Return: \(destination)"))
                     .accessibilityIdentifier("command-bar-go-hint")
                 }
-                .padding(.horizontal, Self.listInset + 4)
-                .frame(height: 36)
-                .background(Color.black.opacity(colorScheme == .dark ? 0.14 : 0.035))
+                .padding(.horizontal, Self.listInset)
+                .padding(.bottom, Self.listInset)
+                .frame(height: 32 + Self.listInset)
             }
         }
         .frame(width: width)
         .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
-        .modifier(BarSurface(tint: surfaceTint, isPrivate: window.isPrivate, reduceTransparency: reduceTransparency,
+        .modifier(BarSurface(isPrivate: window.isPrivate, isDark: colorScheme == .dark, reduceTransparency: reduceTransparency,
             cornerRadius: Self.cornerRadius))
         .overlay {
-            // A hairline edge, and light along the top, so it reads as a lit sheet; red while Return had nowhere to go.
+            // A visible 1 pt ring, as Ardia's #454749 on its #2D2D2D, and the faintest light along the top; red while
+            // Return had nowhere to go.
             let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
             ZStack {
-                shape.strokeBorder(nowhereToGo ? Color.red.opacity(0.85) : (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08)),
-                    lineWidth: nowhereToGo ? 1.5 : 0.5)
-                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.06)),
-                    lineWidth: 1)
+                shape.strokeBorder(nowhereToGo ? Color.red.opacity(0.85) : (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.10)),
+                    lineWidth: nowhereToGo ? 1.5 : 1)
+                if colorScheme == .dark, !nowhereToGo {
+                    shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.07), .white.opacity(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.06)),
+                        lineWidth: 1)
+                }
             }
             .allowsHitTesting(false)
         }
@@ -712,20 +716,12 @@ struct CommandBar: View {
 
     // MARK: Drawing
 
-    // The glass is tinted with the window's ground, as Yab's.
-    private var surfaceTint: Color {
-        window.shownTheme.shownColors(dark: colorScheme == .dark)[1].color
-    }
-
-    // The selected row's colour: the Space's, darkened until white text on it reaches 4.5:1, as Yab's bar does.
+    // The chosen row: the Space's colour, muted over the surface, as Ardia's dusky #565473: half of it in dark, a
+    // quarter in light, where the text stays dark.
     private var selectionColor: Color {
-        let base = window.shownTheme.shownColors(dark: true)[1]
-        var factor = 1.0
-        // White's contrast with a colour of luminance L is 1.05 / (L + 0.05): 4.5:1 needs L at most 0.183.
-        while base.scaled(by: factor).luminance > 0.183, factor > 0.05 {
-            factor -= 0.05
-        }
-        return base.scaled(by: factor).color
+        let isDark = colorScheme == .dark
+        let space = window.shownTheme.shownColors(dark: isDark)[1]
+        return BarSurface.color(isDark: isDark).mixed(with: space, by: isDark ? 0.5 : 0.25).color
     }
 
     @ViewBuilder
@@ -753,24 +749,24 @@ struct CommandBar: View {
             BarRowView(icon: rowIcon(row),
                 title: tab.title.isEmpty ? tab.siteForDisplay : tab.title,
                 detail: tabWindow === window ? tab.siteForDisplay : "\(tab.siteForDisplay) · other window",
-                hint: "Switch to Tab", keys: [], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, action: action)
+                hint: "Switch to Tab", keys: [], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, isDark: colorScheme == .dark, action: action)
         case .command(let command):
             BarRowView(icon: rowIcon(row), title: command.title(window), detail: nil, hint: nil,
                 keys: KeyPlate.keys(of: command.shortcutText), kind: row.kindName, isSelected: isSelected,
-                selectionColor: selectionColor, action: action)
+                selectionColor: selectionColor, isDark: colorScheme == .dark, action: action)
         case .suggestion(_, let suggestion):
             BarRowView(icon: rowIcon(row),
                 title: suggestion.title ?? suggestion.text,
                 detail: suggestion.title == nil ? nil : (suggestion.subtitle ?? suggestion.text),
                 hint: suggestion.kind == .search ? LBCommandBarData.searchEngineName() : nil, keys: [], kind: row.kindName,
-                isSelected: isSelected, selectionColor: selectionColor, action: action)
+                isSelected: isSelected, selectionColor: selectionColor, isDark: colorScheme == .dark, action: action)
         case .siteSearch(let site):
             BarRowView(icon: rowIcon(row), title: "Search \(site.name)", detail: site.host, hint: nil,
-                keys: ["⇥"], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, action: action)
+                keys: ["⇥"], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, isDark: colorScheme == .dark, action: action)
         case .frequent(let site):
             BarRowView(icon: rowIcon(row),
                 title: site.title ?? URL(string: site.url)?.host() ?? site.url, detail: URL(string: site.url)?.host(), hint: nil,
-                keys: [], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, action: action)
+                keys: [], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, isDark: colorScheme == .dark, action: action)
         }
     }
 
@@ -853,28 +849,28 @@ private struct BarRowView: View {
     let kind: String
     let isSelected: Bool
     let selectionColor: Color
+    let isDark: Bool
     let action: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            // Every icon on the same tile, so favicons of every shape look even; white on the chosen row, as Zen's.
+            // Bare icons, as all four reference bars have.
             icon
                 .resizable()
                 .scaledToFit()
                 .frame(width: 16, height: 16)
-                .foregroundStyle(isSelected ? AnyShapeStyle(selectionColor) : AnyShapeStyle(.secondary))
-                .frame(width: 24, height: 24)
-                .background(isSelected ? Color.white.opacity(0.9) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                .foregroundStyle(titleColor.opacity(isSelected ? 0.9 : 0.6))
+                .frame(width: 20)
             HStack(spacing: 0) {
                 Text(verbatim: title)
-                    .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+                    .font(.system(size: 15, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(titleColor)
                     .lineLimit(1)
                     .layoutPriority(1)
                 if let detail, !detail.isEmpty, detail != title {
                     Text(verbatim: " — \(detail)")
                         .font(.system(size: 13))
-                        .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.75)) : AnyShapeStyle(.secondary))
+                        .foregroundStyle(titleColor.opacity(0.55))
                         .lineLimit(1)
                 }
             }
@@ -882,17 +878,17 @@ private struct BarRowView: View {
             if let hint {
                 Text(verbatim: hint)
                     .font(.system(size: 12))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.75)) : AnyShapeStyle(.tertiary))
+                    .foregroundStyle(titleColor.opacity(isSelected ? 0.75 : 0.4))
             }
             if !keys.isEmpty {
                 HStack(spacing: 3) {
                     ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
-                        KeyPlate(key: key, onSelection: isSelected)
+                        KeyPlate(key: key, onSelection: isSelected && isDark)
                     }
                 }
             }
         }
-        .padding(.horizontal, 6)
+        .padding(.horizontal, 10)
         .frame(height: 36)
         // NB: No animation: the chosen row changes at once.
         .background(isSelected ? selectionColor : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -908,6 +904,9 @@ private struct BarRowView: View {
         .accessibilityAction(.default, action)
         .accessibilityIdentifier("command-bar-row")
     }
+
+    // White in dark, as Ardia's titles; near black in light, the chosen row too.
+    private var titleColor: Color { isDark ? .white : Color(white: 0.1) }
 
     private var kindDescription: String {
         switch kind {
@@ -981,24 +980,52 @@ private struct Shake: GeometryEffect {
     }
 }
 
-// The bar's surface: Liquid Glass tinted with the window's ground on macOS 26, as Yab's; otherwise, or with Reduce
-// Transparency, a material with the tint laid over it, thicker in a private window so the page never shows through.
+// The bar's surface: a neutral grey, as all four reference bars are. On macOS 26 it is Liquid Glass tinted so heavily
+// with it that only a hint of the page shows, as Ardia's; elsewhere, and with Reduce Transparency, it is solid. A
+// private window's has a faint purple in it.
 private struct BarSurface: ViewModifier {
-    let tint: Color
     let isPrivate: Bool
+    let isDark: Bool
     let reduceTransparency: Bool
     let cornerRadius: CGFloat
 
+    static func color(isDark: Bool) -> ThemeColor {
+        isDark ? ThemeColor(0x2D / 255.0, 0x2D / 255.0, 0x2D / 255.0) : ThemeColor(0xFB / 255.0, 0xFB / 255.0, 0xFB / 255.0)
+    }
+
+    static func glassTint(isDark: Bool) -> ThemeColor {
+        isDark ? ThemeColor(0x2A / 255.0, 0x2A / 255.0, 0x2A / 255.0) : ThemeColor(0xFB / 255.0, 0xFB / 255.0, 0xFB / 255.0)
+    }
+
+    static func usesGlass(reduceTransparency: Bool) -> Bool {
+        if #available(macOS 26, *) { return !reduceTransparency }
+        return false
+    }
+
     func body(content: Content) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        let tinted = content.background(isPrivate ? SpaceTheme.privateWindow.colors[0].color.opacity(0.06) : .clear, in: shape)
         if #available(macOS 26, *), !reduceTransparency {
-            content.glassEffect(.regular.tint(tint.opacity(0.3)), in: shape)
-        } else if reduceTransparency {
-            content.background(tint.opacity(0.12), in: shape)
-                .background(Color(nsColor: .windowBackgroundColor), in: shape)
+            GlassEffectContainer {
+                tinted.glassEffect(.regular.tint(Self.glassTint(isDark: isDark).color.opacity(0.85)), in: shape)
+            }
         } else {
-            content.background(isPrivate ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.regularMaterial), in: shape)
-                .background(tint.opacity(0.18), in: shape)
+            tinted.background(Self.color(isDark: isDark).color, in: shape)
+        }
+    }
+}
+
+// The foot's controls are glass of their own on macOS 26, where the glass shows, as Ardia's Go pill; elsewhere a
+// light fill.
+private struct FootCapsule: ViewModifier {
+    let isDark: Bool
+    let reduceTransparency: Bool
+
+    func body(content: Content) -> some View {
+        if #available(macOS 26, *), !reduceTransparency {
+            content.glassEffect(.regular, in: Capsule())
+        } else {
+            content.background(isDark ? Color.white.opacity(0.08) : Color.black.opacity(0.05), in: Capsule())
         }
     }
 }
