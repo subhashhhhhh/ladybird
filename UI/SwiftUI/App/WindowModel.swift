@@ -1532,6 +1532,51 @@ final class BrowserController: NSObject, LBTabOpener {
     private var windowCloseObserver: NSObjectProtocol?
     private var escapeMonitor: Any?
     private var screenshotPressMonitor: Any?
+    private var screenshotDrag: (tab: TabModel, pageView: NSView, start: NSPoint)?
+
+    // The strip at the top of the page where the screenshot's buttons are, which a drag doesn't start in.
+    private static let screenshotButtonStripHeight: CGFloat = 64
+
+    private func followScreenshotDrag(_ event: NSEvent, in window: NSWindow) -> Bool {
+        if event.type == .leftMouseDown {
+            guard let model = allWindows.first(where: { $0.nsWindow === window }), let tab = model.selectedTab,
+                tab.isTakingScreenshot, tab.screenshotFrame != nil, let contentView = window.contentView,
+                let pageView = Self.pageView(in: contentView) else { return false }
+            let point = pageView.convert(event.locationInWindow, from: nil)
+            let inPage = pageView.bounds.contains(point)
+            let inButtons = point.y < Self.screenshotButtonStripHeight
+            Self.log("press while choosing a screenshot's area: at \(Int(point.x)),\(Int(point.y)) of the page, in it \(inPage), on the buttons' strip \(inButtons)")
+            guard inPage, !inButtons else { return false }
+            screenshotDrag = (tab, pageView, point)
+            Self.log("screenshot drag starts on the window at \(Int(point.x)),\(Int(point.y))")
+            return true
+        }
+        guard let drag = screenshotDrag, drag.pageView.window === window else { return false }
+        let point = drag.pageView.convert(event.locationInWindow, from: nil)
+        let size = drag.pageView.bounds.size
+        guard size.width > 0, size.height > 0 else { return true }
+        let clampX = { (x: CGFloat) in min(max(x, 0), size.width) }
+        let clampY = { (y: CGFloat) in min(max(y, 0), size.height) }
+        let left = min(clampX(drag.start.x), clampX(point.x)), right = max(clampX(drag.start.x), clampX(point.x))
+        let top = min(clampY(drag.start.y), clampY(point.y)), bottom = max(clampY(drag.start.y), clampY(point.y))
+        let unit = CGRect(x: left / size.width, y: top / size.height, width: (right - left) / size.width, height: (bottom - top) / size.height)
+        let ended = event.type == .leftMouseUp
+        if ended {
+            screenshotDrag = nil
+            Self.log("screenshot area on the window: \(Int(left)),\(Int(top)) \(Int(right - left))×\(Int(bottom - top)) of \(Int(size.width))×\(Int(size.height)) points")
+        }
+        drag.tab.dragScreenshotArea(unit, ended: ended)
+        return true
+    }
+
+    // The page view of a window: its one LBPageView that shows.
+    private static func pageView(in view: NSView) -> NSView? {
+        if view is LBPageView, !view.isHiddenOrHasHiddenAncestor { return view }
+        for subview in view.subviews {
+            if let found = pageView(in: subview) { return found }
+        }
+        return nil
+    }
 
     private override init() {
         super.init()
@@ -1544,18 +1589,15 @@ final class BrowserController: NSObject, LBTabOpener {
         //     an assistive app pressed, and Escape would then reach no one. So while the shown tab has a card over its
         //     page, Escape closes it wherever the keyboard is in the window, except in a field of the card itself,
         //     whose Escape is the card's.
-        // NB: While a screenshot's area is chosen, each press says which view the window gives it to.
-        screenshotPressMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+        // NB: While a screenshot's area is chosen, the window's hosting view takes the presses over the page for itself,
+        //     and neither the overlay's drag nor the page view gets them; so the drag is followed here, over the page
+        //     but below the strip of buttons at its top, and the overlay shows it.
+        screenshotPressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { event in
             guard let window = event.window else { return event }
             nonisolated(unsafe) let event = event
-            MainActor.assumeIsolated {
-                guard let model = BrowserController.shared.allWindows.first(where: { $0.nsWindow === window }),
-                    model.selectedTab?.isTakingScreenshot == true, let contentView = window.contentView else { return }
-                let point = contentView.superview.map { $0.convert(event.locationInWindow, from: nil) } ?? event.locationInWindow
-                let hit = contentView.hitTest(point)
-                Self.log("press while choosing a screenshot's area: at \(Int(event.locationInWindow.x)),\(Int(event.locationInWindow.y)) in the window, to \(hit.map { String(describing: type(of: $0)) } ?? "nothing"), frame shown \(model.selectedTab?.screenshotFrame != nil)")
+            return MainActor.assumeIsolated {
+                BrowserController.shared.followScreenshotDrag(event, in: window) ? nil : event
             }
-            return event
         }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,

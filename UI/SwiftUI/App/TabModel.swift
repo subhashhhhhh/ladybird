@@ -310,17 +310,7 @@ final class TabModel: Identifiable {
             }
         }
         tab.onScreenshotSelection = { [weak self] rect, ended in
-            MainActor.assumeIsolated {
-                guard let self, self.isTakingScreenshot else { return }
-                if ended {
-                    self.screenshotSelection = nil
-                    if rect.width * 1000 >= 4, rect.height * 1000 >= 4 {
-                        self.saveScreenshot(of: rect)
-                    }
-                } else {
-                    self.screenshotSelection = rect
-                }
-            }
+            MainActor.assumeIsolated { self?.dragScreenshotArea(rect, ended: ended) }
         }
         tab.onScreenshotRequest = { [weak self] in
             MainActor.assumeIsolated { self?.startScreenshot() }
@@ -602,6 +592,19 @@ final class TabModel: Identifiable {
                 }
                 self.screenshotFrame = frame
             }
+        }
+    }
+
+    // The area dragged out so far, in fractions of the page's size; it is saved when the drag ends.
+    func dragScreenshotArea(_ rect: CGRect, ended: Bool) {
+        guard isTakingScreenshot else { return }
+        if ended {
+            screenshotSelection = nil
+            if rect.width * 1000 >= 4, rect.height * 1000 >= 4 {
+                saveScreenshot(of: rect)
+            }
+        } else {
+            screenshotSelection = rect
         }
     }
 
