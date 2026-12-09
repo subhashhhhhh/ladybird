@@ -116,6 +116,7 @@ finish() {
     sleep 2
     kill -9 "$pid" 2>/dev/null
 }
+quit_() { finish "$P"; }
 read_() { "$D" "$P" read "$1" 2>/dev/null; }
 has() { "$D" "$P" exists "$1" 2>/dev/null; }
 # wait_for <seconds> <identifier> <expected text>: true once the element shows exactly that text.
@@ -313,15 +314,16 @@ d1="$(dashes)"; M="${d1##* of }"
 expect "the-dashes-start-at-one" "dashes '$d1'" bash -c "[[ \$0 =~ ^1\ of\ [0-9]+$ ]]" "$d1"
 for b in 1 2 3; do go primary; done
 expect "four-beats-of-everything" "$(state)" is "everything:3" wv
-expect "the-dashes-count" "dashes '$(dashes)' (M $M)" is "4 of $M" dashes
+# The dashes count chapters (the four beats of everything are one), and finish shows "done".
+expect "the-dashes-count-chapters-not-beats" "dashes '$(dashes)' (M $M)" is "1 of $M" dashes
 expect "each-beat-has-its-line" "line '$(wline)'" test -n "$(wline)"
 go back
 expect "back-goes-one-beat" "$(state)" is "everything:2" wv
-expect "and-the-dashes-follow" "dashes '$(dashes)'" is "3 of $M" dashes
+expect "and-the-dashes-stay" "dashes '$(dashes)'" is "1 of $M" dashes
 go primary; go primary
 expect "with-no-browser-to-bring-from-yours-comes-next" "$(state)" bash -c "[[ \$0 == yours:* ]]" "$(wv)"
 expect "yours-buttons" "$(state)" bash -c "[[ \$0 == Continue && \$1 == Skip ]]" "$(primary)" "$(quiet)"
-expect "yours-dashes" "dashes '$(dashes)'" is "5 of $M" dashes
+expect "yours-dashes" "dashes '$(dashes)'" is "2 of $M" dashes
 expect "the-left-sidebar-is-picked-at-first" "left $(ax_value welcome-sidebar-left), right $(ax_value welcome-sidebar-right)" bash -c "[[ \$0 == selected && \$1 != selected ]]" "$(ax_value welcome-sidebar-left)" "$(ax_value welcome-sidebar-right)"
 choose_w welcome-sidebar-right
 expect "picking-the-right-sidebar" "left $(ax_value welcome-sidebar-left), right $(ax_value welcome-sidebar-right)" bash -c "[[ \$0 != selected && \$1 == selected ]]" "$(ax_value welcome-sidebar-left)" "$(ax_value welcome-sidebar-right)"
@@ -424,7 +426,7 @@ if [[ "${ns:-0}" -gt 1 ]]; then
 fi
 expect "four-counts" "count rows: $("$D" "$P" labels welcome-import-count 2>/dev/null | paste -sd ';' -)" bash -c "[[ \$('$D' $P labels welcome-import-count | paste -sd ';' -) == 'Bookmarks;History;Passwords;Sign-ins' ]]"
 counts() { local i; for i in 1 2 3 4; do "$D" "$P" nth welcome-import-count "$i" attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" || $1 == "AXValueDescription" { print $2; exit }'; done | paste -sd ' ' -; }
-expect "they-finish-counting" "counts '$(counts)'" until_ 20 bash -c "v=\$(for i in 1 2 3 4; do '$D' $P nth welcome-import-count \$i attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2; exit }'; done | paste -sd ' ' -); [[ -n \$v && \$v != *counting* ]]"
+expect "they-finish-counting" "counts '$(counts)'" until_ 20 bash -c "v=\$(for i in 1 2 3 4; do '$D' $P nth welcome-import-count \$i attrs | awk -F '\t' '\$1 == \"AXValue\" || \$1 == \"AXValueDescription\" { print \$2; exit }'; done | paste -sd ' ' -); [[ -n \$v && \$v != *counting* ]]"
 expect "each-is-a-number-or-none" "counts '$(counts)'" bash -c "for c in \$0; do [[ \$c =~ ^([0-9]+|none)$ ]] || exit 1; done" "$(counts)"
 expect "some-bookmarks-to-bring" "counts '$(counts)'" bash -c "[[ \${0%% *} =~ ^[1-9] ]]" "$(counts)"
 expect "counting-imports-nothing" "history $(history_count), folders '$(imported_folders)'" bash -c "[[ \$0 == 0 && -z \$1 ]]" "$(history_count)" "$(imported_folders)"
