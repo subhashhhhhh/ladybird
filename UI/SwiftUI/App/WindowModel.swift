@@ -1671,9 +1671,16 @@ final class BrowserController: NSObject, LBTabOpener {
                     // NB: A private window the launch asked for opened first; the session's windows go behind it.
                     if let front = self?.launchFrontWindow {
                         self?.launchFrontWindow = nil
+                        // NB: The app may not be active, as when opened in the background, and then only
+                        //     orderFrontRegardless puts a window in front; it becomes key as the app activates.
                         DispatchQueue.main.async {
-                            front.nsWindow?.makeKeyAndOrderFront(nil)
-                            Self.log("launch window in front: private \(front.isPrivate), tabs \(front.tabs.count), key \(front.nsWindow?.isKeyWindow ?? false)")
+                            guard let frontWindow = front.nsWindow else { return }
+                            window.nsWindow?.order(.below, relativeTo: frontWindow.windowNumber)
+                            frontWindow.orderFrontRegardless()
+                            if NSApp.isActive {
+                                frontWindow.makeKey()
+                            }
+                            Self.log("launch window in front: private \(front.isPrivate), tabs \(front.tabs.count), key \(frontWindow.isKeyWindow), frontmost \(NSApp.orderedWindows.first === frontWindow)")
                         }
                     }
                 }
