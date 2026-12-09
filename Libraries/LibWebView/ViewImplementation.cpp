@@ -2620,6 +2620,10 @@ void ViewImplementation::request_accessibility_tree()
 
 void ViewImplementation::perform_accessibility_action(i64 node_id, String action, Optional<double> value)
 {
+    // FORK: An assistive app's press is the user's own action, as a click is, so the page has the user's activation:
+    //       the renderer's and this process's pop-up blockers otherwise refuse a link that opens a new tab.
+    if (action == "press"sv || action == "click"sv)
+        page().give_user_activation();
     page().async_perform_accessibility_action(node_id, move(action), value);
 }
 

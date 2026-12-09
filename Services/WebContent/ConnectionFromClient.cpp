@@ -2239,8 +2239,12 @@ void ConnectionFromClient::perform_accessibility_action(Web::PageId page_id, i64
                 return;
             input->set_slider_value_from_user(*value, Web::HTML::HTMLInputElement::CommitChange::Yes);
         } else if (action == "press"sv || action == "click"sv) {
-            if (auto* html_element = as_if<Web::HTML::HTMLElement>(element))
+            if (auto* html_element = as_if<Web::HTML::HTMLElement>(element)) {
+                // FORK: An assistive app's press is the user's own action, as a click is: give the document user
+                //       activation first, or a link that opens a new tab (target=_blank) is refused as a pop-up.
+                Web::HTML::Window::run_activation_notification_steps(html_element->document());
                 html_element->click();
+            }
         } else if (action == "focus"sv) {
             // This early return on walked_up_from_text prevents VoiceOver from incorrectly identifying elements with
             // focused text nodes as "selectable groups", and then unexpectedly interrupting its reading to announce
