@@ -6,6 +6,8 @@
 
 #include <AK/AtomicRefCounted.h>
 #include <AK/Hex.h>
+#include <AK/LexicalPath.h>
+#include <LibCore/File.h>
 #include <LibCore/MachPort.h>
 #include <LibCore/System.h>
 #include <LibIPC/Encoder.h>
@@ -184,6 +186,28 @@ static void observe_ui_info_changes()
     [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) { send(); }];
 }
 
+// Spinne searches with Google, and shows its suggestions (decided 2026-12-09): once in each profile, which a marker file
+// in it records, so whatever the user chooses in about:settings afterwards, no engine included, stays.
+// NB: Upstream writes "no engine" on every save, so a profile that has one never chose it, and is given Google too. One
+//     whose user picked an engine keeps it.
+static void choose_default_search_engine(SwiftUIHubConnection& connection, ByteString const& config_directory)
+{
+    auto marker = LexicalPath::join(config_directory, "SearchEngineDefaulted"sv).string();
+    if (!Core::System::stat(marker).is_error())
+        return;
+    auto* settings = connection.mutable_settings();
+    if (!settings)
+        return;
+    if (!settings->search_engine_settings().engine.has_value()) {
+        auto google = settings->find_search_engine_by_name("Google"sv);
+        if (!google.has_value())
+            return;
+        settings->set_search_engine_settings({ .engine = move(google), .suggestions = true });
+    }
+    if (auto file = Core::File::open(marker, Core::File::OpenMode::Write); file.is_error())
+        warnln("Unable to record that the search engine was chosen: {}", file.error());
+}
+
 ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)
 {
     VERIFY(pthread_main_np());
@@ -257,6 +281,7 @@ ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)
 
     connection->did_initialize();
     connection->did_change_settings(state_or_error.value().settings_json);
+    choose_default_search_engine(*connection, state_or_error.value().config_directory);
     BrowserData::create(state_or_error.value().data_directory, state_or_error.value().config_directory, state_or_error.value().uses_sql_database);
     SwiftUIDownloads::the().set_downloads(state_or_error.value().downloads);
     // NB: Before any window opens, so the first page can be one of them.
