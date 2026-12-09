@@ -1674,11 +1674,18 @@ final class BrowserController: NSObject, LBTabOpener {
             tab.sessionWindowID = windowID
         }
         source.detach(tab)
-        // NB: Its Space is the source window's, so it goes in the destination's active Space.
+        // NB: Its Space is the source window's, so it goes in the destination's active Space, the one it was dropped
+        //     in, even where the destination has a Space of the same ID; insert then finds it one of its container if
+        //     that one isn't.
+        if !tab.isPinned {
+            tab.spaceID = destination.activeSpaceID
+            tab.folderID = nil
+        }
         destination.insert(tab, after: destination.tabs.last, activate: true, joinsFolder: false)
         if let index {
             destination.moveTab(tab, toListIndex: index)
         }
+        Self.log("tab moved to another window: in its list \(destination.listTabs.contains { $0.id == tab.id }), in the active Space \(tab.spaceID == destination.activeSpaceID), shown \(destination.selectedTabID == tab.id), source left \(source.tabs.count)")
         destination.nsWindow?.makeKeyAndOrderFront(nil)
     }
 

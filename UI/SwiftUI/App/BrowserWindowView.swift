@@ -1109,6 +1109,7 @@ private struct SidebarTabList: View {
         func performDrop(info: DropInfo) -> Bool {
             let index = index(at: info.location)
             dropIndex = nil
+            BrowserController.log("drop on the tab list at row \(index) of \(rowCount), items \(info.itemProviders(for: [.plainText, .url]).count)")
             TabDragItem.receive(info.itemProviders(for: [.plainText, .url]), into: window, at: .list(index))
             return true
         }
@@ -2096,6 +2097,7 @@ enum TabDragItem {
     private static let prefix = "ladybird-tab:\(ProcessInfo.processInfo.processIdentifier):"
 
     static func itemProvider(for tab: TabModel) -> NSItemProvider {
+        BrowserController.log("tab drag starts: tab \(tab.id), pinned \(tab.isPinned)")
         let provider = NSItemProvider(object: "\(prefix)\(tab.id)" as NSString)
         if let url = tab.url {
             provider.registerObject(url as NSURL, visibility: .all)
@@ -2132,7 +2134,9 @@ enum TabDragItem {
 
     private static func receive(text: String, into window: WindowModel, at destination: Destination) {
         if text.hasPrefix(prefix), let viewID = UInt64(text.dropFirst(prefix.count)) {
-            guard let tab = BrowserController.shared.tab(withID: viewID) else { return }
+            let tab = BrowserController.shared.tab(withID: viewID)
+            BrowserController.log("tab dropped: \(destination), tab found \(tab != nil), from this window \(tab.map { BrowserController.shared.window(containingTab: $0) === window } ?? false)")
+            guard let tab else { return }
             switch destination {
             case .list(let index):
                 // A tile dragged onto the list is unpinned.
