@@ -211,6 +211,15 @@ static void show_hub_lost_alert()
     [alert addButtonWithTitle:@"Relaunch Spinne"];
     [alert addButtonWithTitle:@"Quit"];
     alert.window.identifier = @"hub-lost-alert";
+    // NB: The alert's modal loop doesn't run the event loop that handles SIGTERM, so it's taken here: without the Hub,
+    //     there is nothing left to end but this process.
+    static dispatch_source_t s_terminate_source;
+    signal(SIGTERM, SIG_IGN);
+    s_terminate_source = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0));
+    dispatch_source_set_event_handler(s_terminate_source, ^{
+        Core::Process::terminate_immediately(0);
+    });
+    dispatch_resume(s_terminate_source);
     auto response = [alert runModal];
     [LBSession markCleanExit];
     if (response == NSAlertFirstButtonReturn)
