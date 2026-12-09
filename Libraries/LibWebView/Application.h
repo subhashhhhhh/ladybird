@@ -707,12 +707,14 @@ private:
     size_t m_next_content_blocker_list_include { 0 };
     RefPtr<Requests::Request> m_content_blocker_list_include_request;
     bool m_content_blocker_list_include_ok { false };
+    bool m_content_blocker_list_include_overflowed { false };
     // FORK: The scriptlets that `##+js(...)` rules run (LAD-25).
     Optional<Core::AnonymousBuffer> m_content_blocker_scriptlet_resources_buffer;
     struct ContentBlockerScriptletSourcesUpdate {
         size_t next { 0 };
         ByteBuffer contents;
         bool ok { false };
+        bool overflowed { false };
         RefPtr<Requests::Request> request;
     };
     Optional<ContentBlockerScriptletSourcesUpdate> m_content_blocker_scriptlet_sources_update;

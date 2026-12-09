@@ -209,6 +209,7 @@ void Application::fetch_next_content_blocker_scriptlet_source()
     auto request_headers = HTTP::HeaderList::create();
     request_headers->set({ "User-Agent"sv, Web::default_user_agent });
     update.ok = false;
+    update.overflowed = false;
     update.contents.clear();
     update.request = client.value()->start_request(
         "GET"sv, *url, {}, *request_headers, {}, HTTP::CacheMode::NoStore,
@@ -229,12 +230,14 @@ void Application::fetch_next_content_blocker_scriptlet_source()
     update.request->set_stop_callback([timeout] { timeout->stop(); });
     timeout->start();
 
+    // NB: The body may start to come before the status does, so it's all kept, and the status is looked at once it
+    //     has all come.
     auto append = [this](ReadonlyBytes data) {
-        if (!m_content_blocker_scriptlet_sources_update.has_value() || !m_content_blocker_scriptlet_sources_update->ok)
+        if (!m_content_blocker_scriptlet_sources_update.has_value() || m_content_blocker_scriptlet_sources_update->overflowed)
             return;
         auto& contents = m_content_blocker_scriptlet_sources_update->contents;
         if (contents.size() + data.size() > maximum_source_size || contents.try_append(data).is_error())
-            m_content_blocker_scriptlet_sources_update->ok = false;
+            m_content_blocker_scriptlet_sources_update->overflowed = true;
     };
     update.request->set_unbuffered_request_callbacks(
         [this](NonnullRefPtr<HTTP::HeaderList>, Optional<u32> response_code, Optional<String> const&, Requests::CacheState) {
@@ -252,7 +255,7 @@ void Application::fetch_next_content_blocker_scriptlet_source()
                 auto& update = *m_content_blocker_scriptlet_sources_update;
                 update.request = nullptr;
                 auto const& source = pinned_sources[update.next];
-                if (failed || !update.ok) {
+                if (failed || !update.ok || update.overflowed) {
                     warn_once(ByteString::formatted("{} of uBlock Origin {} couldn't be downloaded", source.path, pinned_release));
                     m_content_blocker_scriptlet_sources_update.clear();
                     return;

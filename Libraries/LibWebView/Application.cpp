@@ -1202,6 +1202,7 @@ void Application::fetch_next_content_blocker_list_include()
     request_headers->set({ "User-Agent"sv, Web::default_user_agent });
     auto const& include = m_content_blocker_list_includes[m_next_content_blocker_list_include];
     m_content_blocker_list_include_ok = false;
+    m_content_blocker_list_include_overflowed = false;
     m_content_blocker_list_include_request = client.value()->start_request(
         "GET"sv, include.url, {}, *request_headers, {}, HTTP::CacheMode::NoStore,
         HTTP::Cookie::IncludeCredentials::No);
@@ -1223,12 +1224,14 @@ void Application::fetch_next_content_blocker_list_include()
     m_content_blocker_list_include_request->set_stop_callback([timeout] { timeout->stop(); });
     timeout->start();
 
+    // NB: The body may start to come before the status does, so it's all kept, and the status is looked at once it has
+    //     all come.
     auto append = [this](ReadonlyBytes data) {
-        if (m_content_blocker_list_includes.is_empty() || !m_content_blocker_list_include_ok)
+        if (m_content_blocker_list_includes.is_empty() || m_content_blocker_list_include_overflowed)
             return;
         auto& contents = m_content_blocker_list_includes[m_next_content_blocker_list_include].contents;
         if (data.size() > maximum_content_blocker_list_size - min(contents.size(), maximum_content_blocker_list_size) || contents.try_append(data).is_error()) {
-            m_content_blocker_list_include_ok = false;
+            m_content_blocker_list_include_overflowed = true;
             contents.clear();
         }
     };
@@ -1244,7 +1247,7 @@ void Application::fetch_next_content_blocker_list_include()
             if (m_content_blocker_list_includes.is_empty())
                 return;
             auto& include = m_content_blocker_list_includes[m_next_content_blocker_list_include];
-            if (network_error.has_value() || !m_content_blocker_list_include_ok) {
+            if (network_error.has_value() || !m_content_blocker_list_include_ok || m_content_blocker_list_include_overflowed) {
                 warnln("Unable to download {} for a content blocker list", include.url.serialize());
                 include.contents.clear();
             }
