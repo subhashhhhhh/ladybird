@@ -324,8 +324,9 @@ expect "new-tab-and-clear-sit-between-the-field-and-the-list" "field $ay… clea
     bash -c "[[ ${y_clear:-0} -gt 0 && $y_clear -lt ${y_new:-0} && $y_new -lt ${y_row:-0} ]]"
 "$D" "$P" press new-tab-button >/dev/null 2>&1
 sleep 0.4
-expect "new-tab-focuses-the-address-field" "focused: $("$D" "$P" focused address-field)" test "$("$D" "$P" focused address-field)" == yes
-expect "new-tab-field-starts-empty" "field '$(read_ address-field)'" test "$(read_ address-field)" == ""
+# LAD-55: the new tab button opens the command bar, its field empty and with the keyboard.
+expect "new-tab-opens-the-command-bar" "focused: $("$D" "$P" focused command-bar-field 2>&1)" test "$("$D" "$P" focused command-bar-field 2>/dev/null)" == yes
+expect "new-tab-field-starts-empty" "field '$(read_ command-bar-field)'" test "$(read_ command-bar-field)" == ""
 leave_field
 expect "abandoned-new-tab-adds-no-row" "rows: $(rows)" test "$(rows)" == $((3 + W))
 expect "abandoned-new-tab-keeps-the-shown-tab" "url '$(read_ tab-url)' field '$(read_ address-field)'" \

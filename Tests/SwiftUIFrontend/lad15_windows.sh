@@ -153,12 +153,14 @@ expect "command-n-opens-a-window" "windows: $(titles)" until_ 5 is 2 wins
 sleep 0.5
 new_title="$("$D" "$P" window-titles | grep -v -x "Ticker m" | head -1)"
 expect "new-window-has-one-tab" "rows in '$new_title': $(In="$new_title" row_titles)" is 1 env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P count tab-row"
-expect "new-window-focuses-the-address-field" "focused: $(In="$new_title" ax focused address-field)" is yes env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P focused address-field"
+# LAD-55: a new window opens the command bar on its new tab page.
+expect "new-window-opens-the-command-bar" "focused: $(In="$new_title" ax focused command-bar-field 2>&1)" until_ 3 is yes env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P focused command-bar-field"
 # The new tab page's own address stays out of the field: ⌘L there leaves it empty, and what's typed replaces it.
+"$X" key "$P" escape
 "$X" key "$P" l cmd
 sleep 0.4
-expect "command-l-on-the-new-tab-page-leaves-the-field-empty" "field: '$(In="$new_title" ax read address-field)'" \
-    is "" env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P read address-field"
+expect "command-l-on-the-new-tab-page-leaves-the-field-empty" "field: '$(In="$new_title" ax read command-bar-field 2>&1)'" \
+    is "" env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P read command-bar-field"
 "$X" type "$P" "$B/c.html"
 "$X" key "$P" return
 expect "typing-after-command-n-and-command-l-loads-it" "windows: $(titles)" until_ 10 has_window "Page C"

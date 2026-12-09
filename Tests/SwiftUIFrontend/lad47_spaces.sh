@@ -295,7 +295,8 @@ expect "cancel-after-plus-keeps-the-space" "spaces: $(spaces)" is "Personal|Spac
 expect "new-space-has-no-tabs" "rows: $(row_titles)" until_ 5 is 0 rows
 expect "space-title-follows" "space-title: '$(read_ space-title)'" is "Space 2" read_ space-title
 expect "panel-follows" "space-state: '$(space_line)'" until_ 5 is "space 2 of 2: Space 2 · 0 tabs" space_line
-expect "an-empty-space-composes-a-new-tab" "address field focused: $("$D" "$P" focused address-field)" until_ 5 is yes "$D" "$P" focused address-field
+# LAD-55: composing a new tab opens the command bar (a submit to the sidebar's field still opens the new tab).
+expect "an-empty-space-composes-a-new-tab" "command bar field focused: $("$D" "$P" focused command-bar-field 2>&1)" until_ 5 is yes "$D" "$P" focused command-bar-field
 submit "$B/a.html" >/dev/null 2>&1
 expect "typing-in-an-empty-space-makes-its-first-tab" "rows: $(row_titles)" until_ 10 is "Page A" row_titles
 expect "both-spaces-can-be-deleted-now" "actions: $(space_actions Personal)" bash -c "'$D' $P nth space-button 1 actions | grep -q 'Delete Space'"
@@ -446,7 +447,7 @@ go_space Personal
 "$D" "$P" type space-name-field "Reading" >/dev/null 2>&1; pick_theme Rose
 "$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
 until_ 5 is "Personal|Reading" spaces
-until_ 5 is yes "$D" "$P" focused address-field
+until_ 5 is yes "$D" "$P" focused command-bar-field
 submit "$B/a.html" >/dev/null 2>&1; until_ 10 is "Page A" row_titles
 "$D" "$P" press new-tab-button >/dev/null 2>&1; sleep 0.3
 submit "$B/b.html" >/dev/null 2>&1; until_ 10 is "Page A|Page B" row_titles
@@ -546,7 +547,7 @@ else
     "$D" "$P" type space-name-field "Work" >/dev/null 2>&1
     "$X" key "$P" return
     expect "return-saves-the-space" "spaces: $(spaces), editor open: $(has space-name-field && echo yes || echo no)" until_ 5 bash -c "[[ \$('$D' $P read-all space-button | paste -sd '|' -) == 'Personal|Work' ]] && ! '$D' $P exists space-name-field"
-    until_ 5 is yes "$D" "$P" focused address-field
+    until_ 5 is yes "$D" "$P" focused command-bar-field
     "$X" type "$P" "$B/c.html"; "$X" key "$P" return
     until_ 10 is "Page C" row_titles
     new_tab "$B/named-ticker.html?w"; until_ 10 is "Ticker w" read_ tab-title
@@ -613,7 +614,7 @@ else
     expect "a-reopened-tab-does-not-bring-its-space-back" "spaces: $(spaces)" is Personal spaces
     # A tab dragged in from another window goes in that window's active Space.
     "$X" key "$P" n ctrl,shift; editor_open; "$D" "$P" type space-name-field "Second" >/dev/null 2>&1; "$X" key "$P" return; editor_closed
-    until_ 5 is yes "$D" "$P" focused address-field
+    until_ 5 is yes "$D" "$P" focused command-bar-field
     "$X" type "$P" "$B/c.html"; "$X" key "$P" return; until_ 10 is "Page C" row_titles
     Lp="450 400"; Rp="1410 400"
     ax move 0 40 >/dev/null; ax resize 900 640 >/dev/null; sleep 0.5
