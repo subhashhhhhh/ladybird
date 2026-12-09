@@ -26,3 +26,17 @@ Services/WebContent/ConnectionFromClient.h	acddeaa863: FORK: (LAD-25) scriptlets
 Services/WebContent/WebContentServer.ipc	acddeaa863: FORK: (LAD-25) scriptlets for ##+js rules
 Libraries/LibFetch/ContentBlocker/Rust/src/ubo_scriptlets.rs	acddeaa863: new fork file (LAD-25): uBlock Origin scriptlet sources, pinned and converted
 Libraries/LibWebView/ContentBlockerScriptlets.cpp	acddeaa863: new fork file (LAD-25): uBlock Origin scriptlet sources, pinned and converted
+Libraries/LibWebView/BrowsingSession.h	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Libraries/LibWebView/CanonicalNavigable.cpp	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Libraries/LibWebView/CanonicalTraversable.cpp	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Libraries/LibWebView/ContainerSessions.cpp	6afceef053: new fork file (LAD-26): container sessions
+Libraries/LibWebView/CookieJar.cpp	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Libraries/LibWebView/PermissionManager.h	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Libraries/LibWebView/RequestServerManager.cpp	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Libraries/LibWebView/RequestServerManager.h	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Libraries/LibWebView/WorkerAgentManager.cpp	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Services/Hub/Application.cpp	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Services/Hub/ConnectionFromUI.cpp	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Services/Hub/ConnectionFromUI.h	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Services/Hub/HubServer.ipc	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Services/Hub/View.cpp	6afceef053: FORK: (LAD-26) containers: a session per separate Space
