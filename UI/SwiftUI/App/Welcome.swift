@@ -427,7 +427,12 @@ struct WelcomeOverlay: View {
         case (.everything, 1): return ("Everything you’re used to", "Spaces keep work and home apart, each with its own tabs and colour.")
         case (.everything, 2): return ("Everything you’re used to", "Two pages side by side: split view, from a tab’s menu or ⌥↩ in the command bar.")
         case (.everything, _): return ("Everything you’re used to", "⌘T finds any tab, page or command, as you type.")
-        case (.bring, _): return ("Bring things over", "Spinne found \(source) on this Mac. Bring in what it holds, or start fresh.")
+        case (.bring, _):
+            // NB: A browser that was removed can leave its bookmarks and history behind, which can still come in.
+            if let browser = model.selectedSource?.browser, BringCard.appURL(for: browser) == nil {
+                return ("Bring things over", "\(browser) is no longer on this Mac, but what it held still is. Bring it in, or start fresh.")
+            }
+            return ("Bring things over", "Spinne found \(source) on this Mac. Bring in what it holds, or start fresh.")
         case (.yours, _): return ("Make it yours", "Where your tabs go, how the page sits, and a colour. Change any of it later.")
         case (.links, _): return ("Links from other apps", "Open the links you click in Mail, Messages and everywhere else in Spinne.")
         case (.finish, _): return ("You’re all set", model.importStatus ?? "Spinne is ready when you are.")
@@ -824,10 +829,21 @@ private struct BringCard: View {
     var body: some View {
         VStack(spacing: 16) {
             if let source = model.selectedSource {
-                Image(nsImage: Self.icon(for: source.browser))
-                    .resizable()
-                    .frame(width: 112, height: 112)
-                    .accessibilityHidden(true)
+                Group {
+                    if let icon = Self.icon(for: source.browser) {
+                        Image(nsImage: icon)
+                            .resizable()
+                    } else {
+                        // A browser that is gone has no icon to show: its initial, on a tile the size of one.
+                        Text(verbatim: String(source.browser.prefix(1)))
+                            .font(.system(size: 48, weight: .semibold, design: .rounded))
+                            .frame(width: 88, height: 88)
+                            .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.2), lineWidth: 1))
+                    }
+                }
+                .frame(width: 112, height: 112)
+                .accessibilityHidden(true)
                 let counts = model.counts[source.id]
                 VStack(spacing: 0) {
                     countRow("Bookmarks", counts?.bookmarks, counted: counts != nil)
@@ -893,12 +909,14 @@ private struct BringCard: View {
         "Safari": "com.apple.Safari", "Chromium": "org.chromium.Chromium", "Opera": "com.operasoftware.Opera",
     ]
 
-    static func icon(for browser: String) -> NSImage {
-        if let id = bundleIDs.first(where: { browser.hasPrefix($0.key) })?.value,
-            let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
-            return NSWorkspace.shared.icon(forFile: url.path)
-        }
-        return NSImage(systemSymbolName: "globe", accessibilityDescription: nil) ?? NSImage()
+    // Where the browser's app is, if it is still on this Mac.
+    static func appURL(for browser: String) -> URL? {
+        guard let id = bundleIDs.first(where: { browser.hasPrefix($0.key) })?.value else { return nil }
+        return NSWorkspace.shared.urlForApplication(withBundleIdentifier: id)
+    }
+
+    static func icon(for browser: String) -> NSImage? {
+        appURL(for: browser).map { NSWorkspace.shared.icon(forFile: $0.path) }
     }
 }
 
