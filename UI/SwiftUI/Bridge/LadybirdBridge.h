@@ -440,6 +440,11 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 // The same, private or not. A private tab's cookies, storage and history stay apart from other tabs', and go once the
 // last private tab closes.
 + (nullable LBTab*)openPrivateTab:(BOOL)isPrivate;
+// The same, in a container if one is named: its cookies, storage and caches stay with the container's, apart from every
+// other tab's.
++ (nullable LBTab*)openPrivateTab:(BOOL)isPrivate container:(nullable NSString*)containerID;
+// Removes all a container kept, once its tabs have closed.
++ (void)deleteContainer:(NSString*)containerID;
 - (instancetype)init NS_UNAVAILABLE;
 
 // Gives the tab the viewport of another, as for a tab opened in the background, which lays out its page at the size it
@@ -469,6 +474,8 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (readonly) BOOL isClosed;
 
 @property (readonly) BOOL isPrivate;
+// The container the tab is in, or nil. What the tab's pages open is in it too.
+@property (readonly, copy, nullable) NSString* containerID;
 // The Hub's ID for the view, or 0 once closed.
 @property (readonly) uint64_t viewID;
 @property (readonly, copy) NSString* title;

@@ -91,6 +91,7 @@ ErrorOr<NonnullOwnPtr<SwiftUIView>> SwiftUIView::create(DisplayMetadata const& m
         .owner_view_id = {},
         .websites_prefer_dark = metadata.websites_prefer_dark,
         .is_tab = true,
+        .container_id = metadata.container_id,
     });
     if (response.view_id() == 0)
         return Error::from_string_literal("The Hub could not open a view");

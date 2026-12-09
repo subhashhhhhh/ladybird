@@ -191,6 +191,11 @@ struct Space: Identifiable, Equatable {
     var name: String
     var icon: String = ""
     var theme: SpaceTheme = .forest
+    // A Space that keeps its sites apart has a container of its own: its tabs' cookies, storage, caches and permissions
+    // are the container's, apart from every other Space's and window's. The ID outlives the Space's own, which changes
+    // when a closed window comes back.
+    var containerID: String?
+    var keepsSitesApart: Bool { containerID != nil }
 
     // What the Space's button shows: its icon, or else the first letter of its name.
     var badge: String {
@@ -202,7 +207,7 @@ struct Space: Identifiable, Equatable {
     static func personal() -> Space { Space(name: "Personal", theme: .forest) }
 
     var record: SidebarStore.SpaceRecord {
-        SidebarStore.SpaceRecord(id: id, name: name, icon: icon, theme: theme.storedValue)
+        SidebarStore.SpaceRecord(id: id, name: name, icon: icon, theme: theme.storedValue, container: containerID)
     }
 
     init(name: String, icon: String = "", theme: SpaceTheme = .forest) {
@@ -213,6 +218,7 @@ struct Space: Identifiable, Equatable {
 
     init(record: SidebarStore.SpaceRecord) {
         id = record.id
+        containerID = record.container
         name = record.name
         icon = record.icon
         theme = SpaceTheme(storedValue: record.theme)

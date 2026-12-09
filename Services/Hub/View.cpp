@@ -327,6 +327,8 @@ void View::forward_callbacks_to_ui(bool is_tab)
         };
 
         on_new_web_view = [this](Web::HTML::ActivateTab activate_tab, Web::HTML::WebViewHints hints, WebView::CanonicalTraversable& traversable) {
+            // FORK: A pop-up is in its opener's container, if it is in one (LAD-26).
+            WebView::Application::ScopedSessionForNewViews session_scope { session() }; // FORK: LAD-26
             auto& view = Application::the().create_view(initial_state_for_related_view(), traversable);
             if (auto* ui = ConnectionFromUI::the()) {
                 push_state_to_ui();

@@ -163,10 +163,14 @@ final class TabModel: Identifiable {
     private(set) var isColorPickerOpen = false
 
     // A new, blank tab. Nil if the Hub isn't connected.
-    convenience init?(isPrivate: Bool = false) {
-        guard let tab = LBTab.openPrivateTab(isPrivate) else { return nil }
+    // In a container, if one is named (LAD-26).
+    convenience init?(isPrivate: Bool = false, container: String? = nil) {
+        guard let tab = LBTab.openPrivateTab(isPrivate, container: container) else { return nil }
         self.init(tab: tab)
     }
+
+    // The container the tab's pages keep their cookies, storage and caches in, or nil for the ordinary session's.
+    var containerID: String? { tab.containerID }
 
     // A tab the engine opened, as for a link opened in a new tab.
     init(tab: LBTab) {

@@ -163,6 +163,13 @@ Optional<WebView::ViewImplementation&> Application::open_blank_new_tab(Web::HTML
         initial_state = static_cast<View const&>(*related_view).initial_state_for_related_view();
     else if (auto active_view = active_web_view(); active_view.has_value())
         initial_state = static_cast<View&>(*active_view).initial_state_for_related_view();
+    // FORK: And with its container, if it is in one (LAD-26).
+    RefPtr<WebView::BrowsingSession> related_session; // FORK: LAD-26
+    if (related_view) // FORK: LAD-26
+        related_session = related_view->session(); // FORK: LAD-26
+    else if (auto active_view = active_web_view(); active_view.has_value()) // FORK: LAD-26
+        related_session = active_view->session(); // FORK: LAD-26
+    WebView::Application::ScopedSessionForNewViews session_scope { move(related_session) }; // FORK: LAD-26
     auto* view = const_cast<Application&>(*this).create_view_for_new_tab(move(initial_state));
     if (!view)
         return {};

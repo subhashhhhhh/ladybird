@@ -87,8 +87,9 @@ NS_ASSUME_NONNULL_BEGIN
 // The closed tabs and windows, for ⇧⌘T.
 @property (class, readonly) BOOL hasClosedUnits;
 + (nullable LBReopenedUnit*)takeMostRecentlyClosed;
-// Opens one of the unit's tabs, with its history back, in a window at a place in its list. Nil if the Hub refuses.
-+ (nullable LBTab*)openTab:(NSInteger)index ofUnit:(LBReopenedUnit*)unit inWindow:(int64_t)windowID atIndex:(NSInteger)tabIndex;
+// Opens one of the unit's tabs, with its history back, in a window at a place in its list, in a container if one is
+// named. Nil if the Hub refuses.
++ (nullable LBTab*)openTab:(NSInteger)index ofUnit:(LBReopenedUnit*)unit inWindow:(int64_t)windowID atIndex:(NSInteger)tabIndex container:(nullable NSString*)containerID NS_SWIFT_NAME(openTab(_:of:inWindow:at:container:));
 
 // After the last run ended unexpectedly more than the store restores by itself, the windows it left open, to offer
 // to restore (empty if there are none). Take each with +takeClosedUnit:.

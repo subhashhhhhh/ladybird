@@ -292,7 +292,7 @@ final class WindowModel {
             isComposingNewTab = false
             return true
         }
-        guard let tab = TabModel(isPrivate: isPrivate) else { return false }
+        guard let tab = TabModel(isPrivate: isPrivate, container: containerOfActiveSpace) else { return false }
         guard tab.load(userInput: userInput) else {
             tab.close()
             return false
@@ -305,7 +305,7 @@ final class WindowModel {
     // Opens a new tab with the URL at the end of the list, in front or behind.
     @discardableResult
     func openNewTab(url: URL, activate: Bool = true) -> TabModel? {
-        guard let tab = TabModel(isPrivate: isPrivate) else { return nil }
+        guard let tab = TabModel(isPrivate: isPrivate, container: containerOfActiveSpace) else { return nil }
         if let selectedTab {
             tab.matchViewport(of: selectedTab)
         }
@@ -367,6 +367,10 @@ final class WindowModel {
         // A tab of the list goes in the Space of the tab that opened it, or else in the active one.
         if !tab.isPinned, !spaces.contains(where: { $0.id == tab.spaceID }) {
             tab.spaceID = previous.flatMap { $0.isPinned ? nil : $0.spaceID } ?? activeSpaceID
+        }
+        // But only a Space with the tab's container takes it, as from another window: its pages can't leave theirs.
+        if !tab.isPinned, !isPrivate, container(ofSpace: tab.spaceID) != tab.containerID {
+            tab.spaceID = space(forContainer: tab.containerID)
         }
         dropUnknownFolder(of: tab)
         // A tab opened from a tab in a folder goes after it, so in its folder too.
@@ -602,6 +606,55 @@ final class WindowModel {
         saveSidebar()
     }
 
+    // The container a new tab of the active Space is in, or nil.
+    var containerOfActiveSpace: String? {
+        isPrivate ? nil : spaces.first { $0.id == activeSpaceID }?.containerID
+    }
+
+    func container(ofSpace spaceID: String?) -> String? {
+        guard !isPrivate, let spaceID else { return nil }
+        return spaces.first { $0.id == spaceID }?.containerID
+    }
+
+    // The Space of this window with a container, made if there is none: one like the container's Space in another
+    // window, or else a Personal one.
+    private func space(forContainer containerID: String?) -> String {
+        if let existing = spaces.first(where: { $0.containerID == containerID }) {
+            return existing.id
+        }
+        let elsewhere = BrowserController.shared.allWindows.lazy.flatMap(\.spaces).first { $0.containerID == containerID && containerID != nil }
+        var space = elsewhere.map { Space(name: $0.name, icon: $0.icon, theme: $0.theme) } ?? Space.personal()
+        space.containerID = containerID
+        let name = space.name
+        var number = 2
+        while !isSpaceNameAvailable(space.name, for: nil) {
+            space.name = "\(name) \(number)"
+            number += 1
+        }
+        spaces.append(space)
+        saveSidebar()
+        return space.id
+    }
+
+    // A tab's pages keep their cookies and storage in its container, which a tab can't leave, so it only moves to a
+    // Space with the same one.
+    func canMove(_ tab: TabModel, toSpace spaceID: String) -> Bool {
+        tab.containerID == container(ofSpace: spaceID)
+    }
+
+    // A Space keeps its sites apart, or stops, only while it has no tabs: the pages of a tab can't change containers.
+    func setKeepsSitesApart(_ keepsApart: Bool, forSpace spaceID: String) {
+        guard !isPrivate, let index = spaces.firstIndex(where: { $0.id == spaceID }), tabs(inSpace: spaceID).isEmpty else { return }
+        guard spaces[index].keepsSitesApart != keepsApart else { return }
+        if keepsApart {
+            spaces[index].containerID = UUID().uuidString.lowercased()
+        } else if let containerID = spaces[index].containerID {
+            spaces[index].containerID = nil
+            LBTab.deleteContainer(containerID)
+        }
+        saveSidebar()
+    }
+
     // Delete Space: a Space with tabs asks first. The last Space stays.
     func requestDeleteSpace(_ spaceID: String) {
         guard spaces.count > 1 else { return }
@@ -622,7 +675,12 @@ final class WindowModel {
         for tab in tabs(inSpace: spaceID) {
             close(tab)
         }
+        let containerID = spaces[index].containerID
         spaces.remove(at: index)
+        // What the Space's container kept goes with it, once its tabs have closed.
+        if let containerID {
+            LBTab.deleteContainer(containerID)
+        }
         deleteFolders(inSpace: spaceID)
         lastShownInSpace.removeValue(forKey: spaceID)
         saveSidebar()
@@ -632,6 +690,7 @@ final class WindowModel {
     // shows the next one.
     func move(_ tab: TabModel, toSpace spaceID: String) {
         guard !tab.isPinned, tab.spaceID != spaceID, spaces.contains(where: { $0.id == spaceID }) else { return }
+        guard canMove(tab, toSpace: spaceID) else { return }
         let wasShown = tab.id == selectedTabID
         let list = listTabs
         tab.spaceID = spaceID
@@ -652,7 +711,8 @@ final class WindowModel {
         guard let record, !isPrivate else { return [:] }
         var ids: [String: String] = [:]
         for stored in record.spaces {
-            if let existing = spaces.first(where: { $0.name.compare(stored.name, options: .caseInsensitive) == .orderedSame }) {
+            // NB: Only a Space with the same container takes a stored one's tabs, which must stay in theirs.
+            if let existing = spaces.first(where: { $0.name.compare(stored.name, options: .caseInsensitive) == .orderedSame && $0.containerID == stored.container }) {
                 ids[stored.id] = existing.id
                 // NB: A window that opens has a Personal Space of its own already, with the first theme: the stored one's
                 //     look wins while it holds no tabs, so the user's theme and icon come back.
@@ -665,6 +725,13 @@ final class WindowModel {
                 var space = Space(record: stored)
                 if spaces.contains(where: { $0.id == space.id }) {
                     space.id = UUID().uuidString
+                }
+                // Names are unique in a window, so one that a Space of another container has takes a number.
+                var number = 2
+                let name = space.name
+                while !isSpaceNameAvailable(space.name, for: nil) {
+                    space.name = "\(name) \(number)"
+                    number += 1
                 }
                 spaces.append(space)
                 ids[stored.id] = space.id
@@ -1028,14 +1095,16 @@ final class WindowModel {
         var shown: TabModel?
         var lastShown: [String: UInt64] = [:]
         for (index, savedTab) in saved.tabs.enumerated() {
-            guard let tab = TabModel() else { continue }
+            let key = String(savedTab.sessionTabID)
+            // NB: A tab comes back in its Space's container, which it must be opened in.
+            let spaceID = savedTab.pinned ? nil : record?.tabSpaces[key].flatMap { spaceIDs[$0] }
+            guard let tab = TabModel(container: container(ofSpace: spaceID)) else { continue }
             LBSession.restore(tab.sessionTab, from: savedTab)
             tab.sessionWindowID = sessionWindowID
-            let key = String(savedTab.sessionTabID)
             if savedTab.pinned {
                 tab.pinnedURL = SidebarStore.shared.pinnedURL(forSessionTab: savedTab.sessionTabID) ?? savedTab.url
             } else {
-                tab.spaceID = record?.tabSpaces[key].flatMap { spaceIDs[$0] }
+                tab.spaceID = spaceID
                 tab.folderID = record?.tabFolders[key].flatMap { folderIDs[$0] }
             }
             insert(tab, after: tabs.last, activate: false, joinsFolder: false)
@@ -1068,15 +1137,20 @@ final class WindowModel {
         var index = min(max(startIndex, 0), tabs.count)
         var shown: TabModel?
         for unitIndex in 0..<unit.tabCount {
-            guard let bridgeTab = LBSession.openTab(unitIndex, of: unit, inWindow: windowID, at: index) else { continue }
+            let originalID = unit.tabID(at: unitIndex)
+            // NB: The tab comes back in its Space's container, so its Space is found first. One whose Space is gone
+            //     goes in the active Space, and so in its container.
+            var spaceID: String?
+            if let record {
+                spaceID = record.tabSpaces[String(originalID)].flatMap { spaceIDs[$0] }
+            } else {
+                spaceID = SidebarStore.shared.takeClosedTabSpace(originalID)
+            }
+            let container = spaces.contains(where: { $0.id == spaceID }) ? container(ofSpace: spaceID) : containerOfActiveSpace
+            guard let bridgeTab = LBSession.openTab(unitIndex, of: unit, inWindow: windowID, at: index, container: container) else { continue }
             let tab = TabModel(tab: bridgeTab)
             tab.sessionWindowID = windowID
-            let originalID = unit.tabID(at: unitIndex)
-            if let record {
-                tab.spaceID = record.tabSpaces[String(originalID)].flatMap { spaceIDs[$0] }
-            } else {
-                tab.spaceID = SidebarStore.shared.takeClosedTabSpace(originalID)
-            }
+            tab.spaceID = spaceID
             insert(tab, at: index, activate: false)
             if unitIndex == unit.activeTabIndex || shown == nil {
                 shown = tab

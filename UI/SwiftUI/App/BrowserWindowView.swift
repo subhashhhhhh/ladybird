@@ -993,7 +993,8 @@ private struct SidebarRow: View {
         if tab.folderID != nil {
             actions.append(Action(title: "Remove from Folder") { window.move(tab, toFolder: nil) })
         }
-        let otherSpaces = window.spaces.filter { $0.id != tab.spaceID }
+        // NB: Only Spaces of the tab's container: its pages can't leave theirs.
+        let otherSpaces = window.spaces.filter { $0.id != tab.spaceID && window.canMove(tab, toSpace: $0.id) }
         if !otherSpaces.isEmpty {
             actions.append(nil)
             for space in otherSpaces {
@@ -1223,6 +1224,7 @@ private struct SpaceEditor: View {
     @State private var name: String
     @State private var icon: String
     @State private var theme: SpaceTheme
+    @State private var keepsSitesApart: Bool
     @FocusState private var nameIsFocused: Bool
 
     init(window: WindowModel, space: Space) {
@@ -1231,7 +1233,11 @@ private struct SpaceEditor: View {
         _name = State(initialValue: space.name)
         _icon = State(initialValue: space.icon)
         _theme = State(initialValue: space.theme)
+        _keepsSitesApart = State(initialValue: space.keepsSitesApart)
     }
+
+    // NB: A tab's pages can't change containers, so a Space only changes while it has none.
+    private var canChangeKeepsSitesApart: Bool { window.tabs(inSpace: space.id).isEmpty }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1269,6 +1275,17 @@ private struct SpaceEditor: View {
                 }
             }
             ThemeCustomizer(theme: $theme)
+            if !window.isPrivate {
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Keep this Space’s sites separate", isOn: $keepsSitesApart)
+                        .disabled(!canChangeKeepsSitesApart)
+                        .accessibilityIdentifier("space-keeps-sites-apart-toggle")
+                    Text(keepsSitesApartExplanation)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
             HStack {
                 Spacer()
                 Button("Cancel") {
@@ -1278,6 +1295,7 @@ private struct SpaceEditor: View {
                 .accessibilityIdentifier("space-editor-cancel-button")
                 Button("Done") {
                     window.updateSpace(space.id, name: name, icon: icon, theme: theme)
+                    window.setKeepsSitesApart(keepsSitesApart, forSpace: space.id)
                     window.finishEditingSpace()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -1292,6 +1310,16 @@ private struct SpaceEditor: View {
         .onChange(of: theme) { _, new in window.previewTheme = new }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("space-editor")
+    }
+
+    private var keepsSitesApartExplanation: String {
+        if !canChangeKeepsSitesApart {
+            return "Close this Space’s tabs to change this."
+        }
+        if space.keepsSitesApart && !keepsSitesApart {
+            return "The sign-ins, cookies and site data this Space kept will be deleted."
+        }
+        return "Sites in this Space get their own sign-ins, cookies and storage, apart from your other Spaces. Sign in to a second account here."
     }
 }
 
@@ -1774,7 +1802,8 @@ enum TabDragItem {
                 BrowserController.shared.move(tab, to: window)
                 window.pin(tab)
             case .space(let spaceID):
-                // A tab dragged onto a Space's button goes in that Space.
+                // A tab dragged onto a Space's button goes in that Space, if it has the tab's container.
+                guard window.canMove(tab, toSpace: spaceID) else { return }
                 if tab.isPinned, let source = BrowserController.shared.window(containingTab: tab) {
                     source.unpin(tab)
                 }

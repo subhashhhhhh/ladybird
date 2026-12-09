@@ -15,6 +15,7 @@
 @interface LBTab (Internal)
 // Takes on a view the Hub opened itself. Nil if the Hub isn't connected, or doesn't know the view.
 + (nullable LBTab*)tabAdoptingViewID:(uint64_t)viewID isPrivate:(BOOL)isPrivate;
++ (nullable LBTab*)tabAdoptingViewID:(uint64_t)viewID isPrivate:(BOOL)isPrivate container:(nullable NSString*)containerID;
 // The tab's view in the Hub, or null once the tab is closed.
 - (nullable Ladybird::SwiftUIView*)engineView;
 // The page view that shows the tab, if one does. A tab is shown in one place at a time.

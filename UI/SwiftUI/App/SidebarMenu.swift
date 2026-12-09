@@ -11,7 +11,7 @@ import LadybirdBridge
 extension WindowModel {
     // A new tab at the same address, after the tab, in its folder, in front.
     func duplicate(_ tab: TabModel) {
-        guard let url = tab.url, let copy = TabModel(isPrivate: isPrivate) else { return }
+        guard let url = tab.url, let copy = TabModel(isPrivate: isPrivate, container: tab.containerID) else { return }
         copy.matchViewport(of: tab)
         copy.load(url)
         copy.folderID = tab.isPinned ? nil : tab.folderID

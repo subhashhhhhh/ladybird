@@ -56,6 +56,8 @@ public:
         bool websites_prefer_dark { false };
         // A private view keeps its cookies, storage and history apart, and they go when the private session ends.
         bool is_private { false };
+        // A view in a container keeps its cookies, storage and caches with the container's, apart from every other's.
+        Optional<String> container_id;
     };
 
     // Asks the Hub for a new tab view. Fails if the Hub is not connected or refuses.

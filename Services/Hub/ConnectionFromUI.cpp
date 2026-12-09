@@ -11,6 +11,7 @@
 #include <Hub/Proxies.h>
 #include <LibCore/Environment.h>
 #include <LibCore/EventLoop.h>
+#include <LibCore/Timer.h> // FORK: LAD-26
 #include <LibHTTP/HeaderList.h>
 #include <LibRequests/RequestClient.h>
 #include <LibWebCommon/Loader/UserAgent.h>
@@ -710,6 +711,30 @@ void ConnectionFromUI::crash_reports_changed()
 {
     async_crash_reports_changed();
 }
+
+// FORK: The views of a container close as the UI asked just before, so its session may be in use a while (LAD-26).
+static void delete_container_when_unused(String container_id, int attempts_left) // FORK: LAD-26
+{ // FORK: LAD-26
+    auto result = Application::the().delete_container(container_id); // FORK: LAD-26
+    if (!result.is_error()) // FORK: LAD-26
+        return; // FORK: LAD-26
+    if (attempts_left <= 0) { // FORK: LAD-26
+        warnln("Unable to delete container {}: {}", container_id, result.error()); // FORK: LAD-26
+        return; // FORK: LAD-26
+    } // FORK: LAD-26
+    static HashMap<String, NonnullRefPtr<Core::Timer>> s_retry_timers; // FORK: LAD-26
+    auto timer = Core::Timer::create_single_shot(AK::Duration::from_seconds(1), [container_id, attempts_left] { // FORK: LAD-26
+        auto keep_alive = s_retry_timers.take(container_id); // FORK: LAD-26
+        delete_container_when_unused(container_id, attempts_left - 1); // FORK: LAD-26
+    }); // FORK: LAD-26
+    timer->start(); // FORK: LAD-26
+    s_retry_timers.set(container_id, move(timer)); // FORK: LAD-26
+} // FORK: LAD-26
+
+void ConnectionFromUI::delete_container(String container_id) // FORK: LAD-26
+{ // FORK: LAD-26
+    delete_container_when_unused(move(container_id), 30); // FORK: LAD-26
+} // FORK: LAD-26
 
 void ConnectionFromUI::ui_did_start()
 {

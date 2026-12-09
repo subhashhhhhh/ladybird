@@ -22,6 +22,8 @@ final class SidebarStore {
         var name: String
         var icon: String
         var theme: String
+        // The container that keeps the Space's sites apart, if it has one (LAD-26). Files written before have none.
+        var container: String?
     }
 
     struct FolderRecord: Codable, Equatable {

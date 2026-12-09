@@ -415,13 +415,13 @@ void LBSessionTabHistoryChanged(int64_t session_tab_id, WebView::SessionHistoryS
     return result;
 }
 
-+ (nullable LBTab*)openTab:(NSInteger)index ofUnit:(LBReopenedUnit*)unit inWindow:(int64_t)windowID atIndex:(NSInteger)tabIndex
++ (nullable LBTab*)openTab:(NSInteger)index ofUnit:(LBReopenedUnit*)unit inWindow:(int64_t)windowID atIndex:(NSInteger)tabIndex container:(nullable NSString*)containerID
 {
     if (!unit->_unit.has_value() || index < 0 || static_cast<size_t>(index) >= unit->_unit->tabs.size())
         return nil;
     auto& closed_tab = unit->_unit->tabs[index];
 
-    auto* tab = [LBTab openTab];
+    auto* tab = [LBTab openPrivateTab:NO container:containerID];
     if (!tab)
         return nil;
 
