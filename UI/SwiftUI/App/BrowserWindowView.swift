@@ -816,45 +816,89 @@ private struct TabListView: View {
             .frame(height: 30)
             .accessibilityIdentifier("new-tab-button")
 
-            ScrollViewReader { proxy in
-                List {
-                    ForEach(window.sidebarItems()) { item in
+            SidebarTabList(window: window)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+}
+
+// The sidebar's list of the active Space's tabs and folders: every row a view of its own, in a stack that scrolls.
+// NB: Not a List: its table shares a few row views among the rows out of sight, and assistive apps then got dead
+//     elements, without a label or actions, for all but one of those rows.
+private struct SidebarTabList: View {
+    let window: WindowModel
+    // The place a drag over the list would drop at, as a row index, while one is over it.
+    @State private var dropIndex: Int?
+
+    static let rowHeight: CGFloat = 32
+
+    var body: some View {
+        let items = window.sidebarItems()
+        ScrollViewReader { proxy in
+            ScrollView(.vertical) {
+                VStack(spacing: 0) {
+                    ForEach(items) { item in
                         SidebarRow(window: window, item: item)
                             .padding(.leading, CGFloat(item.depth) * 14)
-                            .itemProvider { item.tab.map { TabDragItem.itemProvider(for: $0) } }
-                            .moveDisabled(item.tab == nil)
-                            .listRowInsets(EdgeInsets())
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
+                            .frame(height: Self.rowHeight)
+                            .onDrag { item.tab.map { TabDragItem.itemProvider(for: $0) } ?? NSItemProvider() }
                             .id(item.id)
                     }
-                    // A tab dragged between rows goes there, in the folder of the row below it.
-                    .onMove { source, destination in
-                        guard let first = source.first else { return }
-                        window.moveSidebarItem(from: first, to: destination)
-                    }
-                    // A tab from another window moves here; a link or text from elsewhere opens in a new tab.
-                    .onInsert(of: [.plainText, .url]) { index, providers in
-                        TabDragItem.receive(providers, into: window, at: .list(index))
-                    }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
-                // The sidebar's menu, where no row is (a row has its own).
-                .contextMenu { SidebarMenu(window: window) }
-                .environment(\.defaultMinListRowHeight, 32)
-                .accessibilityIdentifier("tab-list")
-                .frame(minHeight: 96)
-                // The tab the window shows stays in sight, as when a link opens one at the end of a long list.
-                .onChange(of: window.selectedTabID) { _, selectedTabID in
-                    guard let selectedTabID else { return }
-                    withAnimation(.easeOut(duration: 0.15)) {
-                        proxy.scrollTo(SidebarListItem.id(ofTab: selectedTabID))
-                    }
+                .overlay(alignment: .topLeading) {
+                    // Where a drag would put the tab.
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(height: 2)
+                        .offset(y: CGFloat(dropIndex ?? 0) * Self.rowHeight - 1)
+                        .opacity(dropIndex == nil ? 0 : 1)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+                // NB: The whole height, so that a drop below the last row lands at the end.
+                .frame(maxWidth: .infinity, minHeight: max(CGFloat(items.count) * Self.rowHeight, 96), alignment: .top)
+                .contentShape(Rectangle())
+                // A tab dragged between rows goes there, in the folder of the row below it; a tab from another window
+                // moves here; a link or text from elsewhere opens in a new tab.
+                .onDrop(of: [.plainText, .url], delegate: ListDropDelegate(window: window, rowCount: items.count, dropIndex: $dropIndex))
+            }
+            .scrollIndicators(.automatic)
+            // The sidebar's menu, where no row is (a row has its own).
+            .contextMenu { SidebarMenu(window: window) }
+            .accessibilityIdentifier("tab-list")
+            .frame(minHeight: 96)
+            // The tab the window shows stays in sight, as when a link opens one at the end of a long list.
+            .onChange(of: window.selectedTabID) { _, selectedTabID in
+                guard let selectedTabID else { return }
+                withAnimation(.easeOut(duration: 0.15)) {
+                    proxy.scrollTo(SidebarListItem.id(ofTab: selectedTabID))
                 }
             }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private struct ListDropDelegate: DropDelegate {
+        let window: WindowModel
+        let rowCount: Int
+        @Binding var dropIndex: Int?
+
+        // Between the rows nearest the pointer.
+        private func index(at location: CGPoint) -> Int {
+            min(max(Int((location.y / SidebarTabList.rowHeight).rounded()), 0), rowCount)
+        }
+
+        func dropEntered(info: DropInfo) { dropIndex = index(at: info.location) }
+        func dropUpdated(info: DropInfo) -> DropProposal? {
+            dropIndex = index(at: info.location)
+            return DropProposal(operation: .move)
+        }
+        func dropExited(info: DropInfo) { dropIndex = nil }
+        func performDrop(info: DropInfo) -> Bool {
+            let index = index(at: info.location)
+            dropIndex = nil
+            TabDragItem.receive(info.itemProviders(for: [.plainText, .url]), into: window, at: .list(index))
+            return true
+        }
     }
 }
 
