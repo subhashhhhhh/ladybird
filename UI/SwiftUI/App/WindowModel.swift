@@ -224,7 +224,7 @@ final class WindowModel {
     @ObservationIgnored private var sidebarHideWork: DispatchWorkItem?
 
     // The sidebar is out of the way, in compact mode, unless it peeks.
-    var usesCompactSidebar: Bool { CompactMode.shared.isOn && !isPopup && !isPageFullscreen }
+    var usesCompactSidebar: Bool { SidebarLayout.shared.isCompact && !isPopup && !isPageFullscreen }
 
     func peekSidebar() {
         sidebarHideWork?.cancel()
@@ -244,7 +244,7 @@ final class WindowModel {
                     return
                 }
                 // A menu from the sidebar keeps it out until the menu closes.
-                if CompactMode.shared.menuIsOpen {
+                if SidebarLayout.shared.menuIsOpen {
                     self.sidebarMayHide()
                     return
                 }
@@ -265,7 +265,8 @@ final class WindowModel {
     // the pointer reaches the window's corner.
     func updateWindowButtons() {
         guard let nsWindow else { return }
-        let hidden = usesCompactSidebar && !isSidebarPeeking
+        // NB: With the sidebar on the right, the buttons are over the window's own strip, so they stay.
+        let hidden = usesCompactSidebar && !isSidebarPeeking && !SidebarLayout.shared.isOnRight
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             nsWindow.standardWindowButton(kind)?.isHidden = hidden
         }
@@ -1174,23 +1175,37 @@ final class WindowModel {
     }
 }
 
-// Compact mode (LAD-49), as in Arc and Zen: the sidebar hides and the page fills the window, and the sidebar slides
-// back over the page while the pointer is at the window's left edge. One setting for every window, kept across launches.
+// Where the sidebar is, for every window, kept across launches. Compact mode (LAD-49), as in Arc and Zen: the sidebar
+// hides and the page fills the window, and the sidebar slides back over the page while the pointer is at the window's
+// edge.
 @MainActor
 @Observable
-final class CompactMode {
-    static let shared = CompactMode()
+final class SidebarLayout {
+    static let shared = SidebarLayout()
 
-    private static let key = "LadybirdCompactMode"
+    private static let compactKey = "LadybirdCompactMode"
+    private static let rightKey = "LadybirdSidebarOnRight"
 
-    var isOn = UserDefaults.standard.bool(forKey: CompactMode.key) {
+    var isCompact = UserDefaults.standard.bool(forKey: SidebarLayout.compactKey) {
         didSet {
-            UserDefaults.standard.set(isOn, forKey: Self.key)
-            for window in BrowserController.shared.allWindows {
-                window.compactModeDidChange()
-            }
+            UserDefaults.standard.set(isCompact, forKey: Self.compactKey)
+            layoutDidChange()
         }
     }
+    // Tabs on the right (LAD-52): the sidebar on the window's right, the page on its left.
+    var isOnRight = UserDefaults.standard.bool(forKey: SidebarLayout.rightKey) {
+        didSet {
+            UserDefaults.standard.set(isOnRight, forKey: Self.rightKey)
+            layoutDidChange()
+        }
+    }
+
+    private func layoutDidChange() {
+        for window in BrowserController.shared.allWindows {
+            window.compactModeDidChange()
+        }
+    }
+
     // Whether a menu is open, such as a tab's context menu, which keeps a peeking sidebar out.
     @ObservationIgnored private(set) var menuIsOpen = false
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -1198,15 +1213,15 @@ final class CompactMode {
     private init() {
         observers = [
             NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { CompactMode.shared.menuIsOpen = true }
+                MainActor.assumeIsolated { SidebarLayout.shared.menuIsOpen = true }
             },
             NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { CompactMode.shared.menuIsOpen = false }
+                MainActor.assumeIsolated { SidebarLayout.shared.menuIsOpen = false }
             },
         ]
     }
 
-    func toggle() { isOn.toggle() }
+    func toggle() { isCompact.toggle() }
 }
 
 // Opens the tabs and windows the engine asks for: a link opened in a new tab goes in the window of the tab it was opened

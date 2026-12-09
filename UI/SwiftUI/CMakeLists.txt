@@ -122,6 +122,7 @@ add_executable(ladybird_swiftui
     App/SidebarStore.swift
     App/Spaces.swift
     App/TabFolders.swift
+    App/SidebarMenu.swift
     App/PageDialogs.swift
     App/AddressSuggestions.swift
     App/FindBar.swift

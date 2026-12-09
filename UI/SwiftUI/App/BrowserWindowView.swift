@@ -18,6 +18,15 @@ struct BrowserWindowView: View {
     @Environment(\.openWindow) private var openWindow
 
 
+    // The margin around the page: none in full screen; none on the sidebar's side; and with the sidebar on the right, a
+    // strip at the top for the window's buttons, which are on the left.
+    private var pageCardInsets: EdgeInsets {
+        if window.isPageFullscreen { return EdgeInsets() }
+        let onRight = SidebarLayout.shared.isOnRight
+        let compact = window.usesCompactSidebar
+        return EdgeInsets(top: onRight ? 30 : 8, leading: onRight || compact ? 8 : 0, bottom: 8, trailing: !onRight || compact ? 8 : 0)
+    }
+
     var body: some View {
         Group {
             if window.isPopup {
@@ -27,15 +36,21 @@ struct BrowserWindowView: View {
                 HStack(spacing: 0) {
                     // A page that went full screen fills the screen, without the sidebar. In compact mode, the sidebar
                     // is over the page instead (LAD-49).
-                    if !window.isPageFullscreen, !window.usesCompactSidebar {
+                    if !window.isPageFullscreen, !window.usesCompactSidebar, !SidebarLayout.shared.isOnRight {
                         SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
                             .frame(width: 240)
                     }
 
                     PageCard(tab: window.selectedTab, window: window, frameModel: frameModel, cornerRadius: window.isPageFullscreen ? 0 : 10)
-                        .padding(window.usesCompactSidebar ? .all : [.top, .bottom, .trailing], window.isPageFullscreen ? 0 : 8)
+                        .padding(pageCardInsets)
+
+                    // Tabs on the right (LAD-52).
+                    if !window.isPageFullscreen, !window.usesCompactSidebar, SidebarLayout.shared.isOnRight {
+                        SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
+                            .frame(width: 240)
+                    }
                 }
-                .overlay(alignment: .topLeading) {
+                .overlay(alignment: SidebarLayout.shared.isOnRight ? .topTrailing : .topLeading) {
                     if window.usesCompactSidebar {
                         CompactSidebar(window: window, heartbeat: heartbeat, frameModel: frameModel)
                     }
@@ -394,9 +409,11 @@ private struct CompactSidebar: View {
     let heartbeat: Int
     let frameModel: PageFrameModel
 
+    private var onRight: Bool { SidebarLayout.shared.isOnRight }
+
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            // The edges that bring the sidebar out: the window's left edge, and the top of its left corner.
+        ZStack(alignment: onRight ? .topTrailing : .topLeading) {
+            // The edges that bring the sidebar out: the window's edge on the sidebar's side, and the top of that corner.
             Color.clear
                 .frame(width: 8)
                 .frame(maxHeight: .infinity)
@@ -413,15 +430,15 @@ private struct CompactSidebar: View {
                 .frame(maxHeight: .infinity)
                 .background { ThemeBackground(theme: window.shownTheme) }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                .shadow(color: .black.opacity(0.3), radius: 12, x: 2)
+                .shadow(color: .black.opacity(0.3), radius: 12, x: onRight ? -2 : 2)
                 .padding(6)
                 .onHover { window.sidebarIsHovered = $0 }
-                .offset(x: window.isSidebarPeeking ? 0 : -270)
+                .offset(x: window.isSidebarPeeking ? 0 : (onRight ? 270 : -270))
                 .allowsHitTesting(window.isSidebarPeeking)
                 .accessibilityHidden(!window.isSidebarPeeking)
                 .accessibilityIdentifier("compact-sidebar")
         }
-        .frame(maxHeight: .infinity, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: onRight ? .topTrailing : .topLeading)
         .animation(.easeOut(duration: 0.18), value: window.isSidebarPeeking)
     }
 }
@@ -453,21 +470,19 @@ private struct SidebarView: View {
                         .help("Private window: its cookies, storage and history are forgotten when it closes")
                         .accessibilityIdentifier("private-window-badge")
                 }
-                Button { CompactMode.shared.toggle() } label: {
+                Button { SidebarLayout.shared.toggle() } label: {
                     Image(systemName: "sidebar.left")
                 }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.white.opacity(0.7))
-                .help(CompactMode.shared.isOn ? "Keep the Sidebar Open (⌘S)" : "Hide the Sidebar (⌘S)")
+                .help(SidebarLayout.shared.isCompact ? "Keep the Sidebar Open (⌘S)" : "Hide the Sidebar (⌘S)")
                 .accessibilityLabel("Compact Mode")
-                .accessibilityValue(CompactMode.shared.isOn ? "on" : "off")
+                .accessibilityValue(SidebarLayout.shared.isCompact ? "on" : "off")
                 .accessibilityIdentifier("compact-mode-button")
             }
             .frame(height: 28)
             .contentShape(Rectangle())
-            .contextMenu {
-                Toggle("Compact Mode", isOn: Binding(get: { CompactMode.shared.isOn }, set: { CompactMode.shared.isOn = $0 }))
-            }
+            .contextMenu { SidebarMenu(window: window) }
 
             HStack(spacing: 4) {
                 Button { tab?.goBack() } label: { Image(systemName: "chevron.left") }
@@ -771,7 +786,7 @@ private struct TabListView: View {
                     ForEach(window.sidebarItems()) { item in
                         switch item {
                         case .tab(let tab, let depth):
-                            TabRow(tab: tab, isSelected: tab.id == window.selectedTabID, otherSpaces: window.spaces.filter { $0.id != tab.spaceID }, folders: folderChoices(for: tab), select: { window.select(tab) }, close: { window.closeAskingPage(tab) }, pin: { window.pin(tab) }, moveToSpace: { window.move(tab, toSpace: $0) }, newFolder: { window.newFolder(with: tab) }, moveToFolder: { window.move(tab, toFolder: $0) })
+                            TabRow(window: window, tab: tab, isSelected: tab.id == window.selectedTabID, otherSpaces: window.spaces.filter { $0.id != tab.spaceID }, folders: folderChoices(for: tab), select: { window.select(tab) }, close: { window.closeAskingPage(tab) }, pin: { window.pin(tab) }, moveToSpace: { window.move(tab, toSpace: $0) }, newFolder: { window.newFolder(with: tab) }, moveToFolder: { window.move(tab, toFolder: $0) })
                                 .padding(.leading, CGFloat(depth) * 14)
                                 .itemProvider { TabDragItem.itemProvider(for: tab) }
                                 .listRowInsets(EdgeInsets())
@@ -800,6 +815,8 @@ private struct TabListView: View {
                 }
                 .listStyle(.plain)
                 .scrollContentBackground(.hidden)
+                // The sidebar's menu, where no row is (a row has its own).
+                .contextMenu { SidebarMenu(window: window) }
                 .environment(\.defaultMinListRowHeight, 32)
                 .accessibilityIdentifier("tab-list")
                 .frame(minHeight: 96)
@@ -914,6 +931,7 @@ private struct TabRow: View {
         var others: [(id: String, title: String)]
     }
 
+    let window: WindowModel
     let tab: TabModel
     let isSelected: Bool
     let otherSpaces: [Space]
@@ -967,6 +985,9 @@ private struct TabRow: View {
         // NB: In a List, SwiftUI's own hover and context menu don't see the pointer reliably, so an AppKit view tracks
         //     both. Every click goes through it to the row.
         .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: [
+            .init(title: "Duplicate Tab") { window.duplicate(tab) },
+            .init(title: "Copy Link") { window.copyLink(of: tab) },
+            .separator,
             .init(title: "Pin Tab", action: pin),
             .init(title: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) },
             .separator,
@@ -975,6 +996,7 @@ private struct TabRow: View {
         }) + [
             .separator,
             .init(title: "Close Tab", action: close),
+            .init(title: "Close Other Tabs") { window.closeOtherTabs(than: tab) },
         ]))
 
         .accessibilityElement(children: .contain)
@@ -988,6 +1010,9 @@ private struct TabRow: View {
         //     actions of the row.
         .accessibilityAction(named: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) }
         .accessibilityAction(named: "Pin Tab", pin)
+        .accessibilityAction(named: "Duplicate Tab") { window.duplicate(tab) }
+        .accessibilityAction(named: "Copy Link") { window.copyLink(of: tab) }
+        .accessibilityAction(named: "Close Other Tabs") { window.closeOtherTabs(than: tab) }
         .accessibilityActions {
             ForEach(otherSpaces) { space in
                 Button("Move to \(space.name)") { moveToSpace(space.id) }

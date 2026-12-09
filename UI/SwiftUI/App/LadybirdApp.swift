@@ -125,8 +125,9 @@ private struct TabCommands: Commands {
             Button("View Page Source") { window?.selectedTab?.viewSource() }
                 .keyboardShortcut("u", modifiers: [.command, .option])
                 .disabled(!(window?.selectedTab?.canViewSource ?? false))
-            Toggle("Compact Mode", isOn: Binding(get: { CompactMode.shared.isOn }, set: { CompactMode.shared.isOn = $0 }))
+            Toggle("Compact Mode", isOn: Binding(get: { SidebarLayout.shared.isCompact }, set: { SidebarLayout.shared.isCompact = $0 }))
                 .keyboardShortcut("s")
+            Toggle("Tabs on the Right", isOn: Binding(get: { SidebarLayout.shared.isOnRight }, set: { SidebarLayout.shared.isOnRight = $0 }))
             Button("Take Screenshot…") { window?.selectedTab?.startScreenshot() }
                 .disabled(window?.selectedTab == nil)
             Divider()
