@@ -1491,6 +1491,7 @@ final class BrowserController: NSObject, LBTabOpener {
     }
 
     private var windowCloseObserver: NSObjectProtocol?
+    private var escapeMonitor: Any?
 
     private override init() {
         super.init()
@@ -1498,6 +1499,21 @@ final class BrowserController: NSObject, LBTabOpener {
 
     func install() {
         LBHub.tabOpener = self
+        // NB: The page view gives Escape to the card over it when it has the keyboard; but the keyboard can be
+        //     elsewhere, as when the card came from a button an assistive app pressed, and Escape would then reach no
+        //     one. So Escape closes the card wherever the keyboard is in the window, unless it is in a text field, whose
+        //     Escape is its own.
+        escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
+                let window = event.window, !(window.firstResponder is NSTextView) else { return event }
+            nonisolated(unsafe) let event = event
+            return MainActor.assumeIsolated {
+                guard let model = BrowserController.shared.allWindows.first(where: { $0.nsWindow === window }),
+                    let tab = model.selectedTab, tab.closePromptForEscape() else { return event }
+                Self.log("Escape closed the card over the page, the keyboard in \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nothing")")
+                return nil
+            }
+        }
         // Whichever window closes, a browser window is the app's main window after it, if one is left.
         windowCloseObserver = NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { notification in
             let closing = notification.object as? NSWindow

@@ -645,6 +645,11 @@ final class TabModel: Identifiable {
         validationMessage = nil
     }
 
+    // Escape closes the card over the page that waits on the user (a passkey, a permission, a paste), if one does.
+    func closePromptForEscape() -> Bool {
+        tab.closePromptForEscape()
+    }
+
     func toggleMute() {
         tab.toggleMute()
     }
