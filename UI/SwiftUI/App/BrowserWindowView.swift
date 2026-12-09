@@ -1050,8 +1050,11 @@ private struct SidebarTabList: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    ForEach(items) { item in
+                    // NB: SwiftUI gives assistive apps a row added after the list first appeared ahead of the others,
+                    //     so each row says where it goes: first the highest.
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         SidebarRow(window: window, item: item)
+                            .accessibilitySortPriority(Double(items.count - index))
                             .padding(.leading, CGFloat(item.depth) * 14)
                             .frame(height: Self.rowHeight)
                             .onDrag { item.tab.map { TabDragItem.itemProvider(for: $0) } ?? NSItemProvider() }
