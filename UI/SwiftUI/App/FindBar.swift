@@ -27,7 +27,9 @@ struct FindBar: View {
                 .focused($fieldIsFocused)
                 .accessibilityIdentifier("find-field")
                 .onChange(of: query) { _, query in
-                    if query != tab.findQuery {
+                    // NB: Only the user's typing changes the tab's query. As another tab's bar takes the window's
+                    //     field editor, this field can be told its text is empty, which isn't the user's.
+                    if fieldIsFocused, query != tab.findQuery {
                         tab.find(query)
                     }
                 }
