@@ -361,6 +361,8 @@ final class WindowModel {
 
     // Opens a link from another app: in its site's Space if it has a rule, shown, or else in the active Space.
     func openExternalURL(_ url: URL) {
+        let site = SiteRules.site(of: url)
+        BrowserController.log("external link: site \(site ?? "none"), rule \(site.flatMap { SiteRules.shared.rule(for: $0) } != nil), space \(site.flatMap { space(forSiteRuleOf: $0)?.name } ?? "none"), active \(activeSpace.name)")
         if let site = SiteRules.site(of: url), let space = space(forSiteRuleOf: site), space.id != activeSpaceID {
             switchToSpace(space.id, composingIfEmpty: false)
         }
@@ -1463,6 +1465,14 @@ final class BrowserController: NSObject, LBTabOpener {
         var setUp: ((WindowModel) -> Void)?
     }
     private var pendingWindows: [PendingWindow] = []
+
+    // For the tester's checks: -LadybirdLogWindows YES says on stderr how windows and tabs move, and where links from
+    // other apps go. No addresses.
+    static func log(_ message: @autoclosure () -> String) {
+        if UserDefaults.standard.bool(forKey: "LadybirdLogWindows") {
+            FileHandle.standardError.write(Data("Windows: \(message())\n".utf8))
+        }
+    }
     // The app is quitting: windows that close stay open in the stores for the next launch.
     var isQuitting = false
     // Opens a window, from SwiftUI's environment, once a window has given it.
@@ -1501,6 +1511,7 @@ final class BrowserController: NSObject, LBTabOpener {
     // A window opened. It takes the tabs of the first window that was asked for, if any. True if it got any.
     @discardableResult
     func register(_ window: WindowModel) -> Bool {
+        Self.log("window appeared: first time \(!window.isRegistered), windows asked for \(pendingWindows.count)")
         windowDidBecomeActive(window)
         // NB: A window's view may appear more than once; only its first appearance takes a window that was asked for,
         //     or the first window would take the one opened for the session beside it, and stop being private.
@@ -1620,6 +1631,7 @@ final class BrowserController: NSObject, LBTabOpener {
 
     // Moves a tab out of its window into a new one.
     func moveToNewWindow(_ tab: TabModel) {
+        BrowserController.log("move to new window: tab \(tab.id), in a window \(window(containing: tab.id) != nil), can open windows \(openWindow != nil)")
         guard let source = window(containing: tab.id) else { return }
         // NB: The new window is in the store before the old one may close, left without tabs.
         var windowID: Int64 = 0
@@ -1810,6 +1822,7 @@ final class BrowserController: NSObject, LBTabOpener {
     // Links and files other apps and Finder open with the browser while it runs (LAD-42), as the Qt frontend's
     // on_open_file: a tab of the normal window used last, in front, or a new window.
     func openExternalURLs(_ urls: [URL]) {
+        Self.log("links from another app: \(urls.count), a normal window \(lastActiveWindow(isPrivate: false) != nil)")
         guard !urls.isEmpty else { return }
         guard let window = lastActiveWindow(isPrivate: false) else {
             let tabs = urls.compactMap { url -> TabModel? in
