@@ -25,6 +25,8 @@ struct BrowserCommand: Identifiable {
     var keywords: [String] = []
     var shortcut: KeyboardShortcut?
     var isAvailable: (WindowModel?) -> Bool = { _ in true }
+    // Whether the command bar offers it now, on top of isAvailable: for what the menu bar can't follow as it changes.
+    var isOfferedInBar: () -> Bool = { true }
     // The command bar leaves out what it would make no sense to run from it, as opening the bar itself.
     var showsInCommandBar = true
     let perform: (CommandContext) -> Void
@@ -74,6 +76,7 @@ struct BrowserCommand: Identifiable {
 @MainActor
 enum BrowserCommands {
     private static func hasTab(_ window: WindowModel?) -> Bool { window?.selectedTab != nil }
+    private static func hasOtherTabs(_ window: WindowModel?) -> Bool { (window?.visibleTabs.count ?? 0) > 1 }
     private static func hasSpaces(_ window: WindowModel?) -> Bool { window.map { !$0.isPrivate } ?? false }
     private static func open(_ address: String) { BrowserController.shared.activateOrOpenTab(with: URL(string: address)!) }
 
@@ -100,9 +103,14 @@ enum BrowserCommands {
     }
     static let closeWindow = BrowserCommand("close-window", "Close Window", shortcut: KeyboardShortcut("w", modifiers: [.command, .shift]),
         isAvailable: { $0 != nil }) { $0.window?.requestWindowClose() }
-    // NB: Not unavailable from LBSession.hasClosedUnits, which SwiftUI wouldn't see change.
-    static let reopenClosedTab = BrowserCommand("reopen-closed-tab", "Reopen Closed Tab", keywords: ["undo close", "restore"],
-        shortcut: KeyboardShortcut("t", modifiers: [.command, .shift])) { BrowserController.shared.reopenClosed(from: $0.window) }
+    // NB: Not unavailable in the menu from LBSession.hasClosedUnits, which SwiftUI wouldn't see change; the command bar,
+    //     which asks as the user types, leaves it out while nothing is closed.
+    static let reopenClosedTab: BrowserCommand = {
+        var command = BrowserCommand("reopen-closed-tab", "Reopen Closed Tab", keywords: ["undo close", "restore"],
+            shortcut: KeyboardShortcut("t", modifiers: [.command, .shift])) { BrowserController.shared.reopenClosed(from: $0.window) }
+        command.isOfferedInBar = { LBSession.hasClosedUnits }
+        return command
+    }()
 
     // MARK: View
 
@@ -167,10 +175,12 @@ enum BrowserCommands {
 
     // MARK: Tabs
 
-    static let nextTab = BrowserCommand("next-tab", "Show Next Tab", shortcut: KeyboardShortcut(.tab, modifiers: .control)) {
+    static let nextTab = BrowserCommand("next-tab", "Show Next Tab", shortcut: KeyboardShortcut(.tab, modifiers: .control),
+        isAvailable: hasOtherTabs) {
         $0.window?.selectNextTab(by: 1)
     }
-    static let previousTab = BrowserCommand("previous-tab", "Show Previous Tab", shortcut: KeyboardShortcut(.tab, modifiers: [.control, .shift])) {
+    static let previousTab = BrowserCommand("previous-tab", "Show Previous Tab", shortcut: KeyboardShortcut(.tab, modifiers: [.control, .shift]),
+        isAvailable: hasOtherTabs) {
         $0.window?.selectNextTab(by: -1)
     }
     static let duplicateTab = BrowserCommand("duplicate-tab", "Duplicate Tab", keywords: ["copy tab"],

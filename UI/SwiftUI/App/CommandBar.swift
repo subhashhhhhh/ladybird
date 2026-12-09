@@ -254,7 +254,7 @@ struct CommandBar: View {
             }
         }
         return Array(commands.filter { command in
-            command.isAvailable(window) && Self.matches(words, in: [command.title(window)] + command.keywords)
+            command.isAvailable(window) && command.isOfferedInBar() && Self.matches(words, in: [command.title(window)] + command.keywords)
         }.prefix(Self.maximumCommandRows))
     }
 
