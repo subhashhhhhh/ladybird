@@ -317,6 +317,15 @@ final class WindowModel {
 
     // Opens what was typed into the address field after ⌘T in a new tab, in front. False if it isn't a URL or search.
     func openNewTab(userInput: String) -> Bool {
+        // A site whose rule names a Space of another window opens there, which comes forward.
+        if !isPrivate, let site = SiteRules.site(ofUserInput: userInput), space(forSiteRuleOf: site) == nil,
+            let other = BrowserController.shared.windowWithSpace(forSiteRuleOf: site), other !== self {
+            BrowserController.log("typed address goes to another window's Space: site \(site)")
+            guard other.openNewTab(userInput: userInput) else { return false }
+            isComposingNewTab = false
+            other.nsWindow?.makeKeyAndOrderFront(nil)
+            return true
+        }
         // A site with a rule opens in its Space (LAD-27), which the window shows.
         if let site = SiteRules.site(ofUserInput: userInput), let space = space(forSiteRuleOf: site), space.id != activeSpaceID {
             switchToSpace(space.id, composingIfEmpty: false)
@@ -1926,9 +1935,7 @@ final class BrowserController: NSObject, LBTabOpener {
         // NB: The normal window in front, which is the one the user last used, if the app has been used since it
         //     launched; while it hasn't, as when opened in the background, no window has become active, and the one
         //     registered last may be one the session restored behind it, of other Spaces.
-        let front = NSApp.orderedWindows.lazy.compactMap { nsWindow in
-            self.allWindows.first { $0.nsWindow === nsWindow && !$0.isPrivate && !$0.isPopup }
-        }.first
+        let front = normalWindowsFrontFirst.first
         Self.log("links from another app: \(urls.count), a normal window \(lastActiveWindow(isPrivate: false) != nil), front \(front != nil), same \(front === lastActiveWindow(isPrivate: false))")
         guard !urls.isEmpty else { return }
         guard let window = front ?? lastActiveWindow(isPrivate: false) else {
@@ -1941,11 +1948,30 @@ final class BrowserController: NSObject, LBTabOpener {
             NSApp.activate()
             return
         }
+        var shownWindow = window
         for url in urls {
-            window.openExternalURL(url)
+            // NB: Spaces are each window's own, so a site whose rule names a Space this window hasn't goes to the
+            //     window that has it.
+            let target = SiteRules.site(of: url).flatMap { site in
+                window.space(forSiteRuleOf: site) == nil ? windowWithSpace(forSiteRuleOf: site) : nil
+            } ?? window
+            target.openExternalURL(url)
+            shownWindow = target
         }
         NSApp.activate()
-        window.nsWindow?.makeKeyAndOrderFront(nil)
+        shownWindow.nsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    // The app's normal browser windows, the one in front first.
+    var normalWindowsFrontFirst: [WindowModel] {
+        let browserWindows = allWindows.filter { !$0.isPrivate && !$0.isPopup }
+        let ordered = NSApp.orderedWindows.compactMap { nsWindow in browserWindows.first { $0.nsWindow === nsWindow } }
+        return ordered + browserWindows.filter { window in !ordered.contains { $0 === window } }
+    }
+
+    // The window in front of those that have the Space a site's rule names, if any does.
+    func windowWithSpace(forSiteRuleOf site: String) -> WindowModel? {
+        normalWindowsFrontFirst.first { $0.space(forSiteRuleOf: site) != nil }
     }
 
     // NB: The site opens in the notification's own session: a private notification never lands in a normal window.
