@@ -574,6 +574,9 @@ private struct SidebarView: View {
                         suggestions.textEdited(text, cursorAtEnd: addressCursorIsAtEnd)
                     }
                 if !window.isComposingNewTab, !addressIsFocused {
+                    if let tab, tab.contentBlockingState != .unavailable {
+                        ContentBlockingButton(tab: tab)
+                    }
                     if let tab, tab.translationOffered {
                         TranslateButton(tab: tab)
                     }

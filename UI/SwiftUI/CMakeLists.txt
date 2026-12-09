@@ -124,6 +124,7 @@ add_executable(ladybird_swiftui
     App/TabFolders.swift
     App/SidebarMenu.swift
     App/SplitView.swift
+    App/ContentBlocking.swift
     App/PageDialogs.swift
     App/AddressSuggestions.swift
     App/FindBar.swift

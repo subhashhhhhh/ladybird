@@ -744,6 +744,12 @@ void SwiftUIHubConnection::view_performance_stats(u64 view_id, WebView::TabPerfo
         view->on_performance_stats(stats);
 }
 
+void SwiftUIHubConnection::view_content_blocking_change(u64 view_id, WebView::ContentBlockingSnapshot snapshot)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_content_blocking_change)
+        view->on_content_blocking_change(snapshot);
+}
+
 void SwiftUIHubConnection::view_compositor_layers_change(u64 view_id, Compositing::CompositorLayersDescription layers)
 {
     if (auto* view = SwiftUIView::find(view_id))

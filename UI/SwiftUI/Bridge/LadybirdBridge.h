@@ -105,6 +105,21 @@ typedef NS_ENUM(NSInteger, LBPermissionOutcome) {
 @property (readonly) NSInteger defaultDeviceIndex;
 @end
 
+// What the content blocker does on the page (LAD-24), as WebView::ContentBlockingState.
+typedef NS_ENUM(NSInteger, LBContentBlockingState) {
+    LBContentBlockingStateUnavailable,
+    LBContentBlockingStateDisabled,
+    LBContentBlockingStateSiteDisabled,
+    LBContentBlockingStateEnabled,
+    LBContentBlockingStateNoRules,
+};
+
+// A resource the content blocker kept the page from loading: its host, and what kind of resource it was.
+@interface LBBlockedResource : NSObject
+@property (readonly, copy) NSString* host;
+@property (readonly, copy) NSString* kind;
+@end
+
 // A compositor layer, as the Qt frontend's CompositorLayersWindow shows one (LAD-45).
 @interface LBCompositorLayer : NSObject
 @property (readonly) uint64_t layerID;
@@ -498,6 +513,17 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (readonly, copy, nullable) NSString* performanceStatsText;
 @property (readonly, copy, nullable) NSString* performanceStatsNote;
 @property (copy, nullable) void (^onPerformanceStatsChange)(void);
+
+// The content blocker on the page (LAD-24), as the Hub last told: its state, the site it applies to, and what it kept
+// the page from loading. Changes call onContentBlockingChange.
+@property (readonly) LBContentBlockingState contentBlockingState;
+@property (readonly, copy, nullable) NSString* contentBlockingSite;
+@property (readonly, copy) NSArray<LBBlockedResource*>* blockedResources;
+// Whether the blocker can be turned on or off for the page's site.
+@property (readonly) BOOL canToggleContentBlocking;
+@property (copy, nullable) void (^onContentBlockingChange)(void);
+// Turns the blocker on or off for the page's site, for every page of it, and reloads this one.
+- (void)setContentBlockingEnabledForSite:(BOOL)enabled;
 - (void)debugRequest:(NSString*)request;
 
 // The compositor's layers for the page, while the Debug menu shows them (LAD-45): nil until the page presents a frame.

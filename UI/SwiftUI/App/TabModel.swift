@@ -134,6 +134,12 @@ final class TabModel: Identifiable {
     // The Debug menu's tab performance monitor (LAD-45), while the Hub sends it.
     private(set) var performanceStatsText: String?
     private(set) var performanceStatsNote: String?
+    // The content blocker on the page (LAD-24).
+    private(set) var contentBlockingState: LBContentBlockingState = .unavailable
+    private(set) var contentBlockingSite: String?
+    private(set) var blockedResources: [LBBlockedResource] = []
+    private(set) var canToggleContentBlocking = false
+    @ObservationIgnored private var contentBlockingUpdateIsScheduled = false
     private(set) var translationOffered = false
     private(set) var isTranslated = false
     private(set) var isDownloadingTranslationLanguages = false
@@ -229,6 +235,24 @@ final class TabModel: Identifiable {
                 guard let self else { return }
                 self.performanceStatsText = self.tab.performanceStatsText
                 self.performanceStatsNote = self.tab.performanceStatsNote
+            }
+        }
+        // NB: A page can block many requests in a burst while it loads, so the shield catches up with them at most ten
+        //     times a second, as the Qt frontend's popover does.
+        tab.onContentBlockingChange = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, !self.contentBlockingUpdateIsScheduled else { return }
+                self.contentBlockingUpdateIsScheduled = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+                    MainActor.assumeIsolated {
+                        guard let self else { return }
+                        self.contentBlockingUpdateIsScheduled = false
+                        self.contentBlockingState = self.tab.contentBlockingState
+                        self.contentBlockingSite = self.tab.contentBlockingSite
+                        self.blockedResources = self.tab.blockedResources
+                        self.canToggleContentBlocking = self.tab.canToggleContentBlocking
+                    }
+                }
             }
         }
         tab.onScreenshotRequest = { [weak self] in

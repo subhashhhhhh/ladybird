@@ -406,10 +406,26 @@ struct PendingPermissionPrompt {
     Function<void(Web::Permissions::PromptOutcome)> on_outcome;
 };
 
+@interface LBBlockedResource ()
+- (instancetype)initWithHost:(NSString*)host kind:(NSString*)kind;
+@end
+
+@implementation LBBlockedResource
+- (instancetype)initWithHost:(NSString*)host kind:(NSString*)kind
+{
+    if (!(self = [super init]))
+        return nil;
+    _host = [host copy];
+    _kind = [kind copy];
+    return self;
+}
+@end
+
 @implementation LBTab {
     NSString* _pointerLockHost;
     RefPtr<Gfx::Bitmap const> _screenshotFrame;
     NSString* _performanceStatsText;
+    WebView::ContentBlockingSnapshot _contentBlocking;
     NSString* _performanceStatsNote;
     u64 _screenshotGeneration;
     // The sites' permission prompts, the first shown (LAD-35). Each is answered once.
@@ -791,6 +807,14 @@ struct PendingPermissionPrompt {
         if (strong_self.onPerformanceStatsChange)
             strong_self.onPerformanceStatsChange();
     };
+    _view->on_content_blocking_change = [weak_self](WebView::ContentBlockingSnapshot const& snapshot) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self)
+            return;
+        strong_self->_contentBlocking = snapshot;
+        if (strong_self.onContentBlockingChange)
+            strong_self.onContentBlockingChange();
+    };
     _view->on_request_screenshot = [weak_self] {
         LBTab* strong_self = weak_self;
         if (strong_self.onScreenshotRequest)
@@ -1013,6 +1037,54 @@ struct PendingPermissionPrompt {
 {
     if (_view)
         _view->exit_fullscreen();
+}
+
+- (LBContentBlockingState)contentBlockingState
+{
+    switch (_contentBlocking.state) {
+    case WebView::ContentBlockingState::Unavailable:
+        return LBContentBlockingStateUnavailable;
+    case WebView::ContentBlockingState::Disabled:
+        return LBContentBlockingStateDisabled;
+    case WebView::ContentBlockingState::SiteDisabled:
+        return LBContentBlockingStateSiteDisabled;
+    case WebView::ContentBlockingState::Enabled:
+        return LBContentBlockingStateEnabled;
+    case WebView::ContentBlockingState::NoRules:
+        return LBContentBlockingStateNoRules;
+    }
+    VERIFY_NOT_REACHED();
+}
+
+- (nullable NSString*)contentBlockingSite
+{
+    return _contentBlocking.site.has_value() ? WebView::string_to_ns_string(*_contentBlocking.site) : nil;
+}
+
+- (NSArray<LBBlockedResource*>*)blockedResources
+{
+    auto* resources = [NSMutableArray arrayWithCapacity:_contentBlocking.blocked_resources.size()];
+    for (auto const& resource : _contentBlocking.blocked_resources)
+        [resources addObject:[[LBBlockedResource alloc] initWithHost:WebView::string_to_ns_string(resource.host) kind:WebView::string_to_ns_string(resource.kind)]];
+    return resources;
+}
+
+- (BOOL)canToggleContentBlocking
+{
+    return _contentBlocking.can_toggle();
+}
+
+- (void)setContentBlockingEnabledForSite:(BOOL)enabled
+{
+    if (!_contentBlocking.site.has_value() || !_contentBlocking.can_toggle())
+        return;
+    auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected();
+    if (!hub || !hub->mutable_settings())
+        return;
+    // NB: The setting reaches the Hub, which tells every page of the site; this page reloads to load what it blocked.
+    if (hub->mutable_settings()->set_content_blocker_enabled_for_site(*_contentBlocking.site, enabled).is_error())
+        return;
+    [self reload];
 }
 
 - (nullable NSString*)performanceStatsText

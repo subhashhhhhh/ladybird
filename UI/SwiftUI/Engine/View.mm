@@ -199,6 +199,7 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_pointer_lock_change = nullptr;
     view->on_request_screenshot = nullptr;
     view->on_performance_stats = nullptr;
+    view->on_content_blocking_change = nullptr;
     view->on_accessibility_tree_update = nullptr;
     view->on_accessibility_focus_change = nullptr;
     view->m_pending_frame_snapshots.clear();

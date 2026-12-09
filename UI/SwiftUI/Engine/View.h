@@ -17,6 +17,7 @@
 #include <Hub/HubClientEndpoint.h>
 #include <LibGfx/Bitmap.h>
 #include <LibWebView/AccessibilityTreeManager.h>
+#include <LibWebView/ContentBlocking.h>
 #include <LibWebView/TabPerformanceStats.h>
 #include <LibGfx/Color.h>
 #include <LibGfx/Cursor.h>
@@ -275,6 +276,8 @@ public:
     // The tab's CPU, memory, network and frame rate, which the Hub sends every second while the Debug menu's Show Tab
     // Performance Monitor is on (LAD-45).
     Function<void(WebView::TabPerformanceStats const&)> on_performance_stats;
+    // What the content blocker kept the page from loading, as it changes (LAD-24).
+    Function<void(WebView::ContentBlockingSnapshot const&)> on_content_blocking_change;
     void debug_request(StringView request, StringView argument = {});
 
     // The compositor's layers for this page, while the Debug menu shows them (LAD-45), as the Qt frontend's
