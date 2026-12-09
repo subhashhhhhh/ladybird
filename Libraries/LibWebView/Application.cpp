@@ -773,6 +773,9 @@ ErrorOr<void> Application::initialize(Main::Arguments const& arguments)
         warnln("\033[31;1mUnable to load all content blocker lists:\033[0m {}", result.error());
         warnln("    Configured lists: {}", m_browser_options.content_blocker_list_paths);
     }
+    // FORK: And the scriptlets that their `##+js(...)` rules run (LAD-25).
+    if (auto result = load_content_blocker_scriptlet_resources(); result.is_error())
+        warnln("Unable to load the content blocker's scriptlet resources: {}", result.error());
 
     if (!m_event_loop)
         m_event_loop = &create_platform_event_loop();
