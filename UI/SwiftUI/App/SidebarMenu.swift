@@ -18,9 +18,9 @@ extension WindowModel {
         insert(copy, after: tab, activate: true)
     }
 
-    // Closes the other tabs of the tab's Space's list. Tiles stay.
+    // Closes the other tabs of the tab's Space's list. Tiles stay, and so do tabs in folders, as with Clear.
     func closeOtherTabs(than tab: TabModel) {
-        for other in listTabs where other.id != tab.id {
+        for other in listTabs where other.id != tab.id && other.folderID == nil {
             close(other)
         }
         if !tab.isPinned {

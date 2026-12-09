@@ -467,7 +467,7 @@ final class WindowModel {
     // Puts a tab of the active Space's list before a row of the sidebar's list, in the folder of that row.
     func moveTab(_ tab: TabModel, toListIndex destination: Int) {
         let rows = sidebarItems()
-        guard let index = rows.firstIndex(where: { $0.tabs.contains { $0.id == tab.id } }) else { return }
+        guard let index = rows.firstIndex(where: { $0.tab?.id == tab.id }) else { return }
         moveSidebarItem(from: index, to: min(max(destination, 0), rows.count))
     }
 
