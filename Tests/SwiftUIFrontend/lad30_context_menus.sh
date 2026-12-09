@@ -331,7 +331,7 @@ else
     load_ "$B/context.html?sel" "Context"
     sleep 0.5
     menu_at 40 30
-    expect "selected-text-menu-starts-with-look-up-then-copy" "items '$(items)'" items_start "Look Up|Copy"
+    expect "selected-text-menu-starts-with-look-up-then-copy" "items '$(items)'" items_start "Look Up|-|Copy"
     pick "Copy"
     expect "copy-copies-the-selection" "clipboard holds something else (not shown: it may be the user's)" until_ 2 is "selectable" clip
 

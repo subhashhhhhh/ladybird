@@ -480,6 +480,17 @@ case "raise":
         let result = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
         if result != .success { fail("could not raise: \(result.rawValue)") }
     }
+case "press-open-menu-item":
+    // Presses the item with this exact title in a menu that is open (a context menu shows as an AXMenu child of the app).
+    guard args.count > 3 else { fail("press-open-menu-item needs a title") }
+    let wanted = args[3]
+    for menu in children(app) where (attribute(menu, kAXRoleAttribute) as? String) == kAXMenuRole {
+        for item in children(menu) where (attribute(item, kAXTitleAttribute) as? String) == wanted {
+            AXUIElementPerformAction(item, kAXPressAction as CFString)
+            exit(0)
+        }
+    }
+    fail("no open menu item \(wanted)")
 case "app-children":
     for child in children(app) {
         print("\(attribute(child, kAXRoleAttribute) as? String ?? "?")\t\(attribute(child, kAXTitleAttribute) as? String ?? "")")

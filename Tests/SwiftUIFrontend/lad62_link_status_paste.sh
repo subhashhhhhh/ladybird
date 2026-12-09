@@ -167,7 +167,8 @@ expect "deny-closes-the-card" "card still there" until_ 3 bash -c "! '$D' $P exi
 expect "deny-refuses-the-page" "$(show)" until_ 5 title_is "Paste 1:NotAllowedError"
 go "$B/paste.html?twice"; ask_
 until_ 10 has paste-request
-expect "a-second-request-refuses-the-first" "$(show)" until_ 5 bash -c "'$D' $P read tab-title | grep -q '1:NotAllowedError'"
+# As upstream's engine does, two requests from one page join one card, and one answer settles both.
+expect "two-requests-share-the-card" "$(show)" bash -c "sleep 1; [[ \$('$D' $P read tab-title) == 'Paste waiting' ]]"
 expect "one-card-at-a-time" "cards $("$D" "$P" count paste-request)" test "$("$D" "$P" count paste-request 2>/dev/null)" == 1
 "$D" "$P" press paste-request-deny >/dev/null 2>&1
 expect "and-the-second-is-refused-too" "$(show)" until_ 5 title_is "Paste 1:NotAllowedError 2:NotAllowedError"
