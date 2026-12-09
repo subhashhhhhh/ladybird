@@ -508,8 +508,9 @@ struct WelcomeOverlay: View {
                 .frame(width: size.width, height: size.height)
                 .scaleEffect(scale)
                 .offset(x: shift, y: finishing ? 0 : 20)
-                // NB: Bring things over shows the browser's own icon and what it holds instead.
-                .opacity(chapter == .bring && !finishing ? 0 : 1)
+                // NB: Bring things over shows the browser's own icon and what it holds instead, and Links from other
+                //     apps the apps' icons, each large on the ground, where nothing white is under them.
+                .opacity((chapter == .bring || chapter == .links) && !finishing ? 0 : 1)
                 .accessibilityHidden(true)
             if chapter == .yours, !finishing {
                 YoursTiles()
@@ -523,7 +524,7 @@ struct WelcomeOverlay: View {
             }
             if chapter == .links, !finishing {
                 LinksPicture()
-                    .offset(y: -size.height * 0.2)
+                    .offset(y: 20)
             }
         }
     }
@@ -924,19 +925,36 @@ private struct BringCard: View {
 }
 
 // Links from other apps: a link leaving a message, for the window-to-be.
+// Mail's and Messages' own icons, an arrow, and Spinne's, large on the ground rather than over the window-to-be.
 private struct LinksPicture: View {
     var body: some View {
-        HStack(spacing: 18) {
-            Image(systemName: "envelope.fill")
-            Image(systemName: "message.fill")
+        HStack(spacing: 28) {
+            HStack(spacing: 16) {
+                appIcon("com.apple.mail", fallback: "envelope.fill")
+                appIcon("com.apple.MobileSMS", fallback: "message.fill")
+            }
             Image(systemName: "arrow.right")
-                .foregroundStyle(.secondary)
+                .font(.system(size: 30, weight: .semibold))
+                .foregroundStyle(.white.opacity(0.7))
             Image(nsImage: NSApp.applicationIconImage)
                 .resizable()
-                .frame(width: 40, height: 40)
+                .frame(width: 112, height: 112)
         }
-        .font(.system(size: 26))
-        .foregroundStyle(.white)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func appIcon(_ bundleID: String, fallback: String) -> some View {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
+                .resizable()
+                .frame(width: 88, height: 88)
+        } else {
+            Image(systemName: fallback)
+                .font(.system(size: 40))
+                .foregroundStyle(.white)
+                .frame(width: 88, height: 88)
+                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        }
     }
 }
