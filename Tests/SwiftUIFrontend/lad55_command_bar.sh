@@ -301,8 +301,17 @@ open_new
 bar_type "page"
 expect "finds-open-tabs-by-title" "rows: $(shown_rows)" until_ 3 has_row '^tab\|Page A\|'
 expect "every-matching-tab" "rows: $(shown_rows)" has_row '^tab\|Page C\|'
+# After New Tab the shown tab is found too (choosing it only closes the bar); after Open Location… it's left out.
 bar_type "kilo"
-expect "leaves-the-shown-tab-out" "rows: $(shown_rows)" bash -c "! '$D' $P labels command-bar-row | grep -q -x 'Kilo page'" 
+expect "new-tab-finds-the-shown-tab-too" "rows: $(shown_rows)" until_ 3 has_row '^tab\|Kilo page\|'
+rk="$(rows)"
+choose '^tab\|Kilo page\|'
+expect "choosing-the-shown-tab-closes-the-bar" "command-bar still there" bar_shut
+expect "and-changes-nothing" "rows $rk then $(rows); $(show)" bash -c "[[ \$('$D' $P count tab-row) == $rk && \$('$D' $P read tab-title) == 'Kilo page' ]]"
+open_loc; bar_type "kilo"
+expect "open-location-leaves-the-shown-tab-out" "rows: $(shown_rows)" bash -c "sleep 0.5; ! '$D' $P labels command-bar-row | grep -q -x 'Kilo page'"
+close_bar
+open_new
 bar_type "c.html"
 expect "finds-by-url" "rows: $(shown_rows)" until_ 3 has_row '^tab\|Page C\|'
 bar_type "PAGE a"
