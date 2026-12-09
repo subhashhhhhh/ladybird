@@ -355,7 +355,7 @@ if row "$(r 3)" exists tab-close-button >/dev/null; then
     row "$(r 3)" press tab-close-button >/dev/null
 elif [[ "$acts" == *"Close"* ]]; then
     pass "a-background-tab-can-be-closed-without-hovering"
-    "$D" "$P" nth tab-row "$(r 3)" act Close >/dev/null 2>&1
+    "$D" "$P" nth tab-row "$(r 3)" act "Close Tab" >/dev/null 2>&1
 else
     fail "a-background-tab-can-be-closed-without-hovering" "row $(r 3) has no tab-close-button and its actions are: $acts"
 fi
