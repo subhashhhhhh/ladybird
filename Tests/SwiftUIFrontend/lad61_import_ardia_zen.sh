@@ -283,18 +283,20 @@ relaunch "$B/a.html" || fail "app-starts"
 wait_for 15 tab-title "Page A"
 open_card
 src="$(sources)"
-expect "it-finds-zen" "sources: $src" bash -c "tr '|' '\n' <<<\"\$0\" | grep -q -x 'Zen'" "$src"
+# The fixture has Zen profiles of its own; the one this suite adds is "default-release".
+expect "it-finds-zen" "sources: $src" bash -c "tr '|' '\n' <<<\"\$0\" | grep -q -x 'Zen — default-release'" "$src"
 expect "it-finds-ardia" "sources: $src" bash -c "tr '|' '\n' <<<\"\$0\" | grep -q -x 'Ardia'" "$src"
 expect "firefox-is-still-there" "sources: $src" bash -c "tr '|' '\n' <<<\"\$0\" | grep -q -x 'Firefox'" "$src"
 
 section "2. Importing Zen"
 
 h0="$(history_count)"
-do_import "Zen" on on
+do_import "Zen — default-release" on on
 r="$(result)"
-expect "zen-counts" "result: '$r'" bash -c "[[ \$0 == *'4 bookmarks'* && \$0 == *'5 pages'* && \$0 == *Zen* ]]" "$r"
-expect "zen-gets-its-folder" "folders: $(imported_folders)" bash -c "[[ \$0 == *'Imported from Zen/'* ]]" "$(imported_folders)"
-expect "zen-history-lands" "pages $h0 then $(history_count)" test "$(( $(history_count) - h0 ))" -ge 5
+expect "zen-counts" "result: '$r'" bash -c "[[ \$0 == *'4 bookmarks'* && \$0 == *'5 pages'* && \$0 == *'Zen — default-release'* ]]" "$r"
+expect "zen-gets-its-folder" "folders: $(imported_folders)" bash -c "[[ \$0 == *'Imported from Zen — default-release/'* ]]" "$(imported_folders)"
+# Its 5 visits are 4 distinct pages.
+expect "zen-history-lands" "pages $h0 then $(history_count)" test "$(( $(history_count) - h0 ))" -ge 4
 
 section "3. Importing Ardia"
 
