@@ -241,7 +241,7 @@ editor_up() { has bookmark-editor; }
 editor_gone() { ! has bookmark-editor; }
 menus() { "$D" "$P" menu-items '*' 2>/dev/null >"$WORK/menus.txt"; }
 in_menu() { menus; awk -F '\t' -v t="$1" '$1 == "Bookmarks" && $2 == t { f = 1 } END { exit !f }' "$WORK/menus.txt"; }
-sugg_has() { "$D" "$P" read-all address-suggestion 2>/dev/null | grep -q -x -F -- "$1"; }
+sugg_has() { "$D" "$P" labels address-suggestion 2>/dev/null | grep -q -x -F -- "$1"; }
 url_is() { [[ "$(read_ tab-url)" == "$1" ]]; }
 
 section "1. A new profile"
@@ -313,7 +313,7 @@ load_ "$B/w/apple.html" "Apple page"
 "$D" "$P" menu Bookmarks "Zebra page" >/dev/null 2>&1
 expect "a-menu-bookmark-opens-its-page" "$(show)" wait_for 10 tab-title "Zebra page"
 "$D" "$P" type address-field "ladybird gi" >/dev/null 2>&1
-expect "the-field-suggests-a-bookmark" "rows: $("$D" "$P" read-all address-suggestion | paste -sd '|' -)" until_ 5 sugg_has "Ladybird GitHub"
+expect "the-field-suggests-a-bookmark" "rows: $("$D" "$P" labels address-suggestion | paste -sd '|' -)" until_ 5 sugg_has "Ladybird GitHub"
 leave_field
 load_ "about:bookmarks" "" >/dev/null 2>&1; sleep 1.5
 expect "about-bookmarks-loads" "$(show)" bash -c "[[ \$('$D' $P read tab-url) == about:bookmarks && \$('$D' $P read tab-state) == *idle* ]]"

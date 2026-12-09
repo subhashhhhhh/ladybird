@@ -231,9 +231,9 @@ history() {
     sqlite3 "$WORK/history-copy/History.db" "$1" 2>/dev/null
 }
 history_has() { history "SELECT url || '|' || title FROM History" | grep -q -x -F -- "$1"; }
-sugg() { "$D" "$P" read-all address-suggestion 2>/dev/null | paste -sd '|' -; }
-sugg_has() { "$D" "$P" read-all address-suggestion 2>/dev/null | grep -q -x -F -- "$1"; }
-sugg_of() { "$D" "$P" read-all address-suggestion 2>/dev/null | grep -n -x -F -- "$1" | head -1 | cut -d: -f1; }
+sugg() { "$D" "$P" labels address-suggestion 2>/dev/null | paste -sd '|' -; }
+sugg_has() { "$D" "$P" labels address-suggestion 2>/dev/null | grep -q -x -F -- "$1"; }
+sugg_of() { "$D" "$P" labels address-suggestion 2>/dev/null | grep -n -x -F -- "$1" | head -1 | cut -d: -f1; }
 sugg_help() { "$D" "$P" nth address-suggestion "$1" help 2>/dev/null; }
 sugg_sel() { "$D" "$P" selected address-suggestion 2>/dev/null; }
 typed() { "$D" "$P" type address-field "$1" >/dev/null 2>&1; }
@@ -263,8 +263,8 @@ section "2. Suggestions (accessibility)"
 expect "no-rows-while-not-editing" "rows: $(sugg)" bash -c "! '$D' $P exists address-suggestions"
 typed "$SITE/w/ze"
 expect "typing-shows-rows" "field '$(read_ address-field)'" rows_up
-expect "rows-suggest-visited-matches" "rows: $(sugg)" bash -c "'$D' $P read-all address-suggestion | grep -q -x 'Zebra page' && '$D' $P read-all address-suggestion | grep -q -x 'Zebu page'"
-expect "rows-leave-out-what-does-not-match" "rows: $(sugg)" bash -c "! '$D' $P read-all address-suggestion | grep -q -E -x 'Apple page|Giraffe page|Owl late'"
+expect "rows-suggest-visited-matches" "rows: $(sugg)" bash -c "'$D' $P labels address-suggestion | grep -q -x 'Zebra page' && '$D' $P labels address-suggestion | grep -q -x 'Zebu page'"
+expect "rows-leave-out-what-does-not-match" "rows: $(sugg)" bash -c "! '$D' $P labels address-suggestion | grep -q -E -x 'Apple page|Giraffe page|Owl late'"
 zr="$(sugg_of "Zebra page")"
 expect "a-row-says-its-address" "Zebra row ${zr:-?} help '$(sugg_help "${zr:-1}")'" bash -c "[[ \"\$('$D' $P nth address-suggestion ${zr:-1} help)\" == *w/zebra.html* ]]"
 load_ "$B/w/apple.html" "Apple page"
@@ -278,7 +278,7 @@ typed "Owl"
 expect "a-title-word-finds-the-page" "rows: $(rows_up; sugg)" until_ 5 sugg_has "Owl late"
 typed "qzxvkj"
 sleep 1
-expect "nothing-visited-matches-nonsense" "rows: $(sugg)" bash -c "! '$D' $P read-all address-suggestion | grep -q -E 'page|late'"
+expect "nothing-visited-matches-nonsense" "rows: $(sugg)" bash -c "! '$D' $P labels address-suggestion | grep -q -E 'page|late'"
 typed "$SITE/w/ze"; rows_up
 typed ""
 expect "an-empty-field-has-no-rows" "rows: $(sugg)" rows_gone
@@ -312,11 +312,12 @@ else
     t() { "$X" type "$P" "$1"; sleep 0.8; }
     field() { read_ address-field; }
     in_field() { [[ "$("$D" "$P" focused address-field 2>/dev/null)" == yes ]]; }
-    # edit <text>: ⌘L, then types it as a person would.
-    edit() { k l cmd; t "$1"; }
+    # LAD-55: ⌘L opens the command bar now, so the sidebar's field gets the keyboard directly (as a click in it would),
+    # its text all selected; then the text is typed as a person would. lad55 checks ⌘L itself.
+    edit() { "$D" "$P" focus address-field >/dev/null 2>&1; sleep 0.2; k a cmd; t "$1"; }
 
-    k l cmd
-    expect "command-l-focuses-the-field" "focused: $("$D" "$P" focused address-field)" until_ 2 in_field
+    "$D" "$P" focus address-field >/dev/null 2>&1
+    expect "the-sidebar-field-takes-the-keyboard" "focused: $("$D" "$P" focused address-field)" until_ 2 in_field
     k escape; k escape
 
     # Inline completion.

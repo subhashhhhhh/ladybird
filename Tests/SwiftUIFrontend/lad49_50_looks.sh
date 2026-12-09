@@ -328,11 +328,13 @@ else
     "$X" move "$P" $((px + pw / 2)) $((py + ph / 2))
     "$X" key "$P" s cmd; sleep 1
     expect "command-s-turns-compact-mode-on" "address-field reachable" until_ 3 bash -c "! '$D' $P exists address-field"
+    # LAD-55: ⌘L opens the command bar, which never brings the sidebar out.
     "$X" key "$P" l cmd
-    expect "command-l-brings-the-sidebar-out" "no address-field" until_ 3 has address-field
-    expect "with-the-keyboard-in-the-field" "focused: $("$D" "$P" focused address-field)" until_ 2 is yes "$D" "$P" focused address-field
-    "$X" key "$P" escape; sleep 0.2; "$X" key "$P" escape; sleep 1.2
-    expect "leaving-the-field-hides-it-again" "address-field still reachable" until_ 3 bash -c "! '$D' $P exists address-field"
+    expect "command-l-opens-the-command-bar" "focused: $("$D" "$P" focused command-bar-field 2>&1)" until_ 3 is yes "$D" "$P" focused command-bar-field
+    expect "the-sidebar-stays-hidden" "address-field is reachable" bash -c "! '$D' $P exists address-field"
+    "$X" key "$P" escape; sleep 0.8
+    expect "escape-closes-the-bar" "command-bar still there" until_ 3 bash -c "! '$D' $P exists command-bar"
+    expect "and-the-sidebar-is-still-hidden" "address-field reachable" bash -c "! '$D' $P exists address-field"
     "$X" key "$P" s cmd; sleep 1
     expect "command-s-turns-it-off" "no address-field" until_ 3 has address-field
 fi

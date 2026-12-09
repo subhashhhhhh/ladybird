@@ -314,8 +314,9 @@ input_row="$(row_of Input)"
 echo "       rows at the start: $(row_titles)"
 "$X" key "$P" t cmd
 sleep 0.5
-expect "command-t-focuses-the-address-field" "focused: $("$D" "$P" focused address-field)" test "$("$D" "$P" focused address-field)" == yes
-expect "command-t-starts-an-empty-field" "field '$("$D" "$P" read address-field)'" test "$("$D" "$P" read address-field)" == ""
+# LAD-55: ⌘T opens the command bar, its field empty and with the keyboard.
+expect "command-t-opens-the-command-bar" "focused: $("$D" "$P" focused command-bar-field 2>&1)" until_ 2 is yes "$D" "$P" focused command-bar-field
+expect "command-t-starts-an-empty-field" "field '$("$D" "$P" read command-bar-field 2>&1)'" test "$("$D" "$P" read command-bar-field 2>/dev/null)" == ""
 expect "command-t-adds-no-row-before-typing" "rows: $(row_titles)" test "$(rows)" == "$n0"
 "$X" type "$P" "$B/a.html"
 "$X" key "$P" return
@@ -325,7 +326,7 @@ expect "command-t-tab-goes-after-the-shown-one" "rows: $(row_titles), selected $
 
 "$X" key "$P" l cmd
 sleep 0.5
-expect "command-l-shows-the-full-url" "field '$("$D" "$P" read address-field)'" test "$("$D" "$P" read address-field)" == "$B/a.html"
+expect "command-l-shows-the-full-url" "bar field '$("$D" "$P" read command-bar-field 2>&1)'" until_ 2 is "$B/a.html" "$D" "$P" read command-bar-field
 "$X" type "$P" "$B/b.html" # Replaces the URL only if ⌘L selected it all.
 "$X" key "$P" return
 expect "command-l-selects-the-url-to-type-over" "title '$(title_)' url '$("$D" "$P" read tab-url)'" wait_title 10 "Page B"
