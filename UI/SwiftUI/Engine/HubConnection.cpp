@@ -11,7 +11,6 @@
 #include <LibWebView/MediaSessionPlatformBackendMacOS.h>
 #include <UI/Qt/DefaultBrowserMacOS.h>
 #include <UI/Qt/ExternalURLHandler.h>
-#include <UI/Qt/TranslatorMac.h>
 #include <LibWebView/NotificationBackendMacOS.h>
 #include <UI/Qt/CaptureAuthorizerMacOS.h>
 #include <UI/Qt/SpellCheckerMac.h>
@@ -538,10 +537,12 @@ void SwiftUIHubConnection::view_crash_overlay_state_change(u64 view_id, bool)
         view->on_change();
 }
 
+OwnPtr<WebView::Translator> (*SwiftUIHubConnection::create_translator)() = nullptr;
+
 WebView::Translator* SwiftUIHubConnection::translator()
 {
     static auto* translator = [] {
-        auto translator = create_platform_translator();
+        auto translator = create_translator ? create_translator() : nullptr;
         // The Hub decides what to offer for each page, so it hears whenever a language's download starts or finishes.
         if (translator) {
             translator->on_languages_changed = [] {

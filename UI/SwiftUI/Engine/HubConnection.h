@@ -95,6 +95,9 @@ public:
     static WebView::DefaultBrowser& default_browser();
     // Apple's on-device translation (LAD-43), or null before macOS 26.4.
     static WebView::Translator* translator();
+    // Makes the platform's translator. The app sets it (App/PlatformTranslator.mm): the translator needs the app's
+    // Swift classes, which this library leaves out so that it links without them.
+    static OwnPtr<WebView::Translator> (*create_translator)();
     // Whether this is the default browser, as the system says, which the Hub hears of (LAD-42). The app reads it again as
     // it becomes active, since the user can change it in System Settings at any time.
     static void refresh_default_browser_status();

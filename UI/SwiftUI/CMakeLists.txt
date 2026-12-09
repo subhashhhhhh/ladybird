@@ -87,7 +87,6 @@ set(ladybird_swiftui_shared_qt_files
     PlatformColorsMac.mm
     LadybirdAccessibilityElement.mm
     SpellCheckerMac.mm
-    TranslatorMac.mm
 )
 list(TRANSFORM ladybird_swiftui_shared_qt_files PREPEND "${LADYBIRD_SOURCE_DIR}/UI/Qt/")
 # NB: Keep this list as UI/Qt/CMakeLists.txt has it: a file written for ARC leaks or crashes without it.
@@ -135,6 +134,10 @@ add_executable(ladybird_swiftui
     App/DebugMenu.swift
     # NB: Qt's bridge to Apple's Translation framework, which has no Objective-C API. Its classes are TranslatorMac.mm's.
     ${LADYBIRD_SOURCE_DIR}/UI/Qt/TranslationServiceMac.swift
+    # NB: Its Objective-C++ half, here with the Swift classes it uses rather than in ladybird_swiftui_shared, so that
+    #     the libraries link without the app. App/PlatformTranslator.mm gives it to the bridge.
+    ${LADYBIRD_SOURCE_DIR}/UI/Qt/TranslatorMac.mm
+    App/PlatformTranslator.mm
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES
@@ -146,6 +149,8 @@ set_target_properties(ladybird_swiftui PROPERTIES
 target_compile_options(ladybird_swiftui PRIVATE
     "$<$<COMPILE_LANGUAGE:Swift>:SHELL:-I ${CMAKE_CURRENT_SOURCE_DIR}/Bridge>"
 )
+# NB: Built with ARC, as in UI/Qt.
+set_source_files_properties("${LADYBIRD_SOURCE_DIR}/UI/Qt/TranslatorMac.mm" App/PlatformTranslator.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
 target_link_libraries(ladybird_swiftui PRIVATE ladybird_swiftui_bridge "-framework SwiftUI" "-framework AppKit" "-framework NaturalLanguage")
 # NB: The Translation framework only exists from macOS 15, and the browser runs on older versions without it.
 target_link_options(ladybird_swiftui PRIVATE "LINKER:-weak_framework,Translation")
