@@ -1536,18 +1536,32 @@ final class BrowserController: NSObject, LBTabOpener {
     func install() {
         LBHub.tabOpener = self
         // NB: The page view gives Escape to the card over it when it has the keyboard; but the keyboard can be
-        //     elsewhere, as when the card came from a button an assistive app pressed, and Escape would then reach no
-        //     one. So Escape closes the card wherever the keyboard is in the window, unless it is in a text field, whose
-        //     Escape is its own.
+        //     elsewhere, as in the sidebar's address field after launch, or nowhere, when the card came from a button
+        //     an assistive app pressed, and Escape would then reach no one. So while the shown tab has a card over its
+        //     page, Escape closes it wherever the keyboard is in the window, except in a field of the card itself,
+        //     whose Escape is the card's.
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
-                let window = event.window, !(window.firstResponder is NSTextView) else { return event }
+                let window = event.window else { return event }
             nonisolated(unsafe) let event = event
             return MainActor.assumeIsolated {
-                guard let model = BrowserController.shared.allWindows.first(where: { $0.nsWindow === window }),
-                    let tab = model.selectedTab, tab.closePromptForEscape() else { return event }
-                Self.log("Escape closed the card over the page, the keyboard in \(window.firstResponder.map { String(describing: type(of: $0)) } ?? "nothing")")
-                return nil
+                let responder = window.firstResponder
+                let field = (responder as? NSTextView)?.delegate as? NSTextField
+                let fieldID = field?.accessibilityIdentifier() ?? ""
+                let inCard = ["passkey-", "permission-", "paste-"].contains { fieldID.hasPrefix($0) }
+                guard let model = BrowserController.shared.allWindows.first(where: { $0.nsWindow === window }), let tab = model.selectedTab else {
+                    Self.log("Escape: not a browser window")
+                    return event
+                }
+                let hasCard = tab.passkeyPrompt != nil || tab.permissionPrompt != nil || tab.asksToPaste
+                let responderName = responder.map { String(describing: type(of: $0)) } ?? "nothing"
+                guard hasCard, !inCard else {
+                    Self.log("Escape: keyboard in \(responderName)\(fieldID.isEmpty ? "" : " (\(fieldID))"), card \(hasCard), left to the window")
+                    return event
+                }
+                let closed = tab.closePromptForEscape()
+                Self.log("Escape: keyboard in \(responderName)\(fieldID.isEmpty ? "" : " (\(fieldID))"), card true, closed \(closed)")
+                return closed ? nil : event
             }
         }
         // Whichever window closes, a browser window is the app's main window after it, if one is left.
