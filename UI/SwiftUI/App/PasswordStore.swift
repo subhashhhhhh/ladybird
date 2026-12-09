@@ -116,6 +116,56 @@ final class PasswordStore {
         reload()
     }
 
+    // MARK: Importing (LAD-21)
+
+    struct ImportOutcome {
+        var added = 0
+        var unchanged = 0
+        // Saved here already with another password: the one saved here is kept, as it is likely the newer.
+        var kept = 0
+        var keptSites: [String] = []
+        // Without a user name, for a site that has a sign-in with one.
+        var skipped = 0
+    }
+
+    enum ImportRefusal: LocalizedError {
+        case testWithoutTestKeychain
+        var errorDescription: String? {
+            "Passwords aren’t imported in a test launch without -LadybirdTestKeychain, so that no test writes into the login keychain."
+        }
+    }
+
+    func importLogins(_ logins: [BrowserImport.Login]) throws -> ImportOutcome {
+        // NB: A launch that reads another browser's files from a folder of its own is a test, and a test never writes
+        //     into the login keychain.
+        if UserDefaults.standard.string(forKey: "LadybirdImportHome") != nil, !isUsingTestKeychain {
+            throw ImportRefusal.testWithoutTestKeychain
+        }
+        var outcome = ImportOutcome()
+        var keptSites = Set<String>()
+        for login in logins {
+            let saved = accounts(forOrigin: login.origin)
+            if login.username.isEmpty, saved.contains(where: { !$0.username.isEmpty }) {
+                outcome.skipped += 1
+                continue
+            }
+            if let existing = saved.first(where: { $0.username == login.username }) {
+                if password(for: existing) == login.password {
+                    outcome.unchanged += 1
+                } else {
+                    outcome.kept += 1
+                    keptSites.insert(existing.site)
+                }
+                continue
+            }
+            if save(origin: login.origin, username: login.username, password: login.password) {
+                outcome.added += 1
+            }
+        }
+        outcome.keptSites = keptSites.sorted()
+        return outcome
+    }
+
     // MARK: Never for this site
 
     func addException(_ origin: String) {

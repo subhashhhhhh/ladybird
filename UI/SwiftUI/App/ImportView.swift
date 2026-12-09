@@ -7,6 +7,7 @@
 import AppKit
 import LadybirdBridge
 import SwiftUI
+import UniformTypeIdentifiers
 
 // "Import from Another Browser…" (LAD-20): a card over the window, as the bookmark editor is, to pick a browser's
 // profile and what of it to bring over.
@@ -18,6 +19,10 @@ struct ImportView: View {
     @State private var importsHistory = true
     // NB: Off until the user asks: cookies are sign-ins, more sensitive than bookmarks or history (LAD-22).
     @State private var importsCookies = false
+    // NB: Off until the user asks, too (LAD-21).
+    @State private var importsPasswords = false
+    // The passwords export the import read, which the user may want to move to the Trash: it holds every password.
+    @State private var passwordsFile: URL?
     @State private var isImporting = false
     @State private var result: String?
     @State private var needsFullDiskAccess = false
@@ -71,6 +76,17 @@ struct ImportView: View {
                             .accessibilityIdentifier("import-cookies-note")
                     }
                 }
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Passwords", isOn: $importsPasswords)
+                        .accessibilityIdentifier("import-passwords-toggle")
+                    if importsPasswords {
+                        Text(verbatim: passwordsNote)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("import-passwords-note")
+                    }
+                }
             }
             if needsFullDiskAccess {
                 VStack(alignment: .leading, spacing: 6) {
@@ -91,6 +107,10 @@ struct ImportView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("import-result")
             }
+            if let passwordsFile {
+                Button("Move \(passwordsFile.lastPathComponent) to the Trash") { trashPasswordsFile() }
+                    .accessibilityIdentifier("import-csv-trash-button")
+            }
             HStack {
                 if isImporting {
                     ProgressView().controlSize(.small)
@@ -101,7 +121,7 @@ struct ImportView: View {
                     .accessibilityIdentifier("import-close-button")
                 Button("Import") { startImport() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(selected == nil || isImporting || (!importsBookmarks && !importsHistory && !importsCookies))
+                    .disabled(selected == nil || isImporting || (!importsBookmarks && !importsHistory && !importsCookies && !importsPasswords))
                     .accessibilityIdentifier("import-button")
             }
         }
@@ -123,11 +143,51 @@ struct ImportView: View {
         return "Keeps you signed in to most sites. They go into \(into).\(asks)"
     }
 
+    private var passwordsNote: String {
+        guard let source = selected else { return "" }
+        if source.family == .chromium {
+            return "macOS will ask you to let Spinne read \(source.browser)’s key for them. A password you saved in Spinne is kept over a different one."
+        }
+        return "First export the passwords from \(source.browser) as a CSV file. Spinne asks you for it when you import. A password you saved in Spinne is kept over a different one."
+    }
+
+    // A passwords export for a browser whose passwords Spinne can't read itself: chosen by the user, or, in a test
+    // launch that reads a folder of its own, named by the launch.
+    private func passwordsFileToRead(for source: BrowserImport.Source) -> URL? {
+        if UserDefaults.standard.string(forKey: "LadybirdImportHome") != nil {
+            return UserDefaults.standard.string(forKey: "LadybirdImportPasswordsCSV").map { URL(fileURLWithPath: $0) }
+        }
+        let panel = NSOpenPanel()
+        panel.message = "Choose the passwords you exported from \(source.browser)."
+        panel.allowedContentTypes = [.commaSeparatedText]
+        panel.allowsMultipleSelection = false
+        return panel.runModal() == .OK ? panel.url : nil
+    }
+
+    private func trashPasswordsFile() {
+        guard let file = passwordsFile else { return }
+        passwordsFile = nil
+        do {
+            try FileManager.default.trashItem(at: file, resultingItemURL: nil)
+            result = [result, "Moved \(file.lastPathComponent) to the Trash."].compactMap { $0 }.joined(separator: " ")
+        } catch {
+            result = [result, "Couldn’t move \(file.lastPathComponent) to the Trash."].compactMap { $0 }.joined(separator: " ")
+        }
+    }
+
     private func startImport() {
         guard let source = selected else { return }
-        isImporting = true
         result = nil
         needsFullDiskAccess = false
+        passwordsFile = nil
+        let wantsPasswords = importsPasswords
+        var csvFile: URL?
+        var noFileChosen = false
+        if wantsPasswords, source.family != .chromium {
+            csvFile = passwordsFileToRead(for: source)
+            noFileChosen = csvFile == nil
+        }
+        isImporting = true
         let wantsBookmarks = importsBookmarks
         let wantsHistory = importsHistory
         let wantsCookies = importsCookies
@@ -138,6 +198,7 @@ struct ImportView: View {
             var bookmarks: [BrowserImport.Bookmark] = []
             var visits: [BrowserImport.Visit] = []
             var cookies: [BrowserImport.Cookie] = []
+            var logins: BrowserImport.LoginsRead?
             var failure: Error?
             do {
                 if wantsBookmarks {
@@ -150,16 +211,32 @@ struct ImportView: View {
                 if wantsCookies {
                     cookies = try BrowserImport.readCookies(from: source)
                 }
+                if wantsPasswords {
+                    if source.family == .chromium {
+                        logins = try BrowserImport.readChromiumLogins(from: source)
+                    } else if let csvFile {
+                        // NB: Read once, into memory, and never copied: every line of it holds a password.
+                        let data: Data
+                        do {
+                            data = try Data(contentsOf: csvFile)
+                        } catch {
+                            throw BrowserImport.ImportError.unreadable("the passwords file")
+                        }
+                        logins = try BrowserImport.readPasswordsCSV(data)
+                    }
+                }
             } catch {
                 failure = error
             }
-            await MainActor.run { [bookmarks, visits, cookies, failure] in
-                finishImport(source: source, bookmarks: bookmarks, visits: visits, cookies: cookies, container: container, failure: failure)
+            await MainActor.run { [bookmarks, visits, cookies, logins, failure] in
+                finishImport(source: source, bookmarks: bookmarks, visits: visits, cookies: cookies, container: container,
+                    logins: logins, csvFile: csvFile, noFileChosen: noFileChosen, failure: failure)
             }
         }
     }
 
-    private func finishImport(source: BrowserImport.Source, bookmarks: [BrowserImport.Bookmark], visits: [BrowserImport.Visit], cookies: [BrowserImport.Cookie], container: String?, failure: Error?) {
+    private func finishImport(source: BrowserImport.Source, bookmarks: [BrowserImport.Bookmark], visits: [BrowserImport.Visit], cookies: [BrowserImport.Cookie], container: String?,
+        logins: BrowserImport.LoginsRead?, csvFile: URL?, noFileChosen: Bool, failure: Error?) {
         defer { isImporting = false }
         if let failure {
             if case BrowserImport.ImportError.needsFullDiskAccess = failure {
@@ -189,7 +266,43 @@ struct ImportView: View {
                 parts.append(sites == 1 ? "sign-ins for 1 site" : "sign-ins for \(sites.formatted()) sites")
             }
         }
-        result = parts.isEmpty ? "There was nothing to import from \(source.name)." : "Imported \(ListFormatter.localizedString(byJoining: parts)) from \(source.name)."
+        // NB: Only counts and sites: never a password, nor a line of the file it came from.
+        var notes: [String] = []
+        if noFileChosen {
+            notes.append("No passwords file was chosen.")
+        }
+        if let logins {
+            do {
+                let outcome = try PasswordStore.shared.importLogins(logins.logins)
+                if outcome.added > 0 {
+                    parts.append(outcome.added == 1 ? "1 password" : "\(outcome.added.formatted()) passwords")
+                }
+                if outcome.kept > 0 {
+                    let sites = ListFormatter.localizedString(byJoining: outcome.keptSites)
+                    notes.append(outcome.kept == 1
+                        ? "Kept 1 password saved in Spinne that differs, for \(sites)."
+                        : "Kept \(outcome.kept.formatted()) passwords saved in Spinne that differ, for \(sites).")
+                }
+                let skipped = logins.skipped + outcome.skipped
+                if skipped > 0 {
+                    notes.append(skipped == 1
+                        ? "Skipped 1 sign-in that was for an app, or had no password or no user name."
+                        : "Skipped \(skipped.formatted()) sign-ins that were for apps, or had no password or no user name.")
+                }
+                if logins.unreadable > 0 {
+                    notes.append(logins.unreadable == 1 ? "1 password couldn’t be decrypted." : "\(logins.unreadable.formatted()) passwords couldn’t be decrypted.")
+                }
+                if outcome.added + outcome.unchanged + outcome.kept > 0, let csvFile {
+                    passwordsFile = csvFile
+                }
+            } catch {
+                notes.append(error.localizedDescription)
+            }
+        }
+        let summary: String? = parts.isEmpty
+            ? (notes.isEmpty ? "There was nothing to import from \(source.name)." : nil)
+            : "Imported \(ListFormatter.localizedString(byJoining: parts)) from \(source.name)."
+        result = ([summary].compactMap { $0 } + notes).joined(separator: " ")
     }
 
     private static func bridged(_ cookie: BrowserImport.Cookie) -> LBImportedCookie {

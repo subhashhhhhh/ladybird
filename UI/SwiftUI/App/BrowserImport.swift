@@ -68,11 +68,17 @@ enum BrowserImport {
         // macOS keeps Safari's files from apps without Full Disk Access.
         case needsFullDiskAccess
         case unreadable(String)
+        // A passwords file (LAD-21) that isn't an export Spinne knows, or that is broken. Its description never quotes
+        // the file: every line of it holds a password.
+        case unrecognizedPasswordFile
+        case brokenPasswordFile(String)
 
         var errorDescription: String? {
             switch self {
             case .needsFullDiskAccess: "Spinne needs Full Disk Access to read Safari’s bookmarks and history."
             case .unreadable(let what): "Couldn’t read \(what)."
+            case .unrecognizedPasswordFile: "That file isn’t a passwords export Spinne knows. Export the passwords as a CSV file from the other browser, and choose that."
+            case .brokenPasswordFile(let problem): "Couldn’t read the passwords file: \(problem)."
             }
         }
     }
@@ -564,6 +570,152 @@ enum BrowserImport {
             }
         }
         return cookies
+    }
+
+    // MARK: Passwords (LAD-21)
+
+    // A saved sign-in, as another browser kept it. Kept in memory only, and only until the import ends.
+    struct Login: Sendable {
+        let origin: String
+        let username: String
+        let password: String
+    }
+
+    struct LoginsRead: Sendable {
+        var logins: [Login] = []
+        // Sign-ins for apps (android://…), and rows without a password.
+        var skipped = 0
+        // Passwords that couldn't be decrypted.
+        var unreadable = 0
+    }
+
+    // Chromium's Login Data, and Login Data For Account (the passwords kept in the browser's account), decrypted with
+    // the key its cookies use. The sites the user said never to save for have no password, and are left out.
+    static func readChromiumLogins(from source: Source) throws -> LoginsRead {
+        let files = ["Login Data", "Login Data For Account"].map { source.directory.appending(path: $0) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
+        var read = LoginsRead()
+        guard !files.isEmpty else { return read }
+        struct Row {
+            let url: String
+            let username: String
+            let encrypted: Data
+        }
+        var rows: [Row] = []
+        for file in files {
+            rows += try query(file, "SELECT origin_url, username_value, password_value FROM logins WHERE blacklisted_by_user = 0") { row in
+                Row(url: row.text(0), username: row.text(1), encrypted: row.blob(2))
+            }
+        }
+        guard !rows.isEmpty else { return read }
+        let key = try chromiumCookieKey(for: source)
+        var seen = Set<String>()
+        for row in rows {
+            guard let url = URL(string: row.url), let origin = PasswordStore.origin(of: url) else {
+                read.skipped += 1
+                continue
+            }
+            // NB: The same sign-in can be in both files.
+            guard seen.insert("\(origin) \(row.username)").inserted else { continue }
+            guard !row.encrypted.isEmpty else {
+                read.skipped += 1
+                continue
+            }
+            guard let password = decryptChromiumValue(row.encrypted, key: key, stripsHostHash: false), !password.isEmpty else {
+                read.unreadable += 1
+                continue
+            }
+            read.logins.append(Login(origin: origin, username: row.username, password: password))
+        }
+        return read
+    }
+
+    // A passwords export: Chrome's (name,url,username,password,note), Firefox's (url,username,password,httpRealm,…)
+    // and Safari's or the Passwords app's (Title,URL,Username,Password,Notes,OTPAuth), as CSV.
+    static func readPasswordsCSV(_ data: Data) throws -> LoginsRead {
+        guard let text = String(data: data, encoding: .utf8) else { throw ImportError.brokenPasswordFile("it isn’t text") }
+        let rows = try parseCSV(text)
+        guard let header = rows.first else { throw ImportError.unrecognizedPasswordFile }
+        let names = header.map { $0.trimmingCharacters(in: .whitespaces).lowercased() }
+        guard let urlColumn = names.firstIndex(of: "url"), let passwordColumn = names.firstIndex(of: "password") else {
+            throw ImportError.unrecognizedPasswordFile
+        }
+        let usernameColumn = names.firstIndex(of: "username")
+        var read = LoginsRead()
+        for row in rows.dropFirst() {
+            // NB: A blank line at the end.
+            if row.count == 1, row[0].isEmpty { continue }
+            func field(_ column: Int?) -> String {
+                guard let column, column < row.count else { return "" }
+                return row[column]
+            }
+            let password = field(passwordColumn)
+            guard let url = URL(string: field(urlColumn)), let origin = PasswordStore.origin(of: url), !password.isEmpty else {
+                read.skipped += 1
+                continue
+            }
+            read.logins.append(Login(origin: origin, username: field(usernameColumn), password: password))
+        }
+        return read
+    }
+
+    // RFC 4180: fields split by commas, rows by line breaks, and a field in quotes can hold both, with "" for a quote.
+    private static func parseCSV(_ text: String) throws -> [[String]] {
+        var rows: [[String]] = []
+        var row: [String] = []
+        var field = ""
+        var inQuotes = false
+        var characters = text.makeIterator()
+        var pending: Character? = nil
+        func next() -> Character? {
+            if let character = pending {
+                pending = nil
+                return character
+            }
+            return characters.next()
+        }
+        while let character = next() {
+            if inQuotes {
+                if character == "\"" {
+                    if let following = next() {
+                        if following == "\"" {
+                            field.append("\"")
+                        } else {
+                            inQuotes = false
+                            pending = following
+                        }
+                    } else {
+                        inQuotes = false
+                    }
+                } else {
+                    field.append(character)
+                }
+                continue
+            }
+            switch character {
+            case "\"":
+                inQuotes = true
+            case ",":
+                row.append(field)
+                field = ""
+            case "\n", "\r\n", "\r":
+                row.append(field)
+                rows.append(row)
+                row = []
+                field = ""
+            default:
+                field.append(character)
+            }
+        }
+        if inQuotes {
+            // NB: The row's number only: its text holds a password.
+            throw ImportError.brokenPasswordFile("row \(rows.count + 1) has a quote that never ends")
+        }
+        if !field.isEmpty || !row.isEmpty {
+            row.append(field)
+            rows.append(row)
+        }
+        return rows
     }
 
     // MARK: What was imported before
