@@ -236,6 +236,9 @@ final class WelcomeModel {
         // Written all at once, now.
         SidebarLayout.shared.isOnRight = sidebarOnRight
         SidebarLayout.shared.isPageEdgeToEdge = pageStyle == .edge
+        // NB: A window keeps its Spaces in the session's store, where a new profile's window, which has no tab yet, has
+        //     no place; it gets one now, so the colour is kept. A window without tabs isn't restored at launch.
+        _ = window.recordedSessionWindowID()
         let space = window.activeSpace
         if space.theme != theme {
             window.updateSpace(space.id, name: space.name, icon: space.icon, theme: theme)
