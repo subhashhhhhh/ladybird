@@ -308,6 +308,18 @@ final class WindowModel {
 
     // Opens what was typed into the address field after ⌘T in a new tab, in front. False if it isn't a URL or search.
     func openNewTab(userInput: String) -> Bool {
+        // A site with a rule opens in its Space (LAD-27), which the window shows.
+        if let site = SiteRules.site(ofUserInput: userInput), let space = space(forSiteRuleOf: site), space.id != activeSpaceID {
+            switchToSpace(space.id, composingIfEmpty: false)
+            guard let tab = TabModel(isPrivate: isPrivate, container: containerOfActiveSpace) else { return false }
+            guard tab.load(userInput: userInput) else {
+                tab.close()
+                return false
+            }
+            insert(tab, after: tabs.last, activate: true, joinsFolder: false)
+            isComposingNewTab = false
+            return true
+        }
         if let startTab, startTab.id == selectedTabID, contains(viewID: startTab.id) {
             guard startTab.load(userInput: userInput) else { return false }
             isComposingNewTab = false
@@ -321,6 +333,29 @@ final class WindowModel {
         insert(tab, after: selectedTab, activate: true)
         isComposingNewTab = false
         return true
+    }
+
+    // The Space of the window that a site's rule names, if the window has it. Never in a private window, which has none.
+    func space(forSiteRuleOf site: String) -> Space? {
+        guard !isPrivate, let rule = SiteRules.shared.rule(for: site) else { return nil }
+        return spaces.first { SiteRules.rule(rule, names: $0) }
+    }
+
+    // Opens a link in a Space of the window, which the window shows, in that Space's container if it has one.
+    func openURL(_ url: URL, inSpace spaceID: String) {
+        guard spaces.contains(where: { $0.id == spaceID }) else { return }
+        if spaceID != activeSpaceID {
+            switchToSpace(spaceID, composingIfEmpty: false)
+        }
+        openNewTab(url: url)
+    }
+
+    // Opens a link from another app: in its site's Space if it has a rule, shown, or else in the active Space.
+    func openExternalURL(_ url: URL) {
+        if let site = SiteRules.site(of: url), let space = space(forSiteRuleOf: site), space.id != activeSpaceID {
+            switchToSpace(space.id, composingIfEmpty: false)
+        }
+        openNewTab(url: url)
     }
 
     // Opens a new tab with the URL at the end of the list, in front or behind.
@@ -351,6 +386,16 @@ final class WindowModel {
         tab.onActivateRequest = { [weak self, weak tab] in
             guard let self, let tab else { return }
             self.select(tab)
+        }
+        // A link of the page can open in the window's other Spaces (LAD-27).
+        tab.bridgeTab?.linkMenuSpaces = { [weak self, weak tab] in
+            MainActor.assumeIsolated {
+                guard let self, let tab, !self.isPrivate else { return [] }
+                return self.spaces.filter { $0.id != tab.spaceID }.map { [$0.id, $0.name] }
+            }
+        }
+        tab.bridgeTab?.onOpenLinkInSpace = { [weak self] spaceID, url in
+            MainActor.assumeIsolated { self?.openURL(url, inSpace: spaceID) }
         }
         tab.onCloseRequest = { [weak self, weak tab] in
             guard let self, let tab else { return }
@@ -621,7 +666,11 @@ final class WindowModel {
 
     func updateSpace(_ spaceID: String, name: String, icon: String, theme: SpaceTheme) {
         guard let index = spaces.firstIndex(where: { $0.id == spaceID }), isSpaceNameAvailable(name, for: spaceID) else { return }
+        let oldName = spaces[index].name
         spaces[index].name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if spaces[index].name != oldName {
+            SiteRules.shared.spaceRenamed(from: oldName, to: spaces[index])
+        }
         spaces[index].icon = String(icon.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
         spaces[index].theme = theme
         saveSidebar()
@@ -697,7 +746,14 @@ final class WindowModel {
             close(tab)
         }
         let containerID = spaces[index].containerID
-        spaces.remove(at: index)
+        let deleted = spaces.remove(at: index)
+        // Its site rules go too, unless another window has a Space they name still.
+        let namedElsewhere = BrowserController.shared.allWindows.contains { other in
+            other !== self && other.spaces.contains { $0.containerID == deleted.containerID && $0.name.compare(deleted.name, options: .caseInsensitive) == .orderedSame }
+        }
+        if !namedElsewhere {
+            SiteRules.shared.spaceDeleted(deleted)
+        }
         // What the Space's container kept goes with it, once its tabs have closed.
         if let containerID {
             LBTab.deleteContainer(containerID)
@@ -1715,7 +1771,7 @@ final class BrowserController: NSObject, LBTabOpener {
             return
         }
         for url in urls {
-            window.openNewTab(url: url)
+            window.openExternalURL(url)
         }
         NSApp.activate()
         window.nsWindow?.makeKeyAndOrderFront(nil)

@@ -64,8 +64,16 @@ final class SidebarStore {
         var space: String
     }
 
+    // A site that always opens in a Space (LAD-27): the Space's container if it keeps its sites apart, else its name.
+    struct SiteRuleRecord: Codable, Equatable {
+        var site: String
+        var spaceName: String
+        var container: String?
+    }
+
     private struct Contents: Codable {
         var pinnedURLs: [String: String] = [:]
+        var siteRules: [SiteRuleRecord] = []
         var windows: [String: WindowRecord] = [:]
         // Closed windows and tabs ⇧⌘T may bring back, the most recently closed last.
         var closedWindows: [String: WindowRecord] = [:]
@@ -81,6 +89,7 @@ final class SidebarStore {
             closedWindows = try container.decodeIfPresent([String: WindowRecord].self, forKey: .closedWindows) ?? [:]
             closedWindowOrder = try container.decodeIfPresent([String].self, forKey: .closedWindowOrder) ?? []
             closedTabs = try container.decodeIfPresent([ClosedTabRecord].self, forKey: .closedTabs) ?? []
+            siteRules = try container.decodeIfPresent([SiteRuleRecord].self, forKey: .siteRules) ?? []
         }
     }
 
@@ -119,6 +128,20 @@ final class SidebarStore {
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         guard let data = try? encoder.encode(contents) else { return }
         try? data.write(to: fileURL, options: .atomic)
+    }
+
+    // MARK: Site rules (LAD-27)
+
+    var siteRules: [SiteRuleRecord] {
+        get {
+            loadIfNeeded()
+            return contents.siteRules
+        }
+        set {
+            loadIfNeeded()
+            contents.siteRules = newValue
+            scheduleSave()
+        }
     }
 
     // MARK: Launch

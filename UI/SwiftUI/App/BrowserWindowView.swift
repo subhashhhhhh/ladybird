@@ -155,7 +155,13 @@ struct BrowserWindowView: View {
                 .accessibilityIdentifier("delete-space-cancel-button")
         } message: {
             let count = window.spacePendingDeletion.map { window.tabs(inSpace: $0).count } ?? 0
-            Text("Its \(count == 1 ? "tab closes" : "\(count) tabs close"). Reopen Closed Tab brings them back.")
+            let isSeparate = window.spacePendingDeletion.flatMap { id in window.spaces.first { $0.id == id } }?.keepsSitesApart ?? false
+            // NB: A separate Space's cookies and site data go with it (LAD-26), so its tabs could come back signed out.
+            if isSeparate {
+                Text("Its \(count == 1 ? "tab closes" : "\(count) tabs close"), and the cookies and site data it kept apart are deleted. Reopen Closed Tab brings the tabs back, signed out.")
+            } else {
+                Text("Its \(count == 1 ? "tab closes" : "\(count) tabs close"). Reopen Closed Tab brings them back.")
+            }
         }
         .onAppear {
             LBEnvironment.startHeartbeat(withInterval: 1) { count in
@@ -1011,6 +1017,16 @@ private struct SidebarRow: View {
                 actions.append(Action(title: "Move to \(space.name)") { window.move(tab, toSpace: space.id) })
             }
         }
+        // "Always open this site in…" (LAD-27), for the Space the tab is in.
+        if !window.isPrivate, let url = tab.url, let site = SiteRules.site(of: url),
+            let space = window.spaces.first(where: { $0.id == tab.spaceID }) {
+            actions.append(nil)
+            if let rule = SiteRules.shared.rule(for: site), rule.site == site, SiteRules.rule(rule, names: space) {
+                actions.append(Action(title: "Stop Always Opening \(site) in \(space.name)") { SiteRules.shared.remove(site: site) })
+            } else {
+                actions.append(Action(title: "Always Open \(site) in \(space.name)") { SiteRules.shared.setSpace(space, for: site) })
+            }
+        }
         actions.append(nil)
         actions.append(Action(title: "Close Tab") { window.closeAskingPage(tab) })
         actions.append(Action(title: "Close Other Tabs") { window.closeOtherTabs(than: tab) })
@@ -1259,11 +1275,15 @@ private struct SpaceEditor: View {
     @State private var icon: String
     @State private var theme: SpaceTheme
     @State private var keepsSitesApart: Bool
+    // The sites that always open in this Space (LAD-27), as edited: they change on Done.
+    @State private var sites: [String]
+    @State private var newSite = ""
     @FocusState private var nameIsFocused: Bool
 
     init(window: WindowModel, space: Space) {
         self.window = window
         self.space = space
+        _sites = State(initialValue: SiteRules.shared.rules(for: space).map(\.site))
         _name = State(initialValue: space.name)
         _icon = State(initialValue: space.icon)
         _theme = State(initialValue: space.theme)
@@ -1272,6 +1292,64 @@ private struct SpaceEditor: View {
 
     // NB: A tab's pages can't change containers, so a Space only changes while it has none.
     private var canChangeKeepsSitesApart: Bool { window.tabs(inSpace: space.id).isEmpty }
+
+    // The sites that always open here, from another app or typed into a new tab (LAD-27).
+    private var siteRulesSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Sites that always open here").font(.subheadline.weight(.semibold))
+            ForEach(sites, id: \.self) { site in
+                HStack {
+                    Text(verbatim: site)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    Spacer()
+                    Button {
+                        sites.removeAll { $0 == site }
+                    } label: {
+                        Image(systemName: "minus.circle")
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove \(site)")
+                    .accessibilityIdentifier("space-site-rule-remove-button")
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier("space-site-rule")
+            }
+            HStack {
+                TextField("Add a site, as example.com", text: $newSite)
+                    .onSubmit(addSite)
+                    .accessibilityIdentifier("space-site-rule-field")
+                Button("Add", action: addSite)
+                    .disabled(siteToAdd == nil)
+                    .accessibilityIdentifier("space-site-rule-add-button")
+            }
+            Text("Links to these sites from other apps, and addresses typed into a new tab, open in this Space.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var siteToAdd: String? {
+        SiteRules.site(ofUserInput: newSite).flatMap { sites.contains($0) ? nil : $0 }
+    }
+
+    private func addSite() {
+        guard let site = siteToAdd else { return }
+        sites.append(site)
+        newSite = ""
+    }
+
+    // The rules as edited, for the Space as it is now: with its new name, or its new container.
+    private func saveSiteRules(before: [String]) {
+        guard let updated = window.spaces.first(where: { $0.id == space.id }) else { return }
+        for site in before where !sites.contains(site) {
+            SiteRules.shared.remove(site: site)
+        }
+        for site in sites {
+            SiteRules.shared.setSpace(updated, for: site)
+        }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -1325,6 +1403,7 @@ private struct SpaceEditor: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                siteRulesSection
             }
             HStack {
                 Spacer()
@@ -1334,8 +1413,10 @@ private struct SpaceEditor: View {
                 .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("space-editor-cancel-button")
                 Button("Done") {
+                    let before = SiteRules.shared.rules(for: space).map(\.site)
                     window.updateSpace(space.id, name: name, icon: icon, theme: theme)
                     window.setKeepsSitesApart(keepsSitesApart, forSpace: space.id)
+                    saveSiteRules(before: before)
                     window.finishEditingSpace()
                 }
                 .keyboardShortcut(.defaultAction)

@@ -483,7 +483,33 @@ static NSMenu* create_media_menu(u64 view_id, ContextMenuRequest const& request)
     return menu;
 }
 
-NSMenu* create_page_context_menu(u64 view_id, ContextMenuRequest const& request, bool is_private)
+// "Open Link in Space ▸", after the link's other ways to open, for the window's other Spaces (LAD-27).
+static void add_open_in_space_items(NSMenu* menu, URL::URL url, NSArray<NSArray<NSString*>*>* spaces, void (^open_in_space)(NSString*, NSURL*))
+{
+    if (spaces.count == 0 || !open_in_space)
+        return;
+    auto* ns_url = [NSURL URLWithString:WebView::string_to_ns_string(url.serialize())];
+    if (!ns_url)
+        return;
+    auto* submenu = [[NSMenu alloc] initWithTitle:@"Open Link in Space"];
+    for (NSArray<NSString*>* space in spaces) {
+        if (space.count != 2)
+            continue;
+        NSString* space_id = space[0];
+        add_item(submenu, space[1], ^{
+            open_in_space(space_id, ns_url);
+        });
+    }
+    auto* item = [[NSMenuItem alloc] initWithTitle:@"Open Link in Space" action:nil keyEquivalent:@""];
+    item.submenu = submenu;
+    NSInteger index = [menu indexOfItemWithTitle:@"Open Link in Private Window"];
+    if (index < 0)
+        [menu addItem:item];
+    else
+        [menu insertItem:item atIndex:index + 1];
+}
+
+NSMenu* create_page_context_menu(u64 view_id, ContextMenuRequest const& request, bool is_private, NSArray<NSArray<NSString*>*>* spaces, void (^open_in_space)(NSString*, NSURL*))
 {
     NSMenu* menu = nil;
     switch (request.kind) {
@@ -497,6 +523,8 @@ NSMenu* create_page_context_menu(u64 view_id, ContextMenuRequest const& request,
         if (request.link_navigation.has_value()) {
             menu = [[NSMenu alloc] initWithTitle:@"Link"];
             add_link_items(menu, view_id, is_private, *request.link_navigation);
+            if (!is_private)
+                add_open_in_space_items(menu, request.link_navigation->url, spaces, open_in_space);
         }
         break;
     case ContextMenuKind::Image:

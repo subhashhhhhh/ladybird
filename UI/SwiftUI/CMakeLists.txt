@@ -127,6 +127,7 @@ add_executable(ladybird_swiftui
     App/PageDialogs.swift
     App/AddressSuggestions.swift
     App/BrowserCommands.swift
+    App/SiteRules.swift
     App/CommandBar.swift
     App/FindBar.swift
     App/DownloadsButton.swift

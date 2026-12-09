@@ -1133,7 +1133,8 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         LBPageView* page_view = strong_self.pageView;
         if (!page_view || !page_view.window)
             return;
-        auto* menu = Ladybird::create_page_context_menu(strong_self->_view->view_id(), request, strong_self.isPrivate);
+        auto* spaces = strong_self.linkMenuSpaces ? strong_self.linkMenuSpaces() : nil;
+        auto* menu = Ladybird::create_page_context_menu(strong_self->_view->view_id(), request, strong_self.isPrivate, spaces, strong_self.onOpenLinkInSpace);
         strong_self->_contextMenuLog = describe_context_menu(menu);
         auto scale = strong_self->_view->device_pixel_ratio();
         if (scale <= 0)

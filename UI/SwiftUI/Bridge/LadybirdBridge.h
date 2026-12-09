@@ -587,6 +587,11 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)resetCompositorLayerRasterCounts;
 - (void)dumpGCGraph;
 
+// "Open Link in Space" (LAD-27): the Spaces a link of the page can open in, as [ID, name] pairs, and what opens it there.
+// The page's menu lists them when there are any.
+@property (copy, nullable) NSArray<NSArray<NSString*>*>* _Nonnull (^linkMenuSpaces)(void);
+@property (copy, nullable) void (^onOpenLinkInSpace)(NSString* spaceID, NSURL* url);
+
 // Screenshots (LAD-43). A screenshot starts from the page's menu, or when the Hub asks with onScreenshotRequest. The UI
 // freezes the page's frame, which beginScreenshot gives it, for the user to select part of; the Hub saves the selection,
 // or the visible or the full page, to the downloads.
