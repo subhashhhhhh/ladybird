@@ -480,6 +480,26 @@ void SwiftUIHubConnection::view_link_unhover(u64 view_id)
         view->on_link_unhover();
 }
 
+// The page asks to read the clipboard, as navigator.clipboard.readText() does, which waits on the user's answer.
+void SwiftUIHubConnection::view_request_paste_confirmation(u64 view_id, u64 answer_id)
+{
+    auto* view = SwiftUIView::find(view_id);
+    if (!view || !view->on_request_paste_confirmation) {
+        async_view_answer(view_id, answer_id, false);
+        return;
+    }
+    view->on_request_paste_confirmation([view_id, answer_id](bool answer) {
+        if (auto* hub = the_if_connected())
+            hub->async_view_answer(view_id, answer_id, answer);
+    });
+}
+
+void SwiftUIHubConnection::view_cancel_paste_confirmation(u64 view_id)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_cancel_paste_confirmation)
+        view->on_cancel_paste_confirmation();
+}
+
 void SwiftUIHubConnection::view_request_dictionary_lookup(u64 view_id, WebView::DictionaryLookup lookup, Gfx::IntPoint position)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_request_dictionary_lookup)

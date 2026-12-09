@@ -191,6 +191,8 @@ private:
     virtual void view_did_check_for_sign_in_form(u64 view_id, bool shows_sign_in_form) override;
     virtual void view_link_hover(u64 view_id, URL::URL url) override;
     virtual void view_link_unhover(u64 view_id) override;
+    virtual void view_request_paste_confirmation(u64 view_id, u64 answer_id) override;
+    virtual void view_cancel_paste_confirmation(u64 view_id) override;
     virtual void capture_request_authorization(WebView::CaptureDevice) override;
     virtual void view_fullscreen_window(u64 view_id) override;
     virtual void app_did_enable_devtools(u16 port) override;

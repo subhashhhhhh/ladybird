@@ -97,6 +97,47 @@ struct PermissionPromptCard: View {
     }
 }
 
+// The page asks to read the clipboard, as the Qt frontend's PastePopover: nothing is given until the user says Paste,
+// and Escape or Don't Paste refuses.
+struct PasteRequestCard: View {
+    let tab: TabModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "doc.on.clipboard")
+                    .font(.system(size: 16))
+                    .foregroundStyle(.tint)
+                    .frame(width: 32, height: 32)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityHidden(true)
+                Text(verbatim: "\(tab.siteForDisplay.isEmpty ? "This page" : tab.siteForDisplay) wants to read what you copied")
+                    .font(.system(size: 13, weight: .semibold))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("paste-request-title")
+            }
+            HStack(spacing: 6) {
+                Button { tab.answerPaste(false) } label: { Text("Don't Paste").frame(maxWidth: .infinity) }
+                    .controlSize(.large)
+                    .accessibilityIdentifier("paste-request-deny")
+                Button { tab.answerPaste(true) } label: { Text("Paste").frame(maxWidth: .infinity) }
+                    .controlSize(.large)
+                    .keyboardShortcut(.defaultAction)
+                    .accessibilityIdentifier("paste-request-allow")
+            }
+        }
+        .padding(14)
+        .frame(width: 320)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+        .padding(10)
+        .onExitCommand { tab.answerPaste(false) }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Paste request")
+        .accessibilityIdentifier("paste-request")
+    }
+}
+
 // The page's site settings (LAD-35), from its icon in the address field: what the user decided for each permission the
 // site has, or that the page asked for, each changeable, and Reset, as the Qt frontend's SiteSettingsPopover.
 struct SiteSettingsView: View {

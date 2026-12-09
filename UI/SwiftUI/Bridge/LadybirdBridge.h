@@ -582,6 +582,11 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (copy, nullable) void (^onCheckForSignInForm)(BOOL showsSignInForm);
 // The link the pointer is over, as text, and nil as it leaves it.
 @property (copy, nullable) void (^onLinkHover)(NSString* _Nullable url);
+// The page asks to read the clipboard (navigator.clipboard.readText()). asksToPaste is whether it waits on the user, who
+// answers with answerPaste: once; changes call onPasteRequestChange.
+@property (readonly) BOOL asksToPaste;
+@property (copy, nullable) void (^onPasteRequestChange)(void);
+- (void)answerPaste:(BOOL)allowed;
 - (void)fillSignInFormForURL:(NSURL*)url username:(NSString*)username password:(NSString*)password;
 - (void)checkForSignInForm;
 

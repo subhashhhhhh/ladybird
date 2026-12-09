@@ -670,6 +670,8 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
     Function<void(Optional<String>)> _passkeyOnPin;
     Function<void()> _passkeyOnCancel;
     LBPermissionPrompt* _permissionPrompt;
+    // What answers the page's request to read the clipboard, while it waits.
+    Function<void(bool)> _pasteAnswer;
     // What the page waits on the user for: a dialog, or one of its form controls' pickers. Each is answered once.
     Optional<LBPageDialogKind> _pendingDialog;
     BOOL _selectDropdownIsOpen;
@@ -1013,6 +1015,27 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         LBTab* strong_self = weak_self;
         if (strong_self && strong_self.onLinkHover)
             strong_self.onLinkHover(WebView::string_to_ns_string(url.serialize()));
+    };
+    _view->on_request_paste_confirmation = [weak_self](Function<void(bool)> on_answer) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self) {
+            on_answer(false);
+            return;
+        }
+        // NB: A request still waiting is refused, as only one card shows.
+        if (strong_self->_pasteAnswer)
+            strong_self->_pasteAnswer(false);
+        strong_self->_pasteAnswer = move(on_answer);
+        if (strong_self.onPasteRequestChange)
+            strong_self.onPasteRequestChange();
+    };
+    _view->on_cancel_paste_confirmation = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (!strong_self || !strong_self->_pasteAnswer)
+            return;
+        strong_self->_pasteAnswer = nullptr;
+        if (strong_self.onPasteRequestChange)
+            strong_self.onPasteRequestChange();
     };
     _view->on_link_unhover = [weak_self] {
         LBTab* strong_self = weak_self;
@@ -1814,8 +1837,28 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
         _view->did_show_permission_prompt(_permissionPrompts.first().request);
 }
 
+- (BOOL)asksToPaste
+{
+    return static_cast<bool>(_pasteAnswer);
+}
+
+- (void)answerPaste:(BOOL)allowed
+{
+    if (!_pasteAnswer)
+        return;
+    auto answer = move(_pasteAnswer);
+    _pasteAnswer = nullptr;
+    answer(allowed);
+    if (self.onPasteRequestChange)
+        self.onPasteRequestChange();
+}
+
 - (BOOL)closePromptForEscape
 {
+    if (_pasteAnswer) {
+        [self answerPaste:NO];
+        return YES;
+    }
     if (_passkeyPrompt) {
         [self leavePasskeyPrompt];
         return YES;

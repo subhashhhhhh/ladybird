@@ -182,6 +182,8 @@ final class TabModel: Identifiable {
     private(set) var findResult: String?
     // The link the pointer is over, shown at the foot of the page.
     private(set) var hoveredLink: String?
+    // The page waits on the user to let it read the clipboard.
+    private(set) var asksToPaste = false
     // Counts up for each ⌘F, so that the bar's field takes the keyboard again, with its text selected.
     private(set) var findFocusRequests = 0
 
@@ -323,6 +325,12 @@ final class TabModel: Identifiable {
         }
         tab.onSubmitSignInForm = { [weak self] url, username, password in
             MainActor.assumeIsolated { self?.signInFormWasSubmitted(url: url, username: username, password: password) }
+        }
+        tab.onPasteRequestChange = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.asksToPaste = self.tab.asksToPaste
+            }
         }
         tab.onLinkHover = { [weak self] url in
             MainActor.assumeIsolated { self?.hoveredLink = url }
@@ -603,6 +611,10 @@ final class TabModel: Identifiable {
 
     func exitFullscreen() {
         tab.exitFullscreen()
+    }
+
+    func answerPaste(_ allowed: Bool) {
+        tab.answerPaste(allowed)
     }
 
     func answerPermissionPrompt(_ outcome: LBPermissionOutcome, deviceIndex: Int) {

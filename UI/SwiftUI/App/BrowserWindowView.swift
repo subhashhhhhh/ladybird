@@ -371,6 +371,11 @@ private struct PageCard: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .zIndex(4)
                 }
+                if tab.asksToPaste {
+                    PasteRequestCard(tab: tab)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .zIndex(2)
+                }
                 if let offer = tab.passwordOffer {
                     PasswordSaveCard(tab: tab, offer: offer)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
