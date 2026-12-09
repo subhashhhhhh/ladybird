@@ -147,7 +147,15 @@ section "1. A page asks to read the clipboard"
 launch -ApplePersistenceIgnoreState YES --profile-path "$PROFILE" "$B/paste.html" || { fail "app-starts"; exit 1; }
 until_ 30 has address-field
 # The engine asks only on a user's gesture, so the page asks when its button is pressed.
-ask_() { until_ 10 title_is "Paste asking"; "$D" "$P" tree-press page-view AXButton "Ask to paste" >/dev/null 2>&1; until_ 3 title_is "Paste waiting" || echo "       (the page never saw the press: $(show))"; }
+# The page's accessibility tree may not be built yet right after loading, so press again until the page sees it.
+ask_() {
+    local i; until_ 10 title_is "Paste asking"
+    for i in 1 2 3 4 5; do
+        "$D" "$P" tree-press page-view AXButton "Ask to paste" >/dev/null 2>&1
+        until_ 2 bash -c "'$D' $P read tab-title | grep -q -v '^Paste asking$'" && return 0
+    done
+    echo "       (the page never saw the press: $(show))"
+}
 ask_
 expect "the-card-shows" "$(show)" until_ 10 has paste-request
 expect "it-has-a-title" "title '$(read_ paste-request-title)'" test -n "$(read_ paste-request-title)"

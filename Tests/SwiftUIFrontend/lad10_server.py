@@ -307,7 +307,8 @@ PAGES = {
                         "function ask(n) { return navigator.clipboard.readText().then(() => n + ':read', e => n + ':' + e.name); }"
                         "addEventListener('DOMContentLoaded', () => document.getElementById('ask').onclick = () => {"
                         " const twice = location.search.includes('twice'); document.title = 'Paste waiting';"
-                        " Promise.all(twice ? [ask(1), ask(2)] : [ask(1)]).then(r => { document.title = 'Paste ' + r.join(' '); }); });"
+                        " const r = []; const show = () => { document.title = 'Paste ' + r.filter(Boolean).join(' '); };"
+                        " (twice ? [1, 2] : [1]).forEach(n => ask(n).then(v => { r[n - 1] = v; show(); })); });"
                         "</script>"),
     # LAD-62: a big link to hover, and one to a long address.
     "/links.html": page("Links", "<a id=t href='/w/hover-target.html' style='display:block;font-size:80px;padding:40px'>Target</a>"

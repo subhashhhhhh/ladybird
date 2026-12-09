@@ -267,13 +267,16 @@ else
 
     # A word: Look Up first, with no separator after it (as in Qt). ⌃⌘D looks up the word under the pointer.
     menu_at 130 30
-    expect "a-word-menu-starts-with-look-up" "items '$(items)'" items_are "Look Up|Back(off)|Forward(off)|Reload|-|View Page Source|-|Take Screenshot…"
+    # As in Safari, a right-click selects the word under it, so the menu is the selection's: Look Up first.
+    expect "a-word-menu-starts-with-look-up" "items '$(items)'" items_are "Look Up|-|Copy|-|Search Google for “words”"
     pick "Look Up"; sleep 1
     expect "look-up-does-not-crash" "pid $P gone" kill -0 "$P"
     k escape; front
     "$X" move "$P" $((px + 130)) $((py + 30)); k d cmd,ctrl; sleep 1
     expect "control-command-d-does-not-crash" "pid $P gone" kill -0 "$P"
     k escape; front
+    # Close any Look Up panel left over, with a click on an empty part of the page.
+    "$X" click "$P" $((px + 500)) $((py + 400)); sleep 0.5; k escape; front
 
     # Links.
     menu_at 30 70
