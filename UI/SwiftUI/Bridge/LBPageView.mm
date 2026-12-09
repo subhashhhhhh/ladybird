@@ -187,10 +187,22 @@ static void log_windows(NSString* message)
 - (void)accessibilityPerformAction:(NSString*)action
 {
     if ([action isEqualToString:NSAccessibilityShowMenuAction]) {
-        [self.pageView showContextMenuAtScreenRect:[self screenFrame]];
+        [self accessibilityPerformShowMenu];
         return;
     }
     [super accessibilityPerformAction:action];
+}
+
+// NB: The shared element answers some of the NSAccessibility protocol's methods, and AppKit then sends an assistive
+//     app's Show Menu here rather than to accessibilityPerformAction:.
+- (BOOL)accessibilityPerformShowMenu
+{
+    auto frame = [self screenFrame];
+    log_windows([NSString stringWithFormat:@"accessibility Show Menu asked of node %lld, frame %@", self.nodeID, NSStringFromRect(frame)]);
+    if (NSIsEmptyRect(frame))
+        return NO;
+    [self.pageView showContextMenuAtScreenRect:frame];
+    return YES;
 }
 
 @end
