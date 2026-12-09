@@ -168,6 +168,10 @@ enum BrowserCommands {
     static let showBookmarks = BrowserCommand("show-bookmarks", "Show All Bookmarks", shortcut: KeyboardShortcut("b", modifiers: [.command, .option])) { _ in
         open("about:bookmarks")
     }
+    // NB: Not from a private window, which keeps nothing.
+    static let importFromBrowser = BrowserCommand("import", "Import from Another Browser…",
+        keywords: ["bookmarks", "history", "chrome", "safari", "firefox", "arc", "edge", "brave"],
+        isAvailable: { $0.map { !$0.isPrivate } ?? false }) { $0.window?.isShowingImporter = true }
     static let downloads = BrowserCommand("downloads", "Downloads", shortcut: KeyboardShortcut("l", modifiers: [.command, .option])) { _ in
         open("about:downloads")
     }
@@ -229,7 +233,7 @@ enum BrowserCommands {
         reload, reloadWithoutCache, stopLoading, back, forward, zoomIn, zoomOut, actualSize, viewSource, compactMode,
         tabsOnRight, screenshot, devTools,
         find, findNext, findPrevious,
-        settings, history, clearBrowsingData, bookmark, showBookmarks, downloads, taskManager,
+        settings, history, clearBrowsingData, bookmark, showBookmarks, importFromBrowser, downloads, taskManager,
         nextTab, previousTab, duplicateTab, moveTabToNewWindow, pinTab, clearTabs,
         nextSpace, previousSpace, newSpace, editSpace, deleteSpace,
     ]

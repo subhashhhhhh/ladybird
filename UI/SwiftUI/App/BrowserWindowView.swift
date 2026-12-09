@@ -129,6 +129,18 @@ struct BrowserWindowView: View {
                 .id(request.id)
             }
         }
+        // Importing from another browser (LAD-20): a card, as the bookmark editor is.
+        .overlay {
+            if window.isShowingImporter {
+                ZStack {
+                    Color.black.opacity(0.3)
+                        .accessibilityHidden(true)
+                    ImportView(window: window)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .shadow(radius: 20)
+                }
+            }
+        }
         // The command bar (LAD-55), over the page and the sidebar both, so it is the same in compact mode.
         .overlay(alignment: .top) {
             if window.commandBarTarget != nil {

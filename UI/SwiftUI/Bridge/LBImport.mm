@@ -1,0 +1,65 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+#include <AK/JsonArray.h>
+#include <AK/JsonParser.h>
+#include <AK/JsonValue.h>
+#include <LibURL/Parser.h>
+#include <LibWebView/HistoryVisitTransition.h>
+#include <UI/SwiftUI/Engine/BrowserData.h>
+
+#import "LadybirdBridge.h"
+
+using Ladybird::BrowserData;
+
+static String string_from_ns_string(NSString* string)
+{
+    auto const* utf8 = string.UTF8String ?: "";
+    return MUST(String::from_utf8(StringView { utf8, strlen(utf8) }));
+}
+
+@implementation LBImport
+
++ (BOOL)importBookmarksJSON:(NSString*)json folderTitle:(NSString*)folderTitle
+{
+    auto* data = BrowserData::the();
+    if (!data)
+        return NO;
+    auto parsed = JsonValue::from_string(string_from_ns_string(json));
+    if (parsed.is_error() || !parsed.value().is_array())
+        return NO;
+    auto& store = data->bookmark_store();
+    auto count_before = store.root_items().size();
+    // NB: The store puts what it imports in a folder of its own at the end, named "Imported Bookmarks", and saves once.
+    store.import_items(parsed.value().as_array());
+    if (store.root_items().size() == count_before)
+        return NO;
+    auto const& folder = store.root_items().last();
+    store.edit_folder(folder.id, string_from_ns_string(folderTitle));
+    return YES;
+}
+
++ (NSInteger)importVisitsWithURLs:(NSArray<NSString*>*)urls titles:(NSArray<NSString*>*)titles dates:(NSArray<NSDate*>*)dates
+{
+    auto* data = BrowserData::the();
+    if (!data || urls.count != titles.count || urls.count != dates.count)
+        return 0;
+    NSInteger imported = 0;
+    for (NSUInteger i = 0; i < urls.count; ++i) {
+        auto url = URL::Parser::basic_parse(string_from_ns_string(urls[i]));
+        if (!url.has_value())
+            continue;
+        Optional<String> title;
+        if (titles[i].length > 0)
+            title = string_from_ns_string(titles[i]);
+        auto visited_at = UnixDateTime::from_milliseconds_since_epoch(static_cast<i64>(dates[i].timeIntervalSince1970 * 1000));
+        data->history_store().record_visit(*url, move(title), visited_at, WebView::HistoryVisitTransition::Other);
+        ++imported;
+    }
+    return imported;
+}
+
+@end

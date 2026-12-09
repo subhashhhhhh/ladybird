@@ -92,6 +92,8 @@ private struct TabCommands: Commands {
             CommandMenuButton(BrowserCommands.closeTab, context)
             CommandMenuButton(BrowserCommands.closeWindow, context)
             CommandMenuButton(BrowserCommands.reopenClosedTab, context)
+            Divider()
+            CommandMenuButton(BrowserCommands.importFromBrowser, context)
         }
         CommandGroup(before: .toolbar) {
             CommandMenuButton(BrowserCommands.reload, context)

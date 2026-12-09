@@ -51,6 +51,7 @@ add_library(ladybird_swiftui_bridge STATIC
     Bridge/TaskManager.mm
     Bridge/DebugMenu.mm
     Bridge/LBBookmarks.mm
+    Bridge/LBImport.mm
     Engine/WebUIPages.mm
     Bridge/LBTab.mm
     Engine/Clipboard.mm
@@ -128,6 +129,8 @@ add_executable(ladybird_swiftui
     App/AddressSuggestions.swift
     App/BrowserCommands.swift
     App/SiteRules.swift
+    App/BrowserImport.swift
+    App/ImportView.swift
     App/CommandBar.swift
     App/FindBar.swift
     App/DownloadsButton.swift

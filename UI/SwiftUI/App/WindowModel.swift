@@ -117,6 +117,8 @@ final class WindowModel {
         case currentTab
     }
     private(set) var commandBarTarget: CommandBarTarget?
+    // The card to import from another browser (LAD-20) is open.
+    var isShowingImporter = false
     // Counts the requests to open the bar, which starts it over even while it is open.
     private(set) var commandBarRequests = 0
 

@@ -252,6 +252,15 @@ typedef NS_ENUM(NSInteger, LBSitePermissionDecision) {
 @end
 
 // The browser's bookmarks. Folder IDs of nil mean the top level.
+// Importing from other browsers (LAD-20): what the app read from their files goes into our own bookmarks and history.
+@interface LBImport : NSObject
+// Items in Bookmarks.json's own form ({id, type, title, url, dateAdded, children}), into one folder at the end, with
+// this title. NO if there was nothing to import.
++ (BOOL)importBookmarksJSON:(NSString*)json folderTitle:(NSString*)folderTitle;
+// Visits, one for each URL, at its date; an empty title is none. Returns how many were taken.
++ (NSInteger)importVisitsWithURLs:(NSArray<NSString*>*)urls titles:(NSArray<NSString*>*)titles dates:(NSArray<NSDate*>*)dates;
+@end
+
 @interface LBBookmarks : NSObject
 @property (class, readonly, copy) NSArray<LBBookmarkItem*>* rootItems;
 + (nullable LBBookmarkItem*)itemWithID:(NSString*)identifier;
