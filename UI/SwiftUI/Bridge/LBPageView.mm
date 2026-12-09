@@ -447,7 +447,11 @@ static void log_windows(NSString* message)
         return;
     }
     auto location = [self convertPoint:NSMakePoint(NSMidX(view_rect), NSMidY(view_rect)) toView:nil];
-    log_windows([NSString stringWithFormat:@"accessibility Show Menu at %.0f,%.0f of the page", NSMidX(view_rect), NSMidY(view_rect)]);
+    // NB: A right-click brings its app and window forward before the menu opens; a menu opened in an app that isn't
+    //     active stays in its loop where no assistive app sees it. So Show Menu does so too.
+    [NSApp activate];
+    [self.window makeKeyAndOrderFront:nil];
+    log_windows([NSString stringWithFormat:@"accessibility Show Menu at %.0f,%.0f of the page, app active %d, window key %d", NSMidX(view_rect), NSMidY(view_rect), NSApp.isActive, self.window.isKeyWindow]);
     for (NSEventType type : { NSEventTypeRightMouseDown, NSEventTypeRightMouseUp }) {
         auto* event = [NSEvent mouseEventWithType:type location:location modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
                                      windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:type == NSEventTypeRightMouseDown ? 1 : 0];
