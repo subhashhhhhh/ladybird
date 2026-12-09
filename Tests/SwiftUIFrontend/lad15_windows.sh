@@ -220,7 +220,10 @@ sleep 0.8
 echo "       on screen after the right-click (layer x y w h name): $(tr '\n' ';' <"$WORK/cg.txt")"
 expect "right-click-opens-the-row-menu" "no menu-layer window of the app on screen: $(tr '\n' ';' <"$WORK/cg.txt")" grep -q '^101 ' "$WORK/cg.txt"
 # Press the item by its title: typing its first letters can stop on "Mute Tab", which comes first.
-"$D" "$P" press-open-menu-item "Move to New Window" >/dev/null 2>&1 || { "$X" type "$P" "Move to New"; sleep 0.3; "$X" key "$P" return; }
+menu_seen="$("$D" "$P" app-children 2>&1 | tr '\n' ';' | head -c 400)"
+pressed="$("$D" "$P" press-open-menu-item "Move to New Window" 2>&1 && echo pressed)"
+[[ "$pressed" == *pressed* ]] || { "$X" type "$P" "Move to New"; sleep 0.3; "$X" key "$P" return; }
+echo "       row menu as AX sees it: $menu_seen; press: ${pressed:-none}"
 sleep 1.5
 expect "right-click-menu-moves-the-tab" "windows: $(titles), ids: $("$D" "$P" window-ids | tr '\n' ' '), the old one was $old_id" \
     bash -c "[[ \$('$D' $P windows) == 2 ]] && ! '$D' $P window-ids | grep -q -x '$old_id' && '$D' $P window-titles | grep -q -x 'Page A'"

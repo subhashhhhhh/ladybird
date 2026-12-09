@@ -366,9 +366,11 @@ expect "control-shift-tab-wraps-to-the-last" "selected $(sel)" test "$(sel)" == 
 sleep 0.5
 expect "command-2-shows-the-second-tab" "selected $(sel)" test "$(sel)" == 2
 
-"$X" click "$P" $(row_center "$(row_of Input)")
+ri="$(row_of Input)"; rc="$(row_center "$ri")"
+row_map="$(for i in $(seq 1 "$(rows)"); do echo "$i:$("$D" "$P" nth tab-row "$i" frame 2>/dev/null | awk '{print $2}')"; done | paste -sd ' ' -)"
+"$X" click "$P" $rc
 sleep 0.6
-expect "clicking-a-row-shows-its-tab" "title '$(title_)', selected $(sel)" wait_title 3 "Input"
+expect "clicking-a-row-shows-its-tab" "title '$(title_)', selected $(sel); rows $(row_titles); Input is row $ri, clicked at $rc; row y: $row_map" wait_title 3 "Input"
 
 # Hovering a row that isn't shown brings its close button; clicking that closes only that tab.
 target="$(row_of 'Page C')"

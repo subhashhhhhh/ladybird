@@ -290,7 +290,8 @@ else
     read -r px py _ _ <<<"$(frame page-view)"
     # The window must be key first, or AppKit spends the press bringing it forward (first mouse).
     "$X" activate "$P" >/dev/null 2>&1; sleep 0.5
-    "$X" drag "$P" $((px + 50)) $((py + 50)) $((px + 250)) $((py + 150)) 20
+    # Below the overlay's buttons, which take the top 64 pt.
+    "$X" drag "$P" $((px + 50)) $((py + 120)) $((px + 250)) $((py + 220)) 20
     expect "a-drag-saves-that-area" "new: $(new_shots | paste -sd ' ' -)" until_ 10 bash -c "[[ \$(comm -13 <(echo \"$SHOTS_BEFORE\") <(ls '$HOME/Downloads' | grep '^screenshot-.*\\.png\$' | sort) | wc -l) -gt $n_shots ]]"
     shot2="$(new_shots | tail -1)"
     expect "the-area-is-the-dragged-size" "$(sips -g pixelWidth -g pixelHeight "$HOME/Downloads/$shot2" 2>/dev/null | tail -2 | tr -s ' ' | paste -sd ' ' -), dragged 200x100 pt" \
