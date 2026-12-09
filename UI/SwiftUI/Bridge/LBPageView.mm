@@ -446,10 +446,11 @@ static void log_windows(NSString* message)
     for (NSEventType type : { NSEventTypeRightMouseDown, NSEventTypeRightMouseUp }) {
         auto* event = [NSEvent mouseEventWithType:type location:location modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
                                      windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:type == NSEventTypeRightMouseDown ? 1 : 0];
+        // NB: An event made here has the button number of the left button, whatever its type, so the button is named.
         if (type == NSEventTypeRightMouseDown)
-            [self rightMouseDown:event];
+            [self mouseDownWithEvent:event button:Web::UIEvents::MouseButton::Secondary];
         else
-            [self rightMouseUp:event];
+            [self mouseUpWithEvent:event button:Web::UIEvents::MouseButton::Secondary];
     }
 }
 
@@ -1483,7 +1484,11 @@ static NSString* plain_string(id string)
 
 - (void)mouseDownWithEvent:(NSEvent*)event
 {
-    auto button = Ladybird::mouse_button_from_ns(event);
+    [self mouseDownWithEvent:event button:Ladybird::mouse_button_from_ns(event)];
+}
+
+- (void)mouseDownWithEvent:(NSEvent*)event button:(Web::UIEvents::MouseButton)button
+{
     if (button == Web::UIEvents::MouseButton::None)
         return;
     // NB: While the page is frozen under the screenshot overlay, a drag here chooses the area to save, rather than
@@ -1523,6 +1528,11 @@ static NSString* plain_string(id string)
 
 - (void)mouseUpWithEvent:(NSEvent*)event
 {
+    [self mouseUpWithEvent:event button:Ladybird::mouse_button_from_ns(event)];
+}
+
+- (void)mouseUpWithEvent:(NSEvent*)event button:(Web::UIEvents::MouseButton)button
+{
     if (_screenshotDragging) {
         _screenshotDragging = NO;
         auto rect = [self screenshotUnitRectTo:event];
@@ -1533,7 +1543,6 @@ static NSString* plain_string(id string)
     }
     if (_tab.showsScreenshotFrame)
         return;
-    auto button = Ladybird::mouse_button_from_ns(event);
     if (button == Web::UIEvents::MouseButton::None)
         return;
     [self sendMouseEvent:event type:Web::MouseEvent::Type::MouseUp button:button];
