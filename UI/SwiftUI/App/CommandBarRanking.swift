@@ -133,8 +133,16 @@ final class CommandLearning {
     }
 
     private func save() {
-        guard let file = Self.file, let data = try? JSONEncoder().encode(counts) else { return }
-        try? data.write(to: file, options: .atomic)
+        guard let file = Self.file else {
+            CommandBar.log("learning not saved: no profile folder")
+            return
+        }
+        do {
+            try JSONEncoder().encode(counts).write(to: file, options: .atomic)
+            CommandBar.log("learning saved, \(counts.count) commands")
+        } catch {
+            CommandBar.log("learning not saved: \(error.localizedDescription)")
+        }
     }
 
     private static var file: URL? {

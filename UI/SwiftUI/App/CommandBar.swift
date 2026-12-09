@@ -404,9 +404,13 @@ struct CommandBar: View {
     }
 
     private func tabScore(_ tab: TabModel, _ typed: String) -> Double? {
+        // NB: The typed words may be found across the title and the address together, as "page a.html" for Page A at
+        //     /a.html; such a match counts as one inside the words.
+        let url = tab.url?.absoluteString ?? ""
         let quality = [CommandBarRanking.quality(of: typed, in: tab.title),
             CommandBarRanking.quality(of: typed, in: tab.siteForDisplay),
-            CommandBarRanking.quality(of: typed, in: tab.url?.absoluteString ?? "").map { min($0, CommandBarRanking.contained) }]
+            CommandBarRanking.quality(of: typed, in: url).map { min($0, CommandBarRanking.contained) },
+            CommandBarRanking.quality(of: typed, in: "\(tab.title) \(url)").map { min($0, CommandBarRanking.contained) }]
             .compactMap { $0 }.max()
         guard let quality else { return nil }
         // Tabs shown long ago a little lower: never enough to pass a better kind of match.
@@ -525,6 +529,7 @@ struct CommandBar: View {
     // MARK: Doing
 
     private func perform(_ row: BarRow) {
+        Self.log("perform \(row.kindName)")
         switch row.kind {
         case .tab(let tab, let tabWindow):
             window.commandBarDraft = nil
@@ -567,6 +572,7 @@ struct CommandBar: View {
     }
 
     private func confirm() {
+        Self.log("confirm: \(rows.count) rows, chosen \(selectedRow(in: rows).map(String.init) ?? "none"), field \(text.isEmpty ? "empty" : "not empty")")
         if let siteChip {
             let typed = query.trimmingCharacters(in: .whitespaces)
             guard !typed.isEmpty, let url = siteChip.url(for: typed) else { return refuse() }
@@ -614,8 +620,16 @@ struct CommandBar: View {
         }
     }
 
+    // For the tester's checks: -LadybirdLogCommandBar YES says on stderr what Return and a pick did.
+    static func log(_ message: @autoclosure () -> String) {
+        if UserDefaults.standard.bool(forKey: "LadybirdLogCommandBar") {
+            FileHandle.standardError.write(Data("CommandBar: \(message())\n".utf8))
+        }
+    }
+
     // Return had nowhere to go: the box shakes, and a red ring stays until the next key.
     private func refuse() {
+        Self.log("refused")
         nowhereToGo = true
         if reduceMotion {
             return
@@ -647,6 +661,9 @@ struct CommandBar: View {
 
     // The keys the bar takes before the omnibox. Nil leaves a key to the omnibox.
     private func handleKey(_ event: NSEvent) -> Bool? {
+        if nowhereToGo {
+            Self.log("refusal ended by a key")
+        }
         nowhereToGo = false
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
         let rows = self.rows
