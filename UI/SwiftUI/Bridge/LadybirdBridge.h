@@ -653,6 +653,8 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)beginScreenshot:(void (^)(NSImage* _Nullable frame))completion;
 // The part of the frame to save, in fractions of the frame's size.
 - (void)saveScreenshotOfFrameRect:(CGRect)unitRect;
+// Whether the page's frame is frozen under the screenshot overlay, which then takes the mouse.
+@property (readonly) BOOL showsScreenshotFrame;
 - (void)saveVisibleScreenshot;
 - (void)saveFullPageScreenshot;
 - (void)endScreenshot;

@@ -1561,6 +1561,11 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
     });
 }
 
+- (BOOL)showsScreenshotFrame
+{
+    return _screenshotFrame != nullptr;
+}
+
 - (void)saveScreenshotOfFrameRect:(CGRect)unitRect
 {
     if (!_view || !_screenshotFrame)

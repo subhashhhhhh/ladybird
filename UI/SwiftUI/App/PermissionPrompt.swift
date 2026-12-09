@@ -465,6 +465,7 @@ struct ScreenshotSelection: View {
                 }
                 .onEnded { _ in
                     defer { start = nil; end = nil }
+                    BrowserController.log("screenshot area: \(selection.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" } ?? "none") of \(Int(proxy.size.width))×\(Int(proxy.size.height)) points")
                     guard let selection, selection.width >= 4, selection.height >= 4 else { return }
                     tab.saveScreenshot(of: CGRect(x: selection.minX / proxy.size.width, y: selection.minY / proxy.size.height,
                         width: selection.width / proxy.size.width, height: selection.height / proxy.size.height))

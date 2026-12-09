@@ -875,6 +875,15 @@ static constexpr CGFloat swipe_indicator_travel = 16;
     return _tab.engineView != nullptr;
 }
 
+// NB: SwiftUI draws the screenshot overlay over this view, but AppKit gives the mouse to the view on top in the view
+//     tree, which is this one; so while the overlay shows, the mouse goes past this view to it.
+- (NSView*)hitTest:(NSPoint)point
+{
+    if (_tab.showsScreenshotFrame)
+        return nil;
+    return [super hitTest:point];
+}
+
 - (BOOL)acceptsFirstMouse:(NSEvent*)event
 {
     // NB: A click on the page of a window in the background only brings the window forward, as in Safari.
