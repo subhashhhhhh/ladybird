@@ -71,7 +71,7 @@ struct SidebarMenu: View {
             .disabled(window.listTabs.isEmpty)
         Button("Reopen Closed Tab") { BrowserController.shared.reopenClosed(from: window) }
         Divider()
-        Button("Edit Theme…") { window.editingSpaceID = window.activeSpaceID }
+        Button("Edit Theme…") { window.startEditingTheme() }
             .disabled(window.isPrivate)
         Toggle("Compact Mode", isOn: Binding(get: { SidebarLayout.shared.isCompact }, set: { SidebarLayout.shared.isCompact = $0 }))
         Toggle("Tabs on the Right", isOn: Binding(get: { SidebarLayout.shared.isOnRight }, set: { SidebarLayout.shared.isOnRight = $0 }))

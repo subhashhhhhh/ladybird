@@ -119,6 +119,12 @@ struct BrowserWindowView: View {
                 .id(spaceID)
             }
         }
+        // The theme picker from the sidebar's Edit Theme, beside the sidebar as in Zen.
+        .overlay {
+            if window.editingThemeSpaceID != nil {
+                ThemeEditorPanel(window: window)
+            }
+        }
         // NB: A card too, not a sheet: AppKit won't quit while a window has a sheet, and ⌘Q must still quit.
         .overlay {
             if let request = window.bookmarkEditor {
@@ -2673,5 +2679,47 @@ private struct TabStatusView: View {
             Text(verbatim: "context-menu: \(tab.contextMenuLog)")
                 .accessibilityIdentifier("context-menu-log")
         }
+    }
+}
+
+// The sidebar's Edit Theme (as in Zen): the theme picker in a card beside the sidebar, which the window follows as the
+// theme changes. A click outside it, or Done, keeps the theme; Escape puts the old one back.
+private struct ThemeEditorPanel: View {
+    let window: WindowModel
+
+    private var onRight: Bool { SidebarLayout.shared.isOnRight }
+
+    var body: some View {
+        ZStack(alignment: onRight ? .topTrailing : .topLeading) {
+            Color.black.opacity(0.001)
+                .contentShape(Rectangle())
+                .onTapGesture { window.finishEditingTheme() }
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                ThemePicker(theme: Binding(get: { window.previewTheme ?? window.activeSpace.theme }, set: { window.previewTheme = $0 }))
+                HStack {
+                    Button("Cancel") { window.finishEditingTheme(keeping: false) }
+                        .accessibilityIdentifier("theme-editor-cancel-button")
+                    Spacer()
+                    Button("Done") { window.finishEditingTheme() }
+                        .keyboardShortcut(.defaultAction)
+                        .accessibilityIdentifier("theme-editor-done-button")
+                }
+                .controlSize(.small)
+                .padding(.horizontal, 10)
+                .padding(.bottom, 10)
+            }
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 0.5))
+            .shadow(color: .black.opacity(0.3), radius: 20, y: 6)
+            .padding(onRight ? .trailing : .leading, 256)
+            .padding(.top, 44)
+            .onExitCommand { window.finishEditingTheme(keeping: false) }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Edit Theme")
+            .accessibilityIdentifier("theme-editor")
+            .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: onRight ? .topTrailing : .topLeading)))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: onRight ? .topTrailing : .topLeading)
     }
 }

@@ -170,7 +170,14 @@ final class WindowModel {
 
     // The window's Spaces (LAD-47): named sets of tabs, of which the sidebar lists one. A private window has one only.
     private(set) var spaces: [Space]
-    private(set) var activeSpaceID: String
+    // NB: The theme picker is for the Space shown, so it closes, keeping the theme, when another shows.
+    private(set) var activeSpaceID: String {
+        didSet {
+            if let editing = editingThemeSpaceID, editing != activeSpaceID {
+                finishEditingTheme()
+            }
+        }
+    }
     // The tab each Space showed last, which shows again when the user comes back to it.
     private var lastShownInSpace: [String: UInt64] = [:]
     // The Space whose editor is open, and the Space the user asked to delete, until they confirm.
@@ -276,7 +283,7 @@ final class WindowModel {
         let work = DispatchWorkItem { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if self.sidebarIsHovered || self.edgeIsHovered || self.addressIsFocused {
+                if self.sidebarIsHovered || self.edgeIsHovered || self.addressIsFocused || self.holdsSidebarOut {
                     return
                 }
                 // A menu from the sidebar keeps it out until the menu closes.
@@ -289,6 +296,14 @@ final class WindowModel {
         }
         sidebarHideWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    // A Space being set up in the sidebar, or a theme being picked beside it, keeps the sidebar out, even with the pointer
+    // over the theme picker, which is outside it. It may go once they close.
+    var holdsSidebarOut: Bool { creatingSpaceID != nil || editingThemeSpaceID != nil }
+
+    private func holdsSidebarOutDidChange() {
+        if holdsSidebarOut { peekSidebar() } else { sidebarMayHide() }
     }
 
     func compactModeDidChange() {
@@ -748,7 +763,7 @@ final class WindowModel {
     }
 
     // The Space being set up in the sidebar, which is only kept if the user makes it, and the one shown before it.
-    var creatingSpaceID: String?
+    var creatingSpaceID: String? { didSet { holdsSidebarOutDidChange() } }
     private var spaceBeforeCreating: String?
 
     // The setup's Create: the Space as set up, which the window then shows, with the address field for a first tab.
@@ -790,8 +805,30 @@ final class WindowModel {
     // What the window is coloured with: the private window's purple, or its Space's theme, or the one being edited.
     var shownTheme: SpaceTheme {
         if isPrivate { return .privateWindow }
-        if let previewTheme, editingSpaceID == activeSpaceID || creatingSpaceID == activeSpaceID { return previewTheme }
+        if let previewTheme, editingSpaceID == activeSpaceID || creatingSpaceID == activeSpaceID || editingThemeSpaceID == activeSpaceID {
+            return previewTheme
+        }
         return activeSpace.theme
+    }
+
+    // The theme picker beside the sidebar, from the sidebar's Edit Theme (as in Zen): the window shows the theme as it
+    // changes, and the Space keeps it when the picker closes.
+    private(set) var editingThemeSpaceID: String? { didSet { holdsSidebarOutDidChange() } }
+
+    func startEditingTheme() {
+        guard !isPrivate else { return }
+        previewTheme = activeSpace.theme
+        editingThemeSpaceID = activeSpaceID
+    }
+
+    func finishEditingTheme(keeping keep: Bool = true) {
+        guard let spaceID = editingThemeSpaceID else { return }
+        if keep, let theme = previewTheme, let index = spaces.firstIndex(where: { $0.id == spaceID }), spaces[index].theme != theme {
+            spaces[index].theme = theme
+            saveSidebar()
+        }
+        previewTheme = nil
+        editingThemeSpaceID = nil
     }
 
     func finishEditingSpace() {
@@ -1733,6 +1770,12 @@ final class BrowserController: NSObject, LBTabOpener {
                 let field = (responder as? NSTextView)?.delegate as? NSTextField
                 let fieldID = field?.accessibilityIdentifier() ?? ""
                 let inCard = ["passkey-", "permission-", "paste-"].contains { fieldID.hasPrefix($0) }
+                // The theme picker beside the sidebar has no field, so Escape puts the old theme back wherever the keyboard is.
+                if let model = BrowserController.shared.allWindows.first(where: { $0.nsWindow === window }), model.editingThemeSpaceID != nil {
+                    model.finishEditingTheme(keeping: false)
+                    Self.log("Escape: theme picker closed")
+                    return nil
+                }
                 guard let model = BrowserController.shared.allWindows.first(where: { $0.nsWindow === window }), let tab = model.selectedTab else {
                     Self.log("Escape: not a browser window")
                     return event
