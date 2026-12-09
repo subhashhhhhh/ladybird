@@ -229,6 +229,12 @@ space_actions() { "$D" "$P" nth space-button "$(space_of "$1")" actions 2>/dev/n
 space_line() { read_ space-state; }
 editor_open() { until_ 5 has space-name-field; }
 editor_closed() { until_ 5 bash -c "! '$D' $P exists space-name-field"; }
+# LAD-63: New Space shows a create form for a draft Space; Create names it.
+create_space() {
+    "$D" "$P" press new-space-button >/dev/null 2>&1; until_ 5 has create-space-form
+    "$D" "$P" type create-space-name-field "$1" >/dev/null 2>&1; sleep 0.3
+    "$D" "$P" press create-space-create-button >/dev/null 2>&1; until_ 5 bash -c "! '$D' $P exists create-space-form"
+}
 theme() { local i; i="$("$D" "$P" selected space-theme-button 2>/dev/null)"; [[ -n "$i" ]] && "$D" "$P" nth space-theme-button "$i" read 2>/dev/null; }
 pick_theme() { local i; i="$("$D" "$P" read-all space-theme-button 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1)"; "$D" "$P" nth space-theme-button "$i" press >/dev/null 2>&1; }
 bar_open() { has command-bar; }
@@ -367,9 +373,7 @@ close_bar
 
 section "5. Spaces"
 
-"$D" "$P" press new-space-button >/dev/null 2>&1; editor_open
-"$D" "$P" type space-name-field "Reading" >/dev/null 2>&1
-"$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
+create_space "Reading"
 until_ 5 is "Personal|Reading" spaces
 submit "$B/w/lima.html" >/dev/null 2>&1; until_ 10 is "Reading" active
 wait_for 10 tab-title "Lima page"
@@ -408,8 +412,8 @@ close_bar
 go_space Personal
 
 # A separate Space: moving a tab into it reopens the tab there, after asking (LAD-54).
-"$D" "$P" press new-space-button >/dev/null 2>&1; editor_open
-"$D" "$P" type space-name-field "Apart" >/dev/null 2>&1
+create_space "Apart"
+space_act Apart "Edit Space"; editor_open
 "$D" "$P" press space-keeps-sites-apart-toggle >/dev/null 2>&1; sleep 0.3
 "$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
 until_ 5 is "Personal|Reading|Apart" spaces

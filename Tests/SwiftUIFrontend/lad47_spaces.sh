@@ -564,7 +564,7 @@ else
     # ⌃⇧N makes a Space and opens the editor.
     page_click
     "$X" key "$P" n ctrl,shift
-    expect "control-shift-n-makes-a-space" "spaces: $(spaces)" until_ 5 is "Personal|Space 2" spaces
+    expect "control-shift-n-makes-a-space" "saved spaces: $(saved_spaces)" until_ 5 is "Personal|Space 2" saved_spaces
     expect "control-shift-n-opens-the-create-form" "no create-space-form" form_open
     expect "the-form-focuses-the-name-field" "name field focused: $("$D" "$P" focused create-space-name-field)" until_ 3 is yes "$D" "$P" focused create-space-name-field
     sleep 0.3 # A person takes far longer than this to start typing.

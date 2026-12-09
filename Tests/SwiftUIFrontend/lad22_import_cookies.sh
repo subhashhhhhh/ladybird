@@ -279,6 +279,17 @@ space_act() { "$D" "$P" nth space-button "$(space_of "$1")" act "$2" >/dev/null 
 space_actions() { "$D" "$P" nth space-button "$(space_of "$1")" actions 2>/dev/null | paste -sd ';' -; }
 space_line() { read_ space-state; }
 editor_open() { until_ 5 has space-name-field; }
+# LAD-63: New Space shows a create form for a draft Space; Create names it. A separate Space is then set in the editor.
+create_space() {
+    "$D" "$P" press new-space-button >/dev/null 2>&1; until_ 5 has create-space-form
+    "$D" "$P" type create-space-name-field "$1" >/dev/null 2>&1; sleep 0.3
+    "$D" "$P" press create-space-create-button >/dev/null 2>&1; until_ 5 bash -c "! '$D' $P exists create-space-form"
+    if [[ "${2:-}" == separate ]]; then
+        space_act "$1" "Edit Space"; until_ 5 has space-name-field
+        "$D" "$P" press space-keeps-sites-apart-toggle >/dev/null 2>&1; sleep 0.3
+        "$D" "$P" press space-editor-done-button >/dev/null 2>&1; until_ 5 bash -c "! '$D' $P exists space-name-field"
+    fi
+}
 editor_closed() { until_ 5 bash -c "! '$D' $P exists space-name-field"; }
 theme() { local i; i="$("$D" "$P" selected space-theme-button 2>/dev/null)"; [[ -n "$i" ]] && "$D" "$P" nth space-theme-button "$i" read 2>/dev/null; }
 pick_theme() { local i; i="$("$D" "$P" read-all space-theme-button 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1)"; "$D" "$P" nth space-theme-button "$i" press >/dev/null 2>&1; }
@@ -368,10 +379,7 @@ expect "a-lasting-cookie-stays-lasting" "pref's persistent flag: '$pref_flag'" t
 section "4. Into a separate Space's own jar"
 
 relaunch "${SECRET[@]}" || fail "app-restarts-2"
-"$D" "$P" press new-space-button >/dev/null 2>&1; editor_open
-"$D" "$P" type space-name-field "Work" >/dev/null 2>&1
-"$D" "$P" press space-keeps-sites-apart-toggle >/dev/null 2>&1; sleep 0.3
-"$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
+create_space Work separate
 until_ 5 is "Personal|Work" spaces
 go_space Work
 open_card

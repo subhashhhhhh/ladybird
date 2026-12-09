@@ -221,12 +221,24 @@ later_events() { later_ | grep "^/event?kind=$1&id=$2&" | python3 -I -c 'import 
 spaces() { "$D" "$P" labels space-button 2>/dev/null | paste -sd '|' -; }  # labels: a separate Space's value is "separate"
 space_count() { "$D" "$P" count space-button 2>/dev/null; }
 space_of() { "$D" "$P" labels space-button 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1; }
-active() { local i; i="$("$D" "$P" selected space-button 2>/dev/null)"; [[ -n "$i" ]] && "$D" "$P" labels space-button 2>/dev/null | sed -n "${i}p"; }
+active() { local i; i="$("$D" "$P" selected space-button 2>/dev/null | awk "{print \$1}")";  # with two windows, the front one's comes first
+    [[ -n "$i" ]] && "$D" "$P" labels space-button 2>/dev/null | sed -n "${i}p"; }
 go_space() { "$D" "$P" nth space-button "$(space_of "$1")" press >/dev/null 2>&1; until_ 5 is "$1" active; }
 space_act() { "$D" "$P" nth space-button "$(space_of "$1")" act "$2" >/dev/null 2>&1; }  # space name, action
 space_actions() { "$D" "$P" nth space-button "$(space_of "$1")" actions 2>/dev/null | paste -sd ';' -; }
 space_line() { read_ space-state; }
 editor_open() { until_ 5 has space-name-field; }
+# LAD-63: New Space shows a create form for a draft Space; Create names it. A separate Space is then set in the editor.
+create_space() {
+    "$D" "$P" press new-space-button >/dev/null 2>&1; until_ 5 has create-space-form
+    "$D" "$P" type create-space-name-field "$1" >/dev/null 2>&1; sleep 0.3
+    "$D" "$P" press create-space-create-button >/dev/null 2>&1; until_ 5 bash -c "! '$D' $P exists create-space-form"
+    if [[ "${2:-}" == separate ]]; then
+        space_act "$1" "Edit Space"; until_ 5 has space-name-field
+        "$D" "$P" press space-keeps-sites-apart-toggle >/dev/null 2>&1; sleep 0.3
+        "$D" "$P" press space-editor-done-button >/dev/null 2>&1; until_ 5 bash -c "! '$D' $P exists space-name-field"
+    fi
+}
 editor_closed() { until_ 5 bash -c "! '$D' $P exists space-name-field"; }
 theme() { local i; i="$("$D" "$P" selected space-theme-button 2>/dev/null)"; [[ -n "$i" ]] && "$D" "$P" nth space-theme-button "$i" read 2>/dev/null; }
 pick_theme() { local i; i="$("$D" "$P" read-all space-theme-button 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1)"; "$D" "$P" nth space-theme-button "$i" press >/dev/null 2>&1; }
@@ -256,13 +268,8 @@ section "1. Spaces"
 
 relaunch "$B/new-tab-opener.html" || fail "app-starts"
 wait_for 15 tab-title "New tab opener"
-"$D" "$P" press new-space-button >/dev/null 2>&1; editor_open
-"$D" "$P" type space-name-field "Work" >/dev/null 2>&1
-"$D" "$P" press space-keeps-sites-apart-toggle >/dev/null 2>&1; sleep 0.3
-"$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
-"$D" "$P" press new-space-button >/dev/null 2>&1; editor_open
-"$D" "$P" type space-name-field "Reading" >/dev/null 2>&1
-"$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
+create_space Work separate
+create_space Reading
 expect "three-spaces" "spaces: $(spaces)" until_ 5 is "Personal|Work|Reading" spaces
 # Work's own cookie, set in a tab of Work.
 go_space Work
