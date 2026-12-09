@@ -18,6 +18,7 @@
 #import "LBTabInternal.h"
 #import "PageContextMenu.h"
 #import <UI/Qt/DictionaryLookup.h>
+#import <IOKit/pwr_mgt/IOPMLib.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSURL* ns_url(URL::URL const& url)
@@ -672,6 +673,8 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
     LBPermissionPrompt* _permissionPrompt;
     // What answers the page's request to read the clipboard, while it waits.
     Function<void(bool)> _pasteAnswer;
+    // Keeps the display awake while the page holds a screen wake lock, as for a video; 0 while it doesn't.
+    IOPMAssertionID _displaySleepAssertion;
     // What the page waits on the user for: a dialog, or one of its form controls' pickers. Each is answered once.
     Optional<LBPageDialogKind> _pendingDialog;
     BOOL _selectDropdownIsOpen;
@@ -1036,6 +1039,11 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         strong_self->_pasteAnswer = nullptr;
         if (strong_self.onPasteRequestChange)
             strong_self.onPasteRequestChange();
+    };
+    _view->on_screen_wake_lock_state_changed = [weak_self](Web::ScreenWakeLockState state) {
+        LBTab* strong_self = weak_self;
+        if (strong_self)
+            [strong_self setKeepsDisplayAwake:state == Web::ScreenWakeLockState::Acquired];
     };
     _view->on_show_validation_message = [weak_self](Gfx::IntPoint position, Utf16String const& message) {
         LBTab* strong_self = weak_self;
@@ -1844,6 +1852,25 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
         _view->did_show_permission_prompt(_permissionPrompts.first().request);
 }
 
+// As the Qt frontend's DisplaySleepInhibitor, with the same reason, which names the site unless the tab is private.
+- (void)setKeepsDisplayAwake:(BOOL)keepsAwake
+{
+    if (!keepsAwake) {
+        if (_displaySleepAssertion != 0)
+            IOPMAssertionRelease(_displaySleepAssertion);
+        _displaySleepAssertion = 0;
+        return;
+    }
+    if (_displaySleepAssertion != 0 || !_view)
+        return;
+    auto reason = WebView::sleep_inhibition_reason("Playing video"sv, _view->state().url, _view->is_private() ? WebView::IsPrivate::Yes : WebView::IsPrivate::No);
+    auto result = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep, kIOPMAssertionLevelOn, (__bridge CFStringRef)WebView::string_to_ns_string(reason), &_displaySleepAssertion);
+    if (result != kIOReturnSuccess) {
+        warnln("Unable to keep the display awake: {}", result);
+        _displaySleepAssertion = 0;
+    }
+}
+
 - (BOOL)asksToPaste
 {
     return static_cast<bool>(_pasteAnswer);
@@ -2041,6 +2068,7 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
         pending.on_outcome(Web::Permissions::PromptOutcome::Ignored);
     _permissionPrompt = nil;
     [self leavePasskeyPrompt];
+    [self setKeepsDisplayAwake:NO];
     // NB: The Hub destroys the page now, so it stops running.
     Ladybird::SwiftUIView::close(move(_view));
 }

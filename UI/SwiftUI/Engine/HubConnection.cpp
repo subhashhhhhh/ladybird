@@ -500,6 +500,12 @@ void SwiftUIHubConnection::view_cancel_paste_confirmation(u64 view_id)
         view->on_cancel_paste_confirmation();
 }
 
+void SwiftUIHubConnection::view_screen_wake_lock_state_changed(u64 view_id, Web::ScreenWakeLockState state)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_screen_wake_lock_state_changed)
+        view->on_screen_wake_lock_state_changed(state);
+}
+
 void SwiftUIHubConnection::view_show_validation_message(u64 view_id, Gfx::IntPoint position, Utf16String message)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_show_validation_message)

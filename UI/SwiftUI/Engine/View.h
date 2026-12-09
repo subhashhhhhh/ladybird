@@ -125,6 +125,8 @@ public:
     Function<void()> on_cancel_paste_confirmation;
     // Why a form wasn't sent ("Please fill out this field."), at a point of the page in device pixels.
     Function<void(Gfx::IntPoint, Utf16String const&)> on_show_validation_message;
+    // The page holds a screen wake lock (navigator.wakeLock.request("screen")), or let it go.
+    Function<void(Web::ScreenWakeLockState)> on_screen_wake_lock_state_changed;
     // A right click in the page, or the menu key: the menu to show, at request.widget_position in device pixels.
     Function<void(WebView::ContextMenuRequest const&)> on_request_context_menu;
 
