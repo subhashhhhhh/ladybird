@@ -148,7 +148,9 @@ struct BrowserWindowView: View {
                 // below it, so the field never moves. It opens and closes without motion.
                 GeometryReader { geometry in
                     ZStack(alignment: .top) {
-                        Color.black.opacity(0.15)
+                        // NB: The page isn't dimmed, as in Ardia, Yab and Zen; a click outside the bar still closes it.
+                        Color.clear
+                            .contentShape(Rectangle())
                             .onTapGesture { window.closeCommandBar() }
                             .accessibilityHidden(true)
                         CommandBar(window: window, width: geometry.size.width >= 1700 ? 774 : 652)

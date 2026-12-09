@@ -20,6 +20,8 @@ struct CommandBar: View {
     var width: CGFloat = 652
     @Environment(\.openWindow) private var openWindow
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorScheme) private var colorScheme
     @State private var text = ""
     // The text the app put in the field, rather than the user: no edit, so the omnibox isn't told of it.
     @State private var textSetByApp = ""
@@ -46,6 +48,9 @@ struct CommandBar: View {
     @State private var nowhereToGo = false
     @State private var shakes = 0
     @State private var frequentSites: [LBHistorySite] = []
+    // The row under the pointer, once the pointer has moved: one resting where the bar opened doesn't choose (Yab).
+    @State private var hoveredRowID: String?
+    @State private var pointerRestingAt: CGPoint?
     // Keys typed after ⌘T but before the field has the keyboard, which the field gets once it does.
     @State private var earlyKeys = ""
     @State private var earlyKeyMonitor: Any?
@@ -58,6 +63,9 @@ struct CommandBar: View {
     private static let draftLifetime: TimeInterval = 45
     private static let rowHeight: CGFloat = 36
     private static let rowSpacing: CGFloat = 4
+    // Concentric corners: the box's, and the rows' inside the list's inset.
+    private static let cornerRadius: CGFloat = 20
+    private static let listInset: CGFloat = 8
 
     private var opensForNewTab: Bool { window.commandBarTarget == .newTab }
 
@@ -66,11 +74,21 @@ struct CommandBar: View {
         let selected = selectedRow(in: rows)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: opensForNewTab ? "plus" : "magnifyingglass")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 20)
-                    .accessibilityHidden(true)
+                // The chosen row's icon, as Ardia's field shows where Return goes; the magnifier when nothing is chosen.
+                Group {
+                    if let selected, selected < rows.count {
+                        rowIcon(rows[selected])
+                            .resizable()
+                            .scaledToFit()
+                            .frame(width: 18, height: 18)
+                    } else {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 16))
+                    }
+                }
+                .foregroundStyle(.secondary)
+                .frame(width: 22)
+                .accessibilityHidden(true)
                 if isInActions {
                     Pill(text: "Actions")
                         .accessibilityIdentifier("command-bar-actions-pill")
@@ -79,9 +97,10 @@ struct CommandBar: View {
                     Pill(text: siteChip.name)
                         .accessibilityIdentifier("command-bar-site-chip")
                 }
-                TextField(placeholder, text: $text)
+                TextField("", text: $text, prompt: Text(verbatim: placeholder).foregroundStyle(Color.primary.opacity(0.3)))
                     .textFieldStyle(.plain)
-                    .font(.system(size: 18))
+                    .font(.system(size: 18, weight: .regular))
+                    .accessibilityLabel(Text(verbatim: placeholder))
                     .focused($fieldIsFocused)
                     .accessibilityIdentifier("command-bar-field")
                     // NB: Return from the keyboard goes to the rows or the omnibox before this (see handleKey); this is
@@ -103,18 +122,29 @@ struct CommandBar: View {
             .frame(height: 56)
 
             if !rows.isEmpty {
-                Divider()
                 ScrollViewReader { scroller in
                     ScrollView {
                         VStack(alignment: .leading, spacing: Self.rowSpacing) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                                rowView(row, isSelected: selected == index) { perform(rows[index]) }
+                                rowView(row, isSelected: selected == index, isHovered: hoveredRowID == row.id) { perform(rows[index]) }
                                     .id(row.id)
+                                    .onContinuousHover { phase in
+                                        switch phase {
+                                        case .active:
+                                            let location = NSEvent.mouseLocation
+                                            if let resting = pointerRestingAt, resting == location { return }
+                                            pointerRestingAt = nil
+                                            hoveredRowID = row.id
+                                        case .ended:
+                                            if hoveredRowID == row.id { hoveredRowID = nil }
+                                        }
+                                    }
                             }
                         }
-                        .padding(6)
+                        .padding(.horizontal, Self.listInset)
+                        .padding(.bottom, Self.listInset)
                     }
-                    .frame(maxHeight: CGFloat(Self.maximumRows) * (Self.rowHeight + Self.rowSpacing) + 12)
+                    .frame(maxHeight: CGFloat(Self.maximumRows) * (Self.rowHeight + Self.rowSpacing) + Self.listInset)
                     .fixedSize(horizontal: false, vertical: !isInActions)
                     .onChange(of: selected) { _, index in
                         if let index, index < rows.count {
@@ -129,28 +159,46 @@ struct CommandBar: View {
                 }
             }
 
+            // The foot: its own band, a little darker, with where Return goes on a pill at the right, as Ardia's Go pill.
             if let destination = goDestination(rows: rows, selected: selected) {
-                Divider()
-                HStack(spacing: 6) {
-                    KeyPlate(key: "↩")
-                    Text(verbatim: destination)
-                        .lineLimit(1)
+                HStack(spacing: 0) {
                     Spacer(minLength: 0)
+                    HStack(spacing: 6) {
+                        Text(verbatim: destination)
+                            .lineLimit(1)
+                        KeyPlate(key: "↩")
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, 10)
+                    .padding(.trailing, 4)
+                    .frame(height: 26)
+                    .background(Color.primary.opacity(0.06), in: Capsule())
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(Text(verbatim: "Return: \(destination)"))
+                    .accessibilityIdentifier("command-bar-go-hint")
                 }
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 14)
-                .frame(height: 30)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(Text(verbatim: "Return: \(destination)"))
-                .accessibilityIdentifier("command-bar-go-hint")
+                .padding(.horizontal, Self.listInset + 4)
+                .frame(height: 36)
+                .background(Color.black.opacity(colorScheme == .dark ? 0.14 : 0.035))
             }
         }
         .frame(width: width)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16)
-            .strokeBorder(nowhereToGo ? Color.red.opacity(0.85) : Color.primary.opacity(0.12), lineWidth: nowhereToGo ? 1.5 : 0.5))
-        .shadow(color: .black.opacity(0.28), radius: 28, y: 12)
+        .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))
+        .modifier(BarSurface(tint: surfaceTint, isPrivate: window.isPrivate, reduceTransparency: reduceTransparency,
+            cornerRadius: Self.cornerRadius))
+        .overlay {
+            // A hairline edge, and light along the top, so it reads as a lit sheet; red while Return had nowhere to go.
+            let shape = RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous)
+            ZStack {
+                shape.strokeBorder(nowhereToGo ? Color.red.opacity(0.85) : (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.08)),
+                    lineWidth: nowhereToGo ? 1.5 : 0.5)
+                shape.strokeBorder(LinearGradient(colors: [.white.opacity(0.25), .white.opacity(0)], startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.06)),
+                    lineWidth: 1)
+            }
+            .allowsHitTesting(false)
+        }
+        .background(BarShadow(cornerRadius: Self.cornerRadius, isDark: colorScheme == .dark))
         .modifier(Shake(amount: CGFloat(shakes)))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Command Bar")
@@ -216,6 +264,8 @@ struct CommandBar: View {
         siteChip = nil
         nowhereToGo = false
         heldRows = nil
+        hoveredRowID = nil
+        pointerRestingAt = NSEvent.mouseLocation
         var initial = opensForNewTab ? "" : editableURL
         if opensForNewTab, let draft = window.commandBarDraft, Date().timeIntervalSince(draft.savedAt) < Self.draftLifetime {
             initial = draft.text
@@ -662,6 +712,11 @@ struct CommandBar: View {
 
     // MARK: Drawing
 
+    // The glass is tinted with the window's ground, as Yab's.
+    private var surfaceTint: Color {
+        window.shownTheme.shownColors(dark: colorScheme == .dark)[1].color
+    }
+
     // The selected row's colour: the Space's, darkened until white text on it reaches 4.5:1, as Yab's bar does.
     private var selectionColor: Color {
         let base = window.shownTheme.shownColors(dark: true)[1]
@@ -674,29 +729,46 @@ struct CommandBar: View {
     }
 
     @ViewBuilder
-    private func rowView(_ row: BarRow, isSelected: Bool, action: @escaping () -> Void) -> some View {
+    private func rowView(_ row: BarRow, isSelected: Bool, isHovered: Bool, action: @escaping () -> Void) -> some View {
+        rowContent(row, isSelected: isSelected, action: action)
+            .background(isHovered && !isSelected ? Color.primary.opacity(0.05) : .clear,
+                in: RoundedRectangle(cornerRadius: Self.cornerRadius - Self.listInset, style: .continuous))
+    }
+
+    private func rowIcon(_ row: BarRow) -> Image {
+        switch row.kind {
+        case .tab(let tab, _): tab.favicon.map(Image.init(nsImage:)) ?? Image(systemName: "square.on.square")
+        case .command: Image(systemName: "command")
+        case .suggestion(_, let suggestion):
+            suggestion.faviconPNG.flatMap(NSImage.init(data:)).map(Image.init(nsImage:)) ?? Image(systemName: Self.symbol(for: suggestion.kind))
+        case .siteSearch: Image(systemName: "magnifyingglass")
+        case .frequent(let site): site.faviconPNG.flatMap(NSImage.init(data:)).map(Image.init(nsImage:)) ?? Image(systemName: "clock")
+        }
+    }
+
+    @ViewBuilder
+    private func rowContent(_ row: BarRow, isSelected: Bool, action: @escaping () -> Void) -> some View {
         switch row.kind {
         case .tab(let tab, let tabWindow):
-            BarRowView(icon: tab.favicon.map(Image.init(nsImage:)) ?? Image(systemName: "square.on.square"),
+            BarRowView(icon: rowIcon(row),
                 title: tab.title.isEmpty ? tab.siteForDisplay : tab.title,
                 detail: tabWindow === window ? tab.siteForDisplay : "\(tab.siteForDisplay) · other window",
                 hint: "Switch to Tab", keys: [], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, action: action)
         case .command(let command):
-            BarRowView(icon: Image(systemName: "command"), title: command.title(window), detail: nil, hint: nil,
+            BarRowView(icon: rowIcon(row), title: command.title(window), detail: nil, hint: nil,
                 keys: KeyPlate.keys(of: command.shortcutText), kind: row.kindName, isSelected: isSelected,
                 selectionColor: selectionColor, action: action)
         case .suggestion(_, let suggestion):
-            BarRowView(icon: suggestion.faviconPNG.flatMap(NSImage.init(data:)).map(Image.init(nsImage:))
-                    ?? Image(systemName: Self.symbol(for: suggestion.kind)),
+            BarRowView(icon: rowIcon(row),
                 title: suggestion.title ?? suggestion.text,
                 detail: suggestion.title == nil ? nil : (suggestion.subtitle ?? suggestion.text),
                 hint: suggestion.kind == .search ? LBCommandBarData.searchEngineName() : nil, keys: [], kind: row.kindName,
                 isSelected: isSelected, selectionColor: selectionColor, action: action)
         case .siteSearch(let site):
-            BarRowView(icon: Image(systemName: "magnifyingglass"), title: "Search \(site.name)", detail: site.host, hint: nil,
+            BarRowView(icon: rowIcon(row), title: "Search \(site.name)", detail: site.host, hint: nil,
                 keys: ["⇥"], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, action: action)
         case .frequent(let site):
-            BarRowView(icon: site.faviconPNG.flatMap(NSImage.init(data:)).map(Image.init(nsImage:)) ?? Image(systemName: "clock"),
+            BarRowView(icon: rowIcon(row),
                 title: site.title ?? URL(string: site.url)?.host() ?? site.url, detail: URL(string: site.url)?.host(), hint: nil,
                 keys: [], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, action: action)
         }
@@ -785,26 +857,32 @@ private struct BarRowView: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            // Every icon on the same tile, so favicons of every shape look even; white on the chosen row, as Zen's.
             icon
                 .resizable()
                 .scaledToFit()
                 .frame(width: 16, height: 16)
-                .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
-            HStack(spacing: 6) {
+                .foregroundStyle(isSelected ? AnyShapeStyle(selectionColor) : AnyShapeStyle(.secondary))
+                .frame(width: 24, height: 24)
+                .background(isSelected ? Color.white.opacity(0.9) : Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            HStack(spacing: 0) {
                 Text(verbatim: title)
+                    .font(.system(size: 14, weight: isSelected ? .semibold : .regular))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
                     .lineLimit(1)
                     .layoutPriority(1)
                 if let detail, !detail.isEmpty, detail != title {
-                    Text(verbatim: "— \(detail)")
-                        .lineLimit(1)
+                    Text(verbatim: " — \(detail)")
+                        .font(.system(size: 13))
                         .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.75)) : AnyShapeStyle(.secondary))
+                        .lineLimit(1)
                 }
             }
             Spacer(minLength: 8)
             if let hint {
                 Text(verbatim: hint)
                     .font(.system(size: 12))
-                    .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.75)) : AnyShapeStyle(.secondary))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.75)) : AnyShapeStyle(.tertiary))
             }
             if !keys.isEmpty {
                 HStack(spacing: 3) {
@@ -814,11 +892,11 @@ private struct BarRowView: View {
                 }
             }
         }
-        .font(.system(size: 14))
-        .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 6)
         .frame(height: 36)
-        .background(isSelected ? selectionColor : .clear, in: RoundedRectangle(cornerRadius: 8))
+        // NB: No animation: the chosen row changes at once.
+        .background(isSelected ? selectionColor : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .transaction { $0.animation = nil }
         .contentShape(Rectangle())
         .onTapGesture(perform: action)
         .accessibilityElement(children: .ignore)
@@ -849,10 +927,13 @@ private struct KeyPlate: View {
 
     var body: some View {
         Text(verbatim: key)
-            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .font(.system(size: 11, weight: .medium))
             .frame(minWidth: 18, minHeight: 18)
             .padding(.horizontal, key.count > 1 ? 4 : 0)
-            .background(onSelection ? Color.white.opacity(0.18) : Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+            .background(onSelection ? Color.white.opacity(0.18) : Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .strokeBorder(onSelection ? Color.white.opacity(0.3) : Color.primary.opacity(0.12), lineWidth: 0.5))
+            .foregroundStyle(onSelection ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
     }
 
     // A shortcut's keys, as "⇧⌘T" becomes ⇧, ⌘ and T.
@@ -897,5 +978,48 @@ private struct Shake: GeometryEffect {
 
     func effectValue(size: CGSize) -> ProjectionTransform {
         ProjectionTransform(CGAffineTransform(translationX: 7 * sin(amount * .pi * 6), y: 0))
+    }
+}
+
+// The bar's surface: Liquid Glass tinted with the window's ground on macOS 26, as Yab's; otherwise, or with Reduce
+// Transparency, a material with the tint laid over it, thicker in a private window so the page never shows through.
+private struct BarSurface: ViewModifier {
+    let tint: Color
+    let isPrivate: Bool
+    let reduceTransparency: Bool
+    let cornerRadius: CGFloat
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        if #available(macOS 26, *), !reduceTransparency {
+            content.glassEffect(.regular.tint(tint.opacity(0.3)), in: shape)
+        } else if reduceTransparency {
+            content.background(tint.opacity(0.12), in: shape)
+                .background(Color(nsColor: .windowBackgroundColor), in: shape)
+        } else {
+            content.background(isPrivate ? AnyShapeStyle(.thickMaterial) : AnyShapeStyle(.regularMaterial), in: shape)
+                .background(tint.opacity(0.18), in: shape)
+        }
+    }
+}
+
+// Two shadows, near and far, cut out under the bar so none shows through the glass, as Yab's FieldShadow.
+private struct BarShadow: View {
+    let cornerRadius: CGFloat
+    let isDark: Bool
+
+    var body: some View {
+        let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        shape.fill(Color.black)
+            .shadow(color: .black.opacity(isDark ? 0.30 : 0.06), radius: 3, y: 1)
+            .shadow(color: .black.opacity(isDark ? 0.42 : 0.14), radius: 36, y: 16)
+            .mask {
+                Rectangle()
+                    .padding(-120)
+                    .overlay(shape.blendMode(.destinationOut))
+                    .compositingGroup()
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
     }
 }
