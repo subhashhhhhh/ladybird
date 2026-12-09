@@ -224,8 +224,11 @@ PW_A="lad56-secret-A1"; PW_B="lad56-secret-B2"; PW_C="lad56-secret-C3"; PW_X="la
 # Login keychain: the attributes of every "Spinne Passwords*" item (no secrets; no prompt).
 login_items() { security dump-keychain "$(security default-keychain -d user | tr -d ' "')" 2>/dev/null | grep -A0 -E '"svce"<blob>="Spinne Passwords' | sort | shasum | cut -c1-16; }
 LOGIN_BEFORE="$(login_items)"
-kc_has() { security find-generic-password -s "$SERVICE" -a "$1" "$KC" >/dev/null 2>&1; }  # account "<origin> <user>"
-kc_count() { security dump-keychain "$KC" 2>/dev/null | grep -c '"svce"<blob>="Spinne Passwords'; }
+# The test keychain's password is fixed, so reading its attributes never raises an unlock prompt. Never a secret: no -w, -g.
+KC_PASSWORD="spinne-test-keychain"
+kc_unlock() { [[ -e "$KC" ]] && security unlock-keychain -p "$KC_PASSWORD" "$KC" >/dev/null 2>&1; }
+kc_has() { kc_unlock || return 1; security find-generic-password -s "$SERVICE" -a "$1" "$KC" >/dev/null 2>&1; }  # account "<origin> <user>"
+kc_count() { kc_unlock || { echo 0; return; }; security dump-keychain "$KC" 2>/dev/null | grep -c '"svce"<blob>="Spinne Passwords'; }
 bar() { has password-save-bar; }
 bar_label() { "$D" "$P" labels password-save-bar 2>/dev/null | head -1; }
 no_bar_for() { sleep "$1"; ! has password-save-bar; }
@@ -351,8 +354,13 @@ expect "exceptions-are-listed" "rows: $("$D" "$P" labels password-exception-row 
 "$D" "$P" press password-exception-remove-button >/dev/null 2>&1; sleep 0.5
 expect "an-exception-can-be-removed" "PasswordExceptions.json: $(cat "$(find "$PROFILE" -name PasswordExceptions.json | head -1)" 2>/dev/null)" bash -c "! grep -q '127.0.0.1' \"\$(find '$PROFILE' -name PasswordExceptions.json | head -1)\""
 "$D" "$P" press password-delete-button >/dev/null 2>&1; sleep 0.5
-"$D" "$P" press-titled Delete >/dev/null 2>&1; sleep 0.5
-expect "delete-removes-it-from-the-keychain" "items: $(kc_count)" until_ 5 bash -c "! security find-generic-password -s '$SERVICE' -a '$O alice@example.com' '$KC' >/dev/null 2>&1"
+expect "delete-asks-first" "no password-delete-confirm-button" until_ 5 has password-delete-confirm-button
+"$D" "$P" press password-delete-cancel-button >/dev/null 2>&1; sleep 0.5
+expect "cancel-keeps-it" "items: $(kc_count)" kc_has "$O alice@example.com"
+"$D" "$P" press password-delete-button >/dev/null 2>&1
+until_ 5 has password-delete-confirm-button
+"$D" "$P" press password-delete-confirm-button >/dev/null 2>&1
+expect "delete-removes-it-from-the-keychain" "items: $(kc_count)" until_ 5 bash -c "security unlock-keychain -p '$KC_PASSWORD' '$KC' >/dev/null 2>&1; ! security find-generic-password -s '$SERVICE' -a '$O alice@example.com' '$KC' >/dev/null 2>&1"
 expect "never-crashes" "pid $P gone" kill -0 "$P"
 quit_
 
