@@ -134,13 +134,13 @@ read_heartbeat() {
 }
 
 if [[ $LAUNCH == 1 ]]; then
-    if pgrep -f "Spinne.app/Contents/MacOS/Spinne" >/dev/null; then
+    if pgrep -f "bin/Spinne.app/Contents/MacOS/Spinne" >/dev/null; then
         fail "heartbeat-app-launch" "the app is already running; quit it and rerun"
     else
         # The engine status panel, with the heartbeat, only shows with this argument.
         open -g "$APP" --args -LadybirdShowEngineStatus YES
         pid=""
-        for _ in $(seq 1 45); do pid="$(pgrep -f "Spinne.app/Contents/MacOS/Spinne" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
+        for _ in $(seq 1 45); do pid="$(pgrep -f "bin/Spinne.app/Contents/MacOS/Spinne" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
         if [[ -z "$pid" ]]; then
             fail "heartbeat-app-launch" "the app never started"
         else

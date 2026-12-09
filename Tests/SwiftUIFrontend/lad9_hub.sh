@@ -22,7 +22,7 @@ if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
 fi
 APP="$BUILD_DIR/bin/Spinne.app"
 APP_ID="org.spinne.Spinne"
-APP_EXE_PATTERN="Spinne.app/Contents/MacOS/Spinne"
+APP_EXE_PATTERN="bin/Spinne.app/Contents/MacOS/Spinne"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad9-tests.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 

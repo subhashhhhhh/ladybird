@@ -402,7 +402,7 @@ if [[ $LAUNCH == 1 ]]; then
     # Three launches in a row: the window must appear every time, including after a quit and relaunch.
     for run in 1 2 3; do
         echo "  -- SwiftUI launch $run"
-        launch_check "swiftui-run$run" "$APP" "Spinne.app/Contents/MacOS/$EXE_NAME" "$SWIFTUI_ID" 640 400
+        launch_check "swiftui-run$run" "$APP" "bin/Spinne.app/Contents/MacOS/$EXE_NAME" "$SWIFTUI_ID" 640 400
     done
     echo "  -- Qt launch"
     launch_check "qt" "$QT_APP" "Ladybird.app/Contents/MacOS/ladybird\$" "$QT_ID" 300 200

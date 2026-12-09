@@ -25,7 +25,7 @@ if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
     [[ -n "$cmake_build" && "$cmake_build" -ef "$BUILD_DIR" ]] && BUILD_DIR="$cmake_build"
 fi
 APP="$BUILD_DIR/bin/Spinne.app"
-APP_EXE_PATTERN="Spinne.app/Contents/MacOS/Spinne"
+APP_EXE_PATTERN="bin/Spinne.app/Contents/MacOS/Spinne"
 HERE="$SOURCE_DIR/Tests/SwiftUIFrontend"
 DEFAULTS_DOMAIN="org.spinne.Spinne"
 
