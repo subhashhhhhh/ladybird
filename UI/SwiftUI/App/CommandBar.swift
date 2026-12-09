@@ -101,6 +101,9 @@ struct CommandBar: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 18, weight: .regular))
                     .accessibilityLabel(Text(verbatim: placeholder))
+                    // NB: The field fills its row, so all of the row takes a click, and assistive apps see it so.
+                    .frame(maxWidth: .infinity, minHeight: 56, maxHeight: 56)
+                    .contentShape(Rectangle())
                     .focused($fieldIsFocused)
                     .accessibilityIdentifier("command-bar-field")
                     // NB: Return from the keyboard goes to the rows or the omnibox before this (see handleKey); this is
@@ -120,6 +123,8 @@ struct CommandBar: View {
             }
             .padding(.horizontal, 18)
             .frame(height: 56)
+            .contentShape(Rectangle())
+            .onTapGesture { fieldIsFocused = true }
 
             if !rows.isEmpty {
                 ScrollViewReader { scroller in

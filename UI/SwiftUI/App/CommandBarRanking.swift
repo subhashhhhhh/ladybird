@@ -67,7 +67,11 @@ enum CommandBarRanking {
         let typed = Array(typed)
         let word = Array(word)
         // The word's start, a letter or two shorter or longer than what was typed, so a dropped or added letter counts once.
-        for length in max(1, typed.count - allowed)...min(word.count, typed.count + allowed) {
+        // NB: A word too short for any of those lengths can't match.
+        let shortest = max(1, typed.count - allowed)
+        let longest = min(word.count, typed.count + allowed)
+        guard shortest <= longest else { return false }
+        for length in shortest...longest {
             if editDistance(typed, Array(word[0..<length]), limit: allowed) <= allowed {
                 return true
             }

@@ -157,6 +157,8 @@ struct BrowserWindowView: View {
                             .padding(.top, (geometry.size.height * 0.22).rounded())
                     }
                 }
+                // NB: Measured from the window's top, title bar and all.
+                .ignoresSafeArea()
                 .transition(.identity)
                 .transaction { $0.animation = nil }
             }

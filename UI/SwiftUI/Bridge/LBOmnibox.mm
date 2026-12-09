@@ -305,12 +305,19 @@ static String ak_string(NSString* string)
     if (!data || limit <= 0)
         return @[];
     auto entries = data->history_store().list_entries({}, 0, 500);
-    quick_sort(entries, [](auto const& a, auto const& b) { return a.decayed_visit_score > b.decayed_visit_score; });
+    // NB: The decayed score may not have been worked out yet for a page visited once, so visits and recency decide next.
+    quick_sort(entries, [](auto const& a, auto const& b) {
+        if (a.decayed_visit_score != b.decayed_visit_score)
+            return a.decayed_visit_score > b.decayed_visit_score;
+        if (a.visit_count != b.visit_count)
+            return a.visit_count > b.visit_count;
+        return a.last_visited_time > b.last_visited_time;
+    });
     NSMutableArray<LBHistorySite*>* sites = [NSMutableArray array];
     HashTable<String> hosts;
     for (auto const& entry : entries) {
-        if (entry.decayed_visit_score <= 0)
-            break;
+        if (entry.visit_count <= 0)
+            continue;
         auto url = URL::Parser::basic_parse(entry.url);
         if (!url.has_value() || (url->scheme() != "http"sv && url->scheme() != "https"sv) || !url->host().has_value())
             continue;
