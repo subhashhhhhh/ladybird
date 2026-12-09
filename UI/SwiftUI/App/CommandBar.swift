@@ -308,7 +308,7 @@ struct CommandBar: View {
         setText(initial)
         let startedAt = Date()
         frequentSites = window.isPrivate ? [] : LBCommandBarData.frequentSites(Self.maximumFrequentSites + 8)
-        Self.log("start: frequent sites in \(Int(Date().timeIntervalSince(startedAt) * 1000)) ms")
+        Self.log("start: \(frequentSites.count) frequent sites in \(Int(Date().timeIntervalSince(startedAt) * 1000)) ms: \(frequentSites.map { URL(string: $0.url)?.path() ?? "?" }.joined(separator: ", "))")
         keepEarlyKeys()
         focusField(startedAt: startedAt, attempt: 0)
     }

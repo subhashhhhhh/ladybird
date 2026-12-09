@@ -1341,7 +1341,11 @@ private struct SidebarRow: View {
         //     actions of the row, as is Close Tab, whose button shows only while the pointer is over the row.
         .accessibilityActions {
             ForEach(actions.compactMap { $0 }) { action in
-                Button(action.title, action: action.perform)
+                Button(action.title) {
+                    BrowserController.log("row action: \(action.title) on tab \(tab.map { String($0.id) } ?? "none"), rows \(window.listTabs.count)")
+                    action.perform()
+                    BrowserController.log("row action done: \(action.title), rows \(window.listTabs.count)")
+                }
             }
         }
         .accessibilityIdentifier(isFolder ? "tab-folder" : "tab-row")
