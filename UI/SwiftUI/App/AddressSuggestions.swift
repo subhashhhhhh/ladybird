@@ -85,6 +85,50 @@ final class AddressSuggestions {
         omnibox?.selectPreviousSuggestion() ?? false
     }
 
+    // Puts what the omnibox shows in the field's editor at once, the completion selected after what was typed so that
+    // the next key replaces it. Nothing changes while a key is still to come, which makes its own completion, nor when
+    // the completion is for other text than the field now holds. Returns the field's text, if it changed.
+    // NB: Through SwiftUI's binding the text arrives in the editor later, and a key typed before then lands after the
+    //     completion instead of over it.
+    static func show(_ shown: String, selectionStart: Int?, in editor: NSTextView) -> String? {
+        if NSApp.nextEvent(matching: .keyDown, until: .distantPast, inMode: .default, dequeue: false) != nil {
+            return nil
+        }
+        let current = editor.string as NSString
+        let shownText = shown as NSString
+        let selection = editor.selectedRange()
+        let range: NSRange
+        let replacement: String
+        let selectedFrom: Int
+        if let selectionStart {
+            // What the user typed is what the field holds up to a selection that runs to its end.
+            let typedLength = selection.length > 0 && NSMaxRange(selection) == current.length ? selection.location : current.length
+            let typed = current.substring(to: typedLength)
+            guard selectionStart == typedLength, shownText.length >= typedLength,
+                shownText.substring(to: typedLength).lowercased() == typed.lowercased()
+            else { return nil }
+            range = NSRange(location: typedLength, length: current.length - typedLength)
+            replacement = shownText.substring(from: typedLength)
+            selectedFrom = typedLength
+        } else {
+            // NB: A completion that was taken is the field's text already, and only the caret moves to its end.
+            guard editor.string != shown else {
+                editor.setSelectedRange(NSRange(location: shownText.length, length: 0))
+                return nil
+            }
+            range = NSRange(location: 0, length: current.length)
+            replacement = shown
+            selectedFrom = shownText.length
+        }
+        guard editor.shouldChangeText(in: range, replacementString: replacement) else { return nil }
+        editor.replaceCharacters(in: range, with: replacement)
+        let length = (editor.string as NSString).length
+        editor.setSelectedRange(NSRange(location: min(selectedFrom, length), length: length - min(selectedFrom, length)))
+        let text = editor.string
+        editor.didChangeText()
+        return text
+    }
+
     private func show(_ text: String, selectionStart: Int?) {
         isShowingText = true
         onShowText?(text, selectionStart)

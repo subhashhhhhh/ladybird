@@ -673,13 +673,13 @@ private struct SidebarView: View {
                 suggestions.onShowText = { text, selectionStart in
                     // NB: Setting the text would end a composition the user is in the middle of.
                     guard !addressIsComposing else { return }
-                    setAddress(text)
-                    // NB: After SwiftUI has put the text in the field editor.
-                    DispatchQueue.main.async {
-                        guard let editor = window.nsWindow?.firstResponder as? NSTextView, editor.string == text else { return }
-                        let length = (text as NSString).length
-                        let start = min(selectionStart ?? length, length)
-                        editor.setSelectedRange(NSRange(location: start, length: length - start))
+                    guard let editor = window.nsWindow?.firstResponder as? NSTextView, addressIsFocused else {
+                        setAddress(text)
+                        return
+                    }
+                    // NB: What the editor then tells the binding is the app's, not the user's.
+                    if let shownText = AddressSuggestions.show(text, selectionStart: selectionStart, in: editor) {
+                        addressSetByApp = shownText
                     }
                 }
                 suggestions.onCommit = { text, url in

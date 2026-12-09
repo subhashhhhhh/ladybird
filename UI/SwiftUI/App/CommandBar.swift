@@ -219,13 +219,13 @@ struct CommandBar: View {
             suggestions.onShowText = { shown, selectionStart in
                 // NB: Setting the text would end a composition the user is in the middle of.
                 guard !isComposing, siteChip == nil, !isInActions else { return }
-                setText(shown)
-                // NB: After SwiftUI has put the text in the field editor.
-                DispatchQueue.main.async {
-                    guard let editor = window.nsWindow?.firstResponder as? NSTextView, editor.string == shown else { return }
-                    let length = (shown as NSString).length
-                    let start = min(selectionStart ?? length, length)
-                    editor.setSelectedRange(NSRange(location: start, length: length - start))
+                guard let editor = window.nsWindow?.firstResponder as? NSTextView, fieldIsFocused else {
+                    setText(shown)
+                    return
+                }
+                // NB: What the editor then tells the binding is the app's, not the user's.
+                if let shownText = AddressSuggestions.show(shown, selectionStart: selectionStart, in: editor) {
+                    textSetByApp = shownText
                 }
             }
             suggestions.onCommit = { committed, url in
