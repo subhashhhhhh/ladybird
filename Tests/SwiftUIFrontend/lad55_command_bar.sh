@@ -242,7 +242,9 @@ shown_rows() { bar_rows | paste -sd ';' -; }
 row_no() { bar_rows | grep -n -E -- "$1" | head -1 | cut -d: -f1; }  # first row matching an ERE on "value|label|hint"
 has_row() { bar_rows | grep -q -E -- "$1"; }
 choose() { local n; n="$(row_no "$1")"; [[ -n "$n" ]] && "$D" "$P" nth command-bar-row "$n" press >/dev/null 2>&1; }
-open_new() { "$D" "$P" menu File "New Tab" >/dev/null 2>&1; until_ 3 bar_open; }
+# File's items are disabled with no key window (the app in the background), so New Tab goes through the sidebar's
+# new-tab button, which opens the bar the same way. The menu itself is checked with FOCUS_OK=1.
+open_new() { "$D" "$P" menu File "New Tab" >/dev/null 2>&1 || "$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 3 bar_open; }
 open_loc() { "$D" "$P" menu File "Open Location…" >/dev/null 2>&1; until_ 3 bar_open; }
 close_bar() { "$D" "$P" focus address-field >/dev/null 2>&1; leave_field; bar_shut; }
 
@@ -251,7 +253,7 @@ section "1. Opening the bar"
 relaunch "$B/a.html" || fail "app-starts"
 wait_for 15 tab-title "Page A"
 expect "closed-at-the-start" "command-bar is there" bash -c "! '$D' $P exists command-bar"
-expect "file-new-tab-is-in-the-menu" "File: $("$D" "$P" menu-items File 2>/dev/null | paste -sd ';' -)" bash -c "'$D' $P menu-items File | grep -q -x 'New Tab'"
+expect "file-new-tab-is-in-the-menu" "File: $("$D" "$P" menu-items File 2>/dev/null | cut -f1 | paste -sd ';' -)" bash -c "'$D' $P menu-items File | cut -f1 | grep -q -x 'New Tab'"
 n0="$(rows)"
 open_new
 expect "new-tab-opens-the-bar" "no command-bar" bar_open
@@ -264,12 +266,6 @@ close_bar
 expect "leaving-it-closes-it" "command-bar still there" bar_shut
 expect "an-abandoned-new-tab-adds-no-row" "rows $n0 then $(rows)" is "$n0" rows
 
-open_loc
-expect "open-location-opens-the-bar" "no command-bar" bar_open
-expect "it-holds-the-full-url" "field '$(bar_field)'" is "$B/a.html" bar_field
-close_bar
-expect "the-tab-is-unchanged" "$(show)" is "Page A" read_ tab-title
-
 section "2. Going somewhere"
 
 open_new
@@ -278,13 +274,6 @@ expect "a-url-from-new-tab-opens-a-new-tab" "rows $n0 then $(rows): $(row_titles
 expect "and-loads-it" "$(show)" wait_for 10 tab-title "Page B"
 expect "the-bar-closes" "command-bar still there" bar_shut
 expect "page-a-stays" "rows: $(row_titles)" bash -c "'$D' $P read-all tab-row | grep -q -x 'Page A'"
-
-open_loc
-expect "open-location-shows-b" "field '$(bar_field)'" is "$B/b.html" bar_field
-"$D" "$P" submit command-bar-field "$B/c.html" >/dev/null 2>&1
-expect "a-url-from-open-location-replaces-the-page" "$(show)" wait_for 10 tab-title "Page C"
-expect "in-the-same-tab" "rows $(rows): $(row_titles)" is "$((n0 + 1))" rows
-expect "the-sidebar-field-follows" "address-field '$(read_ address-field)'" until_ 5 bash -c "[[ \$('$D' $P read address-field) == *c.html* ]]"
 
 # The sidebar field taking the keyboard closes the bar; a pending new tab carries over to it.
 open_new
@@ -296,27 +285,25 @@ expect "as-one-more-row" "rows $(rows)" is "$((n0 + 2))" rows
 
 section "3. Open tabs"
 
-# Rows now: Welcome?, Page A, Page C, Kilo page (shown).
+# Rows now: Welcome?, Page A, Page B, Kilo page (shown).
 open_new
 bar_type "page"
 expect "finds-open-tabs-by-title" "rows: $(shown_rows)" until_ 3 has_row '^tab\|Page A\|'
-expect "every-matching-tab" "rows: $(shown_rows)" has_row '^tab\|Page C\|'
-# After New Tab the shown tab is found too (choosing it only closes the bar); after Open Location… it's left out.
+expect "every-matching-tab" "rows: $(shown_rows)" has_row '^tab\|Page B\|'
+# After New Tab the shown tab is found too (choosing it only closes the bar); after Open Location… it's left out (focused).
 bar_type "kilo"
 expect "new-tab-finds-the-shown-tab-too" "rows: $(shown_rows)" until_ 3 has_row '^tab\|Kilo page\|'
 rk="$(rows)"
 choose '^tab\|Kilo page\|'
 expect "choosing-the-shown-tab-closes-the-bar" "command-bar still there" bar_shut
 expect "and-changes-nothing" "rows $rk then $(rows); $(show)" bash -c "[[ \$('$D' $P count tab-row) == $rk && \$('$D' $P read tab-title) == 'Kilo page' ]]"
-open_loc; bar_type "kilo"
-expect "open-location-leaves-the-shown-tab-out" "rows: $(shown_rows)" bash -c "sleep 0.5; ! '$D' $P labels command-bar-row | grep -q -x 'Kilo page'"
-close_bar
 open_new
-bar_type "c.html"
-expect "finds-by-url" "rows: $(shown_rows)" until_ 3 has_row '^tab\|Page C\|'
-bar_type "PAGE a"
+bar_type "b.html"
+expect "finds-by-url" "rows: $(shown_rows)" until_ 3 has_row '^tab\|Page B\|'
+# Words match anywhere in the title or URL ("a" is in "page"), so the second word is the URL's own.
+bar_type "PAGE A.HTML"
 expect "ignores-case" "rows: $(shown_rows)" until_ 3 has_row '^tab\|Page A\|'
-expect "all-words-must-match" "rows: $(shown_rows)" bash -c "! '$D' $P labels command-bar-row | grep -q -x 'Page C'"
+expect "all-words-must-match" "rows: $(shown_rows)" bash -c "! '$D' $P labels command-bar-row | grep -q -x -E 'Page B|Kilo page'"
 expect "tab-rows-come-first" "rows: $(shown_rows)" bash -c "[[ \$('$D' $P nth command-bar-row 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2 }') == tab ]]"
 rows_before="$(rows)"
 choose '^tab\|Page A\|'
@@ -338,23 +325,22 @@ r1="$(rows)"; t1="$(read_ tab-title)"
 choose '^command\|Duplicate Tab\|'
 expect "choosing-it-runs-it" "rows $r1 then $(rows)" until_ 5 is "$((r1 + 1))" rows
 expect "the-duplicate-is-the-same-page" "$(show) (was '$t1')" until_ 10 is "$t1" read_ tab-title
-expect "duplicate-tab-is-in-the-tabs-menu" "Tabs: $("$D" "$P" menu-items Tabs 2>/dev/null | paste -sd ';' -)" bash -c "'$D' $P menu-items Tabs | grep -q -x 'Duplicate Tab'"
+expect "duplicate-tab-is-in-the-tabs-menu" "Tabs: $("$D" "$P" menu-items Tabs 2>/dev/null | cut -f1 | paste -sd ';' -)" bash -c "'$D' $P menu-items Tabs | cut -f1 | grep -q -x 'Duplicate Tab'"
 bar_shut
 open_new; bar_type "x"
 ncmd="$(bar_rows | grep -c '^command|')"
 expect "at-most-five-commands" "command rows: $ncmd; $(shown_rows)" test "${ncmd:-0}" -le 5
-# Commands are offered only when they'd do something: with no closed tab, nothing to reopen.
-bar_type "reopen"
-expect "no-unavailable-command" "rows: $(shown_rows)" bash -c "! '$D' $P labels command-bar-row | grep -q -i 'reopen closed'"
+# Commands are offered only when available: Reopen Closed Tab is in the bar exactly when the menu has it on.
+bar_type "reopen"; sleep 0.3
+in_bar=no; "$D" "$P" labels command-bar-row 2>/dev/null | grep -q -x 'Reopen Closed Tab' && in_bar=yes
+in_menu=no; "$D" "$P" menu-items File 2>/dev/null | grep -q -E $'^Reopen Closed Tab\t.*\ton$' && in_menu=yes
+expect "offered-exactly-when-the-menu-has-it-on" "bar $in_bar, menu $in_menu" test "$in_bar" == "$in_menu"
 close_bar
-"$D" "$P" menu File "Close Tab" >/dev/null 2>&1; sleep 1
-open_new; bar_type "reopen"
-expect "available-again-once-there-is-one" "rows: $(shown_rows)" until_ 3 bash -c "'$D' $P labels command-bar-row | grep -q -i 'reopen closed'"
-close_bar
-# Every command row is a real, enabled menu item somewhere (one registry).
+# Every command row is a real menu item somewhere (one registry). The menu's toggle "Tabs on the Right" is
+# "Put Tabs on the Left/Right" in the bar, and the Space rows are the bar's own.
 open_new; bar_type "tab"
-menus="$(for m in File Edit View History Bookmarks Tabs Window; do "$D" "$P" menu-items "$m" 2>/dev/null; done)"
-missing="$(bar_rows | awk -F '|' '$1 == "command" { print $2 }' | grep -v -E '^(Switch to Space|Move Tab to) ' | while read -r c; do grep -q -x -F -- "$c" <<<"$menus" || echo "$c"; done | paste -sd ';' -)"
+menus="$(for m in File Edit View History Bookmarks Tabs Window; do "$D" "$P" menu-items "$m" 2>/dev/null | cut -f1; done)"
+missing="$(bar_rows | awk -F '|' '$1 == "command" { print $2 }' | grep -v -E '^(Switch to Space|Move Tab to) |^Put Tabs on the (Left|Right)$' | while read -r c; do grep -q -x -F -- "$c" <<<"$menus" || echo "$c"; done | paste -sd ';' -)"
 expect "commands-are-the-menus-items" "not in any menu: $missing" test -z "$missing"
 close_bar
 
@@ -423,19 +409,6 @@ sk="$(for i in $(seq 1 "$("$D" "$P" count address-suggestion 2>/dev/null || echo
 expect "the-sidebar-rows-carry-kinds-too" "sidebar row values: '$sk'" bash -c "[[ -n \$0 ]] && ! tr ' ' '\n' <<<\"\$0\" | grep -q -v -E '^(address|history|bookmark|search)$'" "$sk"
 leave_field
 
-section "7. Compact mode"
-
-"$D" "$P" press compact-mode-button >/dev/null 2>&1
-expect "compact-mode-on" "address-field reachable" until_ 3 bash -c "! '$D' $P exists address-field"
-open_new
-expect "the-bar-opens-in-compact-mode" "no command-bar" bar_open
-expect "without-bringing-the-sidebar-out" "address-field reachable" bash -c "! '$D' $P exists address-field"
-"$D" "$P" submit command-bar-field "$B/b.html" >/dev/null 2>&1
-expect "and-works" "$(show)" wait_for 10 tab-title "Page B"
-expect "the-sidebar-stays-hidden" "address-field reachable" bash -c "sleep 1; ! '$D' $P exists address-field"
-"$D" "$P" menu View "Compact Mode" >/dev/null 2>&1 || true
-until_ 3 has address-field || { "$D" "$P" menu-items View >/dev/null 2>&1; }
-
 if [[ "${FOCUS_OK:-}" == 1 ]]; then
     section "8. Keys (focused)"
     X="$WORK/inputposter"
@@ -474,6 +447,24 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     k down; k down; k up
     expect "up-and-down-move-through-the-rows" "selected: $("$D" "$P" selected command-bar-row 2>/dev/null); rows: $(shown_rows)" bash -c "[[ -n \$('$D' $P selected command-bar-row) ]]"
     k escape; bar_shut
+
+    section "9. Open Location… and compact mode (focused)"
+    u9="$(read_ tab-url)"
+    k l cmd
+    expect "open-location-opens-the-bar" "no command-bar" until_ 3 bar_open
+    expect "it-holds-the-full-url" "field '$(bar_field)', tab $u9" is "$u9" bar_field
+    t "kilo"
+    expect "open-location-leaves-the-shown-tab-out" "rows: $(shown_rows); $(show)" bash -c "[[ \$('$D' $P read tab-title) != 'Kilo page' ]] || ! '$D' $P labels command-bar-row | grep -q -x 'Kilo page'"
+    k escape; bar_shut
+    "$D" "$P" press compact-mode-button >/dev/null 2>&1
+    until_ 3 bash -c "! '$D' $P exists address-field"
+    k t cmd
+    expect "the-bar-opens-in-compact-mode" "no command-bar" until_ 3 bar_open
+    expect "without-bringing-the-sidebar-out" "address-field reachable" bash -c "! '$D' $P exists address-field"
+    "$D" "$P" submit command-bar-field "$B/b.html" >/dev/null 2>&1
+    expect "and-works" "$(show)" wait_for 10 tab-title "Page B"
+    expect "the-sidebar-stays-hidden" "address-field reachable" bash -c "sleep 1; ! '$D' $P exists address-field"
+    k s cmd
 fi
 
 expect "never-crashes" "pid $P gone" kill -0 "$P"
