@@ -1331,7 +1331,9 @@ private struct SpaceEditor: View {
                     .accessibilityLabel("Remove \(site)")
                     .accessibilityIdentifier("space-site-rule-remove-button")
                 }
-                .accessibilityElement(children: .combine)
+                // NB: A group, so that its Remove button is its own element, and the site is read once.
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel(Text(verbatim: site))
                 .accessibilityIdentifier("space-site-rule")
             }
             HStack {
