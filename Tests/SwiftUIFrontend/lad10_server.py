@@ -311,6 +311,12 @@ PAGES = {
     "/perm.html": PERM_PAGE,
     # /passkey.html: buttons that call navigator.credentials.create() and get() for this host, and report how each
     # ended, as kind=passkey&op=<create|get>&r=<ok|error name>.
+    # A page that sets two globals the way an ad script would, then reports what reads back (for LAD-25's scriptlets):
+    # kind=scriptlet&host=<host>&ad=<adTimer>&trusted=<trustedValue>, and a title "adTimer=<n>".
+    "/scriptlet.html": page("Scriptlet page", "<p>scriptlet</p>",
+        "<script>window.adTimer = 30; window.trustedValue = 1;"
+        "document.title = 'adTimer=' + window.adTimer;"
+        "fetch('/event?kind=scriptlet&host=' + location.hostname + '&ad=' + window.adTimer + '&trusted=' + window.trustedValue);</script>"),
     "/passkey.html": page("Passkeys",
         "<button id=create onclick=mk()>Create passkey</button> <button id=get onclick=gt()>Use passkey</button>",
         "<script>const rep = (op, r) => fetch('/event?kind=passkey&op=' + op + '&r=' + encodeURIComponent(r));"
