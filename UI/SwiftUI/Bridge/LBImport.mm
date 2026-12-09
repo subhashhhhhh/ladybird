@@ -115,7 +115,12 @@ static String string_from_ns_string(NSString* string)
                 title = string_from_ns_string(titles[i]);
             auto visited_at = UnixDateTime::from_milliseconds_since_epoch(static_cast<i64>(dates[i].timeIntervalSince1970 * 1000));
             data->history_store().record_visit(*url, move(title), visited_at, WebView::HistoryVisitTransition::Other);
-            ++imported;
+            // NB: The history keeps only some addresses (not a browser's own pages, say), and leaves the rest out
+            //     without a word; only what it kept is counted.
+            if (data->history_store().entry_for_url(*url).has_value())
+                ++imported;
+            else if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogWindows"])
+                warnln("Windows: an imported page the history doesn't keep, of scheme {}", url->scheme());
         }
     };
     // NB: In one transaction, the visits are written at once rather than each on its own, many times faster (LAD-64).
