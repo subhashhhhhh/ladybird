@@ -400,7 +400,9 @@ logged="$(cat "$WORK"/stderr-*.log 2>/dev/null | grep -o -E 'lad21-secret-[a-z0-
 expect "no-password-in-stderr" "stderr has: $logged" test -z "$logged"
 inprof="$(grep -r -l -a 'lad21-secret' "$PROFILE" 2>/dev/null | grep -v -F "$KC" | head -3 | tr '\n' ' ')"
 expect "no-password-in-the-profile-outside-the-keychain" "found in: $inprof" test -z "$inprof"
-tmpcopies="$(grep -r -l -a 'lad21-secret' "$APP_TMP" 2>/dev/null | grep -v -F "$WORK" | head -3 | tr '\n' ' ')"
+# Only regular files in the importer's own copy folders, and in the temp folder's top level: a recursive grep of the
+# whole temp folder can block forever on a named pipe.
+tmpcopies="$( { find "$APP_TMP" "${TMPDIR:-/tmp}" -maxdepth 1 -type f -print0 2>/dev/null; find "$APP_TMP"/spinne-import-* "${TMPDIR:-/tmp}"/spinne-import-* -type f -print0 2>/dev/null; } | xargs -0 grep -l -a 'lad21-secret' 2>/dev/null | head -3 | tr '\n' ' ')"
 expect "no-copy-of-the-csv-in-tmp" "found in: $tmpcopies" test -z "$tmpcopies"
 expect "the-csv-files-are-only-read" "checksums $CSV_SUM then $(csv_sum)" is "$CSV_SUM" csv_sum
 expect "the-fixture-home-is-only-read" "checksum $HOME_SUM then $(tree_sum)" is "$HOME_SUM" tree_sum
