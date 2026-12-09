@@ -677,13 +677,14 @@ expect "learning-is-saved-in-the-profile" "no CommandBarLearning.json under $PRO
 expect "a-pick-counts-one" "file: $(cat "$LJ" 2>/dev/null)" is 1 learned duplicate
 open_new; bar_type "show"
 until_ 3 bash -c "'$D' $P labels command-bar-row 2>/dev/null | grep -q ."; sleep 0.4
+show_state="bar open $(bar_open && echo yes || echo no), field '$(bar_field)', rows: $(shown_rows)"
 shown_cmds="$(bar_rows | grep -c '^command|')"
 first_cmd="$(bar_rows | grep '^command|' | head -1 | cut -d'|' -f2)"
 before="$(learned_values)"
 choose "^command\\|$first_cmd\\|"; sleep 1
 bar_open && close_bar
 minus="$(learned_values | tr ' ' '\n' | grep -c -x -- '-1')"
-expect "the-others-shown-lose-one" "picked '$first_cmd' of $shown_cmds; values before '$before', after '$(learned_values)'" test "$minus" -eq "$((shown_cmds - 1))"
+expect "the-others-shown-lose-one" "picked '$first_cmd' of $shown_cmds ($show_state); values before '$before', after '$(learned_values)'" test "$minus" -eq "$((shown_cmds - 1))"
 for _ in 1 2 3 4 5 6; do open_new; bar_type "duplicate"; choose '^command\|Duplicate Tab\|'; bar_shut; sleep 0.3; done
 expect "capped-at-five" "file: $(cat "$LJ" 2>/dev/null)" is 5 learned duplicate
 expect "every-count-within-five" "values: $(learned_values)" bash -c "for v in \$0; do [[ \$v -ge -5 && \$v -le 5 ]] || exit 1; done" "$(learned_values)"
