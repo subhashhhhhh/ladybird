@@ -65,7 +65,8 @@ final class WelcomeModel {
     }
     private(set) var counts: [String: BrowserImport.Counts] = [:]
     private(set) var importStatus: String?
-    // The sources brought in during this welcome: going back to the chapter and on again never brings them in twice.
+    // The sources this profile has brought in from the welcome, kept in Welcome.json: going back to the chapter, or a
+    // replay, never brings one in twice. The import card can still bring one in again.
     private(set) var broughtIn: Set<String> = []
 
     var selectedSource: BrowserImport.Source? { sources.first { $0.id == selectedSourceID } ?? sources.first }
@@ -80,8 +81,27 @@ final class WelcomeModel {
         LBSession.dataDirectory.map { URL(fileURLWithPath: $0).appending(path: "Welcome.json") }
     }
 
+    // What Welcome.json keeps: when the welcome was finished or skipped, and the sources brought in from it.
+    private struct Record: Codable {
+        var finished: String?
+        var broughtIn: [String]?
+    }
+
+    private static func readRecord() -> Record {
+        guard let file = doneFile, let data = try? Data(contentsOf: file), let record = try? JSONDecoder().decode(Record.self, from: data)
+        else { return Record() }
+        return record
+    }
+
+    private static func writeRecord(_ record: Record) {
+        guard let file = doneFile, let data = try? JSONEncoder().encode(record) else { return }
+        try? data.write(to: file, options: .atomic)
+    }
+
     private var hasBeenFinished: Bool {
-        Self.doneFile.map { FileManager.default.fileExists(atPath: $0.path) } ?? true
+        // NB: Without a profile there is nowhere to keep it, so it never shows.
+        guard Self.doneFile != nil else { return true }
+        return Self.readRecord().finished != nil
     }
 
     // The first normal window of a launch shows it, unless it was finished or skipped before.
@@ -112,7 +132,7 @@ final class WelcomeModel {
         theme = window.activeSpace.theme
         wantsDefaultBrowser = false
         importStatus = nil
-        broughtIn = []
+        broughtIn = Set(Self.readRecord().broughtIn ?? [])
         counts = [:]
         sources = BrowserImport.findSources()
         selectedSourceID = sources.first?.id
@@ -235,9 +255,9 @@ final class WelcomeModel {
     }
 
     private func markFinished() {
-        guard let file = Self.doneFile else { return }
-        let record = ["finished": ISO8601DateFormatter().string(from: Date())]
-        try? JSONEncoder().encode(record).write(to: file, options: .atomic)
+        var record = Self.readRecord()
+        record.finished = ISO8601DateFormatter().string(from: Date())
+        Self.writeRecord(record)
     }
 
     // MARK: Bringing things over
@@ -255,6 +275,9 @@ final class WelcomeModel {
     private func bringIn() {
         guard let source = selectedSource, let window, !broughtIn.contains(source.id) else { return }
         broughtIn.insert(source.id)
+        var record = Self.readRecord()
+        record.broughtIn = broughtIn.sorted()
+        Self.writeRecord(record)
         importStatus = "Bringing things over from \(source.browser)…"
         let options = BrowserImporter.Options(bookmarks: true, history: true, cookies: source.family != .safari,
             passwords: source.family == .chromium)
