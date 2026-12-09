@@ -1171,6 +1171,7 @@ final class WindowModel {
     }
 
     private func place(_ placement: LBWindowPlacement) {
+        BrowserController.log("popup placed: has a window \(nsWindow != nil), popup \(isPopup)")
         guard let nsWindow else { return }
         var frame = nsWindow.frame
         let content = nsWindow.contentRect(forFrameRect: frame)
@@ -1609,7 +1610,7 @@ final class BrowserController: NSObject, LBTabOpener {
         window.isRegistered = true
         guard !pendingWindows.isEmpty else { return false }
         let pending = pendingWindows.removeFirst()
-        Self.log("window takes a window asked for: private \(pending.isPrivate), tabs \(pending.tabs.count), sets up \(pending.setUp != nil); was private \(window.isPrivate)")
+        Self.log("window takes a window asked for: private \(pending.isPrivate), tabs \(pending.tabs.count), sets up \(pending.setUp != nil), placement \(pending.placement.map { "\($0.width?.intValue ?? -1)×\($0.height?.intValue ?? -1) at \($0.x?.intValue ?? -1),\($0.y?.intValue ?? -1)" } ?? "none"), still waiting \(pendingWindows.count); was private \(window.isPrivate)")
         window.isPrivate = pending.isPrivate
         window.isPopup = pending.placement != nil
         window.pendingPlacement = pending.placement
@@ -1678,6 +1679,7 @@ final class BrowserController: NSObject, LBTabOpener {
             }
         }
         pendingWindows.append(PendingWindow(tabs: tabs, isPrivate: isPrivate, placement: placement))
+        Self.log("window asked for: tabs \(tabs.count), private \(isPrivate), placement \(placement != nil), waiting \(pendingWindows.count), can open \(openWindow != nil)")
         openWindow?()
     }
 

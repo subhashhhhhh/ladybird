@@ -1954,9 +1954,12 @@ private struct RowMouseView: NSViewRepresentable {
                 if !isRightClick, let window = event.window {
                     nonisolated(unsafe) let event = event
                     MainActor.assumeIsolated {
+                        // NB: In a window that isn't key, the rows' views may not answer for the point, so anything of
+                        //     the window but its page counts: the page's first click only brings its window forward.
                         let onRow = view(under: event) != nil
-                        BrowserController.log("left press: on a sidebar row \(onRow), window key \(window.isKeyWindow), app active \(NSApp.isActive)")
-                        if onRow, !window.isKeyWindow {
+                        let onSidebar = onRow || isOutsidePage(event)
+                        BrowserController.log("left press: on a sidebar row \(onRow), outside the page \(onSidebar), window key \(window.isKeyWindow), app active \(NSApp.isActive)")
+                        if onSidebar, !window.isKeyWindow, BrowserController.shared.allWindows.contains(where: { $0.nsWindow === window && !$0.isPopup }) {
                             BrowserController.log("a press on a sidebar row of a window not in front brings it forward")
                             window.makeKeyAndOrderFront(nil)
                         }
@@ -1973,6 +1976,19 @@ private struct RowMouseView: NSViewRepresentable {
                 }
                 return handled ? nil : event
             }
+        }
+
+        // Whether a press is on the window but not its page.
+        private static func isOutsidePage(_ event: NSEvent) -> Bool {
+            guard let window = event.window, let contentView = window.contentView else { return false }
+            let point = contentView.superview.map { $0.convert(event.locationInWindow, from: nil) } ?? event.locationInWindow
+            var view = contentView.hitTest(point)
+            guard view != nil else { return false }
+            while let current = view {
+                if current is LBPageView { return false }
+                view = current.superview
+            }
+            return true
         }
 
         // NB: Only a view the user sees under the pointer. What the window hit-tests there must be the view's own: one
