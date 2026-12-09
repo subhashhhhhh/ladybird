@@ -6,7 +6,8 @@
 # Background (through accessibility and the menu bar): File > New Tab and Open Location… open the bar; what it finds
 # (open tabs in every Space, the shown one left out; commands only when available; Spaces); choosing a row; a new tab
 # from the bar; the sidebar's field taking over; compact mode. With FOCUS_OK=1 (the user's OK): the keys, ↓/↑, Return,
-# ⌘Return, Tab, Esc.
+# ⌘Return, Tab, Esc. Section 7 (LAD-58): the empty list, geometry, ranking, typos, site search, the foot's hint,
+# refusing, learning and private windows in the background; Actions, the site chip, drafts, ⇧⌫ and ⌥Return focused.
 #
 # Usage: Tests/SwiftUIFrontend/lad55_command_bar.sh [build-dir]
 
@@ -304,7 +305,9 @@ expect "finds-by-url" "rows: $(shown_rows)" until_ 3 has_row '^tab\|Page B\|'
 bar_type "PAGE A.HTML"
 expect "ignores-case" "rows: $(shown_rows)" until_ 3 has_row '^tab\|Page A\|'
 expect "all-words-must-match" "rows: $(shown_rows)" bash -c "! '$D' $P labels command-bar-row | grep -q -x -E 'Page B|Kilo page'"
-expect "tab-rows-come-first" "rows: $(shown_rows)" bash -c "[[ \$('$D' $P nth command-bar-row 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2 }') == tab ]]"
+# LAD-58: one ranked list. The tab comes before every search row (a completed page or an exact command may lead).
+tpos="$(row_no '^tab\|Page A\|')"; spos="$(row_no '^search\|')"
+expect "the-tab-comes-before-the-search-rows" "tab row $tpos, first search row $spos; rows: $(shown_rows)" test -n "$tpos" -a \( -z "$spos" -o "${tpos:-99}" -lt "${spos:-0}" \)
 rows_before="$(rows)"
 choose '^tab\|Page A\|'
 expect "choosing-a-tab-shows-it" "$(show)" until_ 5 is "Page A" read_ tab-title
@@ -313,14 +316,14 @@ expect "and-closes-the-bar" "command-bar still there" bar_shut
 for i in 1 2 3 4 5; do submit "$B/a.html?$i" >/dev/null 2>&1; done
 open_new; bar_type "a.html"
 ntabs="$(bar_rows | grep -c '^tab|')"
-expect "at-most-four-tabs" "tab rows: $ntabs; $(shown_rows)" test "${ntabs:-0}" -le 4 -a "${ntabs:-0}" -ge 1
+expect "at-most-two-tabs-when-typing" "tab rows: $ntabs; $(shown_rows)" test "${ntabs:-0}" -le 2 -a "${ntabs:-0}" -ge 1
 close_bar
 
 section "4. Commands"
 
 open_new; bar_type "duplicate"
 expect "finds-a-command-by-name" "rows: $(shown_rows)" until_ 3 has_row '^command\|Duplicate Tab\|'
-expect "its-hint-says-command" "rows: $(shown_rows)" has_row '^command\|Duplicate Tab\|Command'
+expect "its-hint-says-command" "rows: $(shown_rows)" has_row '^command\|Duplicate Tab\|[Cc]ommand'
 r1="$(rows)"; t1="$(read_ tab-title)"
 choose '^command\|Duplicate Tab\|'
 expect "choosing-it-runs-it" "rows $r1 then $(rows)" until_ 5 is "$((r1 + 1))" rows
@@ -329,7 +332,7 @@ expect "duplicate-tab-is-in-the-tabs-menu" "Tabs: $("$D" "$P" menu-items Tabs 2>
 bar_shut
 open_new; bar_type "x"
 ncmd="$(bar_rows | grep -c '^command|')"
-expect "at-most-five-commands" "command rows: $ncmd; $(shown_rows)" test "${ncmd:-0}" -le 5
+expect "no-commands-from-one-letter" "command rows: $ncmd; $(shown_rows)" test "${ncmd:-0}" -eq 0
 # Commands are offered only when available. Reopen Closed Tab: not before a tab is closed, then yes. (The File item
 # stays on regardless: its state isn't observable, so only the bar is checked.)
 bar_type "reopen"
@@ -449,7 +452,7 @@ section "6. The omnibox"
 open_new; bar_type "$SITE/w/ki"
 expect "omnibox-rows-follow" "rows: $(shown_rows)" until_ 5 bash -c "'$D' $P count command-bar-row | grep -q -v '^0$' && ! '$D' $P nth command-bar-row 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2 }' | grep -q -x command"
 kinds="$(bar_rows | cut -d'|' -f1 | sort -u | paste -sd ' ' -)"
-expect "rows-say-their-kind" "kinds: $kinds" bash -c "[[ -n '$kinds' ]] && ! grep -q -v -E '^(tab|command|address|history|bookmark|search)$' <<<\"\$(tr ' ' '\n' <<<'$kinds')\""
+expect "rows-say-their-kind" "kinds: $kinds" bash -c "[[ -n '$kinds' ]] && ! grep -q -v -E '^(tab|command|address|history|bookmark|search|site-search)$' <<<\"\$(tr ' ' '\n' <<<'$kinds')\""
 close_bar
 "$D" "$P" type address-field "$SITE/w/ki" >/dev/null 2>&1; sleep 0.8
 sk="$(for i in $(seq 1 "$("$D" "$P" count address-suggestion 2>/dev/null || echo 0)"); do "$D" "$P" nth address-suggestion "$i" attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; done | sort -u | paste -sd ' ' -)"
@@ -480,12 +483,17 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     expect "in-the-same-tab" "rows $r2 then $(rows)" is "$r2" rows
     k l cmd; t "$B/c.html"; k return cmd
     expect "command-return-opens-a-new-tab-even-after-command-l" "rows $r2 then $(rows); $(show)" until_ 10 is "$((r2 + 1))" rows
+    # LAD-58: with typed text the first row that isn't site search starts chosen; Return does it, ↓ moves on.
     k t cmd; t "page a"
-    first="$(bar_rows | head -1)"
+    chosen="$(bar_rows | grep -E ', selected$' | head -1)"
     k down
-    sel1="$("$D" "$P" selected command-bar-row 2>/dev/null)"
+    moved="$(bar_rows | grep -n -E ', selected$' | head -1 | cut -d: -f1)"
+    k up
+    back="$(bar_rows | grep -E ', selected$' | head -1)"
+    expect "down-moves-the-choice-and-up-brings-it-back" "chosen '$chosen', after down row $moved, after up '$back'" test -n "$chosen" -a "$back" == "$chosen" -a "${moved:-1}" -gt 1
     k return
-    expect "down-then-return-does-the-chosen-row" "first row '$first', selected $sel1; $(show)" until_ 5 bash -c "[[ '$first' == tab* ]] && [[ \$('$D' $P read tab-title) == 'Page A' ]]"
+    expect "return-does-the-chosen-row" "chosen '$chosen'; $(show)" until_ 5 is "Page A" read_ tab-title
+    expect "the-chosen-row-was-page-a" "chosen '$chosen'" bash -c "[[ \$0 == *'|Page A|'* ]]" "$chosen"
     k t cmd; t "$SITE/w/ki"
     k tab
     expect "tab-takes-the-inline-completion" "field '$(bar_field)'" until_ 2 bash -c "[[ \$('$D' $P read command-bar-field) == *kilo.html ]]"
@@ -516,6 +524,277 @@ fi
 
 expect "never-crashes" "pid $P gone" kill -0 "$P"
 quit_
+
+# ---------------------------------------------------------------------------------------------------------------------
+# LAD-58: the bar made like the reference browsers'. A fresh profile, after the main app has quit, so the tabs' order of
+# use is known. The contract is the builder's message of 2026-12-09 (rows: value = kind; AXHelp ends ", selected" on the
+# chosen row; command-bar's AXValue is "nowhere-to-go" from a refused Return until the next key).
+section "7. Polish (LAD-58)"
+
+PROFILE7="$WORK/profile7"
+LJ="$PROFILE7/CommandBarLearning.json"
+chosen_no() { bar_rows | grep -n -E ', selected$' | head -1 | cut -d: -f1; }
+chosen_row() { bar_rows | grep -E ', selected$' | head -1; }
+first_other() { bar_rows | cut -d'|' -f1 | grep -n -v -x 'site-search' | head -1 | cut -d: -f1; }
+row_kinds() { bar_rows | cut -d'|' -f1 | paste -sd ' ' -; }
+go_hint() { "$D" "$P" labels command-bar-go-hint 2>/dev/null; }
+bar_value() { "$D" "$P" nth command-bar 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; }
+# within <a> <b> <tolerance>
+within() { awk -v a="$1" -v b="$2" -v t="$3" 'BEGIN { exit !(a != "" && b != "" && a - b <= t && b - a <= t) }'; }
+# learned <pattern>: the learning file's count for the first command id matching (case ignored); empty if none.
+learned() { python3 -I -c 'import json, re, sys
+d = json.load(open(sys.argv[1]))
+m = [v for k, v in d.items() if re.search(sys.argv[2], k, re.I)]
+print(m[0] if m else "")' "$LJ" "$1" 2>/dev/null; }
+learned_values() { python3 -I -c 'import json, sys; print(" ".join(str(v) for v in json.load(open(sys.argv[1])).values()))' "$LJ" 2>/dev/null; }
+# The hint Return's destination needs for the chosen row's kind.
+hint_for() {
+    case "$1" in
+    tab) echo "Return: Switch to Tab" ;;
+    command) echo "Return: Run" ;;
+    history | bookmark | address) echo "Return: Open" ;;
+    *) echo "" ;;
+    esac
+}
+
+launch -ApplePersistenceIgnoreState YES --profile-path "$PROFILE7" "$B/a.html" || fail "lad58-app-starts"
+until_ 30 "$D" "$P" exists address-field
+wait_for 15 tab-title "Page A"
+"$D" "$P" resize 1200 800 >/dev/null 2>&1; sleep 1
+open_new; "$D" "$P" submit command-bar-field "$B/b.html" >/dev/null 2>&1; wait_for 10 tab-title "Page B"; bar_shut
+open_new; "$D" "$P" submit command-bar-field "$B/c.html" >/dev/null 2>&1; wait_for 10 tab-title "Page C"; bar_shut
+# A page on another host (localhost), then closed: a frequent site that isn't open.
+open_new; "$D" "$P" submit command-bar-field "$L/w/kilo.html" >/dev/null 2>&1; wait_for 10 tab-title "Kilo page"; bar_shut
+"$D" "$P" nth tab-row "$(row_of "Kilo page")" act "Close Tab" >/dev/null 2>&1
+until_ 5 bash -c "! '$D' $P read-all tab-row | grep -q -x 'Kilo page'"
+wait_for 5 tab-title "Page C"
+open_new; bar_type "page a"; choose '^tab\|Page A\|'; bar_shut
+wait_for 5 tab-title "Page A"
+
+# The empty list: recent tabs (most recently shown first, never the front tab), then frequent sites not open.
+open_new
+until_ 3 bash -c "'$D' $P count command-bar-row | grep -q -v '^0$'"
+erows="$(shown_rows)"
+etabs="$(bar_rows | awk -F '|' '$1 == "tab" { print $2 }' | paste -sd ';' -)"
+expect "empty-lists-recent-tabs-most-recent-first" "tabs '$etabs' (want Page C;Page B); rows: $erows" test "$etabs" == "Page C;Page B"
+expect "tabs-then-frequent-sites" "kinds: $(row_kinds)" bash -c "[[ \$0 =~ ^(tab\ )*tab(\ history)*$ ]]" "$(row_kinds)"
+nh="$(bar_rows | grep -c '^history|')"
+expect "a-frequent-site-that-isnt-open" "rows: $erows" bash -c "grep -q -i -E '^history\|.*(kilo|localhost)' <<<\"\$0\"" "$(bar_rows)"
+expect "at-most-three-frequent-sites" "history rows: $nh" test "${nh:-0}" -le 3
+expect "no-open-site-among-them" "rows: $erows" bash -c "! grep -q -E '^history\|Page (A|B|C)\|' <<<\"\$0\"" "$(bar_rows)"
+expect "nothing-is-chosen-when-empty" "rows: $erows" test -z "$(chosen_no)"
+expect "no-go-hint-when-return-would-refuse" "hint '$(go_hint)'" bash -c "! '$D' $P exists command-bar-go-hint"
+
+# Geometry: top at 22% of the content height, 652 wide (774 at 1700 or wider), field 56, rows 36 on a 40 pitch.
+read -r wx wy ww wh <<<"$(frame_)"
+read -r bx by bw bh <<<"$(frame command-bar)"
+read -r fx fy fw fh <<<"$(frame command-bar-field)"
+rel=$((by - wy))
+t1=$(awk -v h="$wh" 'BEGIN { printf "%d", h * 0.22 + 0.5 }'); t2=$(awk -v h="$wh" 'BEGIN { printf "%d", 28 + (h - 28) * 0.22 + 0.5 }')
+expect "the-bar-sits-at-22-percent" "top $rel below the window's top (window ${ww}x$wh; want $t1, or $t2 under a title bar)" bash -c "within() { awk -v a=\"\$1\" -v b=\"\$2\" -v t=\"\$3\" 'BEGIN { exit !(a - b <= t && b - a <= t) }'; }; within $rel $t1 2 || within $rel $t2 2"
+expect "it-is-centred" "bar x $bx w $bw, window x $wx w $ww" within "$((bx - wx))" "$((wx + ww - bx - bw))" 2
+expect "it-is-652-wide" "width $bw" within "$bw" 652 1
+expect "the-field-is-56-tall" "field frame $fx $fy $fw $fh" within "$fh" 56 2
+read -r _ r1y _ r1h <<<"$("$D" "$P" nth command-bar-row 1 frame 2>/dev/null)"
+read -r _ r2y _ _ <<<"$("$D" "$P" nth command-bar-row 2 frame 2>/dev/null)"
+expect "rows-are-36-tall" "row 1 height $r1h" within "$r1h" 36 1
+expect "on-a-40-pitch" "rows at $r1y and $r2y" within "$((r2y - r1y))" 40 1
+# Wide windows, if the screen has room.
+read -r _ _ sw _ <<<"$("$D" "$P" screens 2>/dev/null | head -1)"
+if [[ "${sw:-0}" -ge 1720 ]]; then
+    "$D" "$P" resize 1710 800 >/dev/null 2>&1
+    expect "774-wide-at-1700-or-more" "width $(frame command-bar | awk '{print $3}'), window $(frame_)" until_ 3 bash -c "[[ \$('$D' $P frame command-bar | awk '{print \$3}') -ge 773 && \$('$D' $P frame command-bar | awk '{print \$3}') -le 775 ]]"
+    "$D" "$P" resize 1200 800 >/dev/null 2>&1; sleep 1
+else
+    echo "  (skipped 774-wide-at-1700-or-more: the screen is ${sw:-?} wide)"
+fi
+
+# Return with nothing chosen refuses: the bar stays, nothing loads, and says so.
+nr="$(rows)"; mark
+"$D" "$P" submit command-bar-field "" >/dev/null 2>&1
+expect "return-on-an-empty-list-refuses" "bar value '$(bar_value)'" until_ 2 is "nowhere-to-go" bar_value
+expect "and-stays-open" "command-bar gone" bar_open
+expect "and-opens-nothing" "rows $nr then $(rows); requests: $(later_ | head -3 | paste -sd ' ' -)" bash -c "[[ \$('$D' $P count tab-row) == $nr ]] && ! grep -q -E '^/(a|b|c)\.html' <<<\"\$0\"" "$(later_)"
+
+# Typed text: the first row that isn't site search is chosen, and the foot names where Return goes.
+bar_type "histroy"
+expect "a-typo-finds-show-history" "rows: $(shown_rows)" until_ 3 has_row '^command\|Show History\|'
+bar_type "bokmarks"
+expect "a-typo-finds-show-bookmarks" "rows: $(shown_rows)" until_ 3 has_row '^command\|Show Bookmarks\|'
+bar_type "xist"
+expect "but-the-first-letter-must-match" "rows: $(shown_rows)" bash -c "sleep 0.4; ! '$D' $P labels command-bar-row | grep -q -x 'Show History'"
+bar_type "show"
+nc="$(bar_rows | grep -c '^command|')"
+expect "at-most-four-commands" "command rows: $nc; $(shown_rows)" test "${nc:-0}" -ge 1 -a "${nc:-0}" -le 4
+expect "commands-show-their-keys" "rows: $(shown_rows)" bash -c "grep -E '^command\|' <<<\"\$0\" | grep -q -E '[⌘⌥⇧⌃]'" "$(bar_rows)"
+bar_type "Show History"
+expect "an-exact-command-leads" "rows: $(shown_rows)" until_ 3 bash -c "'$D' $P labels command-bar-row | head -1 | grep -q -x 'Show History'"
+expect "and-is-chosen" "chosen row $(chosen_no); rows: $(shown_rows)" is 1 chosen_no
+expect "the-foot-says-run" "hint '$(go_hint)'" is "Return: Run" go_hint
+bar_type "page b"
+until_ 3 bash -c "'$D' $P count command-bar-row | grep -q -v '^0$'"
+cr="$(chosen_row)"; ck="${cr%%|*}"
+expect "typing-chooses-the-first-row" "chosen $(chosen_no), first $(first_other); rows: $(shown_rows)" bash -c "[[ -n \$0 && \$0 == \$1 ]]" "$(chosen_no)" "$(first_other)"
+expect "the-foot-names-the-destination" "chosen '$cr', hint '$(go_hint)'" is "$(hint_for "$ck")" go_hint
+bar_type "zebra quokka marmot"
+until_ 3 bash -c "'$D' $P count command-bar-row | grep -q -v '^0$'"
+cr="$(chosen_row)"
+expect "words-choose-a-search" "chosen '$cr'; rows: $(shown_rows)" bash -c "[[ \$0 == search\|* ]]" "$cr"
+expect "the-foot-names-the-engine" "hint '$(go_hint)'" bash -c "[[ \$0 =~ ^Return:\ .+ && ! \$0 =~ ^Return:\ (Go|Open|Run|Switch\ to\ Tab)$ ]]" "$(go_hint)"
+# Site search: 2+ letters, one word, the start of a known site or its short name.
+for q in yout:YouTube yt:YouTube wiki:Wikipedia gh:GitHub; do
+    bar_type "${q%%:*}"
+    expect "site-search-for-${q%%:*}" "rows: $(shown_rows)" until_ 3 bash -c "'$D' $P nth command-bar-row 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2 }' | grep -q -x site-search && '$D' $P labels command-bar-row | head -1 | grep -q '${q#*:}'"
+done
+bar_type "yout"
+expect "site-search-is-never-chosen-first" "chosen $(chosen_no); rows: $(shown_rows)" bash -c "[[ \$0 -ge 2 ]]" "$(chosen_no)"
+for q in "y" "youtube cats"; do
+    bar_type "$q"
+    expect "no-site-search-for-'$q'" "rows: $(shown_rows)" bash -c "sleep 0.4; ! '$D' $P nth command-bar-row 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2 }' | grep -q -x site-search"
+done
+close_bar
+
+# Learning: +1 for the command picked, −1 for the other commands shown, within ±5, in the profile.
+open_new; bar_type "duplicate"; choose '^command\|Duplicate Tab\|'; bar_shut
+expect "learning-is-saved-in-the-profile" "no $LJ" until_ 5 test -s "$LJ"
+expect "a-pick-counts-one" "file: $(cat "$LJ" 2>/dev/null)" is 1 learned duplicate
+open_new; bar_type "show"
+shown_cmds="$(bar_rows | grep -c '^command|')"
+first_cmd="$(bar_rows | grep '^command|' | head -1 | cut -d'|' -f2)"
+before="$(learned_values)"
+choose "^command\\|$first_cmd\\|"; sleep 1
+bar_open && close_bar
+minus="$(learned_values | tr ' ' '\n' | grep -c -x -- '-1')"
+expect "the-others-shown-lose-one" "picked '$first_cmd' of $shown_cmds; values before '$before', after '$(learned_values)'" test "$minus" -eq "$((shown_cmds - 1))"
+for _ in 1 2 3 4 5 6; do open_new; bar_type "duplicate"; choose '^command\|Duplicate Tab\|'; bar_shut; sleep 0.3; done
+expect "capped-at-five" "file: $(cat "$LJ" 2>/dev/null)" is 5 learned duplicate
+expect "every-count-within-five" "values: $(learned_values)" bash -c "for v in \$0; do [[ \$v -ge -5 && \$v -le 5 ]] || exit 1; done" "$(learned_values)"
+expect "the-file-holds-no-pages" "file: $(cat "$LJ" 2>/dev/null)" bash -c "! grep -q -E 'http|127\.0\.0\.1|localhost|Page ' '$LJ'"
+
+if [[ "${FOCUS_OK:-}" == 1 ]]; then
+    section "7b. Polish keys (LAD-58, focused)"
+    X="$WORK/inputposter"
+    [[ -x "$X" ]] || xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/InputPoster.swift" -o "$X" >/dev/null 2>&1 || fail "inputposter-compiles"
+    k() { "$X" key "$P" "$@"; sleep 0.3; }
+    t() { "$X" type "$P" "$1"; sleep 0.8; }
+    "$X" activate "$P" >/dev/null 2>&1; for _ in $(seq 1 40); do [[ "$("$X" frontmost)" == "$P" ]] && break; "$X" activate "$P" >/dev/null 2>&1; sleep 0.25; done
+
+    # Keys typed before the field has the keyboard go in as typed.
+    "$X" key "$P" t cmd; "$X" type "$P" "abc"; sleep 0.8
+    expect "keys-typed-at-once-are-kept" "field '$(bar_field)'" is "abc" bar_field
+    k escape; bar_shut
+    # ↓ on the empty list chooses row 0; Return there goes; Return with nothing chosen refuses until the next key.
+    k t cmd; until_ 3 bar_open
+    k return
+    expect "return-refuses-on-the-empty-list" "value '$(bar_value)'" until_ 2 is "nowhere-to-go" bar_value
+    sleep 1.5
+    expect "the-refusal-lasts-until-a-key" "value '$(bar_value)'" is "nowhere-to-go" bar_value
+    k down
+    expect "a-key-clears-it" "value '$(bar_value)'" until_ 2 is "" bar_value
+    expect "down-chooses-the-first-row" "chosen $(chosen_no); rows: $(shown_rows)" is 1 chosen_no
+    expect "and-the-foot-shows" "hint '$(go_hint)'" is "Return: Switch to Tab" go_hint
+    k return
+    expect "return-switches-to-it" "$(show)" until_ 5 is "Page C" read_ tab-title
+    bar_shut
+
+    # Actions: Tab on the empty field; typing filters; ⌫ on empty leaves; Esc leaves, then closes.
+    k t cmd; until_ 3 bar_open
+    k tab
+    expect "tab-on-empty-opens-actions" "no command-bar-actions-pill" until_ 2 has command-bar-actions-pill
+    expect "actions-are-only-commands" "kinds: $(row_kinds)" bash -c "[[ -n \$0 ]] && ! tr ' ' '\n' <<<\"\$0\" | grep -q -v -x command" "$(row_kinds)"
+    na="$("$D" "$P" count command-bar-row 2>/dev/null)"
+    expect "actions-list-every-command" "rows $na" test "${na:-0}" -gt 8
+    t "dupl"
+    expect "typing-filters-actions" "rows: $(shown_rows)" until_ 2 bash -c "'$D' $P labels command-bar-row | head -1 | grep -q -x 'Duplicate Tab'"
+    expect "still-in-actions" "no pill" has command-bar-actions-pill
+    k delete; k delete; k delete; k delete
+    k delete
+    expect "backspace-on-empty-leaves-actions" "pill still there" until_ 2 bash -c "! '$D' $P exists command-bar-actions-pill"
+    expect "and-the-bar-stays" "command-bar gone" bar_open
+    k tab
+    until_ 2 has command-bar-actions-pill
+    k escape
+    expect "escape-leaves-actions-first" "pill $(has command-bar-actions-pill && echo there || echo gone), bar $(bar_open && echo open || echo closed)" bash -c "! '$D' $P exists command-bar-actions-pill && '$D' $P exists command-bar"
+    k escape
+    expect "then-escape-closes" "command-bar still there" bar_shut
+    # Learning: picks in Actions don't count against the others.
+    before="$(learned_values)"
+    k t cmd; k tab; t "dupl"; k return; sleep 1
+    after="$(learned_values)"
+    expect "actions-picks-dont-penalise" "before '$before', after '$after'" test "$(tr ' ' '\n' <<<"$after" | grep -c -- '-')" -eq "$(tr ' ' '\n' <<<"$before" | grep -c -- '-')"
+    bar_open && { k escape; bar_shut; }
+
+    # The site chip: Tab on a site-search row; the placeholder names it; Return on it empty refuses; ⌫ leaves.
+    k t cmd; t "yout"
+    k tab
+    expect "tab-on-site-search-makes-a-chip" "no command-bar-site-chip" until_ 2 has command-bar-site-chip
+    expect "the-field-empties" "field '$(bar_field)'" is "" bar_field
+    expect "the-chip-names-youtube" "chip '$("$D" "$P" labels command-bar-site-chip 2>/dev/null)'" bash -c "'$D' $P labels command-bar-site-chip | grep -q YouTube"
+    k return
+    expect "return-on-an-empty-chip-refuses" "value '$(bar_value)'" until_ 2 is "nowhere-to-go" bar_value
+    t "cats"
+    expect "the-foot-says-search-youtube" "hint '$(go_hint)'" is "Return: Search YouTube" go_hint
+    k delete; k delete; k delete; k delete
+    k delete
+    expect "backspace-on-empty-leaves-the-chip" "chip still there" until_ 2 bash -c "! '$D' $P exists command-bar-site-chip"
+    k escape; bar_shut
+    # Esc after moving through the rows: first back to the first choice, then close.
+    k t cmd; t "page"
+    c0="$(chosen_no)"
+    k down
+    k escape
+    expect "escape-undoes-a-move-first" "chosen $(chosen_no) (was $c0), bar $(bar_open && echo open || echo closed)" bash -c "[[ \$0 == \$1 ]] && '$D' $P exists command-bar" "$(chosen_no)" "$c0"
+    k escape
+    expect "then-closes" "command-bar still there" bar_shut
+
+    # A draft: typed text closed with Esc comes back on the next ⌘T, selected, with its rows.
+    k t cmd; t "page b"
+    k escape; bar_shut
+    k t cmd
+    expect "the-draft-comes-back" "field '$(bar_field)'" until_ 2 is "page b" bar_field
+    expect "with-its-rows" "rows: $(shown_rows)" bash -c "'$D' $P labels command-bar-row | grep -q -x 'Page B'"
+    t "x"
+    expect "selected-so-typing-replaces-it" "field '$(bar_field)'" is "x" bar_field
+    k escape; bar_shut
+
+    # ⇧⌫ on a chosen history row forgets that page.
+    k t cmd; t "kilo"
+    hn="$(row_no '^history\|')"; cn="$(chosen_no)"
+    if [[ -n "$hn" && -n "$cn" ]]; then
+        for ((i = cn; i < hn; i++)); do k down; done
+        expect "the-history-row-is-chosen" "chosen $(chosen_no), history row $hn; rows: $(shown_rows)" is "$hn" chosen_no
+        k delete shift
+        gone_ok=1; for _ in $(seq 1 10); do bar_rows | grep -q -i -E '^history\|.*kilo' || { gone_ok=0; break; }; sleep 0.2; done
+        expect "shift-delete-removes-it" "rows: $(shown_rows)" test "$gone_ok" -eq 0
+        k escape; k escape; bar_shut
+        k t cmd; t "kilo"
+        expect "and-it-stays-forgotten" "rows: $(shown_rows)" bash -c "sleep 0.5; ! grep -q -i -E '^history\|.*kilo' <<<\"\$0\"" "$(bar_rows)"
+    else
+        fail "a-closed-page-is-offered-from-history" "rows: $(shown_rows)"
+    fi
+    k escape; bar_shut
+
+    # ⌥↩ opens the page in split view beside the front tab.
+    k t cmd; t "$B/b.html"; k return opt
+    expect "option-return-opens-split-view" "split panes: $("$D" "$P" count split-pane 2>/dev/null)" until_ 10 is 2 "$D" "$P" count split-pane
+fi
+
+finish "$P"
+
+# A private window never lists history, empty or typed.
+launch -ApplePersistenceIgnoreState YES --profile-path "$PROFILE7" --private "$B/b.html" || fail "private-app-starts"
+until_ 30 "$D" "$P" exists address-field
+expect "the-private-window-is-in-front" "titles: $("$D" "$P" window-titles 2>/dev/null | paste -sd ';' -)" until_ 15 bash -c "'$D' $P window-title | grep -q '(Private)'"
+open_new
+sleep 1
+expect "private-empty-list-has-no-history" "rows: $(shown_rows)" bash -c "! grep -q '^history|' <<<\"\$0\"" "$(bar_rows)"
+for q in kilo page localhost; do
+    bar_type "$q"
+    expect "private-'$q'-finds-no-history" "rows: $(shown_rows)" bash -c "! grep -q '^history|' <<<\"\$0\"" "$(bar_rows)"
+done
+close_bar
+expect "private-never-crashes" "pid $P gone" kill -0 "$P"
+finish "$P"
 
 sleep 5 # ReportCrash takes a few seconds to write a report.
 new_reports="$(comm -13 <(echo "$CRASH_REPORTS_BEFORE") <(crash_reports) | paste -sd ' ' -)"
