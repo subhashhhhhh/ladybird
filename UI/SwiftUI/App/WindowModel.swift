@@ -1770,8 +1770,9 @@ final class BrowserController: NSObject, LBTabOpener {
                 let field = (responder as? NSTextView)?.delegate as? NSTextField
                 let fieldID = field?.accessibilityIdentifier() ?? ""
                 let inCard = ["passkey-", "permission-", "paste-"].contains { fieldID.hasPrefix($0) }
-                // The theme picker beside the sidebar has no field, so Escape puts the old theme back wherever the keyboard is.
-                if let model = BrowserController.shared.allWindows.first(where: { $0.nsWindow === window }), model.editingThemeSpaceID != nil {
+                // Escape in the sidebar's theme picker, a popover of the window, or in the window, puts the old theme back.
+                if let model = BrowserController.shared.allWindows.first(where: { $0.nsWindow === window || $0.nsWindow?.childWindows?.contains(window) == true }),
+                    model.editingThemeSpaceID != nil {
                     model.finishEditingTheme(keeping: false)
                     Self.log("Escape: theme picker closed")
                     return nil
