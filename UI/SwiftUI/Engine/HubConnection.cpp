@@ -500,6 +500,12 @@ void SwiftUIHubConnection::view_cancel_paste_confirmation(u64 view_id)
         view->on_cancel_paste_confirmation();
 }
 
+void SwiftUIHubConnection::view_page_background_color_change(u64 view_id, Gfx::Color color)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_page_background_color_change)
+        view->on_page_background_color_change(color);
+}
+
 void SwiftUIHubConnection::view_tab_indicator_change(u64 view_id, WebView::TabIndicator indicator, bool visible)
 {
     if (auto* view = SwiftUIView::find(view_id))

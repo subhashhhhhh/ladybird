@@ -267,6 +267,18 @@ static void log_windows(NSString* message)
         [NSEvent removeMonitor:_commandKeyUpMonitor];
 }
 
+- (void)setPageBackgroundColor:(Gfx::Color)color
+{
+    // NB: A page that hasn't said yet has no color, and shows white, as a page does by default.
+    if (color.alpha() == 0) {
+        self.layer.backgroundColor = NSColor.whiteColor.CGColor;
+        return;
+    }
+    auto* background = CGColorCreateSRGB(color.red() / 255.0, color.green() / 255.0, color.blue() / 255.0, 1.0);
+    self.layer.backgroundColor = background;
+    CGColorRelease(background);
+}
+
 - (BOOL)isFlipped
 {
     return YES;
@@ -592,6 +604,12 @@ static void log_windows(NSString* message)
     view->on_cursor_change = [weak_self] {
         [weak_self updateCursor];
     };
+    // NB: Where the page hasn't drawn yet, as while it resizes, its own background shows rather than white, which a
+    //     dark page would flash, as the Qt frontend's layer does.
+    view->on_page_background_color_change = [weak_self](Gfx::Color color) {
+        [weak_self setPageBackgroundColor:color];
+    };
+    [self setPageBackgroundColor:view->state().page_background_color];
     view->on_tooltip_change = [weak_self] {
         [weak_self updateTooltip];
     };
@@ -644,6 +662,7 @@ static void log_windows(NSString* message)
         view->on_frame_presented = nullptr;
         view->on_unhandled_key_event = nullptr;
         view->on_cursor_change = nullptr;
+        view->on_page_background_color_change = nullptr;
         view->on_tooltip_change = nullptr;
         view->on_input_method_state_change = nullptr;
         view->on_finish_handling_mouse_event = nullptr;

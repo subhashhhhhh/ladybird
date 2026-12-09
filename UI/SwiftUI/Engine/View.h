@@ -133,6 +133,8 @@ public:
     Function<void(Gfx::IntPoint, Utf16String const&)> on_show_validation_message;
     // The page holds a screen wake lock (navigator.wakeLock.request("screen")), or let it go.
     Function<void(Web::ScreenWakeLockState)> on_screen_wake_lock_state_changed;
+    // The color of the page's canvas, which shows where the page hasn't drawn yet.
+    Function<void(Gfx::Color)> on_page_background_color_change;
     // A right click in the page, or the menu key: the menu to show, at request.widget_position in device pixels.
     Function<void(WebView::ContextMenuRequest const&)> on_request_context_menu;
 
