@@ -1530,6 +1530,7 @@ final class BrowserController: NSObject, LBTabOpener {
 
     private var windowCloseObserver: NSObjectProtocol?
     private var escapeMonitor: Any?
+    private var screenshotPressMonitor: Any?
 
     private override init() {
         super.init()
@@ -1542,6 +1543,19 @@ final class BrowserController: NSObject, LBTabOpener {
         //     an assistive app pressed, and Escape would then reach no one. So while the shown tab has a card over its
         //     page, Escape closes it wherever the keyboard is in the window, except in a field of the card itself,
         //     whose Escape is the card's.
+        // NB: While a screenshot's area is chosen, each press says which view the window gives it to.
+        screenshotPressMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+            guard let window = event.window else { return event }
+            nonisolated(unsafe) let event = event
+            MainActor.assumeIsolated {
+                guard let model = BrowserController.shared.allWindows.first(where: { $0.nsWindow === window }),
+                    model.selectedTab?.isTakingScreenshot == true, let contentView = window.contentView else { return }
+                let point = contentView.superview.map { $0.convert(event.locationInWindow, from: nil) } ?? event.locationInWindow
+                let hit = contentView.hitTest(point)
+                Self.log("press while choosing a screenshot's area: at \(Int(event.locationInWindow.x)),\(Int(event.locationInWindow.y)) in the window, to \(hit.map { String(describing: type(of: $0)) } ?? "nothing"), frame shown \(model.selectedTab?.screenshotFrame != nil)")
+            }
+            return event
+        }
         escapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
             guard event.keyCode == 53, event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty,
                 let window = event.window else { return event }

@@ -1489,6 +1489,8 @@ static NSString* plain_string(id string)
     // NB: While the page is frozen under the screenshot overlay, a drag here chooses the area to save, rather than
     //     reaching the page, as AppKit can give the overlay's mouse to this view.
     if (_tab.showsScreenshotFrame) {
+        auto at = [self convertPoint:event.locationInWindow fromView:nil];
+        log_windows([NSString stringWithFormat:@"page view mouse down at %.0f,%.0f, frozen 1, button %d", at.x, at.y, static_cast<int>(button)]);
         if (button == Web::UIEvents::MouseButton::Primary) {
             _screenshotDragStart = [self convertPoint:event.locationInWindow fromView:nil];
             _screenshotDragging = YES;
