@@ -108,6 +108,49 @@ struct ScrollGestureData final : Web::BrowserInputData {
 static constexpr CGFloat swipe_indicator_diameter = 40;
 static constexpr CGFloat swipe_indicator_travel = 16;
 
+// An element of the page for assistive apps, with what Spinne adds to the shared one: a text field's value can be set,
+// as typing does (LAD-56). VoiceOver, Dictation and other assistive apps set it.
+// NB: The shared element implements the role, without saying so in its header.
+@interface LadybirdAccessibilityElement (Role)
+- (NSAccessibilityRole)accessibilityRole;
+@end
+
+@interface LBAccessibilityElement : LadybirdAccessibilityElement
+@property (nonatomic, weak) LBPageView* pageView;
+@end
+
+@interface LBPageView (AccessibilityTextValue)
+- (void)setAccessibilityTextValue:(NSString*)value forNodeID:(int64_t)nodeID;
+@end
+
+@implementation LBAccessibilityElement
+
+- (BOOL)isTextField
+{
+    NSString* role = [self accessibilityRole];
+    return [role isEqualToString:NSAccessibilityTextFieldRole] || [role isEqualToString:NSAccessibilityTextAreaRole] || [role isEqualToString:NSAccessibilityComboBoxRole];
+}
+
+- (BOOL)accessibilityIsAttributeSettable:(NSString*)attribute
+{
+    if ([attribute isEqualToString:NSAccessibilityValueAttribute])
+        return [self isTextField];
+    return [super accessibilityIsAttributeSettable:attribute];
+}
+
+- (void)accessibilitySetValue:(id)value forAttribute:(NSString*)attribute
+{
+    if ([attribute isEqualToString:NSAccessibilityValueAttribute]) {
+        // NB: WebContent takes it only for a text field that is neither disabled nor read-only.
+        if ([value isKindOfClass:NSString.class] && [self isTextField])
+            [self.pageView setAccessibilityTextValue:(NSString*)value forNodeID:self.nodeID];
+        return;
+    }
+    [super accessibilitySetValue:value forAttribute:attribute];
+}
+
+@end
+
 @implementation LBPageView {
     // The elements of the shown tab's accessibility tree that assistive technologies were given, by node (LAD-44).
     NSMutableDictionary<NSNumber*, LadybirdAccessibilityElement*>* _accessibilityElements;
@@ -274,7 +317,8 @@ static constexpr CGFloat swipe_indicator_travel = 16;
         return nil;
     if (!_accessibilityElements)
         _accessibilityElements = [NSMutableDictionary dictionary];
-    auto* element = [[LadybirdAccessibilityElement alloc] initWithNodeID:nodeID manager:manager view:self];
+    auto* element = [[LBAccessibilityElement alloc] initWithNodeID:nodeID manager:manager view:self];
+    element.pageView = self;
     _accessibilityElements[@(nodeID)] = element;
     return element;
 }
@@ -304,6 +348,12 @@ static constexpr CGFloat swipe_indicator_travel = 16;
     auto point = [self convertPoint:window_rect.origin fromView:nil];
     auto zoom = self.accessibilityZoomLevel;
     return NSMakeRect(point.x / zoom, point.y / zoom, 0, 0);
+}
+
+- (void)setAccessibilityTextValue:(NSString*)value forNodeID:(int64_t)nodeID
+{
+    if (auto* view = _tab.engineView)
+        view->set_accessibility_text_value(nodeID, WebView::ns_string_to_string(value));
 }
 
 - (void)performAccessibilityAction:(NSString*)action forNodeID:(int64_t)nodeID

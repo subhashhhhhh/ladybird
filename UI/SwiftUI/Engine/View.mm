@@ -800,6 +800,12 @@ void SwiftUIView::did_update_accessibility_tree(Optional<Vector<i64>> removed_id
         on_accessibility_tree_update(announce_load, report_focus, removed_ids);
 }
 
+void SwiftUIView::set_accessibility_text_value(i64 node_id, String value)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_set_accessibility_text_value(m_view_id, node_id, move(value));
+}
+
 void SwiftUIView::perform_accessibility_action(i64 node_id, String action)
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())

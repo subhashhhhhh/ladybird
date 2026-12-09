@@ -25,6 +25,10 @@ struct LadybirdApp: App {
 
     init() {
         Self.adoptSettingsFromBeforeTheName()
+        // NB: A test launch that asks for a keychain of its own learns at once whether it was refused (LAD-56).
+        if UserDefaults.standard.string(forKey: "LadybirdTestKeychain") != nil {
+            _ = PasswordStore.testKeychain
+        }
         // NB: Otherwise AppKit takes each command-line argument that isn't an option, such as a URL to open, for a file to
         //     open, and SwiftUI then shows no window at launch. The Hub gets the URLs (LBHub.launch) and resolves them.
         // The windows come back through session restore (LAD-17), not through AppKit's window restoration, which would

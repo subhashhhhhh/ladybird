@@ -1503,6 +1503,14 @@ void ConnectionFromUI::view_request_accessibility_tree(u64 view_id)
     }
 }
 
+void ConnectionFromUI::view_set_accessibility_text_value(u64 view_id, i64 node_id, String value) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (auto* view = find_view(view_id)) { // FORK: LAD-56
+        view->set_accessibility_text_value(node_id, move(value)); // FORK: LAD-56
+        view->push_state_to_ui(); // FORK: LAD-56
+    } // FORK: LAD-56
+} // FORK: LAD-56
+
 void ConnectionFromUI::view_perform_accessibility_action(u64 view_id, i64 node_id, String action, Optional<double> value)
 {
     if (auto* view = find_view(view_id)) {

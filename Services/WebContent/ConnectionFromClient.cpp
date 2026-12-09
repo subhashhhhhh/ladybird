@@ -2273,6 +2273,19 @@ void ConnectionFromClient::perform_accessibility_action(Web::PageId page_id, i64
     }
 }
 
+void ConnectionFromClient::set_accessibility_text_value(Web::PageId page_id, i64 node_id, String value) // FORK: LAD-56
+{ // FORK: LAD-56
+    auto page = this->page(page_id); // FORK: LAD-56
+    if (!page.has_value()) // FORK: LAD-56
+        return; // FORK: LAD-56
+    auto* element = as_if<Web::DOM::Element>(Web::DOM::Node::from_unique_id(Web::UniqueNodeID(node_id))); // FORK: LAD-56
+    if (!element || &element->document().page() != &page->page()) // FORK: LAD-56
+        return; // FORK: LAD-56
+    Web::HTML::Window::run_activation_notification_steps(element->document()); // FORK: LAD-56
+    (void)Web::HTML::set_text_field_value_from_assistive_technology(*element, value); // FORK: LAD-56
+    page->schedule_accessibility_tree_update(PageClient::AccessibilityUpdateDelay::Minimum); // FORK: LAD-56
+} // FORK: LAD-56
+
 void ConnectionFromClient::get_node_id_at_position(Web::PageId page_id, u64 request_id, Web::DevicePixelPoint position)
 {
     auto page = this->page(page_id);

@@ -318,6 +318,8 @@ endpoint HubServer
     view_report_website_issue(u64 view_id) =|
     view_request_accessibility_tree(u64 view_id) =|
     view_perform_accessibility_action(u64 view_id, i64 node_id, String action, Optional<double> value) =|
+    // FORK: An assistive app's change of a text field's value (LAD-56).
+    view_set_accessibility_text_value(u64 view_id, i64 node_id, String value) =|
     view_clear_node_picker(u64 view_id) =|
     view_node_picker_hover(u64 view_id, Web::DevicePixelPoint position) =|
     view_node_picker_pick(u64 view_id, Web::DevicePixelPoint position) =|

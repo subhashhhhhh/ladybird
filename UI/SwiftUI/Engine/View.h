@@ -321,6 +321,7 @@ public:
     void did_change_accessibility_focus(i64 node_id);
     void did_finish_load_for_accessibility();
     void perform_accessibility_action(i64 node_id, String action);
+    void set_accessibility_text_value(i64 node_id, String value);
     // announce_load: a page's first tree, which announces the load. report_focus: the first tree an assistive technology
     // that arrived mid-page gets. removed_ids: the nodes a change removed, or none after a whole tree.
     Function<void(bool announce_load, bool report_focus, Optional<Vector<i64>> const& removed_ids)> on_accessibility_tree_update;

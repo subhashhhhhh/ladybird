@@ -518,6 +518,7 @@ public:
     void inspect_accessibility_tree();
     void request_accessibility_tree();
     void perform_accessibility_action(i64 node_id, String action, Optional<double> value = {});
+    void set_accessibility_text_value(i64 node_id, String value); // FORK: LAD-56
     void start_node_picker(DevTools::DevToolsDelegate::OnNodePickerEvent);
     void stop_node_picker();
     void clear_node_picker();

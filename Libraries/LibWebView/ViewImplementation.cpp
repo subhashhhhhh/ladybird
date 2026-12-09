@@ -2637,6 +2637,13 @@ void ViewImplementation::perform_accessibility_action(i64 node_id, String action
     page().async_perform_accessibility_action(node_id, move(action), value);
 }
 
+void ViewImplementation::set_accessibility_text_value(i64 node_id, String value) // FORK: LAD-56
+{ // FORK: LAD-56
+    // NB: Typing into a field, as an assistive app does for the user, is the user's own action. // FORK: LAD-56
+    page().give_user_activation(); // FORK: LAD-56
+    page().async_set_accessibility_text_value(node_id, move(value)); // FORK: LAD-56
+} // FORK: LAD-56
+
 void ViewImplementation::start_node_picker(DevTools::DevToolsDelegate::OnNodePickerEvent on_node_picker_event)
 {
     m_node_picker_active = true;

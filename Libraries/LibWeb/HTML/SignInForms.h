@@ -29,4 +29,8 @@ WEB_API bool page_shows_sign_in_form(Page&);
 // `url`. Returns whether it did.
 WEB_API bool fill_sign_in_form(Page&, URL::URL const& url, String const& username, String const& password);
 
+// An assistive app's change of a text field's value (AXValue), as the user typing it: for a text, email, password,
+// search, telephone or URL input, or a textarea, that is neither disabled nor read-only. Returns whether it took it.
+WEB_API bool set_text_field_value_from_assistive_technology(DOM::Element&, String const& value);
+
 }

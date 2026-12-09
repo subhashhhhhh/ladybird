@@ -359,6 +359,7 @@ private:
     virtual void find_in_page_next_match(Web::PageId page_id) override;
     virtual void find_in_page_previous_match(Web::PageId page_id) override;
     virtual void find_in_page_end(Web::PageId page_id) override;
+    virtual void set_accessibility_text_value(Web::PageId page_id, i64 node_id, String value) override; // FORK: LAD-56
     virtual void fill_sign_in_form(Web::PageId page_id, URL::URL url, String username, String password) override; // FORK: LAD-56
     virtual void check_for_sign_in_form(Web::PageId page_id) override; // FORK: LAD-56
 

@@ -236,6 +236,7 @@ private:
     virtual void view_report_website_issue(u64 view_id) override;
     virtual void view_request_accessibility_tree(u64 view_id) override;
     virtual void view_perform_accessibility_action(u64 view_id, i64 node_id, String action, Optional<double> value) override;
+    virtual void view_set_accessibility_text_value(u64 view_id, i64 node_id, String value) override; // FORK: LAD-56
     virtual void view_clear_node_picker(u64 view_id) override;
     virtual void view_node_picker_hover(u64 view_id, Web::DevicePixelPoint position) override;
     virtual void view_node_picker_pick(u64 view_id, Web::DevicePixelPoint position) override;

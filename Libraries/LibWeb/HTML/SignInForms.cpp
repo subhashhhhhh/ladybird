@@ -9,7 +9,9 @@
 #include <LibWeb/HTML/AttributeNames.h>
 #include <LibWeb/HTML/EventNames.h>
 #include <LibWeb/HTML/HTMLFormElement.h>
+#include <LibWeb/HTML/Focus.h>
 #include <LibWeb/HTML/HTMLInputElement.h>
+#include <LibWeb/HTML/HTMLTextAreaElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/SignInForms.h>
@@ -168,6 +170,38 @@ static void set_value_as_typed(HTMLInputElement& input, String const& value)
     input.dispatch_event(input_event);
     auto change_event = DOM::Event::create(EventNames::change, { .bubbles = true }, now);
     input.dispatch_event(change_event);
+}
+
+bool set_text_field_value_from_assistive_technology(DOM::Element& element, String const& value)
+{
+    auto& document = element.document();
+    if (!document.is_fully_active())
+        return false;
+    if (auto* input = as_if<HTMLInputElement>(element)) {
+        auto type = input->type_state();
+        bool is_text_field = type == InputType::Text || type == InputType::Email || type == InputType::Password
+            || type == InputType::Search || type == InputType::Telephone || type == InputType::URL;
+        if (!is_text_field || !input->is_mutable())
+            return false;
+        if (document.focused_area().ptr() != input)
+            run_focusing_steps(input, nullptr, FocusTrigger::Key);
+        set_value_as_typed(*input, value);
+        return true;
+    }
+    if (auto* text_area = as_if<HTMLTextAreaElement>(element)) {
+        if (!text_area->is_mutable())
+            return false;
+        if (document.focused_area().ptr() != text_area)
+            run_focusing_steps(text_area, nullptr, FocusTrigger::Key);
+        // NB: A textarea's value is set as typed text replacing all of it, as an input method commits it.
+        text_area->select_all();
+        auto navigable = document.navigable();
+        if (!navigable)
+            return false;
+        navigable->commit_text_from_input_method(Utf16String::from_utf8(value), 0, 0);
+        return true;
+    }
+    return false;
 }
 
 bool fill_sign_in_form(Page& page, URL::URL const& url, String const& username, String const& password)

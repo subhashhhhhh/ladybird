@@ -34,11 +34,12 @@ final class PasswordStore {
     static let testKeychainPassword = "spinne-test-keychain"
 
     // A keychain file of the tests' own, in place of the login keychain, when the launch asks for one in its profile.
-    @ObservationIgnored private let testKeychain: SecKeychain?
+    // NB: Opened at launch (see LadybirdApp), so a launch that asks for one wrongly says so at once.
+    static let testKeychain: SecKeychain? = openTestKeychain()
+    private var testKeychain: SecKeychain? { Self.testKeychain }
     var isUsingTestKeychain: Bool { testKeychain != nil }
 
     private init() {
-        testKeychain = Self.openTestKeychain()
         reload()
         loadExceptions()
     }
