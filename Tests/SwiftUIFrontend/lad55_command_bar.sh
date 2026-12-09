@@ -230,7 +230,8 @@ theme() { local i; i="$("$D" "$P" selected space-theme-button 2>/dev/null)"; [[ 
 pick_theme() { local i; i="$("$D" "$P" read-all space-theme-button 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1)"; "$D" "$P" nth space-theme-button "$i" press >/dev/null 2>&1; }
 bar_open() { has command-bar; }
 bar_shut() { until_ 5 bash -c "! '$D' $P exists command-bar"; }
-bar_field() { read_ command-bar-field; }
+# The field's AXValue only: "read" falls back to the AX label, which is the placeholder.
+bar_field() { "$D" "$P" nth command-bar-field 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; }
 bar_type() { "$D" "$P" type command-bar-field "$1" >/dev/null 2>&1; sleep 0.6; }
 # bar_rows: one line per row, "value|label|hint".
 bar_rows() {
@@ -452,7 +453,7 @@ section "6. The omnibox"
 open_new; bar_type "$SITE/w/ki"
 expect "omnibox-rows-follow" "rows: $(shown_rows)" until_ 5 bash -c "'$D' $P count command-bar-row | grep -q -v '^0$' && ! '$D' $P nth command-bar-row 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2 }' | grep -q -x command"
 kinds="$(bar_rows | cut -d'|' -f1 | sort -u | paste -sd ' ' -)"
-expect "rows-say-their-kind" "kinds: $kinds" bash -c "[[ -n '$kinds' ]] && ! grep -q -v -E '^(tab|command|address|history|bookmark|search|site-search)$' <<<\"\$(tr ' ' '\n' <<<'$kinds')\""
+expect "rows-say-their-kind" "kinds: $kinds" bash -c "[[ -n '$kinds' ]] && ! grep -q -v -E '^(tab|command|address|history|bookmark|search|site-search|choose-search-engine)$' <<<\"\$(tr ' ' '\n' <<<'$kinds')\""
 close_bar
 "$D" "$P" type address-field "$SITE/w/ki" >/dev/null 2>&1; sleep 0.8
 sk="$(for i in $(seq 1 "$("$D" "$P" count address-suggestion 2>/dev/null || echo 0)"); do "$D" "$P" nth address-suggestion "$i" attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; done | sort -u | paste -sd ' ' -)"
@@ -576,7 +577,9 @@ open_new
 until_ 3 bash -c "'$D' $P count command-bar-row | grep -q -v '^0$'"
 erows="$(shown_rows)"
 etabs="$(bar_rows | awk -F '|' '$1 == "tab" { print $2 }' | paste -sd ';' -)"
-expect "empty-lists-recent-tabs-most-recent-first" "tabs '$etabs' (want Page C;Page B); rows: $erows" test "$etabs" == "Page C;Page B"
+# A fresh profile's own about:welcome tab may follow; the front tab (Page A) never shows.
+expect "empty-lists-recent-tabs-most-recent-first" "tabs '$etabs' (want Page C;Page B first, no Page A); rows: $erows" \
+    bash -c "[[ \$0 == 'Page C;Page B' || \$0 == 'Page C;Page B;'* ]] && [[ \";\$0;\" != *';Page A;'* ]]" "$etabs"
 expect "tabs-then-frequent-sites" "kinds: $(row_kinds)" bash -c "[[ \$0 =~ ^(tab\ )*tab(\ history)*$ ]]" "$(row_kinds)"
 nh="$(bar_rows | grep -c '^history|')"
 expect "a-frequent-site-that-isnt-open" "rows: $erows" bash -c "grep -q -i -E '^history\|.*(kilo|localhost)' <<<\"\$0\"" "$(bar_rows)"
@@ -618,17 +621,17 @@ expect "and-opens-nothing" "rows $nr then $(rows); requests: $(later_ | head -3 
 
 # Typed text: the first row that isn't site search is chosen, and the foot names where Return goes.
 bar_type "histroy"
-expect "a-typo-finds-show-history" "rows: $(shown_rows)" until_ 3 has_row '^command\|Show History\|'
+expect "a-typo-finds-show-all-history" "rows: $(shown_rows)" until_ 3 has_row '^command\|Show All History\|'
 bar_type "bokmarks"
-expect "a-typo-finds-show-bookmarks" "rows: $(shown_rows)" until_ 3 has_row '^command\|Show Bookmarks\|'
+expect "a-typo-finds-show-all-bookmarks" "rows: $(shown_rows)" until_ 3 has_row '^command\|Show All Bookmarks\|'
 bar_type "xist"
-expect "but-the-first-letter-must-match" "rows: $(shown_rows)" bash -c "sleep 0.4; ! '$D' $P labels command-bar-row | grep -q -x 'Show History'"
+expect "but-the-first-letter-must-match" "rows: $(shown_rows)" bash -c "sleep 0.4; ! '$D' $P labels command-bar-row | grep -q -x 'Show All History'"
 bar_type "show"
 nc="$(bar_rows | grep -c '^command|')"
 expect "at-most-four-commands" "command rows: $nc; $(shown_rows)" test "${nc:-0}" -ge 1 -a "${nc:-0}" -le 4
 expect "commands-show-their-keys" "rows: $(shown_rows)" bash -c "grep -E '^command\|' <<<\"\$0\" | grep -q -E '[⌘⌥⇧⌃]'" "$(bar_rows)"
-bar_type "Show History"
-expect "an-exact-command-leads" "rows: $(shown_rows)" until_ 3 bash -c "'$D' $P labels command-bar-row | head -1 | grep -q -x 'Show History'"
+bar_type "Show All History"
+expect "an-exact-command-leads" "rows: $(shown_rows)" until_ 3 bash -c "'$D' $P labels command-bar-row | head -1 | grep -q -x 'Show All History'"
 expect "and-is-chosen" "chosen row $(chosen_no); rows: $(shown_rows)" is 1 chosen_no
 expect "the-foot-says-run" "hint '$(go_hint)'" is "Return: Run" go_hint
 bar_type "page b"
@@ -638,9 +641,14 @@ expect "typing-chooses-the-first-row" "chosen $(chosen_no), first $(first_other)
 expect "the-foot-names-the-destination" "chosen '$cr', hint '$(go_hint)'" is "$(hint_for "$ck")" go_hint
 bar_type "zebra quokka marmot"
 until_ 3 bash -c "'$D' $P count command-bar-row | grep -q -v '^0$'"
-cr="$(chosen_row)"
-expect "words-choose-a-search" "chosen '$cr'; rows: $(shown_rows)" bash -c "[[ \$0 == search\|* ]]" "$cr"
-expect "the-foot-names-the-engine" "hint '$(go_hint)'" bash -c "[[ \$0 =~ ^Return:\ .+ && ! \$0 =~ ^Return:\ (Go|Open|Run|Switch\ to\ Tab)$ ]]" "$(go_hint)"
+# A fresh profile has no search engine: words offer "choose-search-engine", last, never chosen (Return then goes to
+# the search settings).
+lastk="$(bar_rows | tail -1 | cut -d'|' -f1)"
+expect "without-an-engine-the-choose-row-comes-last" "rows: $(shown_rows)" test "$lastk" == choose-search-engine
+expect "and-is-never-chosen" "chosen '$(chosen_row)'" bash -c "[[ \$0 != choose-search-engine\|* ]]" "$(chosen_row)"
+bar_type "page"
+until_ 3 bash -c "'$D' $P count command-bar-row | grep -q -v '^0$'"
+expect "a-matching-tab-leads-the-choose-row" "rows: $(shown_rows)" bash -c "[[ \$0 == tab\|* ]]" "$(chosen_row)"
 # Site search: 2+ letters, one word, the start of a known site or its short name.
 for q in yout:YouTube yt:YouTube wiki:Wikipedia gh:GitHub; do
     bar_type "${q%%:*}"
