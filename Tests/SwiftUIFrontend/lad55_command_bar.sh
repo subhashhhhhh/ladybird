@@ -655,7 +655,8 @@ for q in yout:YouTube yt:YouTube wiki:Wikipedia gh:GitHub; do
     expect "site-search-for-${q%%:*}" "rows: $(shown_rows)" until_ 3 bash -c "'$D' $P nth command-bar-row 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2 }' | grep -q -x site-search && '$D' $P labels command-bar-row | head -1 | grep -q '${q#*:}'"
 done
 bar_type "yout"
-expect "site-search-is-never-chosen-first" "chosen $(chosen_no); rows: $(shown_rows)" bash -c "[[ \$0 -ge 2 ]]" "$(chosen_no)"
+# Nothing may be chosen at all (a fresh profile has no engine, and the choose row is never chosen).
+expect "site-search-is-never-chosen-first" "chosen $(chosen_no); rows: $(shown_rows)" bash -c "[[ -z \$0 || \$0 -ge 2 ]]" "$(chosen_no)"
 for q in "y" "youtube cats"; do
     bar_type "$q"
     expect "no-site-search-for-'$q'" "rows: $(shown_rows)" bash -c "sleep 0.4; ! '$D' $P nth command-bar-row 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2 }' | grep -q -x site-search"
@@ -790,7 +791,7 @@ fi
 finish "$P"
 
 # A private window never lists history, empty or typed.
-launch -ApplePersistenceIgnoreState YES --profile-path "$PROFILE7" --private "$B/b.html" || fail "private-app-starts"
+launch -ApplePersistenceIgnoreState YES --profile-path "$PROFILE7" --new-window --private "$B/b.html" || fail "private-app-starts"
 until_ 30 "$D" "$P" exists address-field
 expect "the-private-window-is-in-front" "titles: $("$D" "$P" window-titles 2>/dev/null | paste -sd ';' -)" until_ 15 bash -c "'$D' $P window-title | grep -q '(Private)'"
 open_new

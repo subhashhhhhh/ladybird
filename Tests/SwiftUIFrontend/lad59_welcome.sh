@@ -503,7 +503,7 @@ go quiet
 expect "skip-ends-a-replay-at-once" "$(state)" gone_w 5
 expect "the-replay-changes-no-choice" "side '$(pref LadybirdSidebarOnRight)', edge '$(pref LadybirdPageEdgeToEdge)'" bash -c "[[ -z \$0 && -z \$1 ]]" "$(pref LadybirdSidebarOnRight)" "$(pref LadybirdPageEdgeToEdge)"
 quit_
-launch_w "$WORK/p-private" -LadybirdSkipWelcome YES --private "$B/a.html"
+launch_w "$WORK/p-private" -LadybirdSkipWelcome YES --new-window --private "$B/a.html"
 until_ 15 bash -c "'$D' $P window-title | grep -q '(Private)'"
 expect "no-welcome-over-a-private-window" "welcome there" bash -c "sleep 2; ! '$D' $P exists welcome"
 open_new
