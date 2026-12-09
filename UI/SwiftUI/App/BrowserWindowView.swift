@@ -2133,8 +2133,16 @@ private struct RowMouseView: NSViewRepresentable {
             false
         }
 
+        // NB: Opened on the next turn, at the pointer, as the page's menu is: opened inside the app's mouse monitor, the
+        //     menu ran where assistive apps didn't see it.
         func showMenu(for event: NSEvent) {
-            NSMenu.popUpContextMenu(makeMenu(), with: event, for: self)
+            let menu = makeMenu()
+            let location = convert(event.locationInWindow, from: nil)
+            BrowserController.log("row menu opens: \(menu.items.filter { !$0.isSeparatorItem }.map(\.title).joined(separator: "|"))")
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.window != nil else { return }
+                menu.popUp(positioning: nil, at: location, in: self)
+            }
         }
 
         private func makeMenu() -> NSMenu {
