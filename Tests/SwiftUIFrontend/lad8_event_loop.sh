@@ -125,7 +125,7 @@ fi
 # ---------------------------------------------------------------------------------------------------------------------
 section "3. The engine heartbeat in the running app"
 
-APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
+APP="$BUILD_DIR/bin/Spinne.app"
 # pid -> tick count, read from the accessibility tree with AXDriver (which also finds windows on another Space).
 xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/AXDriver.swift" -o "$WORK/axdriver" >/dev/null 2>&1
 read_heartbeat() {
@@ -134,13 +134,13 @@ read_heartbeat() {
 }
 
 if [[ $LAUNCH == 1 ]]; then
-    if pgrep -f "Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui" >/dev/null; then
+    if pgrep -f "Spinne.app/Contents/MacOS/Spinne" >/dev/null; then
         fail "heartbeat-app-launch" "the app is already running; quit it and rerun"
     else
         # The engine status panel, with the heartbeat, only shows with this argument.
         open -g "$APP" --args -LadybirdShowEngineStatus YES
         pid=""
-        for _ in $(seq 1 45); do pid="$(pgrep -f "Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
+        for _ in $(seq 1 45); do pid="$(pgrep -f "Spinne.app/Contents/MacOS/Spinne" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
         if [[ -z "$pid" ]]; then
             fail "heartbeat-app-launch" "the app never started"
         else
@@ -166,7 +166,7 @@ if [[ $LAUNCH == 1 ]]; then
                     fail "heartbeat-readable" "no Accessibility permission, and the app's window could not be captured"
                 fi
             fi
-            osascript -e 'tell application id "org.ladybird.Ladybird.Development.SwiftUI" to quit' >/dev/null 2>&1
+            osascript -e 'tell application id "org.spinne.Spinne" to quit' >/dev/null 2>&1
             for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
             if kill -0 "$pid" 2>/dev/null; then fail "heartbeat-app-quits" "still running after Quit"; kill "$pid"; else pass "heartbeat-app-quits"; fi
         fi

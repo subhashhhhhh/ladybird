@@ -24,10 +24,10 @@ if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
     [[ -n "$cmake_source" && "$cmake_source" -ef "$SOURCE_DIR" ]] && SOURCE_DIR="$cmake_source"
     [[ -n "$cmake_build" && "$cmake_build" -ef "$BUILD_DIR" ]] && BUILD_DIR="$cmake_build"
 fi
-APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
-APP_EXE_PATTERN="Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui"
+APP="$BUILD_DIR/bin/Spinne.app"
+APP_EXE_PATTERN="Spinne.app/Contents/MacOS/Spinne"
 HERE="$SOURCE_DIR/Tests/SwiftUIFrontend"
-DEFAULTS_DOMAIN="org.ladybird.Ladybird.Development.SwiftUI"
+DEFAULTS_DOMAIN="org.spinne.Spinne"
 
 echo "LAD-12 acceptance suite"
 echo "  build: $BUILD_DIR"
@@ -38,7 +38,7 @@ fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad12-tests.XXXXXX")"
 # Crash reports the app leaves while this suite runs (a crash on quit shows nowhere else).
-crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^ladybird-swiftui-' | sort; }
+crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 PASSED=0
 FAILED=0

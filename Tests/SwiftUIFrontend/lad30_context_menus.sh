@@ -25,16 +25,16 @@ if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
     [[ -n "$cmake_source" && "$cmake_source" -ef "$SOURCE_DIR" ]] && SOURCE_DIR="$cmake_source"
     [[ -n "$cmake_build" && "$cmake_build" -ef "$BUILD_DIR" ]] && BUILD_DIR="$cmake_build"
 fi
-APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
-APP_EXE_PATTERN="Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui"
+APP="$BUILD_DIR/bin/Spinne.app"
+APP_EXE_PATTERN="Spinne.app/Contents/MacOS/Spinne"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad30-tests.XXXXXX")"
 # Crash reports the app leaves while this suite runs (a crash on quit shows nowhere else).
-crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^ladybird-swiftui-' | sort; }
+crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 PROFILE="$WORK/profile"
 export LAD_MEDIA_DIR="$WORK/media"; mkdir -p "$LAD_MEDIA_DIR"
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc=size=320x180:rate=30 -t 5 -c:v libvpx-vp9 -b:v 200k "$LAD_MEDIA_DIR/v.webm" 2>/dev/null
-DEFAULTS_DOMAIN="org.ladybird.Ladybird.Development.SwiftUI"
+DEFAULTS_DOMAIN="org.spinne.Spinne"
 defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
 
 PASSED=0

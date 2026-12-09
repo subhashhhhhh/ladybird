@@ -25,14 +25,14 @@ if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
     [[ -n "$cmake_source" && "$cmake_source" -ef "$SOURCE_DIR" ]] && SOURCE_DIR="$cmake_source"
     [[ -n "$cmake_build" && "$cmake_build" -ef "$BUILD_DIR" ]] && BUILD_DIR="$cmake_build"
 fi
-APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
-APP_EXE_PATTERN="Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui"
+APP="$BUILD_DIR/bin/Spinne.app"
+APP_EXE_PATTERN="Spinne.app/Contents/MacOS/Spinne"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad29-tests.XXXXXX")"
 # Crash reports the app leaves while this suite runs (a crash on quit shows nowhere else).
-crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^ladybird-swiftui-' | sort; }
+crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 PROFILE="$WORK/profile"
-DEFAULTS_DOMAIN="org.ladybird.Ladybird.Development.SwiftUI"
+DEFAULTS_DOMAIN="org.spinne.Spinne"
 defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
 
 PASSED=0
@@ -232,7 +232,7 @@ relaunch "$B/a.html" || fail "app-starts"
 wait_for 15 tab-title "Page A" || fail "first-page-loads" "$(show)"
 menus
 for spec in "View|Reload Page Without Cache|⇧⌘R" "View|Zoom In|⌘=" "View|Zoom Out|⌘-" "View|Actual Size|⌘0" \
-    "View|View Page Source|⌥⌘U" "Ladybird SwiftUI|Settings…|⌘," "History|Show All History|⌘Y" "Window|Downloads|⌥⌘L" \
+    "View|View Page Source|⌥⌘U" "Spinne|Settings…|⌘," "History|Show All History|⌘Y" "Window|Downloads|⌥⌘L" \
     "Edit|Undo|⌘Z" "Edit|Redo|⇧⌘Z" "Edit|Cut|⌘X" "Edit|Copy|⌘C" "Edit|Paste|⌘V" "Edit|Paste and Match Style|⌥⇧⌘V" "Edit|Select All|⌘A"; do
     IFS='|' read -r m t s <<<"$spec"
     expect "menu-has-$(echo "$t" | tr ' A-Z' '-a-z' | tr -d '…')" "$m > $t: '$(item "$m" "$t" | cut -f1)', want '$s'" shortcut_is "$m" "$t" "$s"

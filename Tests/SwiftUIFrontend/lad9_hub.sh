@@ -20,9 +20,9 @@ if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
     [[ -n "$cmake_source" && "$cmake_source" -ef "$SOURCE_DIR" ]] && SOURCE_DIR="$cmake_source"
     [[ -n "$cmake_build" && "$cmake_build" -ef "$BUILD_DIR" ]] && BUILD_DIR="$cmake_build"
 fi
-APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
-APP_ID="org.ladybird.Ladybird.Development.SwiftUI"
-APP_EXE_PATTERN="Ladybird SwiftUI.app/Contents/MacOS/ladybird-swiftui"
+APP="$BUILD_DIR/bin/Spinne.app"
+APP_ID="org.spinne.Spinne"
+APP_EXE_PATTERN="Spinne.app/Contents/MacOS/Spinne"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad9-tests.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
 
@@ -171,7 +171,7 @@ while IFS= read -r f; do
 done <<<"$shared_files"
 expect "shared-sources-are-qt-free" "these use Qt: $qt_in_sources" test -z "$qt_in_sources"
 # The SwiftUI app must not link Qt through the shared library.
-libs="$(otool -L "$APP/Contents/MacOS/ladybird-swiftui" 2>/dev/null)"
+libs="$(otool -L "$APP/Contents/MacOS/Spinne" 2>/dev/null)"
 expect "app-still-does-not-link-qt" "$(grep -o 'Qt6[A-Za-z]*' <<<"$libs" | sort -u | tr '\n' ' ')" bash -c "! grep -q Qt6 <<<\"\$0\"" "$libs"
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -179,7 +179,7 @@ section "2. LAD-9: the app starts the Hub, and the Hub starts its helpers"
 
 # The Qt Ladybird may be running: the SwiftUI app has its own profile (decided 2026-12-08), so section 5 runs both.
 if pgrep -f "$APP_EXE_PATTERN" >/dev/null; then
-    fail "precondition-app-not-running" "Ladybird SwiftUI is already running; quit it and rerun"
+    fail "precondition-app-not-running" "Spinne is already running; quit it and rerun"
     printf '\n%d passed, %d failed\n' "$PASSED" "$FAILED"
     exit 1
 fi

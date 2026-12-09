@@ -30,8 +30,8 @@ if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
     [[ -n "$cmake_build" && "$cmake_build" -ef "$BUILD_DIR" ]] && BUILD_DIR="$cmake_build"
 fi
 QT_APP="$BUILD_DIR/bin/Ladybird.app"
-APP="$BUILD_DIR/bin/Ladybird SwiftUI.app"
-EXE_NAME="ladybird-swiftui"
+APP="$BUILD_DIR/bin/Spinne.app"
+EXE_NAME="Spinne"
 QT_BUNDLE_ID_EXPECTED="org.ladybird.Ladybird.Development"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad7-tests.XXXXXX")"
 
@@ -99,6 +99,13 @@ QT_ID="$(plist "$QT_APP/Contents/Info.plist" CFBundleIdentifier)"
 expect "bundle-id-set" "CFBundleIdentifier is empty" test -n "$SWIFTUI_ID"
 expect "bundle-id-differs-from-qt" "both bundles use '$QT_ID'; they would share preferences and LaunchServices entries" \
     test "$SWIFTUI_ID" != "$QT_ID"
+# The browser's name is Spinne (the user's choice, 2026-12-09): its bundle, its names, and every string macOS shows.
+expect "bundle-id-is-spinne" "CFBundleIdentifier is '$(plist "$INFO" CFBundleIdentifier)'" test "$(plist "$INFO" CFBundleIdentifier)" = "org.spinne.Spinne"
+expect "bundle-name-is-spinne" "CFBundleName is '$(plist "$INFO" CFBundleName)'" test "$(plist "$INFO" CFBundleName)" = "Spinne"
+expect "display-name-is-spinne" "CFBundleDisplayName is '$(plist "$INFO" CFBundleDisplayName)'" test "$(plist "$INFO" CFBundleDisplayName)" = "Spinne"
+expect "executable-is-spinne" "CFBundleExecutable is '$(plist "$INFO" CFBundleExecutable)'" test "$(plist "$INFO" CFBundleExecutable)" = "Spinne"
+usage="$(plutil -convert json -o - "$INFO" 2>/dev/null | python3 -I -c 'import json, sys; j = json.load(sys.stdin); [print(k + ": " + v) for k, v in j.items() if k.endswith("UsageDescription")]')"
+expect "usage-strings-say-spinne" "usage strings: $(tr '\n' ';' <<<"$usage")" bash -c "[[ -n \$0 ]] && ! grep -q Ladybird <<<\"\$0\" && grep -q Spinne <<<\"\$0\"" "$usage"
 expect "bundle-name-differs-from-qt" "CFBundleName is '$(plist "$INFO" CFBundleName)'" \
     test "$(plist "$INFO" CFBundleName)" != "$(plist "$QT_APP/Contents/Info.plist" CFBundleName)"
 expect "package-type-is-APPL" "CFBundlePackageType is '$(plist "$INFO" CFBundlePackageType)'" \
@@ -208,7 +215,7 @@ if ditto "$APP" "$COPY" 2>/dev/null; then
     SDK_TARGET="arm64-apple-macosx$(plist "$INFO" LSMinimumSystemVersion)"
     # Link exactly what the app links: taken from CMake's own link command for ladybird_swiftui, so a new dependency of
     # the bridge does not break this probe.
-    APP_LINK_ARGS="$(ninja -C "$BUILD_DIR" -t commands ladybird_swiftui 2>/dev/null | grep -F -- '-emit-executable -o "bin/Ladybird SwiftUI.app' | python3 -I -c "
+    APP_LINK_ARGS="$(ninja -C "$BUILD_DIR" -t commands ladybird_swiftui 2>/dev/null | grep -F -- '-emit-executable -o "bin/Spinne.app' | python3 -I -c "
 import sys, shlex
 cmd = sys.stdin.read().split('&&')[1]
 t = shlex.split(cmd); out = []; i = 0
@@ -395,7 +402,7 @@ if [[ $LAUNCH == 1 ]]; then
     # Three launches in a row: the window must appear every time, including after a quit and relaunch.
     for run in 1 2 3; do
         echo "  -- SwiftUI launch $run"
-        launch_check "swiftui-run$run" "$APP" "Ladybird SwiftUI.app/Contents/MacOS/$EXE_NAME" "$SWIFTUI_ID" 640 400
+        launch_check "swiftui-run$run" "$APP" "Spinne.app/Contents/MacOS/$EXE_NAME" "$SWIFTUI_ID" 640 400
     done
     echo "  -- Qt launch"
     launch_check "qt" "$QT_APP" "Ladybird.app/Contents/MacOS/ladybird\$" "$QT_ID" 300 200
