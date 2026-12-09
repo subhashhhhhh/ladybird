@@ -354,8 +354,13 @@ launch_check() { # label, app-path, process-pattern, bundle-id, min-width, min-h
         fail "$label-launch" "already running; quit it and rerun"
         return
     fi
-    # A plain `open`, as Finder and the Dock do: no extra arguments.
-    open -g "$app" 2>"$WORK/$label-open.log" || { fail "$label-launch" "$(cat "$WORK/$label-open.log")"; return; }
+    # As Finder and the Dock do, but for two things: -n, so the user's own Spinne (same bundle id, in /Applications)
+    # is never handed the request, and Spinne gets a profile of its own, never the user's default profile.
+    if [[ "$label" == qt ]]; then
+        open -g "$app" 2>"$WORK/$label-open.log" || { fail "$label-launch" "$(cat "$WORK/$label-open.log")"; return; }
+    else
+        open -n -g "$app" --args --profile-path "$WORK/$label-profile" 2>"$WORK/$label-open.log" || { fail "$label-launch" "$(cat "$WORK/$label-open.log")"; return; }
+    fi
     pid=""
     # Fresh binaries stall ~20 s in macOS validation on first launch.
     for _ in $(seq 1 45); do
@@ -382,7 +387,13 @@ launch_check() { # label, app-path, process-pattern, bundle-id, min-width, min-h
     fi
     sleep 3
     if kill -0 "$pid" 2>/dev/null; then pass "$label-stays-up"; else fail "$label-stays-up" "exited soon after launch"; fi
-    osascript -e "tell application id \"$bundle_id\" to quit" >/dev/null 2>&1
+    # By pid for Spinne, never by bundle id: the user's own Spinne shares the id.
+    if [[ "$label" == qt ]]; then
+        osascript -e "tell application id \"$bundle_id\" to quit" >/dev/null 2>&1
+    else
+        [[ -x "$WORK/axd" ]] || xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/AXDriver.swift" -o "$WORK/axd" >/dev/null 2>&1
+        "$WORK/axd" "$pid" quit >/dev/null 2>&1
+    fi
     for _ in $(seq 1 15); do
         kill -0 "$pid" 2>/dev/null || break
         sleep 1

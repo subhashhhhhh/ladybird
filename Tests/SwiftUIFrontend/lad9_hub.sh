@@ -71,11 +71,11 @@ start_app() {
     HUB_PID=""
     STDERR_LOG="$WORK/stderr-$RANDOM.log"
     : >"$STDERR_LOG"
-    if [[ $# -gt 0 ]]; then
-        open -n -g --stderr "$STDERR_LOG" "$APP" --args "$@"
-    else
-        open -n -g --stderr "$STDERR_LOG" "$APP"
-    fi
+    # Never the user's default profile (they browse with their own Spinne): a profile of the suite's own, unless the
+    # caller names one.
+    local profile=(--profile-path "$WORK/profile")
+    [[ " $* " == *" --profile-path "* || " $* " == *" --temporary-profile "* ]] && profile=()
+    open -n -g --stderr "$STDERR_LOG" "$APP" --args "${profile[@]}" "$@"
     local before="$KNOWN_APP_PIDS"
     for _ in $(seq 1 90); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do
@@ -117,7 +117,9 @@ hub_child_of() {
     local p
     for p in $(pgrep -P "$1"); do [[ "$(basename "$(exe_of "$p")")" == "ladybird-hub" ]] && echo "$p" && return; done
 }
-quit_app() { osascript -e "tell application id \"$APP_ID\" to quit" >/dev/null 2>&1; }
+# Quits this suite's app by its pid, never by bundle id: the user's own Spinne shares the id.
+xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/AXDriver.swift" -o "$WORK/axd" >/dev/null 2>&1
+quit_app() { "$WORK/axd" "$APP_PID" quit >/dev/null 2>&1; }
 crash_reports_since() {
     find "$HOME/Library/Logs/DiagnosticReports" -newermt "@$1" \( -iname 'ladybird*' \) 2>/dev/null | tr '\n' ' '
 }

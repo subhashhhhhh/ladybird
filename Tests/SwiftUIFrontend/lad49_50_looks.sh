@@ -8,7 +8,7 @@
 # old theme, Done saves it (to Sidebar.json) and it survives a relaunch. The builder must not edit this file. If a check
 # is wrong, message the tester.
 #
-# Background except section 3 (FOCUS_OK=1). The suite restores the app's defaults at the end (compact mode included).
+# Background except sections 1 and 3 (FOCUS_OK=1). The suite restores the app's defaults at the end.
 #
 # Not tested: hover at the window's edge, the live preview and color contrast (they need captures of a key window).
 #
@@ -97,7 +97,7 @@ launch() {
     P=""
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-    open -n -g "$APP" --args -LadybirdShowEngineStatus YES "$@"
+    open -n -g "$APP" --args -LadybirdShowEngineStatus YES "${LOOK_ARGS[@]}" "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
         [[ -n "$P" ]] && break
@@ -247,6 +247,11 @@ win() { "$D" "$P" window-frame 2>/dev/null; }
 colors() { "$D" "$P" count space-theme-color 2>/dev/null; }
 on_() { [[ "$("$D" "$P" enabled "$1" 2>/dev/null)" == yes ]]; }
 
+# Compact mode is a setting the user's own Spinne shares (same bundle id): turning it on here would turn it on in their
+# window too. So section 1 runs only with FOCUS_OK=1 (the user away); otherwise every launch forces it off.
+if [[ "${FOCUS_OK:-}" == 1 ]]; then LOOK_ARGS=(-LadybirdSidebarOnRight NO); else LOOK_ARGS=(-LadybirdCompactMode NO -LadybirdSidebarOnRight NO); fi
+
+if [[ "${FOCUS_OK:-}" == 1 ]]; then
 section "1. Compact mode (accessibility)"
 
 relaunch "$B/a.html" || fail "app-starts"
@@ -269,6 +274,12 @@ expect "compact-mode-survives-a-relaunch" "address-field reachable; page x $(pag
 "$D" "$P" menu View "Compact Mode" >/dev/null 2>&1
 expect "the-menu-turns-it-off" "no address-field" until_ 3 has address-field
 expect "the-page-moves-back" "page x $(page_x), before $x_wide" until_ 3 bash -c "[[ \$(set -- \$('$D' $P frame page-view); echo \$1) == $x_wide ]]"
+
+else
+    echo "  NOT RUN (compact mode): it changes a setting the user's own Spinne shares. Run with FOCUS_OK=1, with the user's OK."
+    relaunch "$B/a.html" || fail "app-starts"
+    wait_for 15 tab-title "Page A"
+fi
 
 section "2. Themes (accessibility)"
 

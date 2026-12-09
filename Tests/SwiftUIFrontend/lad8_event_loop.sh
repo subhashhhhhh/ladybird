@@ -138,7 +138,8 @@ if [[ $LAUNCH == 1 ]]; then
         fail "heartbeat-app-launch" "the app is already running; quit it and rerun"
     else
         # The engine status panel, with the heartbeat, only shows with this argument.
-        open -g "$APP" --args -LadybirdShowEngineStatus YES
+        # -n and a profile of its own: never the user's Spinne or its default profile.
+        open -n -g "$APP" --args -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO --profile-path "$WORK/heartbeat-profile"
         pid=""
         for _ in $(seq 1 45); do pid="$(pgrep -f "bin/Spinne.app/Contents/MacOS/Spinne" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
         if [[ -z "$pid" ]]; then
@@ -166,7 +167,7 @@ if [[ $LAUNCH == 1 ]]; then
                     fail "heartbeat-readable" "no Accessibility permission, and the app's window could not be captured"
                 fi
             fi
-            osascript -e 'tell application id "org.spinne.Spinne" to quit' >/dev/null 2>&1
+            "$WORK/axdriver" "$pid" quit >/dev/null 2>&1  # by pid: the user's own Spinne shares the bundle id
             for _ in $(seq 1 15); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
             if kill -0 "$pid" 2>/dev/null; then fail "heartbeat-app-quits" "still running after Quit"; kill "$pid"; else pass "heartbeat-app-quits"; fi
         fi
