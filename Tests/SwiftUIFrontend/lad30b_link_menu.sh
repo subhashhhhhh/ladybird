@@ -255,9 +255,12 @@ if [[ -n "$HUB" ]]; then
         until_ 5 bash -c "'$D' $P exists hub-lost-alert || '$D' $P dump 2>/dev/null | grep -q 'engine stopped'"
     has_quit="$("$D" "$P" dump 2>/dev/null | grep -c -E "AXButton.*(Quit|Relaunch Spinne)")"
     expect "it-offers-relaunch-and-quit" "buttons found: $has_quit" test "${has_quit:-0}" -ge 2
+    # The alert is modal: quit through its own button, as the user would.
+    "$D" "$P" press-titled Quit >/dev/null 2>&1
+    expect "quit-in-the-alert-ends-the-app" "pid $P still running 10 s after Quit" until_ 10 bash -c "! kill -0 $P 2>/dev/null"
 fi
-quit_
-kill -0 "$P" 2>/dev/null && kill "$P" 2>/dev/null
+kill -0 "$P" 2>/dev/null && quit_
+kill -0 "$P" 2>/dev/null && kill -9 "$P" 2>/dev/null
 
 sleep 5 # ReportCrash takes a few seconds to write a report.
 new_reports="$(comm -13 <(echo "$CRASH_REPORTS_BEFORE") <(crash_reports) | paste -sd ' ' -)"
