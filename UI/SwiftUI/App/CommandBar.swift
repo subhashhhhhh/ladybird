@@ -25,6 +25,8 @@ struct CommandBar: View {
     @State private var text = ""
     // The text the app put in the field, rather than the user: no edit, so the omnibox isn't told of it.
     @State private var textSetByApp = ""
+    // Watches the field's own text while it has the keyboard, for text set there without typing (see followEditor()).
+    @State private var editorObserver: NSObjectProtocol?
     // What the user typed, which the rows are found by: not what the omnibox completed in the field.
     @State private var query = ""
     @FocusState private var fieldIsFocused: Bool
@@ -220,8 +222,12 @@ struct CommandBar: View {
         .onAppear {
             suggestions.onShowText = { shown, selectionStart in
                 // NB: Setting the text would end a composition the user is in the middle of.
-                guard !isComposing, siteChip == nil, !isInActions else { return }
+                guard !isComposing, siteChip == nil, !isInActions else {
+                    AddressSuggestions.log("bar ignores the omnibox's text: composing \(isComposing), site \(siteChip != nil), actions \(isInActions)")
+                    return
+                }
                 guard let editor = window.nsWindow?.firstResponder as? NSTextView, fieldIsFocused else {
+                    AddressSuggestions.log("bar sets its text: editor \(window.nsWindow?.firstResponder is NSTextView), focused \(fieldIsFocused)")
                     setText(shown)
                     return
                 }
@@ -242,7 +248,9 @@ struct CommandBar: View {
             if focused {
                 hasHadFocus = true
                 suggestions.beginEditing(text, isPrivate: window.isPrivate, window: window.nsWindow)
+                DispatchQueue.main.async { followEditor() }
             } else if hasHadFocus {
+                stopFollowingEditor()
                 // The user went elsewhere, as by clicking the page: the bar closes, and does nothing. A new tab is
                 // still composed if the keyboard went to the sidebar's address field, which takes it from here.
                 suggestions.endEditing()
@@ -252,6 +260,7 @@ struct CommandBar: View {
             }
         }
         .onDisappear {
+            stopFollowingEditor()
             stopKeepingEarlyKeys()
             suggestions.keyInterceptor = nil
             suggestions.endEditing()
@@ -295,6 +304,32 @@ struct CommandBar: View {
 
     // NB: The page view has the keyboard, and keeps it from SwiftUI's focus unless AppKit lets go of it first. Focus
     //     set before the field is in the window does nothing, so it is set again until the field has the keyboard.
+    // NB: An assistive app or Dictation can set the text of the field while it has the keyboard, which the field editor
+    //     takes without telling the field, so the binding, and the rows with it, would stay as they were. Any change to
+    //     the editor's text that the binding missed is passed on to it, after the field's own has been.
+    private func followEditor() {
+        stopFollowingEditor()
+        guard let editor = window.nsWindow?.firstResponder as? NSTextView, let storage = editor.textStorage else { return }
+        editorObserver = NotificationCenter.default.addObserver(forName: NSTextStorage.didProcessEditingNotification, object: storage, queue: .main) { _ in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard fieldIsFocused, !isComposing, !editor.hasMarkedText(), window.nsWindow?.firstResponder === editor else { return }
+                    let shown = editor.string
+                    guard shown != text, shown != textSetByApp else { return }
+                    Self.log("field's text set without typing")
+                    text = shown
+                }
+            }
+        }
+    }
+
+    private func stopFollowingEditor() {
+        if let editorObserver {
+            NotificationCenter.default.removeObserver(editorObserver)
+        }
+        editorObserver = nil
+    }
+
     private func focusField(startedAt: Date, attempt: Int) {
         let requests = window.commandBarRequests
         DispatchQueue.main.async {
