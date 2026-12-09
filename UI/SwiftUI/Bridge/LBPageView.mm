@@ -1611,6 +1611,8 @@ static NSString* plain_string(id string)
         ++_scrollGesture;
     if (is_finger_step)
         _latestFingerScrollEvent = event;
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogScroll"])
+        fprintf(stderr, "Scroll: page view %p takes dx %.1f dy %.1f phase %lu momentum %lu, event %p\n", (__bridge void*)self, event.scrollingDeltaX, event.scrollingDeltaY, static_cast<unsigned long>(event.phase), static_cast<unsigned long>(event.momentumPhase), (__bridge void*)event);
     if (auto wheel_event = Ladybird::wheel_event_from_ns(event, self); wheel_event.has_value()) {
         if (is_finger_step && AK::abs(event.scrollingDeltaX) > AK::abs(event.scrollingDeltaY))
             wheel_event->browser_data = make<ScrollGestureData>(_scrollGesture);

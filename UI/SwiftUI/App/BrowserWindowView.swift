@@ -1756,10 +1756,15 @@ private struct SidebarSwipeView: NSViewRepresentable {
                 NSEvent.removeMonitor(monitor)
                 self.monitor = nil
             }
-            guard window != nil else { return }
+            // NB: -LadybirdSpaceSwipe NO leaves every scroll alone, for the tester's checks.
+            guard window != nil, UserDefaults.standard.object(forKey: "LadybirdSpaceSwipe") as? Bool ?? true else { return }
+            let logs = UserDefaults.standard.bool(forKey: "LadybirdLogScroll")
             monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
                 nonisolated(unsafe) let event = event
                 let taken = MainActor.assumeIsolated { self?.handle(event) ?? false }
+                if logs {
+                    FileHandle.standardError.write(Data("Scroll: \(taken ? "kept for a Space swipe" : "passed") dx \(event.scrollingDeltaX) dy \(event.scrollingDeltaY) phase \(event.phase.rawValue) momentum \(event.momentumPhase.rawValue) precise \(event.hasPreciseScrollingDeltas)\n".utf8))
+                }
                 return taken ? nil : event
             }
         }
