@@ -348,6 +348,17 @@ case "dump":
 case "count":
     guard args.count == 4 else { fail("count <identifier>", 2) }
     print(findAll(args[3]).count)
+case "labels":
+    // An element's label, even when it has a value: AXDescription, else the attributed description's string, else
+    // AXTitle, else its value.
+    guard args.count == 4 else { fail("labels <identifier>", 2) }
+    for element in findAll(args[3]) {
+        var label = (attribute(element, kAXDescriptionAttribute) as? String) ?? ""
+        if label.isEmpty, let a = attribute(element, "AXAttributedDescription") as? NSAttributedString { label = a.string }
+        if label.isEmpty { label = (attribute(element, kAXTitleAttribute) as? String) ?? "" }
+        if label.isEmpty { label = text(element) }
+        print(label)
+    }
 case "read-all":
     guard args.count == 4 else { fail("read-all <identifier>", 2) }
     for element in findAll(args[3]) { print(text(element)) }

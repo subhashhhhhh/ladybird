@@ -237,12 +237,7 @@ sj() {
     python3 -I -c 'import json, sys; j = json.load(open(sys.argv[1])); r = eval(sys.argv[2]); print(r if not isinstance(r, (list, dict)) else json.dumps(r, ensure_ascii=False, sort_keys=True))' "$f" "$1" 2>/dev/null
 }
 # A folder row's name is its label (AXDescription, or only AXAttributedDescription); read gives its value.
-folder_names() {
-    local n i; n="$("$D" "$P" count tab-folder 2>/dev/null)"
-    for ((i = 1; i <= ${n:-0}; i++)); do
-        "$D" "$P" nth tab-folder "$i" attrs 2>/dev/null | awk -F '\t' '$1 == "AXDescription" && $2 != "" { d = $2 } $1 == "AXAttributedDescription" && $2 != "" { a = $2; sub(/\{.*/, "", a) } END { print (d != "" ? d : a) }'
-    done
-}
+folder_names() { "$D" "$P" labels tab-folder 2>/dev/null; }
 sorted_folders() { folder_names | sort | paste -sd '|' -; }
 has_folder() { folder_names | grep -q -x -F -- "$1"; }
 no_folder() { ! has_folder "$1"; }
@@ -313,25 +308,27 @@ expect "rename-renames" "folders: '$(folders)'" until_ 3 both has_folder Fun no_
 fact Work "Delete Folder"
 expect "delete-removes-the-folder" "folders: '$(folders)'" until_ 3 no_folder Work
 expect "its-tabs-stay" "rows: $(row_titles)" both row_shown "Page A" row_shown "Page B"
-expect "its-subfolder-moves-up" "folders: '$(folders)'" has_folder Inner
+expect "its-subfolder-moves-up" "folders: '$(folders)'" until_ 3 has_folder Inner
 
 section "4. Opening, Clear, Spaces, pinning, relaunch"
 
 n_before="$(rows)"
 "$D" "$P" nth tab-row "$(row_of 'Page C')" press >/dev/null 2>&1; sleep 0.5 # Page C is in Fun
-"$D" "$P" press new-tab-button >/dev/null 2>&1; sleep 0.3; submit "$B/named-ticker.html?child" >/dev/null 2>&1
-wait_for 10 tab-title "Ticker child"
-expect "a-tab-opened-from-a-folder-joins-it" "Ticker child x $(row_x 'Ticker child'), top $x_top" indented "Ticker child" 10
+submit "$B/new-tab-opener.html" >/dev/null 2>&1; wait_for 10 tab-title "New tab opener"   # Page C's tab, in Fun
+# NB: an AX press on a target=_blank link opens nothing (reported); this needs it.
+until_ 5 "$D" "$P" tree-press page-view AXLink "Open Kilo"
+until_ 10 row_shown "Kilo page"
+expect "a-tab-opened-from-a-folder-joins-it" "Kilo page x $(row_x 'Kilo page'), top $x_top; rows: $(row_titles)" until_ 3 indented "Kilo page" 10
 quit_
 relaunch || fail "app-restarts"
 until_ 15 has_folder Fun
 expect "folders-survive-a-relaunch" "folders: '$(folders)'" both has_folder Fun has_folder Inner
-expect "tabs-stay-in-their-folders-after-a-relaunch" "Page C x $(row_x 'Page C'), top $x_top" indented "Page C" 10
+expect "tabs-stay-in-their-folders-after-a-relaunch" "New tab opener x $(row_x 'New tab opener'), top $x_top" indented "New tab opener" 10
 "$D" "$P" press clear-tabs-button >/dev/null 2>&1; sleep 1
-expect "clear-spares-tabs-in-folders" "rows: $(row_titles)" both row_shown "Page C" row_shown "Page B"
+expect "clear-spares-tabs-in-folders" "rows: $(row_titles)" both row_shown "New tab opener" row_shown "Page B"
 expect "clear-closes-tabs-outside-folders" "rows: $(row_titles)" row_hidden "Page A"
-rowact "Page C" "Pin Tab"
-expect "pinning-takes-a-tab-out-of-its-folder" "tiles: $("$D" "$P" read-all pinned-tile | paste -sd '|' -); rows: $(row_titles)" until_ 3 bash -c "'$D' $P read-all pinned-tile | grep -q -x 'Page C'"
+rowact "Kilo page" "Pin Tab"
+expect "pinning-takes-a-tab-out-of-its-folder" "tiles: $("$D" "$P" read-all pinned-tile | paste -sd '|' -); rows: $(row_titles)" until_ 3 bash -c "'$D' $P read-all pinned-tile | grep -q -x 'Kilo page'"
 "$D" "$P" press new-space-button >/dev/null 2>&1; until_ 5 has space-name-field; "$D" "$P" press space-editor-done-button >/dev/null 2>&1; sleep 0.5
 go_space Personal
 rowact "Page B" "Move to Space 2"

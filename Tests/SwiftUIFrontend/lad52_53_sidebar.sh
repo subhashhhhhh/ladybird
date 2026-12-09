@@ -218,12 +218,18 @@ later_any() { later_events "$1" "$2" "$3" | grep -q -- "$4"; }            # kind
 no_stray() { ! later_events input i v | grep -q -E '´é|eé|ée'; }
 later_events() { later_ | grep "^/event?kind=$1&id=$2&" | python3 -I -c 'import sys, urllib.parse as u; [print(u.parse_qs(l.strip().split("?", 1)[1], keep_blank_values=True).get(sys.argv[1], [""])[0]) for l in sys.stdin]' "${3:-v}"; }
 
+# Rows by their labels (a split's rows have the value "split view", which read would give instead).
+row_titles() { "$D" "$P" labels tab-row 2>/dev/null | paste -sd '|' -; }
+row_of() { "$D" "$P" labels tab-row 2>/dev/null | grep -n -x -F -- "$1" | head -1 | cut -d: -f1; }
 rowact() { "$D" "$P" nth tab-row "$(row_of "$1")" act "$2" >/dev/null 2>&1; }
 row_actions() { "$D" "$P" nth tab-row "$(row_of "$1")" actions 2>/dev/null | grep -o 'Name:[^|]*' | sed 's/^Name://; s/ *$//' | paste -sd ';' -; }
 row_value() { "$D" "$P" nth tab-row "$(row_of "$1")" attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2 }'; }
-title_count() { "$D" "$P" read-all tab-row 2>/dev/null | grep -c -x -F -- "$1"; }
-row_shown() { "$D" "$P" read-all tab-row 2>/dev/null | grep -q -x -F -- "$1"; }
+title_count() { "$D" "$P" labels tab-row 2>/dev/null | grep -c -x -F -- "$1"; }
+row_shown() { "$D" "$P" labels tab-row 2>/dev/null | grep -q -x -F -- "$1"; }
 row_hidden() { ! row_shown "$1"; }
+both_shown() { row_shown "$1" && row_shown "$2"; }
+both_true() { eval "$1" && eval "$2"; }
+not_split() { [[ "$(row_value "$1")" != "split view" ]]; }
 panes() { "$D" "$P" count split-pane 2>/dev/null || echo 0; }
 pane_titles() { "$D" "$P" read-all split-pane 2>/dev/null | paste -sd '|' -; }
 X="$WORK/inputposter"
@@ -241,7 +247,7 @@ done
 n0="$(rows)"
 rowact "Page B" "Duplicate Tab"
 expect "duplicate-adds-a-tab" "rows: $(row_titles)" until_ 5 is 2 title_count "Page B"
-expect "the-copy-is-next-to-it" "rows: $(row_titles)" bash -c "'$D' $P read-all tab-row | grep -n -x 'Page B' | cut -d: -f1 | paste -sd ' ' - | awk '{ exit !(\$2 == \$1 + 1) }'"
+expect "the-copy-is-next-to-it" "rows: $(row_titles)" bash -c "'$D' $P labels tab-row | grep -n -x 'Page B' | cut -d: -f1 | paste -sd ' ' - | awk '{ exit !(\$2 == \$1 + 1) }'"
 expect "one-more-row" "rows: $(row_titles), was $n0" is $((n0 + 1)) rows
 # Copy Link writes the user's clipboard, so only with FOCUS_OK=1 (the user away); the clipboard is put back after.
 if [[ "${FOCUS_OK:-}" == 1 ]]; then
@@ -301,15 +307,19 @@ rowact "Golf page" "Open in Split View"; sleep 1
 expect "three-panes-at-most" "panes: $(panes) '$(pane_titles)'; Golf actions: $(row_actions 'Golf page')" bash -c "[[ \$('$D' $P count split-pane) -le 3 ]]"
 "$D" "$P" nth tab-row "$(row_of 'Echo page')" press >/dev/null 2>&1; sleep 0.5
 rowact "Delta page" "Remove from Split View"
+# The removed tab is then the one shown (alone); the split's panes show again with one of its tabs selected.
+expect "the-removed-tab-is-shown-alone" "panes: $(panes); selected row $(sel), Delta row $(row_of 'Delta page')" until_ 3 is 0 panes
+"$D" "$P" nth tab-row "$(row_of 'Echo page')" press >/dev/null 2>&1
 expect "removing-a-tab-leaves-two" "panes: $(panes) '$(pane_titles)'" until_ 5 is 2 panes
-expect "the-removed-tab-is-a-plain-row" "Delta value '$(row_value 'Delta page')'" until_ 3 bash -c "[[ \$('$D' $P nth tab-row \$(\"$D\" $P read-all tab-row | grep -n -x 'Delta page' | cut -d: -f1) attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2 }') != 'split view' ]]"
+expect "the-removed-tab-is-a-plain-row" "Delta value '$(row_value 'Delta page')'" until_ 3 not_split "Delta page"
 "$D" "$P" nth tab-row "$(row_of 'Echo page')" press >/dev/null 2>&1; sleep 0.5
 rowact "Fox page" "Remove from Split View"
-expect "a-split-of-one-ends" "panes: $(panes) '$(pane_titles)'" until_ 5 is 0 panes
+"$D" "$P" nth tab-row "$(row_of 'Echo page')" press >/dev/null 2>&1
+expect "a-split-of-one-ends" "panes: $(panes) '$(pane_titles)'; Echo value '$(row_value 'Echo page')'" until_ 5 both_true "is 0 panes" "not_split 'Echo page'"
 rowact "Echo page" "Open in Split View"; until_ 5 is 2 panes
 rowact "Echo page" "Close Split View"
 expect "close-split-view-ends-it" "panes: $(panes)" until_ 5 is 0 panes
-expect "its-tabs-stay-open" "rows: $(row_titles)" bash -c "'$D' $P read-all tab-row | grep -q -x 'Echo page' && '$D' $P read-all tab-row | grep -q -x 'Fox page'"
+expect "its-tabs-stay-open" "rows: $(row_titles)" both_shown "Echo page" "Fox page"
 expect "never-crashes" "pid $P gone" kill -0 "$P"
 quit_
 

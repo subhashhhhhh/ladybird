@@ -331,6 +331,8 @@ PAGES = {
                                "addEventListener('pagehide', () => navigator.sendBeacon('/event?kind=pagehide'));</script>"),
     # A button over the whole page that opens /paint.html in a popup 420x320 at 200,150 (paint.html reports its size
     # and position), and a link to /b.html with target=_blank.
+    # A link that opens /w/kilo.html in a new tab (a tab opened from this one).
+    "/new-tab-opener.html": page("New tab opener", "<a href=/w/kilo.html target=_blank style='font-size:40px'>Open Kilo</a>"),
     "/popup-opener.html": page("Opener", "<button id=open style='position:fixed;left:0;top:0;width:100%;height:50%' "
                                "onclick=\"fetch('/event?kind=popup&ok=' + !!window.open('/paint.html', 'pop', 'popup,width=420,height=320,left=200,top=150'))\">open</button>"
                                "<a id=blank href=/b.html target=_blank style='position:fixed;left:0;top:60%;font-size:40px'>blank</a>"),
