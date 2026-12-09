@@ -86,8 +86,11 @@ extension WindowModel {
     // The active Space's list as rows: each folder where its first tab is, then its tabs and folders, and the empty
     // ones at the end of what holds them. With all, the tabs of hidden folders too; otherwise, of those only the tab the
     // window shows.
-    func sidebarItems(all: Bool = false) -> [SidebarListItem] {
-        let spaceFolders = folders(inSpace: activeSpaceID)
+    // NB: Of another Space too, as its list slides in beside the shown one while the user swipes to it (LAD-62).
+    func sidebarItems(all: Bool = false, space spaceID: String? = nil) -> [SidebarListItem] {
+        let space = spaceID ?? activeSpaceID
+        let listTabs = tabs(inSpace: space)
+        let spaceFolders = folders(inSpace: space)
         var children: [String: [SidebarListItem]] = [:]
         var placed = Set<String>()
         let root = ""

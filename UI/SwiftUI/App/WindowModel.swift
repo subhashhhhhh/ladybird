@@ -8,6 +8,7 @@ import AppKit
 import UniformTypeIdentifiers
 import LadybirdBridge
 import Observation
+import SwiftUI
 
 // One browser window's tabs, in the order the sidebar lists them, and which of them the window shows.
 @Observable
@@ -639,6 +640,90 @@ final class WindowModel {
     }
 
     // ⌘⌥→ and ⌘⌥←, and a swipe on the sidebar. It stops at the first and the last, as pages swiped do.
+    // MARK: Swiping between Spaces (LAD-62)
+
+    // How far the fingers have swiped over the sidebar, in sidebar widths: to the right brings in the Space before,
+    // to the left the one after. The shown list moves half as far, as in Zen, and the next one comes in beside it.
+    var spaceSwipeAmount: Double = 0
+    // The Space that was left, while the list of the Space swiped to settles in its place.
+    private(set) var spaceSwipeSettlingFromID: String?
+
+    // How far a swipe must go, or how fast, to move to the next Space; and how far past the last one to add a Space.
+    static let spaceSwipeCommitAmount = 0.25
+    static let spaceAddSwipeAmount = 0.8
+
+    // The Space a swipe brings in: the one before, wrapping around from the first, or the one after. Past the last
+    // there is none, and the swipe adds one.
+    func spaceForSwipe(amount: Double) -> Space? {
+        guard !isPrivate, amount != 0, let index = spaces.firstIndex(where: { $0.id == activeSpaceID }) else { return nil }
+        if amount > 0 {
+            guard spaces.count > 1 else { return nil }
+            return spaces[(index - 1 + spaces.count) % spaces.count]
+        }
+        return index + 1 < spaces.count ? spaces[index + 1] : nil
+    }
+
+    // The Space beside the shown one during a swipe, or as it settles.
+    var spaceSwipeNeighbour: Space? {
+        if let spaceSwipeSettlingFromID {
+            return spaces.first { $0.id == spaceSwipeSettlingFromID }
+        }
+        return spaceForSwipe(amount: spaceSwipeAmount)
+    }
+
+    // Whether the swipe goes past the last Space, to add one.
+    var spaceSwipeAddsSpace: Bool {
+        !isPrivate && spaceSwipeSettlingFromID == nil && spaceSwipeAmount < 0 && spaceForSwipe(amount: spaceSwipeAmount) == nil
+    }
+
+    // How far a swipe that adds a Space has gone: 1 is far enough. Beyond it the swipe is held back, as by a band.
+    var spaceAddSwipeProgress: Double {
+        guard spaceSwipeAddsSpace else { return 0 }
+        let progress = -spaceSwipeAmount / Self.spaceAddSwipeAmount
+        guard progress > 1 else { return progress }
+        return 1 + 0.2 * (1 - exp(-(progress - 1) * 0.08 / 0.2))
+    }
+
+    func beginSpaceSwipe() {
+        spaceSwipeSettlingFromID = nil
+        spaceSwipeAmount = 0
+    }
+
+    // The fingers let go, at a speed in sidebar widths a second: on to the next Space, or back.
+    func endSpaceSwipe(velocity: Double) {
+        let amount = spaceSwipeAmount
+        let settle = Animation.spring(duration: 0.25, bounce: 0)
+        if spaceSwipeAddsSpace {
+            let adds = spaceAddSwipeProgress >= 1
+            BrowserController.log("Space swipe ends past the last: \(adds ? "adds a Space" : "back")")
+            withAnimation(settle) { spaceSwipeAmount = 0 }
+            if adds {
+                addSpace()
+            }
+            return
+        }
+        // NB: A flick counts as much as a tenth of a second's travel at that speed, toward the swipe's own side.
+        let flick = amount == 0 ? 0 : max(0, velocity * (amount < 0 ? -1 : 1)) * 0.1
+        guard let target = spaceForSwipe(amount: amount), abs(amount) + 0.5 * flick >= Self.spaceSwipeCommitAmount else {
+            BrowserController.log("Space swipe ends: back, at \(String(format: "%.2f", amount))")
+            withAnimation(settle) { spaceSwipeAmount = 0 }
+            return
+        }
+        BrowserController.log("Space swipe ends: to \(target.name), at \(String(format: "%.2f", amount)), speed \(String(format: "%.2f", velocity))")
+        // NB: The Space swiped to is shown at once, with its list where it was beside the other, and the list of the
+        //     one left beside it on the other side; both then settle.
+        let left = activeSpaceID
+        switchToSpace(target.id, composingIfEmpty: false)
+        spaceSwipeSettlingFromID = left
+        spaceSwipeAmount = amount + (amount < 0 ? 2 : -2)
+        withAnimation(settle) {
+            spaceSwipeAmount = 0
+        } completion: { [weak self] in
+            guard let self, self.spaceSwipeAmount == 0 else { return }
+            self.spaceSwipeSettlingFromID = nil
+        }
+    }
+
     func switchToAdjacentSpace(by offset: Int) {
         guard let index = spaces.firstIndex(where: { $0.id == activeSpaceID }) else { return }
         let next = index + offset

@@ -98,7 +98,7 @@ struct BrowserWindowView: View {
         }
         // NB: A private window is purple, so it can't be taken for a normal one. A Space colours the window with its
         //     theme, and switching Spaces animates from one to the other.
-        .background { ThemeBackground(theme: window.shownTheme) }
+        .background { SwipingThemeBackground(window: window) }
         .animation(.easeInOut(duration: 0.2), value: window.activeSpaceID)
         .ignoresSafeArea()
         // The title bar is hidden, but the Window menu, Mission Control and the Dock still show the window's title.
@@ -652,7 +652,7 @@ private struct CompactSidebar: View {
             SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
                 .frame(width: 240)
                 .frame(maxHeight: .infinity)
-                .background { ThemeBackground(theme: window.shownTheme) }
+                .background { SwipingThemeBackground(window: window) }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .shadow(color: .black.opacity(0.3), radius: 12, x: onRight ? -2 : 2)
                 .padding(6)
@@ -900,10 +900,7 @@ private struct SidebarView: View {
             }
         }
         .padding(.horizontal, 10)
-        .background(SidebarSwipeView { offset in
-            guard !window.isPrivate else { return }
-            window.switchToAdjacentSpace(by: offset)
-        })
+        .background(SidebarSwipeView(window: window))
     }
 
     private func setAddress(_ text: String) {
@@ -1029,7 +1026,7 @@ private struct TabListView: View {
             .frame(height: 30)
             .accessibilityIdentifier("new-tab-button")
 
-            SidebarTabList(window: window)
+            SwipingTabList(window: window)
         }
         .frame(maxHeight: .infinity, alignment: .top)
     }
@@ -1040,13 +1037,15 @@ private struct TabListView: View {
 //     elements, without a label or actions, for all but one of those rows.
 private struct SidebarTabList: View {
     let window: WindowModel
+    // Another Space's list, shown beside the shown one while the user swipes to it (LAD-62): not for use.
+    var spaceID: String? = nil
     // The place a drag over the list would drop at, as a row index, while one is over it.
     @State private var dropIndex: Int?
 
     static let rowHeight: CGFloat = 32
 
     var body: some View {
-        let items = window.sidebarItems()
+        let items = window.sidebarItems(space: spaceID)
         ScrollViewReader { proxy in
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
@@ -1680,25 +1679,35 @@ private struct SpaceEditor: View {
     }
 }
 
-// A sideways two-finger swipe over the sidebar goes to the next or the previous Space, once per swipe.
+// A sideways two-finger swipe over the sidebar moves between Spaces as Zen's does (LAD-62): the lists follow the
+// fingers, the next Space's comes in beside the shown one, and letting go goes on to it or back. Past the last Space,
+// the swipe offers to add one.
 private struct SidebarSwipeView: NSViewRepresentable {
-    let onSwipe: (Int) -> Void
+    let window: WindowModel
 
     func makeNSView(context: Context) -> SwipeView {
         let view = SwipeView()
-        view.onSwipe = onSwipe
+        view.window_ = window
         return view
     }
 
     func updateNSView(_ view: SwipeView, context: Context) {
-        view.onSwipe = onSwipe
+        view.window_ = window
     }
 
     final class SwipeView: NSView {
-        var onSwipe: ((Int) -> Void)?
+        weak var window_: WindowModel?
         private var monitor: Any?
+        // The swipe as the fingers go: whether it is a sideways one (decided as they first move), where it is, and the
+        // recent steps, for its speed.
+        private var direction: Direction = .undecided
         private var travel: CGFloat = 0
-        private var hasSwiped = false
+        private var steps: [(time: TimeInterval, delta: CGFloat)] = []
+        private var wasReadyToAdd = false
+
+        private enum Direction {
+            case undecided, sideways, other
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
@@ -1708,33 +1717,154 @@ private struct SidebarSwipeView: NSViewRepresentable {
             }
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                MainActor.assumeIsolated { self?.handle(event) }
-                return event
+                nonisolated(unsafe) let event = event
+                let taken = MainActor.assumeIsolated { self?.handle(event) ?? false }
+                return taken ? nil : event
             }
         }
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-        private func handle(_ event: NSEvent) {
-            guard event.window === window, event.hasPreciseScrollingDeltas else { return }
-            let point = convert(event.locationInWindow, from: nil)
-            if event.phase == .began {
+        // True when the sidebar takes the event for the swipe.
+        private func handle(_ event: NSEvent) -> Bool {
+            guard let model = window_, !model.isPrivate, event.window === window, event.hasPreciseScrollingDeltas,
+                event.momentumPhase.isEmpty else { return false }
+            let width = max(bounds.width, 1)
+            switch event.phase {
+            case .began:
+                let point = convert(event.locationInWindow, from: nil)
+                direction = bounds.contains(point) ? .undecided : .other
                 travel = 0
-                hasSwiped = false
-            }
-            guard bounds.contains(point) || event.phase != .began else { return }
-            if event.phase == .changed, !hasSwiped, abs(event.scrollingDeltaX) > abs(event.scrollingDeltaY) {
-                travel += event.scrollingDeltaX
-                if abs(travel) > 60 {
-                    hasSwiped = true
-                    // NB: Fingers moving left bring in the Space on the right, as pages swiped.
-                    onSwipe?(travel < 0 ? 1 : -1)
+                steps = []
+                wasReadyToAdd = false
+                return false
+            case .changed:
+                if direction == .undecided {
+                    let dx = abs(event.scrollingDeltaX), dy = abs(event.scrollingDeltaY)
+                    guard dx + dy >= 3 else { return false }
+                    direction = dx > dy ? .sideways : .other
+                    if direction == .sideways {
+                        model.beginSpaceSwipe()
+                    }
                 }
-            }
-            if event.phase == .ended || event.phase == .cancelled {
-                travel = 0
+                guard direction == .sideways else { return false }
+                travel += event.scrollingDeltaX
+                steps.append((event.timestamp, event.scrollingDeltaX))
+                steps.removeAll { event.timestamp - $0.time > 0.1 }
+                model.spaceSwipeAmount = Double(travel / width)
+                let ready = model.spaceAddSwipeProgress >= 1
+                if ready != wasReadyToAdd {
+                    wasReadyToAdd = ready
+                    NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
+                }
+                return true
+            case .ended, .cancelled:
+                guard direction == .sideways else {
+                    direction = .undecided
+                    return false
+                }
+                direction = .undecided
+                let span = max((steps.last?.time ?? 0) - (steps.first?.time ?? 0), 0.016)
+                let velocity = Double(steps.reduce(0) { $0 + $1.delta } / width) / span
+                model.endSpaceSwipe(velocity: event.phase == .cancelled ? 0 : velocity)
+                return true
+            default:
+                return direction == .sideways
             }
         }
+    }
+}
+
+// The shown Space's theme, and while the user swipes, the next one's over it, more of it the further the swipe goes,
+// as Zen's crossfade (LAD-62).
+private struct SwipingThemeBackground: View {
+    let window: WindowModel
+
+    var body: some View {
+        ThemeBackground(theme: window.shownTheme)
+            .overlay {
+                if window.spaceSwipeAmount != 0, let neighbour = window.spaceSwipeNeighbour {
+                    ThemeBackground(theme: neighbour.theme)
+                        .opacity(min(abs(window.spaceSwipeAmount) / 2, 1))
+                }
+            }
+    }
+}
+
+// The shown Space's list, and while the user swipes, the next one's beside it (LAD-62).
+private struct SwipingTabList: View {
+    let window: WindowModel
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let amount = window.spaceSwipeAmount
+            let addProgress = window.spaceAddSwipeProgress
+            ZStack(alignment: .top) {
+                SidebarTabList(window: window)
+                    .offset(x: window.spaceSwipeAddsSpace ? -addProgress * 0.125 * width : amount * 0.5 * width)
+                if amount != 0, let neighbour = window.spaceSwipeNeighbour {
+                    SidebarTabList(window: window, spaceID: neighbour.id)
+                        .offset(x: amount * 0.5 * width + (amount < 0 ? width : -width))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(width: width, height: proxy.size.height, alignment: .top)
+            .clipped()
+            .overlay(alignment: .trailing) {
+                if window.spaceSwipeAddsSpace, addProgress > 0 {
+                    AddSpaceSwipeBadge(progress: addProgress, theme: window.shownTheme)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+    }
+}
+
+// Past the last Space, a glow grows at the sidebar's edge with a round "+", whose ring fills as the swipe goes on;
+// full, it is ready to add a Space (as Zen's, LAD-62).
+private struct AddSpaceSwipeBadge: View {
+    let progress: Double
+    let theme: SpaceTheme
+
+    private var entry: Double { min(progress / 0.75, 1) }
+    private var isReady: Bool { progress >= 1 }
+    // easeInOutSine
+    private var ring: Double { -(cos(.pi * min(progress, 1)) - 1) / 2 }
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            // NB: The glow, anchored past the edge and stretched along it.
+            RadialGradient(colors: [theme.color.opacity(0.7), theme.color.opacity(0)], center: .center, startRadius: 0, endRadius: 30)
+                .frame(width: 200, height: 200)
+                .scaleEffect(x: entry, y: 3, anchor: .trailing)
+                .offset(x: 50)
+                .opacity(entry)
+            ZStack {
+                Circle()
+                    .fill(theme.color)
+                    .overlay(Circle().fill(.white.opacity(0.15)))
+                    .shadow(color: .black.opacity(0.2), radius: 4, y: 1)
+                Circle()
+                    .trim(from: 0, to: ring)
+                    .stroke(.white, style: StrokeStyle(lineWidth: isReady ? 15 : 2.4, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                    .padding(isReady ? 7.5 : 1.2)
+                    .clipShape(Circle())
+                Image(systemName: "plus")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(isReady ? theme.color : .white)
+            }
+            .frame(width: 30, height: 30)
+            .scaleEffect(isReady ? 1.15 : 1)
+            .animation(.easeInOut(duration: 0.2), value: isReady)
+            .padding(.trailing, 10)
+            .offset(x: (1 - entry) * 55)
+            .opacity(entry)
+        }
+        .frame(width: 100)
+        .accessibilityHidden(true)
     }
 }
 
