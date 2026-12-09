@@ -250,6 +250,9 @@ struct BrowserWindowView: View {
         if !plan.isEmpty {
             // NB: The Welcome page the Hub puts first until the first run is complete is among the restored tabs already.
             let givenURLs = !window.isPrivate && LBHub.initialURLsWereGiven ? urls.filter { $0.absoluteString != "about:welcome" } : []
+            if window.isPrivate {
+                BrowserController.shared.launchFrontWindow = window
+            }
             BrowserController.shared.restore(plan, into: window.isPrivate ? nil : window, urls: givenURLs)
             if !window.isPrivate {
                 return
@@ -264,6 +267,7 @@ struct BrowserWindowView: View {
         for (index, url) in urls.enumerated() {
             window.openNewTab(url: url, activate: index == shown)
         }
+        BrowserController.log("first window: has \(window.tabs.count) tabs, shows one \(window.selectedTab != nil), has an NSWindow \(window.nsWindow != nil)")
         if urls.isEmpty {
             window.composeNewTab()
         }

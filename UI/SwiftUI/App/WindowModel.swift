@@ -1653,6 +1653,9 @@ final class BrowserController: NSObject, LBTabOpener {
 
     // The windows the last run left open, the frontmost last, which opens last and so stays in front. The first goes in
     // the window that is open. The URLs the launch was given open at the end of the frontmost one, which shows the first.
+    // The private window a launch asked for, which stays in front of the session's windows that open after it.
+    weak var launchFrontWindow: WindowModel?
+
     func restore(_ plan: [LBSessionWindow], into first: WindowModel?, urls: [URL]) {
         let openURLs: (WindowModel) -> Void = { window in
             for (index, url) in urls.enumerated() {
@@ -1661,10 +1664,18 @@ final class BrowserController: NSObject, LBTabOpener {
         }
         for (index, saved) in plan.enumerated() {
             let isFrontmost = index == plan.count - 1
-            let setUp: (WindowModel) -> Void = { window in
+            let setUp: (WindowModel) -> Void = { [weak self] window in
                 window.restore(saved)
                 if isFrontmost {
                     openURLs(window)
+                    // NB: A private window the launch asked for opened first; the session's windows go behind it.
+                    if let front = self?.launchFrontWindow {
+                        self?.launchFrontWindow = nil
+                        DispatchQueue.main.async {
+                            front.nsWindow?.makeKeyAndOrderFront(nil)
+                            Self.log("launch window in front: private \(front.isPrivate), tabs \(front.tabs.count), key \(front.nsWindow?.isKeyWindow ?? false)")
+                        }
+                    }
                 }
             }
             if index == 0, let first {
