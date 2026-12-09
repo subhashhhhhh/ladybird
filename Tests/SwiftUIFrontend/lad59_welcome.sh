@@ -270,6 +270,11 @@ state() { echo "at '$(wv)' title '$(wtitle)' primary '$(primary)' quiet '$(quiet
 picked() { [[ "$(ax_value "$1")" == selected ]]; }
 choose_w() { "$D" "$P" press "$1" >/dev/null 2>&1; until_ 3 picked "$1"; }
 wjson() { cat "$PROFILE/Welcome.json" 2>/dev/null; }
+# finished: Welcome.json has its "finished" key with an ISO date (a file holding only "broughtIn" isn't finished).
+finished() { python3 -I -c 'import json, re, sys; d = json.load(open(sys.argv[1])); sys.exit(0 if re.match(r"\d{4}-\d\d-\d\dT", str(d.get("finished", ""))) else 1)' "$PROFILE/Welcome.json" 2>/dev/null; }
+brought_in() { python3 -I -c 'import json, sys; print(len(json.load(open(sys.argv[1])).get("broughtIn", [])))' "$PROFILE/Welcome.json" 2>/dev/null || echo 0; }
+# The theme names in Sidebar.json, lowercased (presets are stored as their lowercased names).
+themes() { sidebar_json | tr 'A-Z' 'a-z'; }
 sidebar_json() { find "$PROFILE" -name Sidebar.json 2>/dev/null | head -1 | xargs cat 2>/dev/null; }
 # launch_w <profile> [args...]: starts on that profile with an empty import home unless one is given; waits for the
 # welcome or the window.
@@ -320,7 +325,13 @@ choose_w welcome-sidebar-right
 expect "picking-the-right-sidebar" "left $(ax_value welcome-sidebar-left), right $(ax_value welcome-sidebar-right)" bash -c "[[ \$0 != selected && \$1 == selected ]]" "$(ax_value welcome-sidebar-left)" "$(ax_value welcome-sidebar-right)"
 choose_w welcome-page-edge
 expect "picking-edge-to-edge" "card $(ax_value welcome-page-card), edge $(ax_value welcome-page-edge)" bash -c "[[ \$0 != selected && \$1 == selected ]]" "$(ax_value welcome-page-card)" "$(ax_value welcome-page-edge)"
-COLOR=Ocean; has welcome-space-color-$COLOR || COLOR=Forest
+COLOR=""
+for c in Ocean Forest $("$D" "$P" dump 2>/dev/null | grep -o 'welcome-space-color-[A-Za-z]*' | sort -u | sed 's/welcome-space-color-//'); do
+    lc="$(tr 'A-Z' 'a-z' <<<"$c")"
+    has "welcome-space-color-$c" && ! grep -q "\"$lc\"" <<<"$(themes)" && { COLOR="$c"; break; }
+done
+LCOLOR="$(tr 'A-Z' 'a-z' <<<"$COLOR")"
+expect "a-colour-the-space-doesnt-have-yet" "colours: $("$D" "$P" dump 2>/dev/null | grep -o 'welcome-space-color-[A-Za-z]*' | sort -u | paste -sd ' ' -); themes: $(themes | head -c 200)" test -n "$COLOR"
 choose_w welcome-space-color-$COLOR
 expect "picking-a-colour" "$COLOR: $(ax_value welcome-space-color-$COLOR)" picked welcome-space-color-$COLOR
 others="$("$D" "$P" dump 2>/dev/null | grep -o 'welcome-space-color-[A-Za-z]*' | sort -u | while read -r c; do [[ "$c" != "welcome-space-color-$COLOR" && "$(ax_value "$c")" == selected ]] && echo "$c"; done | paste -sd ' ' -)"
@@ -328,7 +339,7 @@ ncolors="$("$D" "$P" dump 2>/dev/null | grep -o 'welcome-space-color-[A-Za-z]*' 
 expect "several-colours-to-pick-from" "colours: $ncolors" test "$ncolors" -ge 3
 expect "one-colour-at-a-time" "also selected: $others" test -z "$others"
 expect "choices-are-held-not-written" "side '$(pref LadybirdSidebarOnRight)', edge '$(pref LadybirdPageEdgeToEdge)', Welcome.json '$(wjson)'" bash -c "[[ -z \$0 && -z \$1 && ! -e '$PROFILE/Welcome.json' ]]" "$(pref LadybirdSidebarOnRight)" "$(pref LadybirdPageEdgeToEdge)"
-expect "the-spaces-colour-isnt-written-yet" "Sidebar.json has $COLOR" bash -c "! grep -q '$COLOR' <<<\"\$0\"" "$(sidebar_json)"
+expect "the-spaces-colour-isnt-written-yet" "Sidebar.json has $LCOLOR" bash -c "! grep -q '\"$LCOLOR\"' <<<\"\$0\"" "$(themes)"
 go primary
 if [[ "$(wv)" == links:* ]]; then
     expect "links-buttons" "$(state)" bash -c "[[ \$0 == 'Make Default' && \$1 == 'Not Now' ]]" "$(primary)" "$(quiet)"
@@ -350,10 +361,10 @@ while [[ "$(wv)" != finish:0 ]]; do go primary || break; done
 go primary
 expect "start-browsing-ends-it" "$(state)" gone_w 5
 expect "and-the-bar-opens" "no command-bar" until_ 5 bar_open
-expect "welcome-json-is-written" "Welcome.json: $(wjson)" bash -c "grep -q -E '\"finished\" *: *\"[0-9]{4}-[0-9]{2}-[0-9]{2}T' '$PROFILE/Welcome.json'"
+expect "welcome-json-is-written" "Welcome.json: $(wjson)" finished
 expect "the-sidebar-side-is-written" "LadybirdSidebarOnRight '$(pref LadybirdSidebarOnRight)'" is 1 pref LadybirdSidebarOnRight
 expect "edge-to-edge-is-written" "LadybirdPageEdgeToEdge '$(pref LadybirdPageEdgeToEdge)'" is 1 pref LadybirdPageEdgeToEdge
-expect "the-spaces-colour-is-written" "Sidebar.json: $(sidebar_json | head -c 300)" until_ 5 bash -c "find '$PROFILE' -name Sidebar.json | xargs grep -q '$COLOR'"
+expect "the-spaces-colour-is-written" "Sidebar.json: $(sidebar_json | head -c 300)" until_ 5 bash -c "find '$PROFILE' -name Sidebar.json | xargs grep -q -i '\"$LCOLOR\"'"
 read -r wx _ ww _ <<<"$(frame_)"; read -r ax _ _ _ <<<"$(frame address-field)"
 expect "the-sidebar-is-on-the-right-now" "address field x $ax, window x $wx w $ww" test "${ax:-0}" -gt "$((wx + ww / 2))"
 expect "it-never-crashes" "pid $P gone" kill -0 "$P"
@@ -375,18 +386,18 @@ launch_w "$WORK/p-skip-first"
 until_ 20 shown
 go quiet
 expect "skip-on-the-first-screen-ends-it" "$(state)" gone_w 5
-expect "and-writes-welcome-json" "no $PROFILE/Welcome.json" test -s "$PROFILE/Welcome.json"
+expect "and-writes-welcome-json" "Welcome.json: $(wjson)" finished
 quit_
 launch_w "$WORK/p-skip-late"
 until_ 20 shown
 through_everything
 choose_w welcome-sidebar-right; choose_w welcome-page-edge
-has welcome-space-color-Forest && choose_w welcome-space-color-Forest
+SKIPCOLOR=""; for c in Forest Ocean; do lc="$(tr 'A-Z' 'a-z' <<<"$c")"; has "welcome-space-color-$c" && ! grep -q "\"$lc\"" <<<"$(themes)" && { SKIPCOLOR="$lc"; choose_w "welcome-space-color-$c"; break; }; done
 go quiet
 expect "skip-from-yours-ends-it" "$(state)" gone_w 5
-expect "skip-writes-welcome-json" "no Welcome.json" test -s "$PROFILE/Welcome.json"
+expect "skip-writes-welcome-json" "Welcome.json: $(wjson)" finished
 expect "and-applies-no-choice" "side '$(pref LadybirdSidebarOnRight)', edge '$(pref LadybirdPageEdgeToEdge)'" bash -c "[[ -z \$0 && -z \$1 ]]" "$(pref LadybirdSidebarOnRight)" "$(pref LadybirdPageEdgeToEdge)"
-expect "not-even-the-colour" "Sidebar.json: $(sidebar_json | head -c 300)" bash -c "! grep -q Forest <<<\"\$0\"" "$(sidebar_json)"
+expect "not-even-the-colour" "picked '$SKIPCOLOR'; Sidebar.json: $(sidebar_json | head -c 300)" bash -c "[[ -n \$1 ]] && ! grep -q \"\\\"\$1\\\"\" <<<\"\$0\"" "$(themes)" "$SKIPCOLOR"
 read -r wx _ ww _ <<<"$(frame_)"; read -r ax _ _ _ <<<"$(frame address-field)"
 expect "the-sidebar-stays-left" "address field x $ax, window x $wx w $ww" test "${ax:-99999}" -lt "$((wx + ww / 2))"
 quit_
@@ -421,6 +432,9 @@ expect "bring-in-moves-on" "$(state)" bash -c "[[ \$0 == yours:* ]]" "$(wv)"
 expect "the-import-lands-behind-it" "history $(history_count), folders '$(imported_folders)'" until_ 60 bash -c "[[ -n \$(find '$PROFILE' -name Bookmarks.json -exec grep -l 'Imported from' {} \;) ]]"
 sleep 3
 h1="$(history_count)"; f1="$(imported_folders)"
+expect "bring-in-is-recorded-at-once" "Welcome.json: $(wjson)" test "$(brought_in)" -ge 1
+expect "but-not-as-finished" "Welcome.json: $(wjson)" bash -c "! python3 -I -c 'import json, sys; sys.exit(0 if \"finished\" in json.load(open(sys.argv[1])) else 1)' '$PROFILE/Welcome.json'"
+expect "the-record-holds-only-paths" "Welcome.json: $(wjson)" bash -c "! grep -q -i -E 'https?:|bookmark|password|cookie' '$PROFILE/Welcome.json'"
 go back
 expect "back-to-bring" "$(state)" bash -c "[[ \$0 == bring:* ]]" "$(wv)"
 expect "now-it-says-continue" "$(state)" is "Continue" primary
@@ -430,8 +444,27 @@ go quiet
 expect "skip-after-bring-in-ends-it" "$(state)" gone_w 5
 sleep 2
 expect "and-keeps-the-import" "history $h1 then $(history_count), folders '$f1' then '$(imported_folders)'" bash -c "[[ \$0 == '$h1' && \$1 == '$f1' ]]" "$(history_count)" "$(imported_folders)"
-expect "skip-there-writes-welcome-json-too" "Welcome.json: $(wjson)" test -s "$PROFILE/Welcome.json"
+expect "skip-there-writes-welcome-json-too" "Welcome.json: $(wjson)" finished
+expect "keeping-what-was-brought-in" "Welcome.json: $(wjson)" test "$(brought_in)" -ge 1
 quit_
+# A replay never brings the same source in again: its counts, with Continue.
+launch_w "$WORK/p-bring" -LadybirdImportHome "$HOME_COPY" "${SECRET[@]}" -LadybirdShowWelcome YES
+until_ 20 shown; through_everything
+expect "a-replay-reaches-bring" "$(state)" bash -c "[[ \$0 == bring:* ]]" "$(wv)"
+expect "the-source-brought-in-says-continue" "$(state)" is "Continue" primary
+go primary; sleep 4
+expect "and-a-replay-imports-nothing-again" "history $h1 then $(history_count), folders '$f1' then '$(imported_folders)'" bash -c "[[ \$0 == '$h1' && \$1 == '$f1' ]]" "$(history_count)" "$(imported_folders)"
+go quiet; gone_w 5
+quit_
+launch_w "$WORK/p-bring-only" -LadybirdImportHome "$HOME_COPY" "${SECRET[@]}"
+until_ 20 shown; through_everything
+until_ 20 bash -c "! '$D' $P nth welcome-import-count 1 attrs | grep -q counting"
+go primary
+until_ 10 test "$(brought_in)" -ge 1
+quit_
+launch_w "$WORK/p-bring-only" -LadybirdImportHome "$HOME_COPY" "${SECRET[@]}"
+expect "a-record-of-bring-in-alone-isnt-finished" "Welcome.json: $(wjson); $(state)" until_ 20 shown
+go quiet; gone_w 5; quit_
 # Start Fresh brings nothing, and Finish says what came when something did.
 launch_w "$WORK/p-fresh" -LadybirdImportHome "$HOME_COPY" "${SECRET[@]}"
 until_ 20 shown; through_everything
