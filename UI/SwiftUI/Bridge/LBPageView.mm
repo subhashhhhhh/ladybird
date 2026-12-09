@@ -115,12 +115,20 @@ static constexpr CGFloat swipe_indicator_travel = 16;
 - (NSAccessibilityRole)accessibilityRole;
 @end
 
+// With -LadybirdLogWindows YES, the page's focus, pointer lock and accessibility menus, on stderr.
+static void log_windows(NSString* message)
+{
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogWindows"])
+        fprintf(stderr, "Windows: %s\n", message.UTF8String);
+}
+
 @interface LBAccessibilityElement : LadybirdAccessibilityElement
 @property (nonatomic, weak) LBPageView* pageView;
 @end
 
 @interface LBPageView (AccessibilityTextValue)
 - (void)setAccessibilityTextValue:(NSString*)value forNodeID:(int64_t)nodeID;
+- (void)showContextMenuAtScreenRect:(NSRect)screenRect;
 @end
 
 @implementation LBAccessibilityElement
@@ -147,6 +155,42 @@ static constexpr CGFloat swipe_indicator_travel = 16;
         return;
     }
     [super accessibilitySetValue:value forAttribute:attribute];
+}
+
+// The element's frame on the screen, in AppKit's screen coordinates: the position assistive apps get is from the top of
+// the main screen.
+- (NSRect)screenFrame
+{
+    // NB: The element answers through the attribute methods, as the Qt frontend's does.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    id position = [self accessibilityAttributeValue:NSAccessibilityPositionAttribute];
+    id size = [self accessibilityAttributeValue:NSAccessibilitySizeAttribute];
+#pragma clang diagnostic pop
+    if (![position isKindOfClass:NSValue.class] || ![size isKindOfClass:NSValue.class])
+        return NSZeroRect;
+    auto top_left = [position pointValue];
+    auto extent = [size sizeValue];
+    auto main_height = NSScreen.screens.firstObject.frame.size.height;
+    return NSMakeRect(top_left.x, main_height - top_left.y - extent.height, extent.width, extent.height);
+}
+
+// Show Menu (VoiceOver's VO-⇧-M): the element's context menu, as a right-click at its middle would open it.
+- (NSArray*)accessibilityActionNames
+{
+    NSArray* actions = [super accessibilityActionNames];
+    if (NSIsEmptyRect([self screenFrame]))
+        return actions;
+    return [actions arrayByAddingObject:NSAccessibilityShowMenuAction];
+}
+
+- (void)accessibilityPerformAction:(NSString*)action
+{
+    if ([action isEqualToString:NSAccessibilityShowMenuAction]) {
+        [self.pageView showContextMenuAtScreenRect:[self screenFrame]];
+        return;
+    }
+    [super accessibilityPerformAction:action];
 }
 
 @end
@@ -354,6 +398,28 @@ static constexpr CGFloat swipe_indicator_travel = 16;
 {
     if (auto* view = _tab.engineView)
         view->set_accessibility_text_value(nodeID, WebView::ns_string_to_string(value));
+}
+
+// NB: The engine opens a context menu for a press of the secondary button, so the right-click is sent as the mouse
+//     would send it, down and up, at the middle of the part of the element in view. The menu then runs as for the mouse.
+- (void)showContextMenuAtScreenRect:(NSRect)screenRect
+{
+    if (!self.window || !_tab.engineView)
+        return;
+    auto window_rect = [self.window convertRectFromScreen:screenRect];
+    auto view_rect = NSIntersectionRect([self convertRect:window_rect fromView:nil], self.bounds);
+    if (NSIsEmptyRect(view_rect))
+        return;
+    auto location = [self convertPoint:NSMakePoint(NSMidX(view_rect), NSMidY(view_rect)) toView:nil];
+    log_windows([NSString stringWithFormat:@"accessibility Show Menu at %.0f,%.0f of the page", NSMidX(view_rect), NSMidY(view_rect)]);
+    for (NSEventType type : { NSEventTypeRightMouseDown, NSEventTypeRightMouseUp }) {
+        auto* event = [NSEvent mouseEventWithType:type location:location modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                                     windowNumber:self.window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:type == NSEventTypeRightMouseDown ? 1 : 0];
+        if (type == NSEventTypeRightMouseDown)
+            [self rightMouseDown:event];
+        else
+            [self rightMouseUp:event];
+    }
 }
 
 - (void)performAccessibilityAction:(NSString*)action forNodeID:(int64_t)nodeID
@@ -912,13 +978,6 @@ static constexpr CGFloat swipe_indicator_travel = 16;
 - (void)windowKeyStateDidChange:(NSNotification*)notification
 {
     [self updateSystemFocus];
-}
-
-// With -LadybirdLogWindows YES, the page's focus and pointer lock, on stderr.
-static void log_windows(NSString* message)
-{
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogWindows"])
-        fprintf(stderr, "Windows: %s\n", message.UTF8String);
 }
 
 // The page has the system's focus while this view takes the keyboard's input in the key window.
