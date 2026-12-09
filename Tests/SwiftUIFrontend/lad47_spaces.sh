@@ -286,8 +286,8 @@ expect "new-space-is-added" "spaces: $(spaces)" until_ 5 is "Personal|Space 2" s
 expect "new-space-becomes-active" "active: '$(active)'" until_ 5 is "Space 2" active
 expect "new-space-opens-the-editor" "no space-name-field" editor_open
 expect "editor-shows-the-default-name" "name field: '$(read_ space-name-field)'" is "Space 2" read_ space-name-field
-expect "editor-has-six-themes" "themes: $("$D" "$P" read-all space-theme-button | paste -sd '|' -)" \
-    is "Forest|Ocean|Sunset|Rose|Slate|Sand" bash -c "'$D' $P read-all space-theme-button | paste -sd '|' -"
+expect "editor-has-the-preset-themes" "themes: $("$D" "$P" read-all space-theme-button | paste -sd '|' -)" \
+    is "Forest|Ocean|Sunset|Rose|Slate|Sand|Lagoon|Ember|Moss|Dusk" bash -c "'$D' $P read-all space-theme-button | paste -sd '|' -"
 expect "new-space-takes-the-next-theme" "theme: '$(theme)'" is "Ocean" theme
 "$D" "$P" press space-editor-cancel-button >/dev/null 2>&1
 expect "cancel-closes-the-editor" "editor still open" editor_closed
