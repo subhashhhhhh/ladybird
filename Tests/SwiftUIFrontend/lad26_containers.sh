@@ -31,7 +31,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad26-tests.XXXXXX")"
 crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 PROFILE="$WORK/profile"
-DEFAULTS_DOMAIN="org.spinne.Spinne"
+DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
 defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
 
 PASSED=0
@@ -217,10 +217,10 @@ later_any() { later_events "$1" "$2" "$3" | grep -q -- "$4"; }            # kind
 no_stray() { ! later_events input i v | grep -q -E '´é|eé|ée'; }
 later_events() { later_ | grep "^/event?kind=$1&id=$2&" | python3 -I -c 'import sys, urllib.parse as u; [print(u.parse_qs(l.strip().split("?", 1)[1], keep_blank_values=True).get(sys.argv[1], [""])[0]) for l in sys.stdin]' "${3:-v}"; }
 
-spaces() { "$D" "$P" read-all space-button 2>/dev/null | paste -sd '|' -; }
+spaces() { "$D" "$P" labels space-button 2>/dev/null | paste -sd '|' -; }  # labels: a separate Space's value is "separate"
 space_count() { "$D" "$P" count space-button 2>/dev/null; }
-space_of() { "$D" "$P" read-all space-button 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1; }
-active() { local i; i="$("$D" "$P" selected space-button 2>/dev/null)"; [[ -n "$i" ]] && "$D" "$P" nth space-button "$i" read 2>/dev/null; }
+space_of() { "$D" "$P" labels space-button 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1; }
+active() { local i; i="$("$D" "$P" selected space-button 2>/dev/null)"; [[ -n "$i" ]] && "$D" "$P" labels space-button 2>/dev/null | sed -n "${i}p"; }
 go_space() { "$D" "$P" nth space-button "$(space_of "$1")" press >/dev/null 2>&1; until_ 5 is "$1" active; }
 space_act() { "$D" "$P" nth space-button "$(space_of "$1")" act "$2" >/dev/null 2>&1; }  # space name, action
 space_actions() { "$D" "$P" nth space-button "$(space_of "$1")" actions 2>/dev/null | paste -sd ';' -; }

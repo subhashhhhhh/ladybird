@@ -34,7 +34,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad45-tests.XXXXXX")"
 crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 PROFILE="$WORK/profile"
-DEFAULTS_DOMAIN="org.spinne.Spinne"
+DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
 defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
 
 PASSED=0

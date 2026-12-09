@@ -36,7 +36,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad47-tests.XXXXXX")"
 crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 PROFILE="$WORK/profile"
-DEFAULTS_DOMAIN="org.spinne.Spinne"
+DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
 defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
 
 PASSED=0
@@ -214,10 +214,10 @@ row_act() { "$D" "$P" nth tab-row "$(row_of "$1")" act "$2" >/dev/null 2>&1; }  
 row_actions() { "$D" "$P" nth tab-row "$(row_of "$1")" actions 2>/dev/null | paste -sd ';' -; }
 show_row() { "$D" "$P" nth tab-row "$(row_of "$1")" press >/dev/null 2>&1; }
 # Spaces.
-spaces() { "$D" "$P" read-all space-button 2>/dev/null | paste -sd '|' -; }
+spaces() { "$D" "$P" labels space-button 2>/dev/null | paste -sd '|' -; }  # labels: a separate Space's value is "separate"
 space_count() { "$D" "$P" count space-button 2>/dev/null; }
-space_of() { "$D" "$P" read-all space-button 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1; }
-active() { local i; i="$("$D" "$P" selected space-button 2>/dev/null)"; [[ -n "$i" ]] && "$D" "$P" nth space-button "$i" read 2>/dev/null; }
+space_of() { "$D" "$P" labels space-button 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1; }
+active() { local i; i="$("$D" "$P" selected space-button 2>/dev/null)"; [[ -n "$i" ]] && "$D" "$P" labels space-button 2>/dev/null | sed -n "${i}p"; }
 go_space() { "$D" "$P" nth space-button "$(space_of "$1")" press >/dev/null 2>&1; until_ 5 is "$1" active; }
 space_act() { "$D" "$P" nth space-button "$(space_of "$1")" act "$2" >/dev/null 2>&1; }  # space name, action
 space_actions() { "$D" "$P" nth space-button "$(space_of "$1")" actions 2>/dev/null | paste -sd ';' -; }

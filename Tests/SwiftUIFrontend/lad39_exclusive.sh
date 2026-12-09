@@ -36,7 +36,7 @@ CRASH_REPORTS_BEFORE="$(crash_reports)"
 PROFILE="$WORK/profile"
 export LAD_MEDIA_DIR="$WORK/media"; mkdir -p "$LAD_MEDIA_DIR"
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i testsrc=size=320x180:rate=30 -t 5 -c:v libvpx-vp9 -b:v 200k "$LAD_MEDIA_DIR/v.webm" 2>/dev/null
-DEFAULTS_DOMAIN="org.spinne.Spinne"
+DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
 defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
 
 PASSED=0

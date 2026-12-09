@@ -49,7 +49,7 @@ section() { printf '\n== %s\n' "$1"; }
 
 STARTED_PIDS=""
 SERVER_PID=""
-DEFAULTS_DOMAIN="org.spinne.Spinne"
+DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
 cleanup() {
     # Leave no trace: the window size this suite set is saved in the app's defaults.
     [[ -s "$WORK/defaults.plist" ]] && defaults import "$DEFAULTS_DOMAIN" "$WORK/defaults.plist"

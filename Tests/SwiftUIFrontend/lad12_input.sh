@@ -27,7 +27,7 @@ fi
 APP="$BUILD_DIR/bin/Spinne.app"
 APP_EXE_PATTERN="bin/Spinne.app/Contents/MacOS/Spinne"
 HERE="$SOURCE_DIR/Tests/SwiftUIFrontend"
-DEFAULTS_DOMAIN="org.spinne.Spinne"
+DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
 
 echo "LAD-12 acceptance suite"
 echo "  build: $BUILD_DIR"

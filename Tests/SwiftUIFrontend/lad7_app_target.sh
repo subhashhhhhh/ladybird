@@ -100,7 +100,10 @@ expect "bundle-id-set" "CFBundleIdentifier is empty" test -n "$SWIFTUI_ID"
 expect "bundle-id-differs-from-qt" "both bundles use '$QT_ID'; they would share preferences and LaunchServices entries" \
     test "$SWIFTUI_ID" != "$QT_ID"
 # The browser's name is Spinne (the user's choice, 2026-12-09): its bundle, its names, and every string macOS shows.
-expect "bundle-id-is-spinne" "CFBundleIdentifier is '$(plist "$INFO" CFBundleIdentifier)'" test "$(plist "$INFO" CFBundleIdentifier)" = "org.spinne.Spinne"
+# The build is a separate app to macOS (its own settings, grants and passkeys); only the user's installed copy, made
+# by install-spinne.sh, is org.spinne.Spinne.
+expect "bundle-id-is-spinne-development" "CFBundleIdentifier is '$(plist "$INFO" CFBundleIdentifier)'" test "$(plist "$INFO" CFBundleIdentifier)" = "org.spinne.Spinne.Development"
+expect "build-passkeys-are-its-own" "LadybirdPasskeyKeychainService is '$(plist "$INFO" LadybirdPasskeyKeychainService)'" test "$(plist "$INFO" LadybirdPasskeyKeychainService)" = "Spinne Passkeys (Development)"
 expect "bundle-name-is-spinne" "CFBundleName is '$(plist "$INFO" CFBundleName)'" test "$(plist "$INFO" CFBundleName)" = "Spinne"
 expect "display-name-is-spinne" "CFBundleDisplayName is '$(plist "$INFO" CFBundleDisplayName)'" test "$(plist "$INFO" CFBundleDisplayName)" = "Spinne"
 expect "executable-is-spinne" "CFBundleExecutable is '$(plist "$INFO" CFBundleExecutable)'" test "$(plist "$INFO" CFBundleExecutable)" = "Spinne"
@@ -433,7 +436,10 @@ else
     expect "installed-signature-verifies" "$(codesign --verify --deep --strict "$INSTALLED" 2>&1 | tail -2 | tr '\n' ' ')" codesign --verify --deep --strict "$INSTALLED"
     req_build="$(codesign -dr - "$APP" 2>&1 | sed -n 's/^designated => //p')"
     req_inst="$(codesign -dr - "$INSTALLED" 2>&1 | sed -n 's/^designated => //p')"
-    expect "installed-is-the-same-app-to-macos" "build: '$req_build'; installed: '$req_inst'" test -n "$req_inst" -a "$req_inst" = "$req_build"
+    leaf() { grep -o 'certificate leaf = H"[0-9a-f]*"' <<<"$1"; }
+    expect "installed-is-org-spinne-spinne" "installed: '$req_inst'" bash -c "[[ \$0 == 'identifier \"org.spinne.Spinne\" and '* ]]" "$req_inst"
+    expect "installed-is-signed-like-the-build" "build: '$req_build'; installed: '$req_inst'" bash -c "[[ -n \$0 && \$0 == \$1 ]]" "$(leaf "$req_inst")" "$(leaf "$req_build")"
+    expect "installed-keeps-the-users-passkeys" "LadybirdPasskeyKeychainService is '$(plist "$INSTALLED/Contents/Info.plist" LadybirdPasskeyKeychainService)'" test "$(plist "$INSTALLED/Contents/Info.plist" LadybirdPasskeyKeychainService)" = "Spinne Passkeys"
     expect "installed-lib-is-a-real-folder" "$INSTALLED/Contents/lib is a symlink or missing" bash -c "test -d '$INSTALLED/Contents/lib' && test ! -L '$INSTALLED/Contents/lib'"
     : >"$WORK/installed-bad.txt"
     while IFS= read -r f; do

@@ -32,7 +32,7 @@ WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad36-tests.XXXXXX")"
 crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 PROFILE="$WORK/profile"
-DEFAULTS_DOMAIN="org.spinne.Spinne"
+DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
 defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
 
 PASSED=0
@@ -222,7 +222,8 @@ results() { grep "^/event?kind=passkey&op=$1&" "$WORK/requests.log" | sed 's/.*&
 last_result() { results "$1" | tail -1; }
 card_gone() { ! "$D" "$P" exists passkey-prompt; }
 labels_of() { "$D" "$P" labels "$1" 2>/dev/null | paste -sd '|' -; }
-keychain_items() { security find-generic-password -s "Spinne Passkeys" >/dev/null 2>&1 && echo yes || echo no; }
+# Items under the user's service and the test build's own; neither may gain one.
+keychain_items() { local s r=""; for s in "Spinne Passkeys" "Spinne Passkeys (Development)"; do security find-generic-password -s "$s" >/dev/null 2>&1 && r+="yes " || r+="no "; done; echo "$r"; }
 KEYCHAIN_BEFORE="$(keychain_items)"
 press_page() { "$D" "$P" tree-press page-view AXButton "$1" >/dev/null 2>&1; }
 
