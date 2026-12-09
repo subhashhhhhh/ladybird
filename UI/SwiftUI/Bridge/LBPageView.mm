@@ -449,8 +449,14 @@ static void log_windows(NSString* message)
     auto location = [self convertPoint:NSMakePoint(NSMidX(view_rect), NSMidY(view_rect)) toView:nil];
     // NB: A right-click brings its app and window forward before the menu opens; a menu opened in an app that isn't
     //     active stays in its loop where no assistive app sees it. So Show Menu does so too.
-    [NSApp activate];
+    // NB: The cooperative activate waits for the active app to yield, which it needn't; an assistive app's explicit
+    //     request is reason enough to take the front.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [NSApp activateIgnoringOtherApps:YES];
+#pragma clang diagnostic pop
     [self.window makeKeyAndOrderFront:nil];
+    _tab.nextMenuIsForAssistiveApp = YES;
     log_windows([NSString stringWithFormat:@"accessibility Show Menu at %.0f,%.0f of the page, app active %d, window key %d", NSMidX(view_rect), NSMidY(view_rect), NSApp.isActive, self.window.isKeyWindow]);
     for (NSEventType type : { NSEventTypeRightMouseDown, NSEventTypeRightMouseUp }) {
         auto* event = [NSEvent mouseEventWithType:type location:location modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime

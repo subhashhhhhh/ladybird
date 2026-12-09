@@ -1230,8 +1230,15 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         menu.allowsContextMenuPlugIns = NO;
         if (@available(macOS 15.2, *))
             menu.automaticallyInsertsWritingToolsItems = NO;
+        auto for_assistive_app = strong_self.nextMenuIsForAssistiveApp;
+        strong_self.nextMenuIsForAssistiveApp = NO;
         dispatch_async(dispatch_get_main_queue(), ^{
             auto logs = [NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogContextMenu"];
+            if (for_assistive_app && !NSApp.isActive) {
+                if (logs)
+                    warnln("ContextMenu: menu not shown: the app isn't active");
+                return;
+            }
             auto opened = NSProcessInfo.processInfo.systemUptime;
             if (logs)
                 warnln("ContextMenu: opens, app active {}, window key {}", NSApp.isActive, page_view.window.isKeyWindow);

@@ -669,6 +669,9 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)exitPointerLock;
 // The page view holds the pointer for the page's lock, which the page then gets.
 - (void)didCapturePointer;
+// The next context menu answers an assistive app's Show Menu, and isn't shown unless the app is active: a menu of an app
+// that isn't active runs where no assistive app sees it.
+@property (nonatomic) BOOL nextMenuIsForAssistiveApp;
 // The text selected in the page, or nil for none.
 - (void)requestSelectedText:(void (^)(NSString* _Nullable text))completion;
 // A page asks to open a link in another app, as mailto: (LAD-42), as the Qt frontend words it: the title ("Open Mail?"),
