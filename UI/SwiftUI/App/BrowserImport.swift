@@ -105,6 +105,14 @@ enum BrowserImport {
         ("Edge", "Microsoft Edge"),
         ("Vivaldi", "Vivaldi"),
         ("Chromium", "Chromium"),
+        // NB: Ardia keeps Chromium's profiles in a folder of its own data folder, named for its bundle (LAD-61).
+        ("Ardia", "com.ardia.browser/Chromium"),
+    ]
+
+    // Firefox's browsers, by where they keep their profiles: Zen is Firefox's, under its own name (LAD-61).
+    private static let firefoxBrowsers: [(name: String, path: String)] = [
+        ("Firefox", "Firefox/Profiles"),
+        ("Zen", "Zen/Profiles"),
     ]
 
     static func findSources() -> [Source] {
@@ -123,13 +131,15 @@ enum BrowserImport {
                 sources.append(Source(browser: browser.name, profile: profiles.count > 1 ? (names[profile] ?? profile) : nil, family: .chromium, directory: directory))
             }
         }
-        let firefoxProfiles = applicationSupport.appending(path: "Firefox/Profiles", directoryHint: .isDirectory)
-        if let entries = try? manager.contentsOfDirectory(atPath: firefoxProfiles.path) {
-            let profiles = entries.sorted().filter { manager.fileExists(atPath: firefoxProfiles.appending(path: "\($0)/places.sqlite").path) }
-            for profile in profiles {
-                // NB: A profile's folder is "<random>.<name>".
-                let name = profile.split(separator: ".", maxSplits: 1).last.map(String.init) ?? profile
-                sources.append(Source(browser: "Firefox", profile: profiles.count > 1 ? name : nil, family: .firefox, directory: firefoxProfiles.appending(path: profile, directoryHint: .isDirectory)))
+        for browser in firefoxBrowsers {
+            let firefoxProfiles = applicationSupport.appending(path: browser.path, directoryHint: .isDirectory)
+            if let entries = try? manager.contentsOfDirectory(atPath: firefoxProfiles.path) {
+                let profiles = entries.sorted().filter { manager.fileExists(atPath: firefoxProfiles.appending(path: "\($0)/places.sqlite").path) }
+                for profile in profiles {
+                    // NB: A profile's folder is "<random>.<name>".
+                    let name = profile.split(separator: ".", maxSplits: 1).last.map(String.init) ?? profile
+                    sources.append(Source(browser: browser.name, profile: profiles.count > 1 ? name : nil, family: .firefox, directory: firefoxProfiles.appending(path: profile, directoryHint: .isDirectory)))
+                }
             }
         }
         // NB: Safari is always offered on a Mac: whether its files can be read is only known once it is chosen.
@@ -357,6 +367,8 @@ enum BrowserImport {
         "Edge": "Microsoft Edge Safe Storage",
         "Vivaldi": "Vivaldi Safe Storage",
         "Chromium": "Chromium Safe Storage",
+        // NB: Ardia's engine is branded Chromium, and keeps its key under Chromium's name.
+        "Ardia": "Chromium Safe Storage",
     ]
 
     // What a browser holds, counted without decrypting anything and so without asking for its key (LAD-59): nil for

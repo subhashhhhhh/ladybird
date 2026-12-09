@@ -915,6 +915,7 @@ private struct BringCard: View {
         "Chrome": "com.google.Chrome", "Arc": "company.thebrowser.Browser", "Brave": "com.brave.Browser",
         "Edge": "com.microsoft.edgemac", "Vivaldi": "com.vivaldi.Vivaldi", "Firefox": "org.mozilla.firefox",
         "Safari": "com.apple.Safari", "Chromium": "org.chromium.Chromium", "Opera": "com.operasoftware.Opera",
+        "Ardia": "com.ardia.browser", "Zen": "app.zen-browser.zen",
     ]
 
     // Where the browser's app is, if it is still on this Mac.
