@@ -182,7 +182,10 @@ final class WelcomeModel {
             bringIn()
             forward()
         case .links:
+            // NB: At once, as the user pressed it: macOS asks them to confirm, which belongs with the press, not with
+            //     Start Browsing two screens later.
             wantsDefaultBrowser = true
+            Self.makeDefaultBrowser()
             forward()
         case .finish:
             finish()
@@ -236,9 +239,6 @@ final class WelcomeModel {
         let space = window.activeSpace
         if space.theme != theme {
             window.updateSpace(space.id, name: space.name, icon: space.icon, theme: theme)
-        }
-        if wantsDefaultBrowser {
-            Self.makeDefaultBrowser()
         }
         isFinishing = true
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
