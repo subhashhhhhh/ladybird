@@ -446,7 +446,7 @@ struct CommandBar: View {
     }
 
     // One list, at most 8 rows: a site to search first, as a hint; then the command named exactly or the page the
-    // omnibox completed; a tab that matches well; the search; the commands; and the rest of the tabs and pages.
+    // omnibox completed; a tab with every typed word; the search; the commands; and the rest of the tabs and pages.
     private func rankedRows(for typed: String) -> [BarRow] {
         var rows: [BarRow] = []
         if let site = SiteSearch.matching(typed) {
@@ -487,7 +487,10 @@ struct CommandBar: View {
         if let index = omnibox.firstIndex(where: { $0.suggestion?.kind == .chooseSearchEngine }) {
             chooseEngine.append(omnibox.remove(at: index))
         }
-        if let best = tabs.first, best.1 >= CommandBarRanking.wordPrefix - 0.1 {
+        // NB: A tab that holds every typed word, anywhere in its title and address, comes before the search, as the
+        //     user is more likely after the tab than a search for its name and address ("page a.html" for Page A at
+        //     /a.html). Only one matched despite a typo goes after it.
+        if let best = tabs.first, best.1 >= CommandBarRanking.contained - 0.1 {
             rows.append(best.0)
             tabs.removeFirst()
         }
