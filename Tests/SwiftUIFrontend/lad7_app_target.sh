@@ -215,7 +215,7 @@ if ditto "$APP" "$COPY" 2>/dev/null; then
     SDK_TARGET="arm64-apple-macosx$(plist "$INFO" LSMinimumSystemVersion)"
     # Link exactly what the app links: taken from CMake's own link command for ladybird_swiftui, so a new dependency of
     # the bridge does not break this probe.
-    APP_LINK_ARGS="$(ninja -C "$BUILD_DIR" -t commands ladybird_swiftui 2>/dev/null | grep -F -- '-emit-executable -o "bin/Spinne.app' | python3 -I -c "
+    APP_LINK_ARGS="$(ninja -C "$BUILD_DIR" -t commands ladybird_swiftui 2>/dev/null | grep -E -- '-emit-executable -o "?bin/Spinne\.app' | python3 -I -c "
 import sys, shlex
 cmd = sys.stdin.read().split('&&')[1]
 t = shlex.split(cmd); out = []; i = 0

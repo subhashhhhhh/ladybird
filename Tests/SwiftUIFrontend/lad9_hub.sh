@@ -219,7 +219,7 @@ if [[ -n "${HUB_PID:-}" ]]; then
     wrong_bundle=""
     for p in $(descendants "$HUB_PID"); do
         e="$(exe_of "$p")"
-        [[ "$e" == "$APP"/* ]] || wrong_bundle+="$e "
+        [[ -z "$e" || "$e" == "$APP"/* ]] || wrong_bundle+="$e "  # empty: it ended before it could be read
     done
     expect "helpers-run-from-the-swiftui-bundle" "helpers from elsewhere: $wrong_bundle" test -z "$wrong_bundle"
     # Own profile (decided 2026-12-08): never the Qt Ladybird's default profile "developer".
