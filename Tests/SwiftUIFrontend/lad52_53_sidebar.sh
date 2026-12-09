@@ -96,7 +96,7 @@ launch() {
     P=""
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-    open -n -g "$APP" --args -LadybirdShowEngineStatus YES "${LOOK_ARGS[@]}" "$@"
+    open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES "${LOOK_ARGS[@]}" "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
         [[ -n "$P" ]] && break

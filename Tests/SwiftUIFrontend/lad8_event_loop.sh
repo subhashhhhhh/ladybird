@@ -139,7 +139,7 @@ if [[ $LAUNCH == 1 ]]; then
     else
         # The engine status panel, with the heartbeat, only shows with this argument.
         # -n and a profile of its own: never the user's Spinne or its default profile.
-        open -n -g "$APP" --args -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO --profile-path "$WORK/heartbeat-profile"
+        open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO --profile-path "$WORK/heartbeat-profile"
         pid=""
         for _ in $(seq 1 45); do pid="$(pgrep -f "bin/Spinne.app/Contents/MacOS/Spinne" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
         if [[ -z "$pid" ]]; then

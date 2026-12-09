@@ -362,7 +362,7 @@ launch_check() { # label, app-path, process-pattern, bundle-id, min-width, min-h
     if [[ "$label" == qt ]]; then
         open -g "$app" 2>"$WORK/$label-open.log" || { fail "$label-launch" "$(cat "$WORK/$label-open.log")"; return; }
     else
-        open -n -g "$app" --args --profile-path "$WORK/$label-profile" 2>"$WORK/$label-open.log" || { fail "$label-launch" "$(cat "$WORK/$label-open.log")"; return; }
+        open -n -g "$app" --args -LadybirdSkipWelcome YES --profile-path "$WORK/$label-profile" 2>"$WORK/$label-open.log" || { fail "$label-launch" "$(cat "$WORK/$label-open.log")"; return; }
     fi
     pid=""
     # Fresh binaries stall ~20 s in macOS validation on first launch.
@@ -473,7 +473,7 @@ else
     # build and its helpers hold open.
     snap() { find "$USER_PROFILE" -maxdepth 2 \( -iname '*lock*' -o -iname '*.pid' \) -print0 2>/dev/null | xargs -0 cat 2>/dev/null | shasum | cut -c1-16; }
     user_before="$(snap)"
-    open -n -g "$APP" 2>"$WORK/default-open.log"
+    open -n -g "$APP" --args -LadybirdSkipWelcome YES 2>"$WORK/default-open.log"
     pid=""; for _ in $(seq 1 45); do pid="$(pgrep -f "bin/Spinne.app/Contents/MacOS/$EXE_NAME" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
     expect "default-profile-launch" "no process: $(cat "$WORK/default-open.log")" test -n "$pid"
     if [[ -n "$pid" ]]; then

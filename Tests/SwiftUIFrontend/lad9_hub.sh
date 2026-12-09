@@ -75,7 +75,7 @@ start_app() {
     # caller names one.
     local profile=(--profile-path "$WORK/profile")
     [[ " $* " == *" --profile-path "* || " $* " == *" --temporary-profile "* ]] && profile=()
-    open -n -g --stderr "$STDERR_LOG" "$APP" --args "${profile[@]}" "$@"
+    open -n -g --stderr "$STDERR_LOG" "$APP" --args -LadybirdSkipWelcome YES "${profile[@]}" "$@"
     local before="$KNOWN_APP_PIDS"
     for _ in $(seq 1 90); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do
