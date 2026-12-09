@@ -280,8 +280,6 @@ expect "not-in-its-own-space" "actions: $acts" bash -c "! grep -q 'Always Open l
 row_act "Set personal" "Always Open localhost in Work"
 expect "the-rule-is-saved" "siteRules: $(rules)" until_ 5 bash -c "[[ \$(cat '$(sidebar_file)' 2>/dev/null) == *siteRules* ]] && grep -q localhost <<<\"\$($(declare -f sj sidebar_file); PROFILE='$PROFILE' sj 'j.get(\"siteRules\")')\""
 expect "a-separate-space-is-named-by-its-container" "siteRules: $(rules)" bash -c "grep -q \"'localhost', .*True\" <<<\"\$0\"" "$(rules)"
-acts="$(row_actions "Set personal")"
-expect "the-row-offers-stop" "actions: $acts" bash -c "grep -q 'Stop Always Opening localhost in Work' <<<\"\$0\"" "$acts"
 expect "the-tab-itself-stays" "Personal rows: $(row_titles)" bash -c "'$D' $P read-all tab-row | grep -q -x 'Set personal'"
 
 section "3. Routing a typed address"
@@ -291,6 +289,9 @@ expect "a-new-tab-goes-to-the-rules-space" "active '$(active)'" until_ 10 is Wor
 expect "and-opens-there" "Work rows: $(row_titles)" until_ 10 bash -c "'$D' $P read-all tab-row | grep -q -x 'Container get'"
 until_ 10 bash -c "grep -q '^/event?kind=cget&who=routed&' '$WORK/requests.log'"
 expect "in-works-container" "routed tab saw cookie '$(cookie_of routed)'; $(cget routed)" is work cookie_of routed
+# "Stop" is offered on a tab of that host in the rule's own Space.
+acts="$(row_actions "Container get")"
+expect "a-tab-in-work-offers-stop" "actions: $acts" bash -c "grep -q 'Stop Always Opening localhost in Work' <<<\"\$0\"" "$acts"
 go_space Personal
 expect "personal-did-not-get-it" "Personal rows: $(row_titles)" bash -c "! '$D' $P read-all tab-row | grep -q -x 'Container get'"
 # The shown tab's own field: a typed address there is the tab's, so no routing.
