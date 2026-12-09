@@ -242,7 +242,8 @@ void Application::fetch_next_content_blocker_scriptlet_source()
                 m_content_blocker_scriptlet_sources_update->ok = response_code.has_value() && *response_code >= 200 && *response_code < 300;
         },
         [append](Requests::ResponseData data) { append(data.bytes()); },
-        [append](Core::ImmutableBytes data) { append(data.bytes()); },
+        // NB: Once the response is in the disk cache, its whole body comes again here, besides what came above.
+        [](Core::ImmutableBytes) {},
         [this, timeout](u64, Requests::RequestTimingInfo const&, Optional<Requests::NetworkError> network_error) {
             timeout->stop();
             Core::deferred_invoke([this, failed = network_error.has_value()] {
@@ -257,7 +258,7 @@ void Application::fetch_next_content_blocker_scriptlet_source()
                     return;
                 }
                 if (!matches_pin(source, update.contents.bytes())) {
-                    warn_once(ByteString::formatted("{} of uBlock Origin {} doesn't match its pin, so it was refused", source.path, pinned_release));
+                    warn_once(ByteString::formatted("{} of uBlock Origin {} doesn't match its pin ({} bytes came), so it was refused", source.path, pinned_release, update.contents.size()));
                     m_content_blocker_scriptlet_sources_update.clear();
                     return;
                 }

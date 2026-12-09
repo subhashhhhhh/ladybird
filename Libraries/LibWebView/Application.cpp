@@ -1237,7 +1237,8 @@ void Application::fetch_next_content_blocker_list_include()
             m_content_blocker_list_include_ok = response_code.has_value() && *response_code >= 200 && *response_code < 300;
         },
         [append](Requests::ResponseData data) { append(data.bytes()); },
-        [append](Core::ImmutableBytes data) { append(data.bytes()); },
+        // NB: Once the response is in the disk cache, its whole body comes again here, besides what came above.
+        [](Core::ImmutableBytes) {},
         [this, timeout, continue_with_next](u64, Requests::RequestTimingInfo const&, Optional<Requests::NetworkError> network_error) {
             timeout->stop();
             if (m_content_blocker_list_includes.is_empty())
