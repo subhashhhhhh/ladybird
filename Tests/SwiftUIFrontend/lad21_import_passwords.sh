@@ -328,6 +328,7 @@ expect "the-note-shows-while-on" "no import-passwords-note" until_ 3 has import-
 do_passwords "Chrome — Personal"
 r="$(result)"
 expect "a-test-launch-without-the-test-keychain-refuses" "result: '$r'" bash -c "[[ \$0 == *'without -LadybirdTestKeychain'* ]]" "$r"
+expect "a-refused-import-adds-no-exceptions" "PasswordExceptions.json: $(cat "$(find "$PROFILE" -name PasswordExceptions.json | head -1)" 2>/dev/null)" bash -c "! grep -q never.example \"\$(find '$PROFILE' -name PasswordExceptions.json | head -1)\" 2>/dev/null"
 expect "and-writes-nothing-to-the-login-keychain" "Spinne Passwords items changed" is "$LOGIN_BEFORE" login_items
 "$D" "$P" press import-close-button >/dev/null 2>&1
 quit_
@@ -350,6 +351,8 @@ expect "chrome-imports-3" "result: '$r'" bash -c "[[ \$0 == *'Imported 3 passwor
 expect "skips-the-app-row" "result: '$r'" bash -c "[[ \$0 == *'Skipped 1 sign-in'* ]]" "$r"
 expect "says-2-could-not-be-decrypted" "result: '$r'" bash -c "[[ \$0 == *'2 passwords couldn’t be decrypted'* ]]" "$r"
 expect "four-items-now" "items: $(kc_count)" test "$(kc_count)" == 4
+expect "chromes-never-save-carries-over" "result: '$r'; PasswordExceptions.json: $(cat "$(find "$PROFILE" -name PasswordExceptions.json | head -1)" 2>/dev/null)" \
+    bash -c "[[ \$0 == *'won’t offer to save passwords for 1 site'* ]] && grep -q never.example \"\$(find '$PROFILE' -name PasswordExceptions.json | head -1)\"" "$r"
 expect "no-copy-of-login-data-is-left" "spinne-import-* folders: $COPIES_BEFORE then $(import_copies)" is "$COPIES_BEFORE" import_copies
 do_passwords "Firefox"
 expect "without-a-csv-flag-firefox-says-no-file" "result: '$(result)'" bash -c "[[ \$0 == *'No passwords file was chosen'* ]]" "$(result)"
