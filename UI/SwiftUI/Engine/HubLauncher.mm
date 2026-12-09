@@ -39,10 +39,47 @@ static ErrorOr<ByteString> hub_executable_path()
     return Error::from_string_literal("Unable to find the Hub");
 }
 
-// The SwiftUI app keeps its own profile, apart from the Qt browser's ("developer" or "default"), so the two can run side
-// by side, each with its own Hub, and neither sees the other's bookmarks, history or settings.
-// FIXME: Move the profile to a folder named after the browser once it has its own name.
-static constexpr auto swiftui_profile_name = "swiftui"sv;
+// Spinne keeps its own profile, apart from the Qt browser's ("developer" or "default"), so the two can run side by side,
+// each with its own Hub, and neither sees the other's bookmarks, history or settings: in a folder named for it, with
+// its settings, data and cache inside, as LibWebView lays out a profile given by its path.
+static NSString* default_profile_path()
+{
+    auto* support = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    return [support URLByAppendingPathComponent:@"Spinne" isDirectory:YES].path;
+}
+
+// The profile that Spinne had before it had its name: LibWebView's "swiftui" profile, in the system's folders for
+// settings and data. Its bookmarks, history, sessions and sidebar are copied into the new folder once, before the
+// folder exists; the old profile stays where it was. The cache isn't copied.
+static void copy_profile_from_before_the_name(NSString* profile_path)
+{
+    auto* manager = NSFileManager.defaultManager;
+    if ([manager fileExistsAtPath:profile_path])
+        return;
+    auto* library = [manager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
+    auto* old_config = [library URLByAppendingPathComponent:@"Preferences/Ladybird/Profiles/swiftui"].path;
+    auto* old_data = [library URLByAppendingPathComponent:@"Application Support/Ladybird/Profiles/swiftui"].path;
+    if (![manager fileExistsAtPath:old_config] && ![manager fileExistsAtPath:old_data])
+        return;
+
+    // NB: Copied beside the new folder first, then moved into place, so a copy cut short leaves no half profile.
+    auto* staging = [profile_path stringByAppendingString:@".copying"];
+    [manager removeItemAtPath:staging error:nil];
+    if (![manager createDirectoryAtPath:staging withIntermediateDirectories:YES attributes:@{ NSFilePosixPermissions : @0700 } error:nil])
+        return;
+    auto copy = [&](NSString* from, NSString* to) {
+        if (![manager fileExistsAtPath:from])
+            return YES;
+        return [manager copyItemAtPath:from toPath:[staging stringByAppendingPathComponent:to] error:nil];
+    };
+    if (!copy(old_config, @"config") || !copy(old_data, @"data")) {
+        [manager removeItemAtPath:staging error:nil];
+        return;
+    }
+    // A lock the old profile's Hub left says nothing about the new one.
+    [manager removeItemAtPath:[staging stringByAppendingPathComponent:@"data/startup.lock"] error:nil];
+    [manager moveItemAtPath:staging toPath:profile_path error:nil];
+}
 
 // Whether the arguments choose a profile already. LibWebView takes only one of these, so ours is added only when none is.
 static bool chooses_profile(Vector<ByteString> const& arguments)
@@ -150,8 +187,11 @@ ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments)
     TRY(encoder.encode(current_ui_info()));
 
     Vector<ByteString> hub_arguments;
-    if (!chooses_profile(browser_arguments))
-        hub_arguments.append(ByteString::formatted("--profile={}", swiftui_profile_name));
+    if (!chooses_profile(browser_arguments)) {
+        auto* profile_path = default_profile_path();
+        copy_profile_from_before_the_name(profile_path);
+        hub_arguments.append(ByteString::formatted("--profile-path={}", [profile_path UTF8String]));
+    }
     hub_arguments.extend(browser_arguments);
     // NB: When macOS launches the browser to open a URL or a file, the URL is in a launch Apple event to this process,
     //     never in argv. The Hub opens it like a URL from the command line.

@@ -99,7 +99,7 @@ target_link_libraries(ladybird_swiftui_shared PUBLIC
     AK LibCore LibDatabase LibFileSystem LibGfx LibIPC LibThreading LibURL LibWebView hubipc
     "-framework AVFoundation" "-framework Carbon" "-framework Cocoa")
 
-set(ladybird_swiftui_bundle_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Ladybird SwiftUI.app")
+set(ladybird_swiftui_bundle_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Spinne.app")
 
 # Swift reads the bridge through its module map, but Ninja doesn't track those headers for Swift sources (and CMake
 # ignores OBJECT_DEPENDS for Swift). So an empty generated source, rewritten whenever the bridge's interface changes, is
@@ -142,7 +142,7 @@ add_executable(ladybird_swiftui
     "${ladybird_swiftui_bridge_stamp}"
 )
 set_target_properties(ladybird_swiftui PROPERTIES
-    OUTPUT_NAME "ladybird-swiftui"
+    OUTPUT_NAME "Spinne"
     RUNTIME_OUTPUT_DIRECTORY "${ladybird_swiftui_bundle_dir}/Contents/MacOS"
     # The engine's libraries live in Build/<preset>/lib, which the bundle reaches through its Contents/lib link.
     BUILD_RPATH "@executable_path/../lib"
@@ -157,7 +157,7 @@ target_link_libraries(ladybird_swiftui PRIVATE ladybird_swiftui_bridge "-framewo
 target_link_options(ladybird_swiftui PRIVATE "LINKER:-weak_framework,Translation")
 
 # The bundle's Info.plist.
-set(LADYBIRD_SWIFTUI_BUNDLE_IDENTIFIER "${LADYBIRD_BUNDLE_IDENTIFIER}.SwiftUI")
+set(LADYBIRD_SWIFTUI_BUNDLE_IDENTIFIER "org.spinne.Spinne")
 set(ladybird_swiftui_info_plist "${CMAKE_CURRENT_BINARY_DIR}/Info.plist")
 configure_file("${CMAKE_CURRENT_SOURCE_DIR}/Info.plist" "${ladybird_swiftui_info_plist}")
 set_property(TARGET ladybird_swiftui APPEND PROPERTY LINK_DEPENDS "${ladybird_swiftui_info_plist}")
@@ -170,8 +170,8 @@ add_custom_command(TARGET ladybird_swiftui POST_BUILD
     #     belongs in a bundle: the dependency file goes, and the symbols move out next to the bundle, where lldb and
     #     crash reports still find them by UUID.
     COMMAND "${CMAKE_COMMAND}" -E rm -f "${ladybird_swiftui_macos_dir}/main.d"
-    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ladybird-swiftui.dSYM"
-    COMMAND "${CMAKE_COMMAND}" -E rename "${ladybird_swiftui_macos_dir}/ladybird-swiftui.dSYM" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ladybird-swiftui.dSYM"
+    COMMAND "${CMAKE_COMMAND}" -E rm -rf "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Spinne.dSYM"
+    COMMAND "${CMAKE_COMMAND}" -E rename "${ladybird_swiftui_macos_dir}/Spinne.dSYM" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/Spinne.dSYM"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${ladybird_swiftui_info_plist}" "${ladybird_swiftui_bundle_dir}/Contents/Info.plist"
     # NB: Like the Qt bundle, the bundle reaches the engine's libraries in the build directory through this link, which
     #     makes it not relocatable. Installing is a later step.
@@ -187,7 +187,7 @@ add_custom_command(TARGET ladybird_swiftui POST_BUILD
 # A signing identity of this machine's keychain, for a build whose permissions macOS keeps from one build to the next.
 # With the ad-hoc signature ("-"), each build is a new app to macOS, which asks again for what it allowed the last one,
 # as for the Downloads folder, and a prompt that no one answers stops downloads in a background run.
-set(LADYBIRD_SWIFTUI_CODESIGN_IDENTITY "-" CACHE STRING "Identity to sign Ladybird SwiftUI.app with, or - for ad-hoc")
+set(LADYBIRD_SWIFTUI_CODESIGN_IDENTITY "-" CACHE STRING "Identity to sign Spinne.app with, or - for ad-hoc")
 set(ladybird_swiftui_helper_copies)
 foreach (helper IN LISTS ladybird_helper_processes)
     # NB: With an identity, each helper's copy is signed with it too, keeping its own entitlements and hardened runtime:
@@ -205,7 +205,7 @@ foreach (helper IN LISTS ladybird_helper_processes)
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/helper_copies"
         COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/helper_copies/${helper}.copied"
         DEPENDS ${helper}
-        COMMENT "Copying ${helper} into Ladybird SwiftUI.app"
+        COMMENT "Copying ${helper} into Spinne.app"
         VERBATIM
     )
     # NB: The build tracks each copy through a marker outside the bundle, so nothing extra ends up sealed in it.
@@ -239,7 +239,7 @@ endif()
 # NB: POST_BUILD commands run in the order they are added, so this runs after the bundle layout steps above.
 add_custom_command(TARGET ladybird_swiftui POST_BUILD
     COMMAND ${ladybird_swiftui_codesign_command}
-    COMMENT "Signing Ladybird SwiftUI.app"
+    COMMENT "Signing Spinne.app"
     VERBATIM
 )
 # NB: Kept as a name for "the whole bundle", which scripts and run-swiftui use.

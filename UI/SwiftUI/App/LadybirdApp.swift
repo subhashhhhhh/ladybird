@@ -11,7 +11,20 @@ import SwiftUI
 struct LadybirdApp: App {
     @NSApplicationDelegateAdaptor private var appDelegate: AppDelegate
 
+    // The app's settings (its window frames, compact mode, which side the tabs are on…) from before it was named
+    // Spinne, when its bundle, and so its settings' domain, was Ladybird's. Copied once, into settings that have none.
+    private static func adoptSettingsFromBeforeTheName() {
+        guard let domain = Bundle.main.bundleIdentifier, UserDefaults.standard.persistentDomain(forName: domain)?.isEmpty ?? true else { return }
+        for oldDomain in ["org.ladybird.Ladybird.Development.SwiftUI", "org.ladybird.Ladybird.SwiftUI"] {
+            if let settings = UserDefaults.standard.persistentDomain(forName: oldDomain), !settings.isEmpty {
+                UserDefaults.standard.setPersistentDomain(settings, forName: domain)
+                return
+            }
+        }
+    }
+
     init() {
+        Self.adoptSettingsFromBeforeTheName()
         // NB: Otherwise AppKit takes each command-line argument that isn't an option, such as a URL to open, for a file to
         //     open, and SwiftUI then shows no window at launch. The Hub gets the URLs (LBHub.launch) and resolves them.
         // The windows come back through session restore (LAD-17), not through AppKit's window restoration, which would
@@ -320,7 +333,7 @@ enum QuitWatchdog {
                 lock.unlock()
                 guard current == running else { return }
                 if silence > patience {
-                    FileHandle.standardError.write(Data("Ladybird: the app stopped answering while it quit; quitting now\n".utf8))
+                    FileHandle.standardError.write(Data("Spinne: the app stopped answering while it quit; quitting now\n".utf8))
                     _exit(0)
                 }
                 DispatchQueue.main.async {

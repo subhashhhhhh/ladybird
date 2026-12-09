@@ -220,7 +220,7 @@ void LBSessionTabHistoryChanged(int64_t session_tab_id, WebView::SessionHistoryS
         // NB: A database a newer version made is left as it is.
         auto database = TRY(Database::Database::create(state.data_directory, "Sessions"sv, { .foreign_keys = Database::Database::ForeignKeys::Yes }));
         if (TRY(SessionStore::migrate_schema(database)) != Database::MigrationOutcome::Success)
-            return Error::from_string_literal("The Sessions database was made by a newer Ladybird");
+            return Error::from_string_literal("The Sessions database was made by a newer Spinne");
         s_database = &database.leak_ref();
         s_database_path = [WebView::string_to_ns_string(state.data_directory) stringByAppendingPathComponent:@"Sessions.db"];
         // The app brings back every window and tab, as Arc does, rather than only the pinned tabs.

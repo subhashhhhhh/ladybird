@@ -275,12 +275,12 @@ static NSString* feature_name(Web::Permissions::PermissionName name)
     _feature = feature_name(request.name);
     _isSystemNotice = request.kind == WebView::PermissionPromptKind::SystemDeniedNotice;
     _title = _isSystemNotice
-        ? [NSString stringWithFormat:@"Ladybird can't %@", feature_text(request.name)]
+        ? [NSString stringWithFormat:@"Spinne can't %@", feature_text(request.name)]
         : [NSString stringWithFormat:@"%@ wants to %@", requester_text(request), feature_text(request.name)];
     if (_isSystemNotice)
-        _detail = [NSString stringWithFormat:@"Your system's privacy settings don't let Ladybird %@.", feature_text(request.name)];
+        _detail = [NSString stringWithFormat:@"Your system's privacy settings don't let Spinne %@.", feature_text(request.name)];
     else if (request.show_os_hint)
-        _detail = [NSString stringWithFormat:@"Your system will then ask you to let Ladybird %@.", feature_text(request.name)];
+        _detail = [NSString stringWithFormat:@"Your system will then ask you to let Spinne %@.", feature_text(request.name)];
     // A notification grant has no one-time form: one that lapsed while the site had no visible tab would end right when
     // a notification is wanted.
     _offersOneTimeGrant = request.name != Web::Permissions::PermissionName::Notifications;
@@ -493,15 +493,15 @@ static LBPasskeyPrompt* passkey_choice_prompt(WebView::PasskeyChoiceKind kind, N
     if (options.is_empty()) {
         return [[LBPasskeyPrompt alloc] initWithStep:LBPasskeyStepChoice
                                                title:[NSString stringWithFormat:@"No passkey for %@", site]
-                                                body:@"Passkeys from other browsers and from iCloud Keychain are not available in Ladybird. Sign in another way, then create a passkey here."];
+                                                body:@"Passkeys from other browsers and from iCloud Keychain are not available in Spinne. Sign in another way, then create a passkey here."];
     }
     auto is_other_ways = kind == WebView::PasskeyChoiceKind::OtherWaysToSignIn || kind == WebView::PasskeyChoiceKind::OtherWaysToCreate || kind == WebView::PasskeyChoiceKind::PasskeysNotRead;
     auto is_for_new_passkey = kind == WebView::PasskeyChoiceKind::Authenticator || kind == WebView::PasskeyChoiceKind::OtherWaysToCreate;
     NSString* body = is_for_new_passkey ? @"Choose where to keep the passkey." : @"Choose a passkey to sign in with.";
     if (is_other_ways)
-        body = @"Ladybird could not confirm that it is you.";
+        body = @"Spinne could not confirm that it is you.";
     if (kind == WebView::PasskeyChoiceKind::PasskeysNotRead)
-        body = @"Ladybird could not read your passkeys from the keychain.";
+        body = @"Spinne could not read your passkeys from the keychain.";
     auto* prompt = [[LBPasskeyPrompt alloc] initWithStep:LBPasskeyStepChoice
                                                    title:[NSString stringWithFormat:is_for_new_passkey ? @"Create a passkey for %@" : @"Sign in to %@", site]
                                                     body:body];
@@ -557,7 +557,7 @@ static NSString* phone_status_text(WebView::PhonePromptState state)
     case WebView::PhonePromptState::BluetoothIsOff:
         return @"Turn on Bluetooth on this computer to use your phone.";
     case WebView::PhonePromptState::BluetoothIsNotAllowed:
-        return @"Allow Ladybird to use Bluetooth in the settings of this computer to use your phone.";
+        return @"Allow Spinne to use Bluetooth in the settings of this computer to use your phone.";
     case WebView::PhonePromptState::NoBluetooth:
         return @"This computer has no Bluetooth, so it cannot use your phone.";
     case WebView::PhonePromptState::Connecting:
@@ -584,13 +584,13 @@ static LBPasskeyPrompt* pin_prompt(WebView::PinPromptReason reason, NSString* si
         break;
     case WebView::PinPromptReason::NewBrowserPin:
         title = @"Choose a PIN for your passkeys";
-        body = [NSString stringWithFormat:@"Ladybird asks for this PIN each time you use a passkey that it keeps. Use at least %zu characters. If you forget the PIN, those passkeys are lost.", WebView::shortest_browser_pin];
+        body = [NSString stringWithFormat:@"Spinne asks for this PIN each time you use a passkey that it keeps. Use at least %zu characters. If you forget the PIN, those passkeys are lost.", WebView::shortest_browser_pin];
         field_name = @"New PIN for your passkeys";
         break;
     case WebView::PinPromptReason::BrowserPinRequired:
     case WebView::PinPromptReason::BrowserPinWrong:
         title = @"Enter the PIN of your passkeys";
-        body = [NSString stringWithFormat:@"Ladybird needs the PIN of your passkeys for %@.", site];
+        body = [NSString stringWithFormat:@"Spinne needs the PIN of your passkeys for %@.", site];
         field_name = @"PIN of your passkeys";
         break;
     }

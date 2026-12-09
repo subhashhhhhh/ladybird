@@ -9,11 +9,11 @@
         <key>CFBundlePackageType</key>
         <string>APPL</string>
         <key>CFBundleName</key>
-        <string>Ladybird SwiftUI</string>
+        <string>Spinne</string>
         <key>CFBundleDisplayName</key>
-        <string>Ladybird SwiftUI</string>
+        <string>Spinne</string>
         <key>CFBundleExecutable</key>
-        <string>ladybird-swiftui</string>
+        <string>Spinne</string>
         <key>CFBundleIdentifier</key>
         <string>${LADYBIRD_SWIFTUI_BUNDLE_IDENTIFIER}</string>
         <key>CFBundleShortVersionString</key>
@@ -26,16 +26,16 @@
         <true/>
         <!-- As UI/Info.plist has them: what the system shows when it asks the user to let the browser use each. -->
         <key>NSLocationUsageDescription</key>
-        <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
+        <string>Spinne needs your location to provide it to websites that request geolocation access.</string>
         <key>NSLocationWhenInUseUsageDescription</key>
-        <string>Ladybird needs your location to provide it to websites that request geolocation access.</string>
+        <string>Spinne needs your location to provide it to websites that request geolocation access.</string>
         <!-- The keychain service the browser keeps its passkeys under, apart from the Qt frontend's (LAD-36). -->
         <key>LadybirdPasskeyKeychainService</key>
         <string>Spinne Passkeys</string>
         <key>NSBluetoothAlwaysUsageDescription</key>
-        <string>Ladybird uses Bluetooth to find your phone when you create or use a passkey on the phone for a website.</string>
+        <string>Spinne uses Bluetooth to find your phone when you create or use a passkey on the phone for a website.</string>
         <key>NSCameraUsageDescription</key>
-        <string>Ladybird needs access to your camera to provide video capture to websites that request it.</string>
+        <string>Spinne needs access to your camera to provide video capture to websites that request it.</string>
         <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -82,6 +82,6 @@
         </dict>
     </array>
     <key>NSMicrophoneUsageDescription</key>
-        <string>Ladybird needs access to your microphone to provide audio capture to websites that request it.</string>
+        <string>Spinne needs access to your microphone to provide audio capture to websites that request it.</string>
     </dict>
 </plist>

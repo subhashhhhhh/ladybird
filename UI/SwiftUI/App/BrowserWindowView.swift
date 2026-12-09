@@ -164,7 +164,7 @@ struct BrowserWindowView: View {
 
     // As the Qt frontend titles its windows, a private one says so.
     private var windowTitle: String {
-        let title = window.selectedTab?.displayTitle ?? "Ladybird"
+        let title = window.selectedTab?.displayTitle ?? "Spinne"
         return window.isPrivate ? "\(title) (Private)" : title
     }
 
@@ -763,7 +763,7 @@ private struct RestoreOfferView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Ladybird quit unexpectedly.")
+            Text("Spinne quit unexpectedly.")
                 .font(.system(size: 12, weight: .semibold))
             HStack {
                 Button("Restore tabs") { BrowserController.shared.restoreUnexpectedlyClosed(into: window) }
@@ -1853,7 +1853,7 @@ private struct HubStatusView: View {
             return "Hub: connected, pid \(LBHub.processIdentifier)"
         case .ended:
             // NB: The app ends at launch when this happens (LadybirdApp.init), so a window never shows it.
-            return "Hub: ended with status \(LBHub.exitStatus). Is another Ladybird using this profile?"
+            return "Hub: ended with status \(LBHub.exitStatus). Is another Spinne using this profile?"
         case .failed:
             return "Hub: failed to start: \(LBHub.failureReason ?? "unknown reason")"
         case .notLaunched:
