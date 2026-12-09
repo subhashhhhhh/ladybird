@@ -721,6 +721,8 @@ typedef NS_ENUM(NSInteger, LBSuggestionKind) {
     LBSuggestionKindHistory,
     LBSuggestionKindBookmark,
     LBSuggestionKindSearch,
+    // There is no search engine to search with: the row offers to choose one (LAD-58).
+    LBSuggestionKindChooseSearchEngine,
 };
 
 @interface LBSuggestion : NSObject

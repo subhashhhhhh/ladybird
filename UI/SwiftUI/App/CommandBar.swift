@@ -166,11 +166,13 @@ struct CommandBar: View {
                     Spacer(minLength: 0)
                     HStack(spacing: 6) {
                         Text(verbatim: destination)
+                            .font(.system(size: 15, weight: .semibold))
                             .lineLimit(1)
-                        KeyPlate(key: "↩")
+                        Text(verbatim: "↩")
+                            .font(.system(size: 13, weight: .medium))
+                            .opacity(0.6)
                     }
-                    .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(colorScheme == .dark ? Color.white : Color(white: 0.1))
                     .padding(.leading, 12)
                     .padding(.trailing, 7)
                     .frame(height: 32)
@@ -252,7 +254,7 @@ struct CommandBar: View {
     private var placeholder: String {
         if let siteChip { return "Search \(siteChip.name)" }
         if isInActions { return "Find an action" }
-        return opensForNewTab ? "Search, enter an address, or find a tab or command" : "Search or enter address"
+        return "Search or enter address"
     }
 
     // MARK: Opening
@@ -449,8 +451,13 @@ struct CommandBar: View {
             rows.append(BarRow(command: exact.0))
             commands.removeFirst()
         } else if let completed = suggestions.selectedRow, let index = omnibox.firstIndex(where: { $0.omniboxIndex == completed }),
-            omnibox[index].suggestion?.kind != .search {
+            let kind = omnibox[index].suggestion?.kind, kind != .search, kind != .chooseSearchEngine {
             rows.append(omnibox.remove(at: index))
+        }
+        // With no search engine, the row that offers to choose one comes last, and is never chosen for the user.
+        var chooseEngine: [BarRow] = []
+        if let index = omnibox.firstIndex(where: { $0.suggestion?.kind == .chooseSearchEngine }) {
+            chooseEngine.append(omnibox.remove(at: index))
         }
         if let best = tabs.first, best.1 >= CommandBarRanking.wordPrefix - 0.1 {
             rows.append(best.0)
@@ -462,7 +469,7 @@ struct CommandBar: View {
         rows += commands.prefix(Self.maximumCommandRows).map { BarRow(command: $0.0) }
         rows += tabs.map(\.0)
         rows += omnibox
-        return Array(rows.prefix(Self.maximumRows))
+        return Array(rows.prefix(Self.maximumRows - chooseEngine.count)) + chooseEngine
     }
 
     // Every command that can be done now, after Tab on the empty field: those that match what is typed then, best first.
@@ -716,12 +723,30 @@ struct CommandBar: View {
 
     // MARK: Drawing
 
-    // The chosen row: the Space's colour, muted over the surface, as Ardia's dusky #565473: half of it in dark, a
-    // quarter in light, where the text stays dark.
+    // The chosen row: a soft grey of the Space's hue, lighter than the body in dark (as Ardia's #565473), with white
+    // text; a pale one in light, with dark text.
     private var selectionColor: Color {
         let isDark = colorScheme == .dark
         let space = window.shownTheme.shownColors(dark: isDark)[1]
-        return BarSurface.color(isDark: isDark).mixed(with: space, by: isDark ? 0.5 : 0.25).color
+        let hue = NSColor(srgbRed: space.red, green: space.green, blue: space.blue, alpha: 1).hueComponent
+        return Self.color(hue: hue, saturation: isDark ? 0.18 : 0.2, lightness: isDark ? 0.39 : 0.88)
+    }
+
+    // HSL, as the design numbers are given.
+    private static func color(hue: CGFloat, saturation: CGFloat, lightness: CGFloat) -> Color {
+        let chroma = (1 - abs(2 * lightness - 1)) * saturation
+        let sector = hue * 6
+        let x = chroma * (1 - abs(sector.truncatingRemainder(dividingBy: 2) - 1))
+        let (r, g, b): (CGFloat, CGFloat, CGFloat) = switch Int(sector) % 6 {
+        case 0: (chroma, x, 0)
+        case 1: (x, chroma, 0)
+        case 2: (0, chroma, x)
+        case 3: (0, x, chroma)
+        case 4: (x, 0, chroma)
+        default: (chroma, 0, x)
+        }
+        let m = lightness - chroma / 2
+        return Color(.sRGB, red: r + m, green: g + m, blue: b + m)
     }
 
     @ViewBuilder
@@ -775,6 +800,7 @@ struct CommandBar: View {
         case .history: "clock"
         case .bookmark: "star"
         case .search: "magnifyingglass"
+        case .chooseSearchEngine: "gearshape"
         default: "globe"
         }
     }
@@ -809,7 +835,11 @@ private struct BarRow: Identifiable {
 
     // A row that only offers something, which Return doesn't do until the user chooses it.
     var isHint: Bool {
-        if case .siteSearch = kind { true } else { false }
+        switch kind {
+        case .siteSearch: true
+        case .suggestion(_, let suggestion): suggestion.kind == .chooseSearchEngine
+        default: false
+        }
     }
 
     var omniboxIndex: Int? {
@@ -832,6 +862,7 @@ private struct BarRow: Identifiable {
             case .history: "history"
             case .bookmark: "bookmark"
             case .search: "search"
+            case .chooseSearchEngine: "choose-search-engine"
             default: "address"
             }
         }
@@ -1006,8 +1037,11 @@ private struct BarSurface: ViewModifier {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
         let tinted = content.background(isPrivate ? SpaceTheme.privateWindow.colors[0].color.opacity(0.06) : .clear, in: shape)
         if #available(macOS 26, *), !reduceTransparency {
+            // NB: Glass's tint alone lets a bright page show through, so a nearly solid body lies over it: the glass shows
+            //     only at the rim and in the foot's pill.
             GlassEffectContainer {
-                tinted.glassEffect(.regular.tint(Self.glassTint(isDark: isDark).color.opacity(0.85)), in: shape)
+                tinted.background(Self.glassTint(isDark: isDark).color.opacity(0.92), in: shape)
+                    .glassEffect(.regular.tint(Self.glassTint(isDark: isDark).color.opacity(0.85)), in: shape)
             }
         } else {
             tinted.background(Self.color(isDark: isDark).color, in: shape)

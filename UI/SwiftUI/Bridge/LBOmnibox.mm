@@ -110,6 +110,9 @@ static String ak_string(NSString* string)
     case Source::Search:
         _kind = LBSuggestionKindSearch;
         break;
+    case Source::ChooseSearchEngine:
+        _kind = LBSuggestionKindChooseSearchEngine;
+        break;
     default:
         _kind = LBSuggestionKindAddress;
         break;
