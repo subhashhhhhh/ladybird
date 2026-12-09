@@ -37,6 +37,8 @@ final class TabModel: Identifiable {
 
     // The Space of the window the tab is listed in. Nil for a tile, which every Space shows.
     var spaceID: String?
+    // The folder of its Space's list the tab is in, if any (LAD-51).
+    var folderID: String?
     // A pinned tile's address: the URL it had when it was pinned, which it can go back to. Nil for a tab in the list.
     var pinnedURL: URL?
     var isPinned: Bool { pinnedURL != nil }

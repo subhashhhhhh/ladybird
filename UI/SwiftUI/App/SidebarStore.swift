@@ -24,6 +24,14 @@ final class SidebarStore {
         var theme: String
     }
 
+    struct FolderRecord: Codable, Equatable {
+        var id: String
+        var name: String
+        var space: String
+        var parent: String?
+        var collapsed: Bool
+    }
+
     struct WindowRecord: Codable, Equatable {
         var spaces: [SpaceRecord] = []
         var activeSpace: String = ""
@@ -31,6 +39,22 @@ final class SidebarStore {
         var lastShown: [String: Int64] = [:]
         // The Space of each tab of the list, by the tab's ID in the store.
         var tabSpaces: [String: String] = [:]
+        // The folders of the Spaces' lists, and the folder of each tab in one (LAD-51).
+        var folders: [FolderRecord] = []
+        var tabFolders: [String: String] = [:]
+
+        init() {}
+
+        // NB: Files written before folders have none.
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            spaces = try container.decodeIfPresent([SpaceRecord].self, forKey: .spaces) ?? []
+            activeSpace = try container.decodeIfPresent(String.self, forKey: .activeSpace) ?? ""
+            lastShown = try container.decodeIfPresent([String: Int64].self, forKey: .lastShown) ?? [:]
+            tabSpaces = try container.decodeIfPresent([String: String].self, forKey: .tabSpaces) ?? [:]
+            folders = try container.decodeIfPresent([FolderRecord].self, forKey: .folders) ?? []
+            tabFolders = try container.decodeIfPresent([String: String].self, forKey: .tabFolders) ?? [:]
+        }
     }
 
     struct ClosedTabRecord: Codable, Equatable {

@@ -768,16 +768,30 @@ private struct TabListView: View {
 
             ScrollViewReader { proxy in
                 List {
-                    ForEach(window.listTabs) { tab in
-                        TabRow(tab: tab, isSelected: tab.id == window.selectedTabID, otherSpaces: window.spaces.filter { $0.id != tab.spaceID }, select: { window.select(tab) }, close: { window.closeAskingPage(tab) }, pin: { window.pin(tab) }, moveToSpace: { window.move(tab, toSpace: $0) })
-                            .itemProvider { TabDragItem.itemProvider(for: tab) }
-                            .listRowInsets(EdgeInsets())
-                            .listRowSeparator(.hidden)
-                            .listRowBackground(Color.clear)
-                            .id(tab.id)
+                    ForEach(window.sidebarItems()) { item in
+                        switch item {
+                        case .tab(let tab, let depth):
+                            TabRow(tab: tab, isSelected: tab.id == window.selectedTabID, otherSpaces: window.spaces.filter { $0.id != tab.spaceID }, folders: folderChoices(for: tab), select: { window.select(tab) }, close: { window.closeAskingPage(tab) }, pin: { window.pin(tab) }, moveToSpace: { window.move(tab, toSpace: $0) }, newFolder: { window.newFolder(with: tab) }, moveToFolder: { window.move(tab, toFolder: $0) })
+                                .padding(.leading, CGFloat(depth) * 14)
+                                .itemProvider { TabDragItem.itemProvider(for: tab) }
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .id(tab.id)
+                        case .folder(let folder, let depth):
+                            FolderRow(window: window, folder: folder)
+                                .padding(.leading, CGFloat(depth) * 14)
+                                .moveDisabled(true)
+                                .listRowInsets(EdgeInsets())
+                                .listRowSeparator(.hidden)
+                                .listRowBackground(Color.clear)
+                                .id(item.id)
+                        }
                     }
+                    // A tab dragged between rows goes there, in the folder of the row below it.
                     .onMove { source, destination in
-                        window.moveListTabs(fromOffsets: source, toOffset: destination)
+                        guard let first = source.first else { return }
+                        window.moveSidebarItem(from: first, to: destination)
                     }
                     // A tab from another window moves here; a link or text from elsewhere opens in a new tab.
                     .onInsert(of: [.plainText, .url]) { index, providers in
@@ -800,17 +814,127 @@ private struct TabListView: View {
         }
         .frame(maxHeight: .infinity, alignment: .top)
     }
+
+    // The folders a tab may move to: every folder of its Space but its own, by their titles.
+    private func folderChoices(for tab: TabModel) -> TabRow.FolderChoices {
+        let choices = window.folders.filter { $0.spaceID == tab.spaceID && $0.id != tab.folderID }
+            .map { (id: $0.id, title: window.folderTitle($0.id)) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+        return TabRow.FolderChoices(isInFolder: tab.folderID != nil, others: choices)
+    }
+}
+
+// A folder's row in the sidebar's list (LAD-51): a click hides or shows what it holds. Its name is edited in place.
+private struct FolderRow: View {
+    let window: WindowModel
+    let folder: TabFolder
+    @State private var isHovered = false
+    @State private var name = ""
+    @FocusState private var nameIsFocused: Bool
+
+    private var isRenaming: Bool { window.renamingFolderID == folder.id }
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "chevron.right")
+                .font(.system(size: 9, weight: .bold))
+                .rotationEffect(.degrees(folder.isCollapsed ? 0 : 90))
+                .frame(width: 10)
+            Image(systemName: folder.isCollapsed ? "folder" : "folder.fill")
+                .font(.system(size: 12))
+            if isRenaming {
+                TextField("Folder Name", text: $name)
+                    .textFieldStyle(.plain)
+                    .focused($nameIsFocused)
+                    .onSubmit(finishRenaming)
+                    .onExitCommand { window.renamingFolderID = nil }
+                    .onChange(of: nameIsFocused) { _, focused in
+                        if !focused, isRenaming { finishRenaming() }
+                    }
+                    .onAppear {
+                        name = folder.name
+                        // NB: As in the Space editor: AppKit lets go of the keyboard first, then the name is selected.
+                        DispatchQueue.main.async {
+                            window.nsWindow?.makeFirstResponder(nil)
+                            nameIsFocused = true
+                            DispatchQueue.main.async {
+                                (window.nsWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("folder-name-field")
+            } else {
+                Text(folder.name)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+            }
+            Spacer(minLength: 0)
+        }
+        .foregroundStyle(.white.opacity(0.85))
+        .font(.system(size: 13, weight: .medium))
+        .padding(.horizontal, 8)
+        .frame(height: 30)
+        .background(isHovered ? .white.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture { if !isRenaming { toggle() } }
+        .overlay {
+            if !isRenaming {
+                RowMouseView(onHover: { isHovered = $0 }, menuItems: [
+                    .init(title: "Rename Folder…") { window.renamingFolderID = folder.id },
+                    .init(title: "New Folder Inside") { window.newFolder(inside: folder.id) },
+                    .separator,
+                    .init(title: "Delete Folder") { window.deleteFolder(folder.id) },
+                ])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(folder.name)
+        .accessibilityValue(folder.isCollapsed ? "collapsed" : "expanded")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default, toggle)
+        .accessibilityAction(named: "Rename Folder") { window.renamingFolderID = folder.id }
+        .accessibilityAction(named: "New Folder Inside") { window.newFolder(inside: folder.id) }
+        .accessibilityAction(named: "Delete Folder") { window.deleteFolder(folder.id) }
+        .accessibilityIdentifier("tab-folder")
+    }
+
+    private func toggle() {
+        withAnimation(.easeOut(duration: 0.15)) { window.toggleFolder(folder.id) }
+    }
+
+    private func finishRenaming() {
+        window.renameFolder(folder.id, to: name)
+        window.renamingFolderID = nil
+    }
 }
 
 private struct TabRow: View {
+    struct FolderChoices {
+        var isInFolder: Bool
+        var others: [(id: String, title: String)]
+    }
+
     let tab: TabModel
     let isSelected: Bool
     let otherSpaces: [Space]
+    let folders: FolderChoices
     let select: () -> Void
     let close: () -> Void
     let pin: () -> Void
     let moveToSpace: (String) -> Void
+    let newFolder: () -> Void
+    let moveToFolder: (String?) -> Void
     @State private var isHovered = false
+
+    // The row's folder items: a new folder with the tab, the other folders, and out of its own.
+    private var folderMenuItems: [RowMouseView.MenuItem] {
+        var items: [RowMouseView.MenuItem] = [.init(title: "New Folder with Tab", action: newFolder)]
+        items += folders.others.map { folder in .init(title: "Move to Folder “\(folder.title)”") { moveToFolder(folder.id) } }
+        if folders.isInFolder {
+            items.append(.init(title: "Remove from Folder") { moveToFolder(nil) })
+        }
+        return items
+    }
 
     var body: some View {
         HStack(spacing: 8) {
@@ -845,7 +969,8 @@ private struct TabRow: View {
         .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: [
             .init(title: "Pin Tab", action: pin),
             .init(title: "Move to New Window") { BrowserController.shared.moveToNewWindow(tab) },
-        ] + (otherSpaces.isEmpty ? [] : [.separator] + otherSpaces.map { space in
+            .separator,
+        ] + folderMenuItems + (otherSpaces.isEmpty ? [] : [.separator] + otherSpaces.map { space in
             .init(title: "Move to \(space.name)") { moveToSpace(space.id) }
         }) + [
             .separator,
@@ -866,6 +991,13 @@ private struct TabRow: View {
         .accessibilityActions {
             ForEach(otherSpaces) { space in
                 Button("Move to \(space.name)") { moveToSpace(space.id) }
+            }
+            Button("New Folder with Tab", action: newFolder)
+            ForEach(folders.others, id: \.id) { folder in
+                Button("Move to Folder “\(folder.title)”") { moveToFolder(folder.id) }
+            }
+            if folders.isInFolder {
+                Button("Remove from Folder") { moveToFolder(nil) }
             }
         }
         .accessibilityIdentifier("tab-row")

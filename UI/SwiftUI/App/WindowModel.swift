@@ -155,6 +155,9 @@ final class WindowModel {
     private var lastShownInSpace: [String: UInt64] = [:]
     // The Space whose editor is open, and the Space the user asked to delete, until they confirm.
     var editingSpaceID: String?
+    // The folders of the Spaces' lists (LAD-51), and the one whose name is being edited.
+    var folders: [TabFolder] = []
+    var renamingFolderID: String?
     var spacePendingDeletion: String?
 
     init() {
@@ -358,6 +361,11 @@ final class WindowModel {
         if !tab.isPinned, !spaces.contains(where: { $0.id == tab.spaceID }) {
             tab.spaceID = previous.flatMap { $0.isPinned ? nil : $0.spaceID } ?? activeSpaceID
         }
+        dropUnknownFolder(of: tab)
+        // A tab opened from a tab in a folder goes after it, so in its folder too. (A restored tab goes at the end.)
+        if !tab.isPinned, tab.folderID == nil, let previous, previous.id != tabs.last?.id, previous.spaceID == tab.spaceID {
+            tab.folderID = previous.folderID
+        }
 
         var index = tabs.endIndex
         if let previous, let previousIndex = tabs.firstIndex(where: { $0.id == previous.id }) {
@@ -453,23 +461,15 @@ final class WindowModel {
     }
 
     // Reorders the sidebar's list, by places in the active Space's list.
-    func moveListTabs(fromOffsets source: IndexSet, toOffset destination: Int) {
-        var list = listTabs
-        list.move(fromOffsets: source, toOffset: destination)
-        reorderList(list)
-    }
-
-    // Puts a tab of the active Space's list at a place in that list.
+    // Puts a tab of the active Space's list before a row of the sidebar's list, in the folder of that row.
     func moveTab(_ tab: TabModel, toListIndex destination: Int) {
-        var list = listTabs
-        guard let index = list.firstIndex(where: { $0.id == tab.id }) else { return }
-        list.remove(at: index)
-        list.insert(tab, at: min(max(destination, 0), list.count))
-        reorderList(list)
+        let rows = sidebarItems()
+        guard let index = rows.firstIndex(where: { $0.tab?.id == tab.id }) else { return }
+        moveSidebarItem(from: index, to: min(max(destination, 0), rows.count))
     }
 
     // The active Space's tabs take the places in the window's list that they had, in the new order.
-    private func reorderList(_ list: [TabModel]) {
+    func reorderList(_ list: [TabModel]) {
         let places = tabs.indices.filter { !tabs[$0].isPinned && tabs[$0].spaceID == activeSpaceID }
         for (place, tab) in zip(places, list) {
             tabs[place] = tab
@@ -601,6 +601,7 @@ final class WindowModel {
             close(tab)
         }
         spaces.remove(at: index)
+        deleteFolders(inSpace: spaceID)
         lastShownInSpace.removeValue(forKey: spaceID)
         saveSidebar()
     }
@@ -612,6 +613,7 @@ final class WindowModel {
         let wasShown = tab.id == selectedTabID
         let list = listTabs
         tab.spaceID = spaceID
+        tab.folderID = nil
         if wasShown {
             selectedTabID = nil
             showNeighbour(after: list, removed: tab)
@@ -645,8 +647,24 @@ final class WindowModel {
         return ids
     }
 
-    // What Sidebar.json keeps of this window: its Spaces, and the Space of each tab.
-    private func saveSidebar() {
+    // Takes the folders a stored window had, in the Spaces it took, with new IDs if this window has theirs already.
+    // Returns each stored folder's ID in this window.
+    private func adoptFolders(of record: SidebarStore.WindowRecord?, spaceIDs: [String: String]) -> [String: String] {
+        guard let record, !isPrivate else { return [:] }
+        var ids: [String: String] = [:]
+        for stored in record.folders {
+            guard spaceIDs[stored.space] != nil else { continue }
+            ids[stored.id] = folders.contains { $0.id == stored.id } ? UUID().uuidString : stored.id
+        }
+        for stored in record.folders {
+            guard let id = ids[stored.id], let spaceID = spaceIDs[stored.space] else { continue }
+            folders.append(TabFolder(id: id, name: stored.name, spaceID: spaceID, parentID: stored.parent.flatMap { ids[$0] }, isCollapsed: stored.collapsed))
+        }
+        return ids
+    }
+
+    // What Sidebar.json keeps of this window: its Spaces and folders, and the Space and folder of each tab.
+    func saveSidebar() {
         guard sessionWindowID != 0, !isPrivate else { return }
         var record = SidebarStore.WindowRecord()
         record.spaces = spaces.map(\.record)
@@ -655,7 +673,11 @@ final class WindowModel {
             let tabID = LBSession.sessionTabID(of: tab.sessionTab)
             guard tabID != 0, let spaceID = tab.spaceID else { continue }
             record.tabSpaces[String(tabID)] = spaceID
+            if let folderID = tab.folderID {
+                record.tabFolders[String(tabID)] = folderID
+            }
         }
+        record.folders = folders.map(\.record)
         for (spaceID, viewID) in lastShownInSpace {
             guard let tab = tabs.first(where: { $0.id == viewID }), tab.sessionWindowID == sessionWindowID else { continue }
             let tabID = LBSession.sessionTabID(of: tab.sessionTab)
@@ -681,6 +703,7 @@ final class WindowModel {
         tabs.remove(at: index)
         tab.pinnedURL = tab.url ?? LBHub.newTabPageURL
         tab.spaceID = nil
+        tab.folderID = nil
         tabs.insert(tab, at: pinnedCount)
         recordPinned(tab)
         saveSidebar()
@@ -970,6 +993,7 @@ final class WindowModel {
         applyPendingSessionGeometry()
         let record = SidebarStore.shared.window(saved.sessionWindowID) ?? SidebarStore.shared.takeClosedWindow(saved.sessionWindowID)
         let spaceIDs = adoptSpaces(of: record)
+        let folderIDs = adoptFolders(of: record, spaceIDs: spaceIDs)
         var shown: TabModel?
         var lastShown: [String: UInt64] = [:]
         for (index, savedTab) in saved.tabs.enumerated() {
@@ -981,6 +1005,7 @@ final class WindowModel {
                 tab.pinnedURL = SidebarStore.shared.pinnedURL(forSessionTab: savedTab.sessionTabID) ?? savedTab.url
             } else {
                 tab.spaceID = record?.tabSpaces[key].flatMap { spaceIDs[$0] }
+                tab.folderID = record?.tabFolders[key].flatMap { folderIDs[$0] }
             }
             insert(tab, after: tabs.last, activate: false)
             for (space, tabID) in record?.lastShown ?? [:] where tabID == savedTab.sessionTabID {
@@ -1096,8 +1121,9 @@ final class WindowModel {
 
     // The Clear button: closes every tab that isn't pinned. ⇧⌘T opens them again, one at a time.
     // FIXME: Keep pinned tabs, once there are any (LAD-48).
+    // Tabs in folders stay, as the user put them there to keep them.
     func closeUnpinnedTabs() {
-        let closing = listTabs
+        let closing = listTabs.filter { $0.folderID == nil }
         for tab in closing {
             recordClosed(tab, keepForReopening: true)
         }
