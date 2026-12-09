@@ -905,15 +905,31 @@ static constexpr CGFloat swipe_indicator_travel = 16;
     [self updateSystemFocus];
 }
 
+// With -LadybirdLogWindows YES, the page's focus and pointer lock, on stderr.
+static void log_windows(NSString* message)
+{
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogWindows"])
+        fprintf(stderr, "Windows: %s\n", message.UTF8String);
+}
+
 // The page has the system's focus while this view takes the keyboard's input in the key window.
 - (void)updateSystemFocus
+{
+    [self updateSystemFocusTellingAgain:NO];
+}
+
+// NB: A press tells the page again that it has the focus, as a page that replaced the one told before, in a process of
+//     its own, may not have heard; a page refuses what needs the focus, as pointer lock, without it.
+- (void)updateSystemFocusTellingAgain:(BOOL)again
 {
     auto* view = _tab.engineView;
     if (!view)
         return;
     BOOL has_focus = self.window.isKeyWindow && self.window.firstResponder == self;
-    if (has_focus == _hasSystemFocus)
+    if (has_focus == _hasSystemFocus && !(again && has_focus))
         return;
+    if (has_focus != _hasSystemFocus)
+        log_windows([NSString stringWithFormat:@"page focus %d (key window %d, first responder %d)", has_focus, self.window.isKeyWindow, self.window.firstResponder == self]);
     _hasSystemFocus = has_focus;
     view->set_has_system_focus(has_focus);
 }
@@ -1319,6 +1335,7 @@ static NSString* plain_string(id string)
 
 - (void)pointerLockDidChange:(BOOL)locked
 {
+    log_windows([NSString stringWithFormat:@"pointer lock %d (was %d, key window %d, first responder %d)", locked, _pointerLocked, self.window.isKeyWindow, self.window.firstResponder == self]);
     if (locked == _pointerLocked)
         return;
     // Only the window in front, with the keyboard, can hold the pointer.
@@ -1368,6 +1385,7 @@ static NSString* plain_string(id string)
     if (self.onMouseDown)
         self.onMouseDown();
     [self.window makeFirstResponder:self];
+    [self updateSystemFocusTellingAgain:YES];
     [self sendMouseEvent:event type:Web::MouseEvent::Type::MouseDown button:button];
 }
 
