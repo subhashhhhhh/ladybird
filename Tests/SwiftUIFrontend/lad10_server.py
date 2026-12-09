@@ -356,6 +356,34 @@ PAGES = {
                                "<a id=blank href=/b.html target=_blank style='position:fixed;left:0;top:60%;font-size:40px'>blank</a>"),
     # /store.html?<value>: stores the value in a cookie and in localStorage, then reports what it stored. /peek.html?<who>
     # reports the cookie and localStorage it can see, as kind=peek&who=<who>&c=<cookie>&ls=<localStorage>.
+    # LAD-26 containers. /c/set.html?<v>: stores <v> as a cookie, in localStorage, in IndexedDB and in Cache Storage,
+    # then reports kind=cset&v=<v>. /c/get.html?<who>: reports what it can see of each, as kind=cget&who=<who>&cookie=
+    # &ls=&idb=&cache= (empty for none). /c/bc-listen.html?<who> reports BroadcastChannel "lad26" messages as
+    # kind=bc&who=<who>&msg=; /c/bc-send.html?<msg> sends one. /c/uses-cache.html loads /c/cached.js. /c/popup.html?<who>
+    # opens /c/get.html?<who> on 127.0.0.1 as a pop-up from a click (its button is "Open pop-up").
+    "/c/set.html": page("Container set", "<p>set</p>",
+        "<script>(async () => { const v = decodeURIComponent(location.search.slice(1));"
+        "document.cookie = 'ck=' + v + '; max-age=3600; path=/'; localStorage.setItem('ls', v);"
+        "await new Promise(r => { const q = indexedDB.open('lad26', 1); q.onupgradeneeded = () => q.result.createObjectStore('s');"
+        " q.onsuccess = () => { const t = q.result.transaction('s', 'readwrite'); t.objectStore('s').put(v, 'k'); t.oncomplete = r; t.onerror = r; }; q.onerror = r; });"
+        "try { const c = await caches.open('lad26'); await c.put('/c/key', new Response(v)); } catch (e) {}"
+        "fetch('/event?kind=cset&v=' + encodeURIComponent(v)); document.title = 'Set ' + v; })();</script>"),
+    "/c/get.html": page("Container get", "<p>get</p>",
+        "<script>(async () => { const who = decodeURIComponent(location.search.slice(1));"
+        "const ck = (document.cookie.match(/(?:^|; )ck=([^;]*)/) || ['', ''])[1]; const ls = localStorage.getItem('ls') || '';"
+        "const idb = await new Promise(r => { const q = indexedDB.open('lad26', 1); q.onupgradeneeded = () => q.result.createObjectStore('s');"
+        " q.onsuccess = () => { try { const g = q.result.transaction('s').objectStore('s').get('k'); g.onsuccess = () => r(g.result || ''); g.onerror = () => r(''); } catch (e) { r(''); } }; q.onerror = () => r(''); });"
+        "let cache = ''; try { const c = await caches.open('lad26'); const m = await c.match('/c/key'); cache = m ? await m.text() : ''; } catch (e) {}"
+        "fetch('/event?kind=cget&who=' + encodeURIComponent(who) + '&cookie=' + encodeURIComponent(ck) + '&ls=' + encodeURIComponent(ls)"
+        " + '&idb=' + encodeURIComponent(idb) + '&cache=' + encodeURIComponent(cache)); document.title = 'Got ' + who; })();</script>"),
+    "/c/bc-listen.html": page("Listening", "<p>listen</p>",
+        "<script>const who = location.search.slice(1); const bc = new BroadcastChannel('lad26');"
+        "bc.onmessage = e => fetch('/event?kind=bc&who=' + who + '&msg=' + encodeURIComponent(e.data));"
+        "fetch('/event?kind=bclisten&who=' + who);</script>"),
+    "/c/bc-send.html": page("Sending", "<p>send</p>",
+        "<script>const bc = new BroadcastChannel('lad26'); bc.postMessage(location.search.slice(1)); fetch('/event?kind=bcsent');</script>"),
+    "/c/uses-cache.html": page("Uses cache", "<p>cache</p>", "<script src=/c/cached.js></script>"),
+    "/c/popup.html": page("Pop-up opener", "<button onclick=\"window.open('http://127.0.0.1:' + location.port + '/c/get.html?' + location.search.slice(1), '_blank', 'popup,width=400,height=300')\">Open pop-up</button>"),
     "/store.html": page("Store", "<script>const v = location.search.slice(1); document.cookie = 'k=' + v + '; max-age=3600; path=/';"
                                  "localStorage.setItem('k', v); fetch('/event?kind=stored&v=' + v + '&c=' + encodeURIComponent(document.cookie));"
                                  "document.title = 'Stored ' + v;</script>"),
@@ -418,6 +446,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(204, "", "text/plain")
         if path == "/tick" or path.startswith("/tick-"):
             return self.send(204, "", "text/plain")
+        if path == "/c/cached.js":
+            # Cacheable for an hour, with an ETag: a second load in the same session must not reach the server.
+            if self.headers.get("If-None-Match") == '"lad26"':
+                self.send_response(304); self.send_header("ETag", '"lad26"'); self.send_header("Content-Length", "0"); self.end_headers(); return
+            data = b"window.cachedLoaded = true;"
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript")
+            self.send_header("Content-Length", str(len(data)))
+            self.send_header("Cache-Control", "max-age=3600")
+            self.send_header("ETag", '"lad26"')
+            self.end_headers()
+            self.wfile.write(data)
+            return
         if path == "/redirect":
             return self.send(302, "", headers=[("Location", "/b.html")])
         if path.startswith("/slow-"):
