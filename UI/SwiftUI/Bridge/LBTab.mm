@@ -1212,6 +1212,11 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         auto* spaces = strong_self.linkMenuSpaces ? strong_self.linkMenuSpaces() : nil;
         auto* menu = Ladybird::create_page_context_menu(strong_self->_view->view_id(), request, strong_self.isPrivate, spaces, strong_self.onOpenLinkInSpace);
         strong_self->_contextMenuLog = describe_context_menu(menu);
+        if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogContextMenu"])
+            warnln("ContextMenu: showing {}", WebView::ns_string_to_string(strong_self->_contextMenuLog));
+        // NB: Swift shows the description for assistive apps, and hears of it changing here, before the menu opens.
+        if (strong_self.onChange)
+            strong_self.onChange();
         auto scale = strong_self->_view->device_pixel_ratio();
         if (scale <= 0)
             scale = 1;

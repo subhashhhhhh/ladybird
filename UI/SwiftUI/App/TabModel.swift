@@ -18,6 +18,8 @@ final class TabModel: Identifiable {
     private(set) var isLoading = false
     // The page plays sound, or is muted; uses the camera or the microphone.
     private(set) var isPlayingAudio = false
+    // The items of the context menu shown last, for the tester's checks.
+    private(set) var contextMenuLog = ""
     private(set) var isMuted = false
     private(set) var usesCamera = false
     private(set) var usesMicrophone = false
@@ -830,6 +832,7 @@ final class TabModel: Identifiable {
         siteForDisplay = tab.siteForDisplay ?? ""
         isLoading = tab.isLoading
         isPlayingAudio = tab.isPlayingAudio
+        contextMenuLog = tab.contextMenuLog
         isMuted = tab.isMuted
         usesCamera = tab.usesCamera
         usesMicrophone = tab.usesMicrophone
