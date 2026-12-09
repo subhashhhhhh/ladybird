@@ -211,14 +211,15 @@ struct CommandBar: View {
     }
 
     // Open tabs whose title or address has what was typed, in every window of the same kind: a private window's bar
-    // finds only private tabs, and a normal one's only normal tabs. Not the tab shown, which is where the user is.
+    // finds only private tabs, and a normal one's only normal tabs. Not the tab shown when the bar is for it (⌘L), as
+    // the user is there already; after ⌘T it is one to go back to like any other.
     private var tabRows: [TabMatch] {
         let words = queryWords
         guard !words.isEmpty else { return [] }
         var found: [TabMatch] = []
         let windows = [window] + BrowserController.shared.allWindows.filter { $0 !== window && $0.isPrivate == window.isPrivate && !$0.isPopup }
         for candidate in windows {
-            for tab in candidate.tabs where !(candidate === window && tab.id == window.selectedTabID) {
+            for tab in candidate.tabs where opensForNewTab || !(candidate === window && tab.id == window.selectedTabID) {
                 if Self.matches(words, in: [tab.title, tab.url?.absoluteString ?? ""]) {
                     found.append(TabMatch(tab: tab, window: candidate))
                     if found.count == Self.maximumTabRows {
