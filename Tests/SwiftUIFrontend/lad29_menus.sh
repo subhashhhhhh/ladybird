@@ -285,7 +285,8 @@ else
     r0="$(rows)"
     k u cmd,opt
     expect "page-source-opens-a-new-tab" "rows $r0 then $(rows)" until_ 5 bash -c "[[ \$('$D' $P count tab-row) -eq $((r0 + 1)) ]]"
-    expect "the-new-tab-shows-the-source" "$(show)" until_ 5 bash -c "[[ \$('$D' $P read tab-url) == *a.html* ]]"
+    # Upstream shows source as about:srcdoc, titled "View Source - <url>".
+    expect "the-new-tab-shows-the-source" "$(show)" until_ 5 bash -c "[[ \$('$D' $P read tab-title) == 'View Source - '*a.html ]]"
 
     # Settings, History, Clear Browsing Data, Downloads.
     r0="$(rows)"
