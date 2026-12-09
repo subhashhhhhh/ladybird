@@ -3832,9 +3832,8 @@ public:
         case RustFFI::FormStep::FireSubmitEvent: {
             auto& form = as<HTML::HTMLFormElement>(*target);
             auto submit_event = HTML::create_submit_event(HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(form)), HTML::EventNames::submit, { .bubbles = true, .cancelable = true }, other ? &as<HTML::HTMLElement>(*other) : nullptr);
-            auto should_continue = form.dispatch_event(*submit_event); // FORK: LAD-56
-            HTML::form_did_fire_submit_event(form); // FORK: LAD-56
-            return should_continue; // FORK: LAD-56
+            ScopeGuard report_sign_in { [&form] { HTML::form_did_fire_submit_event(form); } }; // FORK: LAD-56, after the event.
+            return form.dispatch_event(*submit_event);
         }
         case RustFFI::FormStep::FireResetEvent: {
             auto reset_event = Event::create(HTML::EventNames::reset, HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(*target)));
