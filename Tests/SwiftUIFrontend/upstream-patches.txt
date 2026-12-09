@@ -16,3 +16,13 @@ Libraries/LibWebView/Application.h	3d533540a6: FORK: (LAD-23) content blocker li
 Libraries/LibWebView/Settings.cpp	3d533540a6: FORK: (LAD-23) content blocker lists resolve !#include, and the uBlock Origin lists in the catalog
 Services/WebContent/ConnectionFromClient.cpp	5981b0f1d2: an AX press or click on page content gets user activation (target=_blank links open for assistive apps)
 Libraries/LibWebView/ViewImplementation.cpp	5981b0f1d2: the Hub counts an AX press or click as user activation for the page
+Libraries/LibFetch/ContentBlocker/Rust/src/lib.rs	acddeaa863: FORK: (LAD-25) scriptlets for ##+js rules
+Libraries/LibFetch/Loader/ContentBlocker.cpp	acddeaa863: FORK: (LAD-25) scriptlets for ##+js rules
+Libraries/LibFetch/Loader/ContentBlocker.h	acddeaa863: FORK: (LAD-25) scriptlets for ##+js rules
+Libraries/LibWeb/DOM/Document.cpp	acddeaa863: FORK: (LAD-25) scriptlets for ##+js rules
+Libraries/LibWeb/DOM/Document.h	acddeaa863: FORK: (LAD-25) scriptlets for ##+js rules
+Libraries/LibWebView/CMakeLists.txt	acddeaa863: FORK: (LAD-25) scriptlets for ##+js rules
+Services/WebContent/ConnectionFromClient.h	acddeaa863: FORK: (LAD-25) scriptlets for ##+js rules
+Services/WebContent/WebContentServer.ipc	acddeaa863: FORK: (LAD-25) scriptlets for ##+js rules
+Libraries/LibFetch/ContentBlocker/Rust/src/ubo_scriptlets.rs	acddeaa863: new fork file (LAD-25): uBlock Origin scriptlet sources, pinned and converted
+Libraries/LibWebView/ContentBlockerScriptlets.cpp	acddeaa863: new fork file (LAD-25): uBlock Origin scriptlet sources, pinned and converted
