@@ -235,6 +235,9 @@ ErrorOr<void> Application::delete_container(String const& id)
         return Error::from_string_literal("Not a container ID");
 
     if (auto session = m_container_sessions.get(id); session.has_value()) {
+        // An idle RequestServer of the container's holds its session until it retires, which is a minute after its last
+        // client goes for a site's, and never for the one of no site. Nothing uses them now, so they go first.
+        request_server_manager().retire_idle_instances_of(*session.value());
         // NB: Only this map should hold it now. A view or process that still did would keep writing to what goes below.
         if (session.value()->ref_count() > 1)
             return Error::from_string_literal("The container is still in use");
@@ -291,6 +294,14 @@ ByteString RequestServerManager::container_cache_path(BrowsingSession const& ses
     auto digest = MUST(Crypto::Authentication::hmac(Crypto::Hash::HashKind::SHA256, m_site_cache_key, site_input.bytes()));
     auto name = ByteString::formatted("{}{}", container_site_cache_prefix(m_site_cache_key, id), encode_hex(digest.bytes()));
     return LexicalPath::join(sites_directory(), name).string();
+}
+
+void RequestServerManager::retire_idle_instances_of(BrowsingSession const& session)
+{
+    for (auto& instance : Vector { m_instances }) {
+        if (&instance->session() == &session && instance->m_client_ids.is_empty())
+            retire(*instance);
+    }
 }
 
 ErrorOr<void> RequestServerManager::remove_container_site_caches(StringView id)

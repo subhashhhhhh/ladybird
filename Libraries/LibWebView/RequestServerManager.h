@@ -151,6 +151,7 @@ private:
     ByteString container_cache_path(BrowsingSession const&, Optional<Utf16String> const& site) const; // FORK: LAD-26
 public: // FORK: LAD-26
     ErrorOr<void> remove_container_site_caches(StringView container_id); // FORK: LAD-26
+    void retire_idle_instances_of(BrowsingSession const&); // FORK: LAD-26
 private: // FORK: LAD-26
     ByteBuffer load_or_create_site_cache_key() const;
     bool is_live_cache_path(ByteString const&) const;
