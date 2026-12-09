@@ -240,10 +240,12 @@ struct BrowserWindowView: View {
         // NB: --new-window --private makes the first window private.
         window.isPrivate = LBHub.initialWindowIsPrivate
         let urls = LBHub.initialURLs
+        BrowserController.log("first window: private \(window.isPrivate), launch URLs \(urls.count), given \(LBHub.initialURLsWereGiven), tabs \(window.tabs.count)")
 
         // The windows the last run left open come back (LAD-17). They replace the start page, so only URLs the launch was
         // given open with them, in the frontmost. A private first window stays as asked, and they open beside it.
         let plan = LBSession.takeLaunchPlan()
+        BrowserController.log("first window: session windows to restore \(plan.count), into this one \(!window.isPrivate)")
         SidebarStore.shared.launchRestores(windowIDs: plan.map(\.sessionWindowID), tabIDs: plan.flatMap { $0.tabs.map(\.sessionTabID) })
         if !plan.isEmpty {
             // NB: The Welcome page the Hub puts first until the first run is complete is among the restored tabs already.
@@ -257,6 +259,7 @@ struct BrowserWindowView: View {
             window.unexpectedlyClosedUnitIDs = LBSession.unexpectedlyClosedUnitIDs().map(\.int64Value)
         }
 
+        BrowserController.log("first window: opening \(urls.count) launch tabs, private \(window.isPrivate)")
         let shown = urls.firstIndex { $0.absoluteString != "about:welcome" } ?? 0
         for (index, url) in urls.enumerated() {
             window.openNewTab(url: url, activate: index == shown)

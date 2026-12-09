@@ -1519,6 +1519,7 @@ final class BrowserController: NSObject, LBTabOpener {
         window.isRegistered = true
         guard !pendingWindows.isEmpty else { return false }
         let pending = pendingWindows.removeFirst()
+        Self.log("window takes a window asked for: private \(pending.isPrivate), tabs \(pending.tabs.count), sets up \(pending.setUp != nil); was private \(window.isPrivate)")
         window.isPrivate = pending.isPrivate
         window.isPopup = pending.placement != nil
         window.pendingPlacement = pending.placement
@@ -1530,6 +1531,7 @@ final class BrowserController: NSObject, LBTabOpener {
     }
 
     func unregister(_ window: WindowModel) {
+        Self.log("window gone: private \(window.isPrivate), tabs \(window.tabs.count)")
         windows.removeAll { $0.model == nil || $0.model === window }
     }
 
