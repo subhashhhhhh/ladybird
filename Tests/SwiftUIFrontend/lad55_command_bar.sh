@@ -94,7 +94,10 @@ launch() {
     P=""
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-    open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO "$@"
+    # LAD55_STDERR=<prefix> keeps each launch's stderr in <prefix>.<n>; LAD55_ARGS adds launch flags (both for diagnosis only).
+    local io=(); [[ -n "${LAD55_STDERR:-}" ]] && { LAUNCHES=$(( ${LAUNCHES:-0} + 1 )); io=(--stderr "$LAD55_STDERR.$LAUNCHES"); }
+    # shellcheck disable=SC2086
+    open -n -g "${io[@]}" "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO ${LAD55_ARGS:-} "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
         [[ -n "$P" ]] && break
