@@ -472,6 +472,7 @@ final class WindowModel {
         // NB: Tiles stay at the start, before the list.
         index = tab.isPinned ? min(index, pinnedCount) : max(index, pinnedCount)
         tabs.insert(tab, at: index)
+        BrowserController.log("tab inserted at \(index) of \(tabs.count), after \(previous.map { String($0.id) } ?? "none"), pinned \(tab.isPinned), list \(listTabs.map { String($0.id) }.joined(separator: ","))")
         let shows = activate || selectedTabID == nil
         recordInSession(tab, at: index, active: shows)
         if shows {
@@ -556,6 +557,7 @@ final class WindowModel {
         let visible = visibleTabs
         guard !visible.isEmpty else { return }
         let index = number >= 9 ? visible.count - 1 : number - 1
+        BrowserController.log("⌘\(number) picks \(index) of \(visible.map { String($0.id) }.joined(separator: ",")), rows \(sidebarItems().compactMap { $0.tab.map { String($0.id) } }.joined(separator: ","))")
         guard visible.indices.contains(index) else { return }
         select(visible[index])
     }
