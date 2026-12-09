@@ -23,6 +23,22 @@ namespace WebView {
 //        keychain, which a build has only when it is signed with the entitlements for it.
 static NSString* const s_keychain_service = @"Ladybird Passkeys";
 
+// FORK: The SwiftUI frontend keeps its passkeys apart from the Qt frontend's, as it keeps a profile of its own: under
+//       the service that its bundle's Info.plist names, which its Hub, a process inside that bundle, has as its main
+//       bundle's. A name of its own rather than one made from the bundle identifier, which a rename would change.
+static NSString* keychain_service()
+{
+    static NSString* service = [] {
+        id name = [NSBundle.mainBundle objectForInfoDictionaryKey:@"LadybirdPasskeyKeychainService"];
+        if ([name isKindOfClass:NSString.class] && [name length] > 0)
+            return (NSString*)name;
+        return s_keychain_service;
+    }();
+    return service;
+}
+// FORK: Every use below names the service of this frontend.
+#define s_keychain_service keychain_service()
+
 static NSString* ns_string(StringView string)
 {
     return [[NSString alloc] initWithBytes:string.characters_without_null_termination() length:string.length() encoding:NSUTF8StringEncoding];
