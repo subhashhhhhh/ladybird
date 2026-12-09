@@ -134,7 +134,11 @@ final class WelcomeModel {
         importStatus = nil
         broughtIn = Set(Self.readRecord().broughtIn ?? [])
         counts = [:]
-        sources = BrowserImport.findSources()
+        // NB: The welcome offers Safari only where its folder is, which can be seen without Full Disk Access; File >
+        //     Import offers it always.
+        sources = BrowserImport.findSources().filter { source in
+            source.family != .safari || FileManager.default.fileExists(atPath: source.directory.path)
+        }
         selectedSourceID = sources.first?.id
         chapters = Chapter.allCases.filter { chapter in
             switch chapter {
