@@ -1453,6 +1453,10 @@ static NSString* plain_string(id string)
         _pointerLockScreenPosition = { screen_point.x * ratio, (screen_height - screen_point.y) * ratio };
         CGAssociateMouseAndMouseCursorPosition(false);
         CGDisplayHideCursor(kCGDirectMainDisplay);
+        // NB: The engine grants the page its lock only once it hears that the pointer is held; without it, the lock
+        //     ends unanswered, and the page's request fails.
+        log_windows(@"pointer held: the page gets its lock");
+        [_tab didCapturePointer];
     } else {
         CGAssociateMouseAndMouseCursorPosition(true);
         CGDisplayShowCursor(kCGDirectMainDisplay);

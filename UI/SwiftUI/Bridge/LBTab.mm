@@ -1612,6 +1612,12 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
     _screenshotFrame = nullptr;
 }
 
+- (void)didCapturePointer
+{
+    if (_view && _pointerLockHost)
+        _view->did_capture_pointer();
+}
+
 - (void)exitPointerLock
 {
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogWindows"])

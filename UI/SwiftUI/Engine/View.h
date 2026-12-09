@@ -308,6 +308,9 @@ public:
     // The page locked the pointer, or let it go. The browser gives it up with exit_pointer_lock.
     Function<void(bool locked, String const& host)> on_pointer_lock_change;
     void exit_pointer_lock();
+    // The UI holds the pointer now: the page that asked for the lock gets it only then (ViewImplementation's
+    // did_capture_pointer), as the Qt frontend tells it.
+    void did_capture_pointer();
 
     // Screenshots (LAD-43). The Hub asks for one with on_request_screenshot; the UI lets the user select part of the
     // frame, which take_frame_snapshot gives it, and the Hub saves what was chosen to the downloads.

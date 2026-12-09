@@ -732,6 +732,12 @@ void SwiftUIView::enable_picture_in_picture_controls()
         hub->async_view_enable_picture_in_picture_controls(m_view_id);
 }
 
+void SwiftUIView::did_capture_pointer()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_did_capture_pointer(m_view_id);
+}
+
 void SwiftUIView::exit_pointer_lock()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())

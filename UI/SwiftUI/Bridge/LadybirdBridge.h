@@ -667,6 +667,8 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 @property (readonly) BOOL crashWasForMemoryLimit;
 @property (readonly, copy) NSString* crashedURL;
 - (void)exitPointerLock;
+// The page view holds the pointer for the page's lock, which the page then gets.
+- (void)didCapturePointer;
 // The text selected in the page, or nil for none.
 - (void)requestSelectedText:(void (^)(NSString* _Nullable text))completion;
 // A page asks to open a link in another app, as mailto: (LAD-42), as the Qt frontend words it: the title ("Open Mail?"),
