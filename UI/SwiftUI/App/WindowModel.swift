@@ -1679,17 +1679,7 @@ final class BrowserController: NSObject, LBTabOpener {
                     // NB: A private window the launch asked for opened first; the session's windows go behind it.
                     if let front = self?.launchFrontWindow {
                         self?.launchFrontWindow = nil
-                        // NB: The app may not be active, as when opened in the background, and then only
-                        //     orderFrontRegardless puts a window in front; it becomes key as the app activates.
-                        DispatchQueue.main.async {
-                            guard let frontWindow = front.nsWindow else { return }
-                            window.nsWindow?.order(.below, relativeTo: frontWindow.windowNumber)
-                            frontWindow.orderFrontRegardless()
-                            if NSApp.isActive {
-                                frontWindow.makeKey()
-                            }
-                            Self.log("launch window in front: private \(front.isPrivate), tabs \(front.tabs.count), key \(frontWindow.isKeyWindow), frontmost \(NSApp.orderedWindows.first === frontWindow)")
-                        }
+                        self?.keepLaunchWindowInFront(front, over: window)
                     }
                 }
             }
@@ -1702,6 +1692,43 @@ final class BrowserController: NSObject, LBTabOpener {
             }
         }
     }
+
+    // NB: The session's window may not be on screen yet when it is set up, and would come in front of the launch's
+    //     private window as it shows; so this waits for it. The app may not be active, as when opened in the
+    //     background, and then only orderFrontRegardless puts a window in front, and the launch's window is made key as
+    //     the app activates, which would otherwise give it to whichever window was key last.
+    private func keepLaunchWindowInFront(_ front: WindowModel, over window: WindowModel, attempt: Int = 0) {
+        guard let frontWindow = front.nsWindow, let behind = window.nsWindow, behind.isVisible, frontWindow.isVisible else {
+            guard attempt < 50 else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self, weak front, weak window] in
+                guard let front, let window else { return }
+                self?.keepLaunchWindowInFront(front, over: window, attempt: attempt + 1)
+            }
+            return
+        }
+        behind.order(.below, relativeTo: frontWindow.windowNumber)
+        frontWindow.orderFrontRegardless()
+        if NSApp.isActive {
+            frontWindow.makeKey()
+        } else {
+            launchActivationObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak front] _ in
+                MainActor.assumeIsolated {
+                    let controller = BrowserController.shared
+                    if let observer = controller.launchActivationObserver {
+                        NotificationCenter.default.removeObserver(observer)
+                        controller.launchActivationObserver = nil
+                    }
+                    // NB: Not if the user brought another of the app's windows in front as they switched to it.
+                    guard let frontWindow = front?.nsWindow, NSApp.orderedWindows.first === frontWindow else { return }
+                    frontWindow.makeKey()
+                    Self.log("launch window made key as the app activated: private \(front?.isPrivate ?? false), key \(frontWindow.isKeyWindow)")
+                }
+            }
+        }
+        Self.log("launch window in front: private \(front.isPrivate), tabs \(front.tabs.count), key \(frontWindow.isKeyWindow), frontmost \(NSApp.orderedWindows.first === frontWindow), waited \(attempt)")
+    }
+
+    private var launchActivationObserver: NSObjectProtocol?
 
     // ⇧⌘T: the tab closed last goes back where it was (or in the window the user is in), and a closed window opens again.
     // Nothing from a private window was kept, so from one this reopens into the normal window used last.
