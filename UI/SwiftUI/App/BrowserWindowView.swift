@@ -1176,6 +1176,7 @@ private struct SidebarRow: View {
         }
         guard let tab else { return [] }
         var actions: [Action?] = [
+            Action(title: tab.isMuted ? "Unmute Tab" : "Mute Tab") { tab.toggleMute() },
             Action(title: "Duplicate Tab") { window.duplicate(tab) },
             Action(title: "Copy Link") { window.copyLink(of: tab) },
             nil,
@@ -1256,6 +1257,31 @@ private struct SidebarRow: View {
                 .foregroundStyle(.white.opacity(isSelected || isFolder ? 0.9 : 0.8))
                 .opacity(isRenaming ? 0 : 1)
             Spacer(minLength: 0)
+            if let tab, !isFolder {
+                // NB: The camera and microphone are shown while in use, as in Arc and Safari; neither is a control.
+                if tab.usesCamera || tab.usesMicrophone {
+                    Image(systemName: tab.usesCamera ? "video.fill" : "mic.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.red.opacity(0.9))
+                        .help(tab.usesCamera ? "Using your camera" : "Using your microphone")
+                        .accessibilityLabel(tab.usesCamera ? "Using your camera" : "Using your microphone")
+                        .accessibilityIdentifier("tab-capture-indicator")
+                }
+                // The tab's sound, while it plays or is muted: a muted tab keeps it, as the way to unmute it.
+                if tab.isPlayingAudio || tab.isMuted {
+                    Button { tab.toggleMute() } label: {
+                        Image(systemName: tab.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 10, weight: .semibold))
+                            .frame(width: 18, height: 18)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(.white.opacity(tab.isMuted ? 0.55 : 0.8))
+                    .help(tab.isMuted ? "Unmute Tab" : "Mute Tab")
+                    .accessibilityLabel(tab.isMuted ? "Unmute Tab" : "Mute Tab")
+                    .accessibilityIdentifier("tab-audio-button")
+                }
+            }
             if isHovered && !isFolder {
                 Button(action: close) {
                     Image(systemName: "xmark")

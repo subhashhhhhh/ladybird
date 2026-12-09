@@ -85,6 +85,12 @@ public:
     void go_back();
     void go_forward();
     void reload();
+    // Mutes the page's sound, or lets it play again (Hub::ViewState's page_mute_state says which it is).
+    void toggle_page_mute_state();
+    // What the tab shows it is doing (TabIndicators: playing sound, using the camera, the microphone, the location),
+    // each until the Hub says it stopped. Changes call on_change.
+    bool tab_indicator_visible(WebView::TabIndicator indicator) const { return m_visible_tab_indicators.contains_slow(indicator); }
+    void did_change_tab_indicator(WebView::TabIndicator, bool visible);
     void reload_bypassing_cache();
     // How the next page the view visits came to be, for the history: as from the address field, which makes it a typed
     // visit, as the address field's inline completion wants.
@@ -363,6 +369,7 @@ private:
     u64 m_next_selected_text_request_id { 1 };
     bool m_is_closed { false };
     Hub::ViewState m_state;
+    Vector<WebView::TabIndicator> m_visible_tab_indicators;
     RefPtr<Gfx::Bitmap const> m_favicon;
     HashMap<u64, Function<void(RefPtr<Gfx::Bitmap const>)>> m_pending_frame_snapshots;
     Optional<Compositing::CompositorLayersDescription> m_compositor_layers;

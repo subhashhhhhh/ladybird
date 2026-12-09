@@ -169,6 +169,7 @@ private struct TabCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(number)")), modifiers: .command)
             }
             Divider()
+            CommandMenuButton(BrowserCommands.muteTab, context)
             CommandMenuButton(BrowserCommands.duplicateTab, context)
             CommandMenuButton(BrowserCommands.moveTabToNewWindow, context)
             CommandMenuButton(BrowserCommands.pinTab, context)

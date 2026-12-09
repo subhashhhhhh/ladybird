@@ -194,6 +194,9 @@ enum BrowserCommands {
         isAvailable: hasOtherTabs) {
         $0.window?.selectNextTab(by: -1)
     }
+    // As Safari's Mute This Tab: the page's sound, whether or not it plays now.
+    static let muteTab = BrowserCommand("mute-tab", title: { $0?.selectedTab?.isMuted == true ? "Unmute Tab" : "Mute Tab" },
+        keywords: ["sound", "audio", "silence"], isAvailable: hasTab) { $0.window?.selectedTab?.toggleMute() }
     static let duplicateTab = BrowserCommand("duplicate-tab", "Duplicate Tab", keywords: ["copy tab"],
         isAvailable: { $0?.selectedTab?.url != nil }) { context in
         if let window = context.window, let tab = window.selectedTab {
@@ -241,7 +244,7 @@ enum BrowserCommands {
         tabsOnRight, screenshot, devTools,
         find, findNext, findPrevious,
         settings, passwords, home, history, clearBrowsingData, bookmark, showBookmarks, importFromBrowser, downloads, taskManager, showWelcome,
-        nextTab, previousTab, duplicateTab, moveTabToNewWindow, pinTab, clearTabs,
+        nextTab, previousTab, muteTab, duplicateTab, moveTabToNewWindow, pinTab, clearTabs,
         nextSpace, previousSpace, newSpace, editSpace, deleteSpace,
     ]
 }

@@ -500,6 +500,12 @@ void SwiftUIHubConnection::view_cancel_paste_confirmation(u64 view_id)
         view->on_cancel_paste_confirmation();
 }
 
+void SwiftUIHubConnection::view_tab_indicator_change(u64 view_id, WebView::TabIndicator indicator, bool visible)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_change_tab_indicator(indicator, visible);
+}
+
 void SwiftUIHubConnection::view_screen_wake_lock_state_changed(u64 view_id, Web::ScreenWakeLockState state)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_screen_wake_lock_state_changed)

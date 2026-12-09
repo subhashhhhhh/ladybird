@@ -16,6 +16,11 @@ final class TabModel: Identifiable {
     private(set) var url: URL?
     private(set) var siteForDisplay = ""
     private(set) var isLoading = false
+    // The page plays sound, or is muted; uses the camera or the microphone.
+    private(set) var isPlayingAudio = false
+    private(set) var isMuted = false
+    private(set) var usesCamera = false
+    private(set) var usesMicrophone = false
     private(set) var canGoBack = false
     private(set) var canGoForward = false
     private(set) var zoomLevel = 1.0
@@ -640,6 +645,10 @@ final class TabModel: Identifiable {
         validationMessage = nil
     }
 
+    func toggleMute() {
+        tab.toggleMute()
+    }
+
     func answerPaste(_ allowed: Bool) {
         tab.answerPaste(allowed)
     }
@@ -799,6 +808,10 @@ final class TabModel: Identifiable {
         url = tab.url
         siteForDisplay = tab.siteForDisplay ?? ""
         isLoading = tab.isLoading
+        isPlayingAudio = tab.isPlayingAudio
+        isMuted = tab.isMuted
+        usesCamera = tab.usesCamera
+        usesMicrophone = tab.usesMicrophone
         canGoBack = tab.canGoBack
         canGoForward = tab.canGoForward
         zoomLevel = tab.zoomLevel

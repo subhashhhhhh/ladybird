@@ -2118,6 +2118,32 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
     return _view && _view->state().is_loading;
 }
 
+- (BOOL)isPlayingAudio
+{
+    return _view && _view->tab_indicator_visible(WebView::TabIndicator::PlayingAudio);
+}
+
+- (BOOL)isMuted
+{
+    return _view && _view->state().page_mute_state == Web::HTML::MuteState::Muted;
+}
+
+- (BOOL)usesCamera
+{
+    return _view && _view->tab_indicator_visible(WebView::TabIndicator::UsingCamera);
+}
+
+- (BOOL)usesMicrophone
+{
+    return _view && _view->tab_indicator_visible(WebView::TabIndicator::UsingMicrophone);
+}
+
+- (void)toggleMute
+{
+    if (_view)
+        _view->toggle_page_mute_state();
+}
+
 - (BOOL)canGoBack
 {
     return _view && _view->state().can_navigate_back;

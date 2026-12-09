@@ -511,6 +511,13 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 // "www.", or the whole URL of any other page. Nil before the tab shows anything.
 @property (readonly, copy, nullable) NSString* siteForDisplay;
 @property (readonly) BOOL isLoading;
+// Whether the page plays sound, and whether it is muted, which toggleMute changes; and whether it uses the camera or the
+// microphone. Changes call onChange.
+@property (readonly) BOOL isPlayingAudio;
+@property (readonly) BOOL isMuted;
+@property (readonly) BOOL usesCamera;
+@property (readonly) BOOL usesMicrophone;
+- (void)toggleMute;
 @property (readonly) BOOL canGoBack;
 @property (readonly) BOOL canUndo;
 @property (readonly) BOOL canRedo;

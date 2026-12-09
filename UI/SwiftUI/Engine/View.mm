@@ -257,6 +257,24 @@ void SwiftUIView::go_forward()
         hub->async_view_traverse_the_history_by_delta(m_view_id, 1);
 }
 
+void SwiftUIView::toggle_page_mute_state()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_toggle_page_mute_state(m_view_id);
+}
+
+void SwiftUIView::did_change_tab_indicator(WebView::TabIndicator indicator, bool visible)
+{
+    if (visible == tab_indicator_visible(indicator))
+        return;
+    if (visible)
+        m_visible_tab_indicators.append(indicator);
+    else
+        m_visible_tab_indicators.remove_all_matching([&](auto shown) { return shown == indicator; });
+    if (on_change)
+        on_change();
+}
+
 void SwiftUIView::reload()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
