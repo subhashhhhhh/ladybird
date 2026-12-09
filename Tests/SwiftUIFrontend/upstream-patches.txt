@@ -40,3 +40,6 @@ Services/Hub/ConnectionFromUI.cpp	6afceef053: FORK: (LAD-26) containers: a sessi
 Services/Hub/ConnectionFromUI.h	6afceef053: FORK: (LAD-26) containers: a session per separate Space
 Services/Hub/HubServer.ipc	6afceef053: FORK: (LAD-26) containers: a session per separate Space
 Services/Hub/View.cpp	6afceef053: FORK: (LAD-26) containers: a session per separate Space
+Libraries/LibWeb/DOM/Node.cpp	6bea13d8a5: FORK: (LAD-56) passwords: report each fired submit event to the sign-in form watcher (one line split in three)
+Libraries/LibWeb/HTML/SignInForms.cpp	6bea13d8a5: new fork file (LAD-56): spots sign-in forms, holds a submission until the result is known, fills on the UI's choice
+Libraries/LibWeb/HTML/SignInForms.h	6bea13d8a5: new fork file (LAD-56): the sign-in form watcher's interface
