@@ -387,7 +387,29 @@ cj="$(for f in $(container_dbs); do jar "$f"; done)"
 expect "safari-cookies-are-in-works-jar" "Work's jar: $(grep example <<<"$cj" | paste -sd ' ' -)" bash -c "grep -q 'apple.example|dc' <<<\"\$0\" && grep -q 'host.example|hc' <<<\"\$0\"" "$cj"
 expect "not-in-the-shared-jar" "shared: $(jar "$shared_db" | grep -E 'apple|host\.example' | paste -sd ' ' -)" bash -c "! grep -q -E 'apple\.example|host\.example' <<<\"\$0\"" "$(jar "$shared_db")"
 
-section "5. Nothing logged, nothing left"
+section "5. Session cookies survive a relaunch; a private window's never do"
+
+# Spinne always restores the session, so session cookies are kept, as in Chrome's "Continue where you left off": an
+# imported one ("tmp") and one a site sets. A private window's jar is never written.
+relaunch "$L/sess.html?kept" || fail "app-restarts-3"
+until_ 10 bash -c "grep -q '^/event?kind=sess&v=kept&' '$WORK/requests.log'"
+"$D" "$P" menu File "New Private Window" >/dev/null 2>&1
+expect "a-private-window-opens" "windows: $("$D" "$P" window-titles 2>/dev/null | paste -sd ';' -)" until_ 5 bash -c "'$D' $P window-titles | grep -q 'Private'"
+AXDRIVER_WINDOW='(Private)' "$D" "$P" submit address-field "$L/store.html?priv" >/dev/null 2>&1
+expect "the-private-page-sets-its-cookie" "no stored event" until_ 10 bash -c "grep -q '^/event?kind=stored&v=priv' '$WORK/requests.log'"
+quit_
+j="$(jar "$shared_db")"
+expect "a-sites-session-cookie-is-kept" "jar: $(grep -E 'localhost|127' <<<"$j" | paste -sd ' ' -)" bash -c "grep -q -E '^localhost\|s$' <<<\"\$0\"" "$j"
+expect "the-imported-session-cookie-is-kept" "jar: $(grep example <<<"$j" | paste -sd ' ' -)" bash -c "grep -q 'session.example|tmp' <<<\"\$0\"" "$j"
+expect "the-private-cookie-is-not-written" "jar: $(grep -E 'localhost' <<<"$j" | paste -sd ' ' -)" bash -c "! grep -q -E '^localhost\|k$' <<<\"\$0\"" "$j"
+relaunch "$L/sess.html?check" || fail "app-restarts-4"
+until_ 10 bash -c "grep -q '^/event?kind=sess&v=check&' '$WORK/requests.log'"
+seen="$(grep '^/event?kind=sess&v=check&' "$WORK/requests.log" | tail -1 | sed -E 's/.*&c=//' | python3 -I -c 'import sys, urllib.parse as u; print(u.unquote(sys.stdin.read().strip()))')"
+expect "the-page-sees-its-session-cookie-after-relaunch" "document.cookie: '$seen'" bash -c "[[ \$0 == *'s=kept'* ]]" "$seen"
+expect "and-not-the-private-one" "document.cookie: '$seen'" bash -c "[[ \$0 != *'k=priv'* ]]" "$seen"
+quit_
+
+section "6. Nothing logged, nothing left"
 
 logged="$(grep -o -E "$FIREFOX_VALUES_ONLY" "$WORK/stderr.log" 2>/dev/null | sort -u | paste -sd ' ' -)"
 expect "no-cookie-value-is-logged" "stderr has: $logged" test -z "$logged"

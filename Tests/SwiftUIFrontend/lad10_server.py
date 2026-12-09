@@ -384,6 +384,10 @@ PAGES = {
         "<script>const bc = new BroadcastChannel('lad26'); bc.postMessage(location.search.slice(1)); fetch('/event?kind=bcsent');</script>"),
     "/c/uses-cache.html": page("Uses cache", "<p>cache</p>", "<script src=/c/cached.js></script>"),
     "/c/popup.html": page("Pop-up opener", "<button onclick=\"window.open('http://127.0.0.1:' + location.port + '/c/get.html?' + location.search.slice(1), '_blank', 'popup,width=400,height=300')\">Open pop-up</button>"),
+    # /sess.html?<v>: sets a session cookie s=<v> (no expiry) if <v> isn't "check", then reports what it sees as
+    # kind=sess&v=<v>&c=<document.cookie>.
+    "/sess.html": page("Session", "<script>const v = location.search.slice(1); if (v !== 'check') document.cookie = 's=' + v + '; path=/';"
+                                  "fetch('/event?kind=sess&v=' + v + '&c=' + encodeURIComponent(document.cookie)); document.title = 'Session ' + v;</script>"),
     "/store.html": page("Store", "<script>const v = location.search.slice(1); document.cookie = 'k=' + v + '; max-age=3600; path=/';"
                                  "localStorage.setItem('k', v); fetch('/event?kind=stored&v=' + v + '&c=' + encodeURIComponent(document.cookie));"
                                  "document.title = 'Stored ' + v;</script>"),
