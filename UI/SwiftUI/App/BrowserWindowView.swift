@@ -2159,6 +2159,12 @@ enum TabDragItem {
             }
             let fromThisWindow = source === window
             BrowserController.log("tab dropped: \(destination), tab found \(tab != nil), from this window \(fromThisWindow), windows holding it \(tab.map { tab in BrowserController.shared.allWindows.filter { $0.contains(viewID: tab.id) }.count } ?? 0)")
+            let describe = { (model: WindowModel?) -> String in
+                guard let model else { return "none" }
+                let frame = model.nsWindow?.frame ?? .zero
+                return "window \(model.nsWindow?.windowNumber ?? 0) at \(Int(frame.minX)),\(Int(frame.minY)) with Spaces \(model.spaces.map(\.name).joined(separator: "/")), active \(model.activeSpace.name)"
+            }
+            BrowserController.log("tab dropped in \(describe(window)); the tab is in \(describe(source)); the pointer at \(Int(NSEvent.mouseLocation.x)),\(Int(NSEvent.mouseLocation.y))")
             guard let tab else { return }
             switch destination {
             case .list(let index):
