@@ -121,6 +121,8 @@ final class WindowModel {
     private(set) var commandBarTarget: CommandBarTarget?
     // The card to import from another browser (LAD-20) is open.
     var isShowingImporter = false
+    // Whether BrowserController has taken this window in, once.
+    @ObservationIgnored var isRegistered = false
     // Counts the requests to open the bar, which starts it over even while it is open.
     private(set) var commandBarRequests = 0
     // What was typed into the bar for a new tab when it closed without going anywhere, which the next ⌘T brings
@@ -1500,6 +1502,10 @@ final class BrowserController: NSObject, LBTabOpener {
     @discardableResult
     func register(_ window: WindowModel) -> Bool {
         windowDidBecomeActive(window)
+        // NB: A window's view may appear more than once; only its first appearance takes a window that was asked for,
+        //     or the first window would take the one opened for the session beside it, and stop being private.
+        guard !window.isRegistered else { return false }
+        window.isRegistered = true
         guard !pendingWindows.isEmpty else { return false }
         let pending = pendingWindows.removeFirst()
         window.isPrivate = pending.isPrivate
@@ -1651,7 +1657,8 @@ final class BrowserController: NSObject, LBTabOpener {
                 setUp(first)
             } else {
                 pendingWindows.append(PendingWindow(tabs: [], setUp: setUp))
-                openWindow?()
+                // NB: Not while the first window is still appearing, which may drop the request.
+                DispatchQueue.main.async { [weak self] in self?.openWindow?() }
             }
         }
     }

@@ -39,7 +39,9 @@ enum CommandBarRanking {
         guard !query.isEmpty else { return nil }
         if lowered == query { return exact }
         if lowered.hasPrefix(query) { return prefix }
-        let typed = words(of: query)
+        // NB: What was typed is split only at spaces, so "a.html" must be found whole; a row's words split at any
+        //     punctuation, so a typed word can be the start of one.
+        let typed = query.split(whereSeparator: \.isWhitespace).map(String.init)
         let candidates = words(of: lowered)
         guard !typed.isEmpty else { return nil }
         var worst = exact
