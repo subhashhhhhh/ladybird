@@ -5996,6 +5996,9 @@ static NonnullRefPtr<Core::Promise<LexicalPath>> write_screenshot(Gfx::Bitmap co
             return Core::Promise<LexicalPath>::resolved(LexicalPath { *screenshot_path });
 
         auto file = AK::UnixDateTime::now().to_byte_string("screenshot-%Y-%m-%d-%H-%M-%S.png"sv);
+        // FORK: A screenshot goes to the downloads directory without a dialog, as before upstream asked for every file.
+        if (auto download_path = Application::the().default_path_for_downloaded_file(file); !download_path.is_error()) // FORK: LAD-43
+            return Core::Promise<LexicalPath>::resolved(download_path.release_value()); // FORK: LAD-43
         return Application::the().path_for_downloaded_file(file);
     }();
 
