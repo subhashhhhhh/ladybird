@@ -405,6 +405,8 @@ open_new; bar_type "apart"
 expect "offers-switch-to-a-separate-space" "rows: $(shown_rows)" until_ 3 has_row '^command\|Switch to Space Apart\|'
 expect "move-into-it-asks-first" "rows: $(shown_rows)" bash -c "'$D' $P labels command-bar-row | grep -q -x 'Move Tab to Apart…' && ! '$D' $P labels command-bar-row | grep -q -x 'Move Tab to Apart'"
 close_bar
+ra="$("$D" "$P" nth tab-row 1 actions 2>/dev/null | grep -o 'Name:Move to [^|]*' | sed 's/ *$//' | paste -sd ';' -)"
+expect "the-row-menu-says-move-to-apart-with-an-ellipsis" "moves: $ra" bash -c "grep -q 'Move to Apart…' <<<\"\$0\" && grep -q 'Move to Reading' <<<\"\$0\" && ! grep -q 'Move to Reading…' <<<\"\$0\"" "$ra"
 
 # A new tab from the bar opens in the active Space's container.
 go_space Apart
