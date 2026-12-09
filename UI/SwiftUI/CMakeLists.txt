@@ -131,6 +131,8 @@ add_executable(ladybird_swiftui
     App/SiteRules.swift
     App/BrowserImport.swift
     App/ImportView.swift
+    App/Passwords.swift
+    App/PasswordStore.swift
     App/CommandBar.swift
     App/FindBar.swift
     App/DownloadsButton.swift
@@ -158,7 +160,7 @@ target_compile_options(ladybird_swiftui PRIVATE
 )
 # NB: Built with ARC, as in UI/Qt.
 set_source_files_properties("${LADYBIRD_SOURCE_DIR}/UI/Qt/TranslatorMac.mm" App/PlatformTranslator.mm PROPERTIES COMPILE_FLAGS "-fobjc-arc")
-target_link_libraries(ladybird_swiftui PRIVATE ladybird_swiftui_bridge "-framework SwiftUI" "-framework AppKit" "-framework NaturalLanguage")
+target_link_libraries(ladybird_swiftui PRIVATE ladybird_swiftui_bridge "-framework SwiftUI" "-framework AppKit" "-framework NaturalLanguage" "-framework Security" "-framework LocalAuthentication")
 # NB: The Translation framework only exists from macOS 15, and the browser runs on older versions without it.
 target_link_options(ladybird_swiftui PRIVATE "LINKER:-weak_framework,Translation")
 

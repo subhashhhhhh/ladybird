@@ -57,6 +57,10 @@ struct LadybirdApp: App {
             TabCommands()
             DebugCommands()
         }
+        Window("Passwords", id: "passwords") {
+            PasswordsView()
+        }
+        .defaultSize(width: 620, height: 480)
         Window("Task Manager", id: "task-manager") {
             TaskManagerView()
         }
@@ -130,6 +134,7 @@ private struct TabCommands: Commands {
         }
         CommandGroup(replacing: .appSettings) {
             CommandMenuButton(BrowserCommands.settings, context)
+            CommandMenuButton(BrowserCommands.passwords, context)
         }
         CommandMenu("History") {
             CommandMenuButton(BrowserCommands.history, context)

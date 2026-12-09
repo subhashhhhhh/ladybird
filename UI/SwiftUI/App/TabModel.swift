@@ -54,6 +54,31 @@ final class TabModel: Identifiable {
     var onActivateRequest: (() -> Void)?
     // The page asks to go full screen, or to leave it (LAD-39).
     var onFullscreenRequest: (() -> Void)?
+
+    // The password manager (LAD-56). A sign-in waits until the page shows whether it worked; then the tab offers to
+    // save it. The fill menu shows when the user reaches a sign-in field of an origin with saved accounts.
+    struct PasswordOffer: Equatable {
+        let origin: String
+        let username: String
+        fileprivate(set) var password: String
+        let isUpdate: Bool
+        var site: String { PasswordStore.site(ofOrigin: origin) }
+    }
+    struct PasswordFill: Equatable {
+        let origin: String
+        let fieldRect: CGRect
+        let accounts: [PasswordStore.Account]
+    }
+    private(set) var passwordOffer: PasswordOffer?
+    private(set) var passwordFill: PasswordFill?
+    private struct PendingSignIn {
+        let id = UUID()
+        let origin: String
+        let username: String
+        let password: String
+        var hasLoaded = false
+    }
+    private var pendingSignIn: PendingSignIn?
     var onExitFullscreenRequest: (() -> Void)?
     // The site holding the pointer, while it does.
     private(set) var pointerLockHost: String?
@@ -291,6 +316,15 @@ final class TabModel: Identifiable {
                 guard let self else { return }
                 self.permissionPrompt = self.tab.permissionPrompt
             }
+        }
+        tab.onSubmitSignInForm = { [weak self] url, username, password in
+            MainActor.assumeIsolated { self?.signInFormWasSubmitted(url: url, username: username, password: password) }
+        }
+        tab.onCheckForSignInForm = { [weak self] showsSignInForm in
+            MainActor.assumeIsolated { self?.signInCheckFinished(showsSignInForm: showsSignInForm) }
+        }
+        tab.onInteractWithSignInField = { [weak self] url, rect in
+            MainActor.assumeIsolated { self?.userReachedSignInField(url: url, rect: rect) }
         }
         tab.onFindResult = { [weak self] current, total in
             MainActor.assumeIsolated {
@@ -637,6 +671,73 @@ final class TabModel: Identifiable {
         dialogsAreSuppressedUntilNavigation = false
     }
 
+    // MARK: Passwords
+
+    private func signInFormWasSubmitted(url: URL, username: String, password: String) {
+        // NB: A private window never keeps what is typed in it.
+        guard !isPrivate, let origin = PasswordStore.origin(of: url) else { return }
+        let store = PasswordStore.shared
+        guard !store.exceptions.contains(origin) else { return }
+        let saved = store.accounts(forOrigin: origin).first { $0.username == username }
+        if let saved, store.password(for: saved) == password {
+            return
+        }
+        let pending = PendingSignIn(origin: origin, username: username, password: password)
+        pendingSignIn = pending
+        passwordOffer = nil
+        // NB: A page that signs in without loading another (with a fetch) shows whether it worked by itself.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard let self, self.pendingSignIn?.id == pending.id, !self.isLoading else { return }
+            self.tab.checkForSignInForm()
+        }
+    }
+
+    // After a sign-in, the next page loaded, or the same one after five seconds: a page that still shows a password
+    // field of the same origin turned the sign-in down.
+    private func signInCheckFinished(showsSignInForm: Bool) {
+        guard let pending = pendingSignIn else { return }
+        pendingSignIn = nil
+        if showsSignInForm, let url, PasswordStore.origin(of: url) == pending.origin {
+            return
+        }
+        let isUpdate = PasswordStore.shared.accounts(forOrigin: pending.origin).contains { $0.username == pending.username }
+        passwordOffer = PasswordOffer(origin: pending.origin, username: pending.username, password: pending.password, isUpdate: isUpdate)
+    }
+
+    func savePasswordOffer() {
+        guard let offer = passwordOffer else { return }
+        PasswordStore.shared.save(origin: offer.origin, username: offer.username, password: offer.password)
+        passwordOffer = nil
+    }
+
+    func neverSavePasswords() {
+        guard let offer = passwordOffer else { return }
+        PasswordStore.shared.addException(offer.origin)
+        passwordOffer = nil
+    }
+
+    func dismissPasswordOffer() {
+        passwordOffer = nil
+    }
+
+    private func userReachedSignInField(url: URL, rect: CGRect) {
+        guard let origin = PasswordStore.origin(of: url) else { return }
+        let accounts = PasswordStore.shared.accounts(forOrigin: origin)
+        passwordFill = accounts.isEmpty ? nil : PasswordFill(origin: origin, fieldRect: rect, accounts: accounts)
+    }
+
+    func fill(with account: PasswordStore.Account) {
+        defer { passwordFill = nil }
+        guard let fill = passwordFill, fill.origin == account.origin, let originURL = URL(string: account.origin),
+            let password = PasswordStore.shared.password(for: account) else { return }
+        tab.fillSignInForm(for: originURL, username: account.username, password: password)
+    }
+
+    func dismissPasswordFill() {
+        passwordFill = nil
+    }
+
     private func refresh() {
         let wasLoading = isLoading
         title = tab.title
@@ -660,12 +761,22 @@ final class TabModel: Identifiable {
             // NB: As when the page navigates by itself.
             answerExternalURLConfirmation(false)
             documentURL = url
+            // NB: The fill menu was for the fields of the document that has gone, and the offer for the page after it.
+            passwordFill = nil
+            if pendingSignIn == nil {
+                passwordOffer = nil
+            }
             dialogsShownByDocument = 0
             dialogsAreBlockedForDocument = false
             dialogsAreSuppressedUntilNavigation = false
         } else if wasLoading && !isLoading {
             // A navigation the browser started that stayed on the document (a reload, or one the page stopped).
             dialogsAreSuppressedUntilNavigation = false
+        }
+        if wasLoading && !isLoading, var pending = pendingSignIn, !pending.hasLoaded {
+            pending.hasLoaded = true
+            pendingSignIn = pending
+            tab.checkForSignInForm()
         }
         changeCount += 1
     }

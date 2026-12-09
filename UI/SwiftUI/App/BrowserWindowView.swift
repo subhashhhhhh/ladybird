@@ -332,6 +332,19 @@ private struct PageCard: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .zIndex(1)
                 }
+                // The password manager (LAD-56): the fill menu under the field the user reached, the offer to save at
+                // the top.
+                if let fill = tab.passwordFill {
+                    PasswordFillMenu(tab: tab, fill: fill)
+                        .offset(x: max(0, fill.fieldRect.minX), y: max(0, fill.fieldRect.maxY + 4))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .zIndex(4)
+                }
+                if let offer = tab.passwordOffer {
+                    PasswordSaveCard(tab: tab, offer: offer)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                        .zIndex(2)
+                }
                 if tab.isFindBarOpen {
                     FindBar(tab: tab, window: window)
                         .id(tab.id)
