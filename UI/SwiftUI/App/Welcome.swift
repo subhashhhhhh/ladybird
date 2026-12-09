@@ -609,10 +609,11 @@ private struct WindowToBe: View {
                 .clipShape(RoundedRectangle(cornerRadius: gap > 0 ? 14 : 0, style: .continuous))
             SidebarPart(highlightsTiles: isEverything && beat.beat == 0 && played, showsSpaces: isEverything && beat.beat == 1)
                 .frame(width: 240, height: size.height)
-                .offset(x: sidebarOnRight ? size.width - 240 + gap : -gap)
+                // NB: Inside the window's edges, as the real sidebar is.
+                .offset(x: sidebarOnRight ? size.width - 240 : 0)
             PagePart(splits: isEverything && beat.beat == 2 && played, cornerRadius: edge ? 0 : 10)
                 .frame(width: pageWidth, height: pageHeight)
-                .offset(x: sidebarOnRight ? inset - gap : 240 + gap, y: inset)
+                .offset(x: sidebarOnRight ? inset : 240, y: inset)
             if showsCommandBar {
                 CommandBarPart(typed: played, theme: theme)
                     .frame(width: 652)
@@ -621,6 +622,8 @@ private struct WindowToBe: View {
             }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
+        // NB: Nothing of the window shows outside it.
+        .clipShape(RoundedRectangle(cornerRadius: gap > 0 ? 14 : 0, style: .continuous))
     }
 
     // Spaces: the second Space's colour, played in.
