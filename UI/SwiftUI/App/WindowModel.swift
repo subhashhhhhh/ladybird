@@ -307,13 +307,14 @@ final class WindowModel {
             tab.matchViewport(of: selectedTab)
         }
         tab.load(url)
-        insert(tab, after: tabs.last, activate: activate)
+        insert(tab, after: tabs.last, activate: activate, joinsFolder: false)
         return tab
     }
 
     // Puts a tab in the list after another (or at the end), and shows it if asked. A tab opened behind the current
-    // one loads without taking the window or the keyboard.
-    func insert(_ tab: TabModel, after previous: TabModel?, activate: Bool) {
+    // one loads without taking the window or the keyboard. One that joins the folder of the tab before it, as a tab a
+    // page opens does, goes in that tab's folder.
+    func insert(_ tab: TabModel, after previous: TabModel?, activate: Bool, joinsFolder: Bool = true) {
         // NB: A private tab in a normal window, or the reverse, would mix the two sessions in one window.
         guard tab.isPrivate == isPrivate else {
             assertionFailure("A tab went in a window of the other kind")
@@ -365,8 +366,8 @@ final class WindowModel {
             tab.spaceID = previous.flatMap { $0.isPinned ? nil : $0.spaceID } ?? activeSpaceID
         }
         dropUnknownFolder(of: tab)
-        // A tab opened from a tab in a folder goes after it, so in its folder too. (A restored tab goes at the end.)
-        if !tab.isPinned, tab.folderID == nil, let previous, previous.id != tabs.last?.id, previous.spaceID == tab.spaceID {
+        // A tab opened from a tab in a folder goes after it, so in its folder too.
+        if joinsFolder, !tab.isPinned, tab.folderID == nil, let previous, previous.spaceID == tab.spaceID {
             tab.folderID = previous.folderID
         }
 
@@ -388,7 +389,7 @@ final class WindowModel {
 
     // Puts a tab at a place in the list, as a reopened tab goes back where it was.
     func insert(_ tab: TabModel, at index: Int, activate: Bool) {
-        insert(tab, after: tabs.last, activate: activate)
+        insert(tab, after: tabs.last, activate: activate, joinsFolder: false)
         moveTab(tab, toIndex: index)
     }
 
@@ -1019,7 +1020,7 @@ final class WindowModel {
                 tab.spaceID = record?.tabSpaces[key].flatMap { spaceIDs[$0] }
                 tab.folderID = record?.tabFolders[key].flatMap { folderIDs[$0] }
             }
-            insert(tab, after: tabs.last, activate: false)
+            insert(tab, after: tabs.last, activate: false, joinsFolder: false)
             for (space, tabID) in record?.lastShown ?? [:] where tabID == savedTab.sessionTabID {
                 if let spaceID = spaceIDs[space] {
                     lastShown[spaceID] = tab.id
@@ -1293,7 +1294,7 @@ final class BrowserController: NSObject, LBTabOpener {
         window.pendingPlacement = pending.placement
         pending.setUp?(window)
         for (index, tab) in pending.tabs.enumerated() {
-            window.insert(tab, after: window.tabs.last, activate: index == 0)
+            window.insert(tab, after: window.tabs.last, activate: index == 0, joinsFolder: false)
         }
         return !window.tabs.isEmpty
     }
@@ -1391,7 +1392,7 @@ final class BrowserController: NSObject, LBTabOpener {
         }
         source.detach(tab)
         // NB: Its Space is the source window's, so it goes in the destination's active Space.
-        destination.insert(tab, after: destination.tabs.last, activate: true)
+        destination.insert(tab, after: destination.tabs.last, activate: true, joinsFolder: false)
         if let index {
             destination.moveTab(tab, toListIndex: index)
         }
