@@ -167,6 +167,13 @@ ErrorOr<void> ContentBlocker::set_rules_from_bytes(ReadonlyBytes rules_bytes)
 
     auto has_cosmetic_rules = rules_contain_cosmetic_rules(rules_bytes);
 
+    // FORK: A new engine gets the scriptlet resources that the one it replaces had (LAD-25).
+    {
+        MutexLocker resources_locker(m_mutex);
+        if (!m_scriptlet_resources.is_empty())
+            ContentBlocking::FFI::rust_content_blocker_use_resources(engine, m_scriptlet_resources.bytes());
+    }
+
     MutexLocker locker(m_mutex);
     ContentBlocking::FFI::rust_content_blocker_free(m_engine.exchange(engine));
     m_has_cosmetic_rules = has_cosmetic_rules;
@@ -238,6 +245,43 @@ Utf16String ContentBlocker::cosmetic_style_sheet_for_url(URL::URL const& url, Re
         url_string.bytes(),
         classes_bytes.bytes(),
         ids_bytes.bytes()));
+}
+
+// FORK: Scriptlets, for `##+js(...)` rules (LAD-25).
+ErrorOr<void> ContentBlocker::set_scriptlet_resources_from_bytes(ReadonlyBytes resources_bytes)
+{
+    auto resources = TRY(ByteBuffer::copy(resources_bytes));
+
+    MutexLocker locker(m_mutex);
+    m_scriptlet_resources = move(resources);
+    auto* engine = m_engine.load();
+    if (engine && !ContentBlocking::FFI::rust_content_blocker_use_resources(engine, m_scriptlet_resources.bytes()) && !m_scriptlet_resources.is_empty())
+        return Error::from_string_literal("The scriptlet resources are not a valid list");
+    return {};
+}
+
+Utf16String ContentBlocker::scriptlets_for_url(URL::URL const& url) const
+{
+    if (!has_cosmetic_rules())
+        return {};
+
+    // NB: As for matching requests, so that rules can name a local file's page.
+    auto url_string = serialized_url_for_matching(url);
+
+    MutexLocker locker(m_mutex);
+    auto* engine = m_engine.load();
+    if (!engine)
+        return {};
+    return take_rust_utf16_string(ContentBlocking::FFI::rust_content_blocker_scriptlets(engine, url_string.bytes()));
+}
+
+ErrorOr<ByteBuffer> ContentBlocker::scriptlet_resources_from_ubo_sources(ReadonlyBytes sources)
+{
+    auto resources = ContentBlocking::FFI::rust_content_blocker_resources_from_ubo_sources(sources);
+    if (!resources.data)
+        return Error::from_string_literal("No scriptlets could be read from the sources");
+    ScopeGuard free_resources = [&] { ContentBlocking::FFI::rust_content_blocker_free_string(resources.data, resources.length); };
+    return ByteBuffer::copy(ReadonlyBytes { resources.data, resources.length });
 }
 
 bool ContentBlocker::has_generic_cosmetic_selectors_for_url(URL::URL const& url, ReadonlySpan<Utf16FlyString> classes, ReadonlySpan<Utf16FlyString> ids) const

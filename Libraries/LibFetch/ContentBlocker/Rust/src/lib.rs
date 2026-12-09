@@ -465,3 +465,62 @@ pub unsafe extern "C" fn rust_content_blocker_free_string(data: *mut u8, length:
         }
     });
 }
+
+// FORK: Scriptlets, for `##+js(...)` rules (LAD-25). The engine finds the scriptlets a page needs by name among the
+//       resources it is given: a JSON list of adblock-rust's `Resource`. A trusted scriptlet's resource has a
+//       permission that none of our lists has, so it is never used.
+/// Gives `engine` the scriptlet resources in `resources`, a JSON list, in place of any it had. False when they are
+/// not a valid list, which leaves the engine without any.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_content_blocker_use_resources(
+    engine: Option<&mut ContentBlockerEngine>,
+    resources: ak::Span<'_, u8>,
+) -> bool {
+    abort_on_panic(|| {
+        let Some(engine) = engine else {
+            return false;
+        };
+        let resources = as_str(resources).and_then(|resources| serde_json::from_str::<Vec<adblock::resources::Resource>>(resources).ok());
+        let is_valid = resources.is_some();
+        engine.engine.use_resources(resources.unwrap_or_default());
+        is_valid
+    })
+}
+
+/// The script that runs the scriptlets of `url`'s rules, or an empty string. C++ frees the returned string with
+/// `rust_content_blocker_free_string`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_content_blocker_scriptlets(
+    engine: Option<&ContentBlockerEngine>,
+    url: ak::Span<'_, u8>,
+) -> ContentBlockerString {
+    abort_on_panic(|| {
+        let Some(engine) = engine else {
+            return string_to_ffi(String::new());
+        };
+        let Some(url) = as_str(url) else {
+            return string_to_ffi(String::new());
+        };
+        string_to_ffi(engine.engine.url_cosmetic_resources(url).injected_script)
+    })
+}
+
+// FORK: Scriptlet resources from uBlock Origin's sources (LAD-25).
+mod ubo_scriptlets;
+
+/// The scriptlets of uBlock Origin's sources, as a JSON list for `rust_content_blocker_use_resources`, or an empty string
+/// when they can't be read. `sources` are the files, each followed by a NUL. C++ frees the returned string with
+/// `rust_content_blocker_free_string`.
+#[unsafe(no_mangle)]
+pub extern "C" fn rust_content_blocker_resources_from_ubo_sources(sources: ak::Span<'_, u8>) -> ContentBlockerString {
+    abort_on_panic(|| {
+        let Some(sources) = as_str(sources) else {
+            return string_to_ffi(String::new());
+        };
+        let files = sources.split('\0').filter(|file| !file.is_empty());
+        match ubo_scriptlets::resources_from_sources(files) {
+            Some((json, count)) if count > 0 => string_to_ffi(json),
+            _ => string_to_ffi(String::new()),
+        }
+    })
+}

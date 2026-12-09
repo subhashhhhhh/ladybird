@@ -1240,6 +1240,22 @@ bool Document::content_blocking_enabled() const
     return page().content_blocking_enabled_for_url(relevant_settings_object().top_level_creation_url);
 }
 
+// FORK: Scriptlets, for `##+js(...)` rules (LAD-25): the scripts the content blocker has for the document's URL, which
+//       change what the page's own scripts find, so they run once the document is active and before any of its own.
+//       Each runs in the page's realm, as uBlock Origin's do, inside a function that gives them the globals they share.
+void Document::run_content_blocker_scriptlets()
+{
+    if (is_initial_about_blank() || !content_blocking_enabled() || HTML::is_scripting_disabled(relevant_settings_object()))
+        return;
+    auto scriptlets = ContentBlocker::the().scriptlets_for_url(url());
+    if (scriptlets.is_empty())
+        return;
+
+    auto source = Utf16String::formatted("(() => {{ const scriptletGlobals = {{}};\n{}\n}})();", scriptlets);
+    auto script = HTML::ClassicScript::create("(content blocker scriptlets)", move(source), relevant_settings_object(), url());
+    (void)script->run();
+}
+
 Utf16String const& Document::content_blocker_style_sheet()
 {
     if (is_decoded_svg() || !content_blocking_enabled()) {
@@ -8005,6 +8021,9 @@ void Document::update_for_history_step_application(NonnullRefPtr<HTML::SessionHi
                 WebDriver::BiDi::document_is_ready_for_scripts(*this);
             }
         }
+
+        // FORK: Scriptlets run here, where WebDriver BiDi runs its preload scripts (LAD-25).
+        run_content_blocker_scriptlets();
 
         // 3. If scrollingBlockedInNewDocument is false, try to scroll to the fragment for document.
         if (!scrolling_blocked_in_new_document)

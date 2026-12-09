@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include <AK/ByteBuffer.h> // FORK: LAD-25
 #include <AK/Error.h>
 #include <AK/Noncopyable.h>
 #include <AK/String.h>
@@ -56,6 +57,13 @@ public:
     Utf16String cosmetic_style_sheet_for_url(URL::URL const&, ReadonlySpan<Utf16FlyString> classes, ReadonlySpan<Utf16FlyString> ids) const;
     bool has_generic_cosmetic_selectors_for_url(URL::URL const&, ReadonlySpan<Utf16FlyString> classes, ReadonlySpan<Utf16FlyString> ids) const;
 
+    // FORK: Scriptlets, for `##+js(...)` rules (LAD-25). The resources are a JSON list of adblock-rust resources, kept
+    //       for each engine the rules make.
+    ErrorOr<void> set_scriptlet_resources_from_bytes(ReadonlyBytes);
+    Utf16String scriptlets_for_url(URL::URL const&) const;
+    // The scriptlet resources of uBlock Origin's sources, each followed by a NUL, or an error when they can't be read.
+    static ErrorOr<ByteBuffer> scriptlet_resources_from_ubo_sources(ReadonlyBytes sources);
+
     static ResourceType resource_type_from_fetch_metadata(Optional<Fetch::Infrastructure::Request::Destination> const&, Optional<Fetch::Infrastructure::Request::InitiatorType> const&, Fetch::Infrastructure::Request::Mode);
     static URL::URL source_url_for_matching(URL::URL const&);
 
@@ -68,6 +76,7 @@ private:
     mutable Mutex m_mutex;
     Atomic<bool> m_has_cosmetic_rules { false };
     Atomic<void*> m_engine { nullptr };
+    ByteBuffer m_scriptlet_resources; // FORK: Under m_mutex (LAD-25).
 };
 
 }

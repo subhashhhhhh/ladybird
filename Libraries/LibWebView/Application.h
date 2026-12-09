@@ -538,6 +538,13 @@ private:
     void fetch_next_content_blocker_list_include();
     void finish_content_blocker_list_includes();
     void clear_content_blocker_list_includes();
+    // FORK: The scriptlets that `##+js(...)` rules run, from uBlock Origin's sources (LAD-25), in
+    //       ContentBlockerScriptlets.cpp. Returns whether they changed.
+    ErrorOr<bool> load_content_blocker_scriptlet_resources();
+    void send_content_blocker_scriptlet_resources(WebContentClient&);
+    void start_content_blocker_scriptlet_sources_update();
+    void fetch_next_content_blocker_scriptlet_source();
+    void finish_content_blocker_scriptlet_sources_update();
     ErrorOr<NonnullRawPtr<Core::GeolocationProvider>> ensure_geolocation_provider();
     void update_permission_defaults();
     void update_os_location_authorization();
@@ -700,6 +707,15 @@ private:
     size_t m_next_content_blocker_list_include { 0 };
     RefPtr<Requests::Request> m_content_blocker_list_include_request;
     bool m_content_blocker_list_include_ok { false };
+    // FORK: The scriptlets that `##+js(...)` rules run (LAD-25).
+    Optional<Core::AnonymousBuffer> m_content_blocker_scriptlet_resources_buffer;
+    struct ContentBlockerScriptletSourcesUpdate {
+        size_t next { 0 };
+        ByteBuffer contents;
+        bool ok { false };
+        RefPtr<Requests::Request> request;
+    };
+    Optional<ContentBlockerScriptletSourcesUpdate> m_content_blocker_scriptlet_sources_update;
 
     RefPtr<WebDriverBrowserConnection> m_webdriver_browser_connection;
     bool m_webdriver_browser_connection_failed { false };

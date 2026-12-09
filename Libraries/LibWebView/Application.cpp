@@ -987,6 +987,9 @@ void Application::start_content_blocker_list_update(ContentBlockerListUpdateTrig
         return;
     if (content_blocker_list_update_in_progress() && !requested_identifier.has_value())
         return;
+    // FORK: The pinned sources of the scriptlets that the lists' `##+js(...)` rules run, if they aren't kept yet (LAD-25).
+    if (!requested_identifier.has_value())
+        start_content_blocker_scriptlet_sources_update();
 
     for (auto const& list : m_settings->content_blocker_lists()) {
         if (!list.enabled || !list.url.has_value() || (requested_identifier.has_value() && list.identifier != *requested_identifier))
@@ -1411,6 +1414,7 @@ ErrorOr<NonnullRefPtr<WebContentClient>> Application::create_web_content_client(
 
     if (m_content_blocker_list_buffer.has_value())
         client->async_set_content_blockers(*m_content_blocker_list_buffer);
+    send_content_blocker_scriptlet_resources(*client); // FORK: LAD-25
 
     m_web_content_clients.set(client);
     return client;
@@ -3598,6 +3602,13 @@ void Application::apply_content_blocker_settings()
     else
         rules_changed = result.release_value();
 
+    // FORK: The scriptlets that `##+js(...)` rules run (LAD-25).
+    bool scriptlet_resources_changed = false;
+    if (auto result = load_content_blocker_scriptlet_resources(); result.is_error())
+        warnln("Unable to load the content blocker's scriptlet resources: {}", result.error());
+    else
+        scriptlet_resources_changed = result.release_value();
+
     auto enabled = content_blocking_enabled();
     auto disabled_sites = m_settings->content_blocker_disabled_sites().values();
 
@@ -3608,6 +3619,8 @@ void Application::apply_content_blocker_settings()
         });
         if (rules_changed)
             client.async_set_content_blockers(*m_content_blocker_list_buffer);
+        if (scriptlet_resources_changed) // FORK: LAD-25
+            send_content_blocker_scriptlet_resources(client);
         return IterationDecision::Continue;
     });
     ViewImplementation::for_each_view([](ViewImplementation& view) {

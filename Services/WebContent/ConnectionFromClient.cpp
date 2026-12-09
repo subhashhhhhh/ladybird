@@ -3428,6 +3428,14 @@ void ConnectionFromClient::set_content_blockers(Core::AnonymousBuffer patterns_b
         m_page_host->invalidate_user_style();
 }
 
+// FORK: Scriptlets, for `##+js(...)` rules (LAD-25). A page gets them when its document becomes active, so a change
+//       applies to the documents that come after it.
+void ConnectionFromClient::set_content_blocker_scriptlet_resources(Core::AnonymousBuffer resources_buffer)
+{
+    if (auto result = Web::ContentBlocker::the().set_scriptlet_resources_from_bytes(resources_buffer.bytes()); result.is_error())
+        dbgln("Failed to set content blocker scriptlet resources: {}", result.error());
+}
+
 void ConnectionFromClient::set_force_dark_settings(Web::PageId page_id, bool enabled, HashMap<String, bool> per_host)
 {
     if (auto page = this->page(page_id); page.has_value() && page->page().has_local_traversable())
