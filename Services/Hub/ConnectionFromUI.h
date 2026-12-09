@@ -62,6 +62,7 @@ private:
     virtual Messages::HubServer::ViewDescriptionResponse view_description(u64 view_id) override;
     virtual void ui_did_start() override;
     virtual void delete_container(String container_id) override; // FORK: LAD-26
+    virtual Messages::HubServer::ImportCookiesResponse import_cookies(Vector<HTTP::Cookie::Cookie> cookies, Optional<String> container_id) override; // FORK: LAD-22
     virtual void add_web_ui_page(String host, String title) override;
     virtual void send_web_ui_message(u64 web_ui_id, String name, JsonValue data) override;
     virtual Messages::HubServer::WebUiConsumeUserActivationResponse web_ui_consume_user_activation(u64 web_ui_id) override;

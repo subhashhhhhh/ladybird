@@ -227,6 +227,7 @@ public:
     ErrorOr<NonnullRefPtr<BrowsingSession>> container_session(String const& id); // FORK: LAD-26
     // FORK: Forgets a container and removes all it kept. Its views must be closed first (LAD-26).
     ErrorOr<void> delete_container(String const& id); // FORK: LAD-26
+    ErrorOr<u32> import_cookies(Vector<HTTP::Cookie::Cookie>, Optional<String> const& container_id); // FORK: LAD-22
     // FORK: While one lives, views, pages and their processes made for a session that isn't private take this one
     //       instead of the ordinary one. A container's tab and the frames, pop-ups and processes it brings stay in it.
     class [[nodiscard]] ScopedSessionForNewViews { // FORK: LAD-26

@@ -1,6 +1,8 @@
 #include <AK/JsonValue.h>
 #include <LibHTTP/Cache/CacheMode.h>
 #include <LibHTTP/Cookie/IncludeCredentials.h>
+// FORK: Cookies imported from other browsers (LAD-22).
+#include <LibHTTP/Cookie/Cookie.h>
 #include <LibHTTP/Header.h>
 #include <AK/StringUtils.h>
 #include <Hub/HubClientEndpoint.h>
@@ -136,6 +138,8 @@ endpoint HubServer
     ui_did_start() =|
     // FORK: Forgets a container and removes all it kept, once its views have closed (LAD-26).
     delete_container(String container_id) =|
+    // FORK: Puts cookies from another browser in the default jar, or a container's, and says how many it took (LAD-22).
+    import_cookies(Vector<HTTP::Cookie::Cookie> cookies, Optional<String> container_id) => (u32 imported)
     add_web_ui_page(String host, String title) =|
     send_web_ui_message(u64 web_ui_id, String name, JsonValue data) =|
     web_ui_consume_user_activation(u64 web_ui_id) => (bool consumed)

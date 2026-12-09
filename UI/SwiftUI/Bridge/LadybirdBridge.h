@@ -252,8 +252,25 @@ typedef NS_ENUM(NSInteger, LBSitePermissionDecision) {
 @end
 
 // The browser's bookmarks. Folder IDs of nil mean the top level.
+// A cookie read from another browser's files (LAD-22). Its domain has no leading dot; hostOnly says whether it was set
+// for that host alone. An expiry of nil is a session cookie. sameSite: 0 unset, 1 None, 2 Lax, 3 Strict.
+@interface LBImportedCookie : NSObject
+@property (nonatomic, copy) NSString* name;
+@property (nonatomic, copy) NSString* value;
+@property (nonatomic, copy) NSString* domain;
+@property (nonatomic, copy) NSString* path;
+@property (nonatomic, copy, nullable) NSDate* expiry;
+@property (nonatomic, copy, nullable) NSDate* creation;
+@property (nonatomic) BOOL secure;
+@property (nonatomic) BOOL httpOnly;
+@property (nonatomic) BOOL hostOnly;
+@property (nonatomic) NSInteger sameSite;
+@end
+
 // Importing from other browsers (LAD-20): what the app read from their files goes into our own bookmarks and history.
 @interface LBImport : NSObject
+// Cookies, into the jar of every Space that shares its sign-ins, or the container's. Returns how many the Hub took.
++ (NSInteger)importCookies:(NSArray<LBImportedCookie*>*)cookies container:(nullable NSString*)containerID NS_SWIFT_NAME(importCookies(_:container:));
 // Items in Bookmarks.json's own form ({id, type, title, url, dateAdded, children}), into one folder at the end, with
 // this title. NO if there was nothing to import.
 + (BOOL)importBookmarksJSON:(NSString*)json folderTitle:(NSString*)folderTitle;

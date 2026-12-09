@@ -16,6 +16,8 @@ struct ImportView: View {
     @State private var selectedID: String?
     @State private var importsBookmarks = true
     @State private var importsHistory = true
+    // NB: Off until the user asks: cookies are sign-ins, more sensitive than bookmarks or history (LAD-22).
+    @State private var importsCookies = false
     @State private var isImporting = false
     @State private var result: String?
     @State private var needsFullDiskAccess = false
@@ -58,6 +60,17 @@ struct ImportView: View {
                     .accessibilityIdentifier("import-bookmarks-toggle")
                 Toggle("History", isOn: $importsHistory)
                     .accessibilityIdentifier("import-history-toggle")
+                VStack(alignment: .leading, spacing: 4) {
+                    Toggle("Sign-ins (cookies)", isOn: $importsCookies)
+                        .accessibilityIdentifier("import-cookies-toggle")
+                    if importsCookies {
+                        Text(verbatim: cookiesNote)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("import-cookies-note")
+                    }
+                }
             }
             if needsFullDiskAccess {
                 VStack(alignment: .leading, spacing: 6) {
@@ -88,7 +101,7 @@ struct ImportView: View {
                     .accessibilityIdentifier("import-close-button")
                 Button("Import") { startImport() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(selected == nil || isImporting || (!importsBookmarks && !importsHistory))
+                    .disabled(selected == nil || isImporting || (!importsBookmarks && !importsHistory && !importsCookies))
                     .accessibilityIdentifier("import-button")
             }
         }
@@ -102,6 +115,14 @@ struct ImportView: View {
         }
     }
 
+    // Where the sign-ins go: the shown Space's own, if it keeps them apart, else those every other Space shares.
+    private var cookiesNote: String {
+        let space = window.activeSpace
+        let into = space.containerID == nil ? "the sign-ins your Spaces share" : "\(space.name)’s own sign-ins"
+        let asks = selected?.family == .chromium ? " macOS will ask you to let Spinne read \(selected?.browser ?? "the browser")’s key for them." : ""
+        return "Keeps you signed in to most sites. They go into \(into).\(asks)"
+    }
+
     private func startImport() {
         guard let source = selected else { return }
         isImporting = true
@@ -109,11 +130,14 @@ struct ImportView: View {
         needsFullDiskAccess = false
         let wantsBookmarks = importsBookmarks
         let wantsHistory = importsHistory
+        let wantsCookies = importsCookies
+        let container = window.containerOfActiveSpace
         let importedBefore = BrowserImport.lastImportedVisit(from: source)
         // NB: The files are read away from the main thread; what was read goes into our stores on it.
         Task.detached(priority: .userInitiated) {
             var bookmarks: [BrowserImport.Bookmark] = []
             var visits: [BrowserImport.Visit] = []
+            var cookies: [BrowserImport.Cookie] = []
             var failure: Error?
             do {
                 if wantsBookmarks {
@@ -123,16 +147,19 @@ struct ImportView: View {
                     // Only what is newer than the last import of this source, so a second import doesn't double it.
                     visits = try BrowserImport.readHistory(from: source).filter { visit in importedBefore.map { visit.date > $0 } ?? true }
                 }
+                if wantsCookies {
+                    cookies = try BrowserImport.readCookies(from: source)
+                }
             } catch {
                 failure = error
             }
-            await MainActor.run { [bookmarks, visits, failure] in
-                finishImport(source: source, bookmarks: bookmarks, visits: visits, failure: failure)
+            await MainActor.run { [bookmarks, visits, cookies, failure] in
+                finishImport(source: source, bookmarks: bookmarks, visits: visits, cookies: cookies, container: container, failure: failure)
             }
         }
     }
 
-    private func finishImport(source: BrowserImport.Source, bookmarks: [BrowserImport.Bookmark], visits: [BrowserImport.Visit], failure: Error?) {
+    private func finishImport(source: BrowserImport.Source, bookmarks: [BrowserImport.Bookmark], visits: [BrowserImport.Visit], cookies: [BrowserImport.Cookie], container: String?, failure: Error?) {
         defer { isImporting = false }
         if let failure {
             if case BrowserImport.ImportError.needsFullDiskAccess = failure {
@@ -155,6 +182,28 @@ struct ImportView: View {
                 parts.append(count == 1 ? "1 page of history" : "\(count.formatted()) pages of history")
             }
         }
-        result = parts.isEmpty ? "There was nothing to import from \(source.name)." : "Imported \(parts.joined(separator: " and ")) from \(source.name)."
+        if !cookies.isEmpty {
+            let count = LBImport.importCookies(cookies.map(Self.bridged), container: container)
+            if count > 0 {
+                let sites = Set(cookies.map { $0.domain.hasPrefix("www.") ? String($0.domain.dropFirst(4)) : $0.domain }).count
+                parts.append(sites == 1 ? "sign-ins for 1 site" : "sign-ins for \(sites.formatted()) sites")
+            }
+        }
+        result = parts.isEmpty ? "There was nothing to import from \(source.name)." : "Imported \(ListFormatter.localizedString(byJoining: parts)) from \(source.name)."
+    }
+
+    private static func bridged(_ cookie: BrowserImport.Cookie) -> LBImportedCookie {
+        let bridged = LBImportedCookie()
+        bridged.name = cookie.name
+        bridged.value = cookie.value
+        bridged.domain = cookie.domain
+        bridged.path = cookie.path
+        bridged.expiry = cookie.expiry
+        bridged.creation = cookie.creation
+        bridged.secure = cookie.secure
+        bridged.httpOnly = cookie.httpOnly
+        bridged.hostOnly = cookie.hostOnly
+        bridged.sameSite = cookie.sameSite
+        return bridged
     }
 }

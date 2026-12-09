@@ -736,6 +736,16 @@ void ConnectionFromUI::delete_container(String container_id) // FORK: LAD-26
     delete_container_when_unused(move(container_id), 30); // FORK: LAD-26
 } // FORK: LAD-26
 
+Messages::HubServer::ImportCookiesResponse ConnectionFromUI::import_cookies(Vector<HTTP::Cookie::Cookie> cookies, Optional<String> container_id) // FORK: LAD-22
+{ // FORK: LAD-22
+    auto imported = Application::the().import_cookies(move(cookies), container_id); // FORK: LAD-22
+    if (imported.is_error()) { // FORK: LAD-22
+        warnln("Unable to import cookies: {}", imported.error()); // FORK: LAD-22
+        return 0u; // FORK: LAD-22
+    } // FORK: LAD-22
+    return imported.value(); // FORK: LAD-22
+} // FORK: LAD-22
+
 void ConnectionFromUI::ui_did_start()
 {
     Application::the().ui_did_start();

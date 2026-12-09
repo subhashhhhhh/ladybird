@@ -4,8 +4,10 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+import CommonCrypto
 import Foundation
 import LadybirdBridge
+import Security
 import SQLite3
 
 // Importing bookmarks and history from other browsers (LAD-20): finding their profiles on this Mac, and reading their
@@ -39,6 +41,21 @@ enum BrowserImport {
         var isFolder: Bool { url == nil }
 
         var bookmarkCount: Int { isFolder ? children.reduce(0) { $0 + $1.bookmarkCount } : 1 }
+    }
+
+    // A cookie as another browser kept it (LAD-22). Its domain has no leading dot.
+    struct Cookie {
+        var name: String
+        var value: String
+        var domain: String
+        var hostOnly: Bool
+        var path: String
+        var expiry: Date?
+        var creation: Date?
+        var secure: Bool
+        var httpOnly: Bool
+        // 0 unset, 1 None, 2 Lax, 3 Strict, as LBImportedCookie.
+        var sameSite: Int
     }
 
     struct Visit {
@@ -275,6 +292,11 @@ enum BrowserImport {
         }
         func double(_ column: Int32) -> Double { sqlite3_column_double(statement, column) }
         func int(_ column: Int32) -> Int64 { sqlite3_column_int64(statement, column) }
+        func blob(_ column: Int32) -> Data {
+            let count = Int(sqlite3_column_bytes(statement, column))
+            guard count > 0, let pointer = sqlite3_column_blob(statement, column) else { return Data() }
+            return Data(bytes: pointer, count: count)
+        }
     }
 
     // Runs a query on a copy of the database, and its write-ahead log, so that the browser that has it open is left
@@ -316,6 +338,232 @@ enum BrowserImport {
             rows.append(row(Row(statement: statement)))
         }
         return rows
+    }
+
+    // MARK: Cookies (LAD-22)
+
+    // The Keychain item each Chromium browser keeps the key to its cookies under. macOS asks the user before it gives
+    // it to us.
+    private static let safeStorageServices: [String: String] = [
+        "Chrome": "Chrome Safe Storage",
+        "Arc": "Arc Safe Storage",
+        "Brave": "Brave Safe Storage",
+        "Edge": "Microsoft Edge Safe Storage",
+        "Vivaldi": "Vivaldi Safe Storage",
+        "Chromium": "Chromium Safe Storage",
+    ]
+
+    static func readCookies(from source: Source) throws -> [Cookie] {
+        let now = Date()
+        let cookies: [Cookie]
+        switch source.family {
+        case .chromium: cookies = try readChromiumCookies(source)
+        case .firefox: cookies = try readFirefoxCookies(source.directory.appending(path: "cookies.sqlite"))
+        case .safari: cookies = try readSafariCookies(home.appending(path: "Library/Containers/com.apple.Safari/Data/Library/Cookies/Cookies.binarycookies"))
+        }
+        return cookies.filter { cookie in !cookie.domain.isEmpty && (cookie.expiry.map { $0 > now } ?? true) }
+    }
+
+    // NB: The domain a cookie is for: a leading dot means every subdomain too.
+    private static func domain(_ host: String) -> (domain: String, hostOnly: Bool) {
+        host.hasPrefix(".") ? (String(host.dropFirst()).lowercased(), false) : (host.lowercased(), true)
+    }
+
+    private static func readFirefoxCookies(_ file: URL) throws -> [Cookie] {
+        // NB: Only the cookies of no container and no partition: Firefox's containers aren't ours.
+        try query(file, "SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite, creationTime FROM moz_cookies WHERE originAttributes = ''") { row in
+            let (domain, hostOnly) = domain(row.text(0))
+            // NB: Firefox keeps the expiry in seconds, and in milliseconds since version 135.
+            let expiry = row.double(4)
+            let sameSite: Int = switch row.int(7) {
+            case 0: 1
+            case 1: 2
+            case 2: 3
+            default: 0
+            }
+            return Cookie(name: row.text(1), value: row.text(2), domain: domain, hostOnly: hostOnly, path: row.text(3),
+                expiry: expiry > 0 ? Date(timeIntervalSince1970: expiry > 100_000_000_000 ? expiry / 1000 : expiry) : nil,
+                creation: Date(timeIntervalSince1970: row.double(8) / 1_000_000),
+                secure: row.int(5) != 0, httpOnly: row.int(6) != 0, sameSite: sameSite)
+        }
+    }
+
+    private static func readChromiumCookies(_ source: Source) throws -> [Cookie] {
+        let manager = FileManager.default
+        let file = [source.directory.appending(path: "Network/Cookies"), source.directory.appending(path: "Cookies")]
+            .first { manager.fileExists(atPath: $0.path) }
+        guard let file else { return [] }
+        let version = (try? query(file, "SELECT value FROM meta WHERE key = 'version'") { Int($0.text(0)) ?? 0 })?.first ?? 0
+        // NB: Partitioned cookies (CHIPS) belong to the site they were embedded in; ours would send them everywhere.
+        let hasPartitions = (try? query(file, "SELECT 1 FROM pragma_table_info('cookies') WHERE name = 'top_frame_site_key'") { _ in true })?.isEmpty == false
+        let partitionFilter = hasPartitions ? " WHERE top_frame_site_key = ''" : ""
+        struct Row {
+            let host: String
+            let name: String
+            let value: String
+            let encrypted: Data
+            let path: String
+            let expires: Double
+            let secure: Bool
+            let httpOnly: Bool
+            let sameSite: Int64
+            let creation: Double
+            let persistent: Bool
+        }
+        let rows = try query(file, "SELECT host_key, name, value, encrypted_value, path, expires_utc, is_secure, is_httponly, samesite, creation_utc, is_persistent FROM cookies\(partitionFilter)") { row in
+            Row(host: row.text(0), name: row.text(1), value: row.text(2), encrypted: row.blob(3), path: row.text(4), expires: row.double(5),
+                secure: row.int(6) != 0, httpOnly: row.int(7) != 0, sameSite: row.int(8), creation: row.double(9), persistent: row.int(10) != 0)
+        }
+        guard !rows.isEmpty else { return [] }
+        // NB: Only once there are cookies to decrypt: macOS asks the user for the key.
+        var key: Data?
+        if rows.contains(where: { !$0.encrypted.isEmpty }) {
+            key = try chromiumCookieKey(for: source)
+        }
+        func time(_ microseconds: Double) -> Date? {
+            microseconds > 0 ? Date(timeIntervalSince1970: microseconds / 1_000_000 - 11_644_473_600) : nil
+        }
+        return rows.compactMap { row in
+            var value = row.value
+            if !row.encrypted.isEmpty {
+                guard let key, let decrypted = decryptChromiumValue(row.encrypted, key: key, stripsHostHash: version >= 24) else { return nil }
+                value = decrypted
+            }
+            let (domain, hostOnly) = domain(row.host)
+            let sameSite: Int = switch row.sameSite {
+            case 0: 1
+            case 1: 2
+            case 2: 3
+            default: 0
+            }
+            return Cookie(name: row.name, value: value, domain: domain, hostOnly: hostOnly, path: row.path,
+                expiry: row.persistent ? time(row.expires) : nil, creation: time(row.creation),
+                secure: row.secure, httpOnly: row.httpOnly, sameSite: sameSite)
+        }
+    }
+
+    // The key Chromium encrypts cookies with, from its secret in the Keychain.
+    private static func chromiumCookieKey(for source: Source) throws -> Data {
+        var secret: Data?
+        // NB: The tester's checks give the fixture's secret, and only with a fixture home, never the user's Keychain.
+        if UserDefaults.standard.string(forKey: "LadybirdImportHome") != nil {
+            secret = UserDefaults.standard.string(forKey: "LadybirdImportSafeStorageSecret").map { Data($0.utf8) }
+        } else if let service = safeStorageServices[source.browser] {
+            let query: [String: Any] = [
+                kSecClass as String: kSecClassGenericPassword,
+                kSecAttrService as String: service,
+                kSecReturnData as String: true,
+                kSecMatchLimit as String: kSecMatchLimitOne,
+            ]
+            var result: CFTypeRef?
+            if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess {
+                secret = result as? Data
+            }
+        }
+        guard let secret else { throw ImportError.unreadable("\(source.browser)’s key for its cookies; it was not allowed, or there is none") }
+        var key = Data(count: 16)
+        let salt = Data("saltysalt".utf8)
+        let status = key.withUnsafeMutableBytes { keyBytes in
+            secret.withUnsafeBytes { secretBytes in
+                salt.withUnsafeBytes { saltBytes in
+                    CCKeyDerivationPBKDF(CCPBKDFAlgorithm(kCCPBKDF2), secretBytes.baseAddress?.assumingMemoryBound(to: CChar.self), secret.count,
+                        saltBytes.baseAddress?.assumingMemoryBound(to: UInt8.self), salt.count, CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA1), 1003,
+                        keyBytes.baseAddress?.assumingMemoryBound(to: UInt8.self), 16)
+                }
+            }
+        }
+        guard status == kCCSuccess else { throw ImportError.unreadable("\(source.browser)’s cookies") }
+        return key
+    }
+
+    // A "v10" value: AES-128-CBC, with an IV of spaces. Since version 24 of the database, the value starts with the
+    // SHA-256 of its host, which is not part of it.
+    private static func decryptChromiumValue(_ encrypted: Data, key: Data, stripsHostHash: Bool) -> String? {
+        guard encrypted.count > 3, encrypted.prefix(3) == Data("v10".utf8) else { return nil }
+        let ciphertext = encrypted.dropFirst(3)
+        let iv = Data(repeating: 0x20, count: 16)
+        var output = Data(count: ciphertext.count + kCCBlockSizeAES128)
+        var length = 0
+        let outputCapacity = output.count
+        let status = output.withUnsafeMutableBytes { outputBytes in
+            ciphertext.withUnsafeBytes { inputBytes in
+                key.withUnsafeBytes { keyBytes in
+                    iv.withUnsafeBytes { ivBytes in
+                        CCCrypt(CCOperation(kCCDecrypt), CCAlgorithm(kCCAlgorithmAES), CCOptions(kCCOptionPKCS7Padding),
+                            keyBytes.baseAddress, key.count, ivBytes.baseAddress, inputBytes.baseAddress, ciphertext.count,
+                            outputBytes.baseAddress, outputCapacity, &length)
+                    }
+                }
+            }
+        }
+        guard status == kCCSuccess else { return nil }
+        var plaintext = output.prefix(length)
+        if stripsHostHash {
+            guard plaintext.count >= 32 else { return nil }
+            plaintext = plaintext.dropFirst(32)
+        }
+        return String(data: plaintext, encoding: .utf8)
+    }
+
+    // Safari's Cookies.binarycookies: pages of cookie records, as Apple's NSHTTPCookieStorage writes them. Big-endian
+    // page sizes, little-endian records, times in seconds since 2001.
+    private static func readSafariCookies(_ file: URL) throws -> [Cookie] {
+        let data: Data
+        do {
+            data = try Data(contentsOf: file)
+        } catch let error as CocoaError where error.code == .fileReadNoPermission {
+            throw ImportError.needsFullDiskAccess
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return []
+        }
+        let bytes = [UInt8](data)
+        func bigEndian32(_ offset: Int) -> Int? {
+            guard offset >= 0, offset + 4 <= bytes.count else { return nil }
+            return Int(bytes[offset]) << 24 | Int(bytes[offset + 1]) << 16 | Int(bytes[offset + 2]) << 8 | Int(bytes[offset + 3])
+        }
+        func littleEndian32(_ offset: Int) -> Int? {
+            guard offset >= 0, offset + 4 <= bytes.count else { return nil }
+            return Int(bytes[offset]) | Int(bytes[offset + 1]) << 8 | Int(bytes[offset + 2]) << 16 | Int(bytes[offset + 3]) << 24
+        }
+        func double(_ offset: Int) -> Double? {
+            guard offset >= 0, offset + 8 <= bytes.count else { return nil }
+            var value: UInt64 = 0
+            for i in 0..<8 { value |= UInt64(bytes[offset + i]) << (8 * UInt64(i)) }
+            return Double(bitPattern: value)
+        }
+        func string(_ offset: Int, end: Int) -> String? {
+            guard offset >= 0, offset < end, end <= bytes.count, let terminator = bytes[offset..<end].firstIndex(of: 0) else { return nil }
+            return String(decoding: bytes[offset..<terminator], as: UTF8.self)
+        }
+        guard bytes.count >= 8, bytes[0..<4] == [0x63, 0x6F, 0x6F, 0x6B], let pageCount = bigEndian32(4), pageCount < 100_000 else {
+            throw ImportError.unreadable("Safari’s cookies")
+        }
+        var pageOffset = 8 + 4 * pageCount
+        var cookies: [Cookie] = []
+        for page in 0..<pageCount {
+            guard let pageSize = bigEndian32(8 + 4 * page), pageOffset + pageSize <= bytes.count else { break }
+            let pageEnd = pageOffset + pageSize
+            defer { pageOffset = pageEnd }
+            guard let count = littleEndian32(pageOffset + 4), count < 100_000 else { continue }
+            for index in 0..<count {
+                guard let recordOffset = littleEndian32(pageOffset + 8 + 4 * index) else { break }
+                let record = pageOffset + recordOffset
+                guard let size = littleEndian32(record), size >= 56, record + size <= pageEnd,
+                    let flags = littleEndian32(record + 8),
+                    let urlOffset = littleEndian32(record + 16), let nameOffset = littleEndian32(record + 20),
+                    let pathOffset = littleEndian32(record + 24), let valueOffset = littleEndian32(record + 28),
+                    let expiry = double(record + 40), let creation = double(record + 48) else { continue }
+                let end = record + size
+                guard let host = string(record + urlOffset, end: end), let name = string(record + nameOffset, end: end),
+                    let path = string(record + pathOffset, end: end), let value = string(record + valueOffset, end: end) else { continue }
+                let (domain, hostOnly) = domain(host)
+                cookies.append(Cookie(name: name, value: value, domain: domain, hostOnly: hostOnly, path: path.isEmpty ? "/" : path,
+                    expiry: expiry > 0 ? Date(timeIntervalSinceReferenceDate: expiry) : nil,
+                    creation: creation > 0 ? Date(timeIntervalSinceReferenceDate: creation) : nil,
+                    secure: flags & 1 != 0, httpOnly: flags & 4 != 0, sameSite: 0))
+            }
+        }
+        return cookies
     }
 
     // MARK: What was imported before

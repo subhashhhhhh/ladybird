@@ -256,6 +256,41 @@ ErrorOr<void> Application::delete_container(String const& id)
     return {};
 }
 
+// Cookies another browser kept (LAD-22), into the default session's jar, or a container's. They go in as the jar keeps
+// its own: first-party, with their own times. What no site could have set, and what has expired, is left out.
+ErrorOr<u32> Application::import_cookies(Vector<HTTP::Cookie::Cookie> cookies, Optional<String> const& container_id)
+{
+    RefPtr<BrowsingSession> session = m_default_session;
+    if (container_id.has_value())
+        session = TRY(container_session(*container_id));
+    if (!session || !session->cookie_jar)
+        return Error::from_string_literal("No cookie jar to import into");
+
+    auto now = UnixDateTime::now();
+    // NB: As the jar's own session cookies, which last until the browser quits.
+    auto session_cookie_expiry = UnixDateTime::from_unix_time_parts(3000, 1, 1, 0, 0, 0, 0);
+    u32 imported = 0;
+    for (auto& cookie : cookies) {
+        if (cookie.name.is_empty() && cookie.value.is_empty())
+            continue;
+        if (cookie.domain.is_empty() || cookie.domain.contains('/') || cookie.domain.starts_with('.'))
+            continue;
+        if (cookie.path.is_empty() || !cookie.path.starts_with('/'))
+            continue;
+        if (cookie.persistent && cookie.expiry_time <= now)
+            continue;
+        if (!cookie.persistent)
+            cookie.expiry_time = session_cookie_expiry;
+        if (cookie.creation_time == UnixDateTime {} || cookie.creation_time > now)
+            cookie.creation_time = now;
+        cookie.last_access_time = now;
+        cookie.partition_key = {};
+        session->cookie_jar->update_cookie(move(cookie));
+        ++imported;
+    }
+    return imported;
+}
+
 NonnullOwnPtr<PermissionManager> PermissionManager::create_for_unsaved_container()
 {
     return adopt_own(*new PermissionManager(Optional<ByteString> {}, {}));
