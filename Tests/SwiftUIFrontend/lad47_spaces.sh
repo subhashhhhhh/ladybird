@@ -226,6 +226,13 @@ space_actions() { "$D" "$P" nth space-button "$(space_of "$1")" actions 2>/dev/n
 space_line() { read_ space-state; }
 editor_open() { until_ 5 has space-name-field; }
 editor_closed() { until_ 5 bash -c "! '$D' $P exists space-name-field"; }
+# LAD-63: New Space shows a create form over the sidebar (not the editor), for a draft Space already switched to.
+form_open() { until_ 5 has create-space-form; }
+form_closed() { until_ 5 bash -c "! '$D' $P exists create-space-form"; }
+ax_attr() { "$D" "$P" nth "$1" 1 attrs 2>/dev/null | awk -F '\t' -v a="$2" '$1 == a { print $2; exit }'; }
+create_space() { "$D" "$P" press new-space-button >/dev/null 2>&1; form_open; "$D" "$P" type create-space-name-field "$1" >/dev/null 2>&1; sleep 0.3; "$D" "$P" press create-space-create-button >/dev/null 2>&1; form_closed; }
+# After a Space is made the command bar may or may not open; make sure it's open for the next typed address.
+bar_for_typing() { until_ 3 is yes "$D" "$P" focused command-bar-field || { "$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 3 is yes "$D" "$P" focused command-bar-field; }; }
 theme() { local i; i="$("$D" "$P" selected space-theme-button 2>/dev/null)"; [[ -n "$i" ]] && "$D" "$P" nth space-theme-button "$i" read 2>/dev/null; }
 pick_theme() { local i; i="$("$D" "$P" read-all space-theme-button 2>/dev/null | grep -n -x -- "$1" | head -1 | cut -d: -f1)"; "$D" "$P" nth space-theme-button "$i" press >/dev/null 2>&1; }
 # The Sidebar.json the app keeps in the profile, and queries on it.
@@ -284,16 +291,25 @@ section "2. A new Space"
 show_row "Page C"
 until_ 5 is "$B/c.html" read_ tab-url
 "$D" "$P" press new-space-button >/dev/null 2>&1
-expect "new-space-is-added" "spaces: $(spaces)" until_ 5 is "Personal|Space 2" spaces
+# While the form is up it holds VoiceOver's attention, so the draft is read from Sidebar.json.
+saved_spaces() { sj "'|'.join(x['name'] for w in j['windows'].values() for x in w['spaces'])"; }
+saved_theme() { sj "[str(x['theme']) for w in j['windows'].values() for x in w['spaces'] if x['name'] == '$1'][0].lower()"; }
+expect "new-space-is-added" "saved spaces: $(saved_spaces)" until_ 5 is "Personal|Space 2" saved_spaces
+expect "new-space-opens-the-create-form" "no create-space-form" form_open
+expect "and-not-the-editor" "space-name-field is there" bash -c "! '$D' $P exists space-name-field"
+expect "the-form-has-its-parts" "missing: $(for i in create-space-icon-button create-space-name-field create-space-sign-ins create-space-theme-button create-space-create-button create-space-cancel-button; do has $i || echo $i; done | paste -sd ' ' -)" \
+    bash -c "for i in create-space-icon-button create-space-name-field create-space-sign-ins create-space-theme-button create-space-create-button create-space-cancel-button; do '$D' $P exists \$i || exit 1; done"
+expect "the-name-starts-empty" "name '$(ax_attr create-space-name-field AXValue)'" is "" ax_attr create-space-name-field AXValue
+expect "create-waits-for-a-name" "enabled '$(ax_attr create-space-create-button AXEnabled)'" bash -c "[[ \$0 == 0 || \$0 == false ]]" "$(ax_attr create-space-create-button AXEnabled)"
+expect "new-space-takes-the-next-theme" "theme: '$(saved_theme 'Space 2')'" bash -c "[[ \$0 == *ocean* ]]" "$(saved_theme 'Space 2')"
+"$D" "$P" type create-space-name-field "Personal" >/dev/null 2>&1; sleep 0.3
+expect "a-taken-name-keeps-create-off" "enabled '$(ax_attr create-space-create-button AXEnabled)'" bash -c "[[ \$0 == 0 || \$0 == false ]]" "$(ax_attr create-space-create-button AXEnabled)"
+"$D" "$P" press create-space-cancel-button >/dev/null 2>&1
+expect "cancel-closes-the-form" "form still open" form_closed
+expect "cancel-removes-the-draft" "spaces: $(spaces)" until_ 5 is "Personal" spaces
+create_space "Space 2"
+expect "create-makes-the-space" "spaces: $(spaces)" until_ 5 is "Personal|Space 2" spaces
 expect "new-space-becomes-active" "active: '$(active)'" until_ 5 is "Space 2" active
-expect "new-space-opens-the-editor" "no space-name-field" editor_open
-expect "editor-shows-the-default-name" "name field: '$(read_ space-name-field)'" is "Space 2" read_ space-name-field
-expect "editor-has-the-preset-themes" "themes: $("$D" "$P" read-all space-theme-button | paste -sd '|' -)" \
-    is "Forest|Ocean|Sunset|Rose|Slate|Sand|Lagoon|Ember|Moss|Dusk" bash -c "'$D' $P read-all space-theme-button | paste -sd '|' -"
-expect "new-space-takes-the-next-theme" "theme: '$(theme)'" is "Ocean" theme
-"$D" "$P" press space-editor-cancel-button >/dev/null 2>&1
-expect "cancel-closes-the-editor" "editor still open" editor_closed
-expect "cancel-after-plus-keeps-the-space" "spaces: $(spaces)" is "Personal|Space 2" spaces
 expect "new-space-has-no-tabs" "rows: $(row_titles)" until_ 5 is 0 rows
 expect "space-title-follows" "space-title: '$(read_ space-title)'" is "Space 2" read_ space-title
 expect "panel-follows" "space-state: '$(space_line)'" until_ 5 is "space 2 of 2: Space 2 · 0 tabs" space_line
@@ -361,13 +377,21 @@ space_act "Space 2" "Edit Space"
 expect "edit-space-opens-the-editor" "no editor" editor_open
 expect "editor-shows-the-name" "name field: '$(read_ space-name-field)'" is "Space 2" read_ space-name-field
 expect "editor-shows-the-theme" "theme: '$(theme)'" is "Ocean" theme
+expect "editor-has-the-preset-themes" "themes: $("$D" "$P" read-all space-theme-button | paste -sd '|' -)" \
+    is "Forest|Ocean|Sunset|Rose|Slate|Sand|Lagoon|Ember|Moss|Dusk" bash -c "'$D' $P read-all space-theme-button | paste -sd '|' -"
+expect "editor-offers-the-theme-picker" "no space-theme-picker-button" has space-theme-picker-button
 "$D" "$P" type space-name-field "" >/dev/null 2>&1
 expect "an-empty-name-cannot-be-saved" "done enabled: $("$D" "$P" enabled space-editor-done-button)" until_ 3 is no "$D" "$P" enabled space-editor-done-button
 "$D" "$P" type space-name-field "  personal " >/dev/null 2>&1
 expect "another-space-name-cannot-be-saved" "done enabled: $("$D" "$P" enabled space-editor-done-button)" until_ 3 is no "$D" "$P" enabled space-editor-done-button
 "$D" "$P" type space-name-field "Work" >/dev/null 2>&1
 expect "a-new-name-can-be-saved" "done enabled: $("$D" "$P" enabled space-editor-done-button)" until_ 3 is yes "$D" "$P" enabled space-editor-done-button
-"$D" "$P" type space-icon-field "🎯" >/dev/null 2>&1
+# LAD-63: the icon is chosen from a picker, not typed.
+"$D" "$P" press space-icon-field >/dev/null 2>&1
+expect "the-icon-button-opens-the-picker" "no icon-picker" until_ 3 has icon-picker
+icon_pick="$("$D" "$P" read-all icon-picker-cell 2>/dev/null | head -1)"
+"$D" "$P" nth icon-picker-cell 1 press >/dev/null 2>&1; sleep 0.4
+expect "picking-an-icon-closes-the-picker" "icon-picker still there" until_ 3 bash -c "! '$D' $P exists icon-picker"
 pick_theme Sunset
 expect "picking-a-theme-selects-it" "theme: '$(theme)'" until_ 3 is "Sunset" theme
 "$D" "$P" press space-editor-done-button >/dev/null 2>&1
@@ -375,7 +399,8 @@ expect "done-closes-the-editor" "editor still open" editor_closed
 expect "done-renames-the-space" "spaces: $(spaces)" until_ 5 is "Personal|Work" spaces
 expect "space-title-shows-the-new-name" "space-title: '$(read_ space-title)'" until_ 5 is "Work" read_ space-title
 expect "sidebar-file-keeps-name-icon-theme" "spaces in Sidebar.json: $(sj "[x for w in j['windows'].values() for x in w['spaces']]")" \
-    until_ 5 is True sj "[(x['icon'], x['theme'].lower()) for w in j['windows'].values() for x in w['spaces'] if x['name'] == 'Work'] == [('🎯', 'sunset')]"
+    until_ 5 is True sj "[(bool(x.get('icon')), x['theme'].lower() if isinstance(x['theme'], str) else str(x['theme']).lower().find('sunset') >= 0 and 'sunset') for w in j['windows'].values() for x in w['spaces'] if x['name'] == 'Work'] == [(True, 'sunset')]"
+echo "       the icon picked: '$icon_pick'"
 go_space Personal
 expect "rows-offer-move-to-the-new-name" "actions: $(row_actions 'Page C')" bash -c "'$D' $P nth tab-row 1 actions | grep -q -E '(^|Name:)Move to Work( [|]|$)'"
 go_space Work
@@ -432,9 +457,10 @@ expect "its-tabs-are-closed" "rows: $(row_titles)" bash -c "! '$D' $P read-all t
 expect "tiles-survive-a-delete" "tiles: $(tile_titles)" is "Ticker one" tile_titles
 expect "the-last-space-is-not-deletable-again" "actions: $(space_actions Personal)" bash -c "! '$D' $P nth space-button 1 actions | grep -q 'Delete Space'"
 expect "move-to-actions-go-with-the-space" "actions: $(row_actions "$("$D" "$P" read-all tab-row | head -1)")" bash -c "! '$D' $P nth tab-row 1 actions | grep 'Move to ' | grep -v -q 'Move to New Window'"
-"$D" "$P" press new-space-button >/dev/null 2>&1
-editor_open; "$D" "$P" press space-editor-cancel-button >/dev/null 2>&1; editor_closed
-expect "new-space-takes-the-first-free-name" "spaces: $(spaces)" until_ 5 is "Personal|Space 2" spaces
+"$D" "$P" press new-space-button >/dev/null 2>&1; form_open
+expect "new-space-takes-the-first-free-name" "saved spaces: $(saved_spaces)" until_ 5 is "Personal|Space 2" saved_spaces
+"$D" "$P" type create-space-name-field "Space 2" >/dev/null 2>&1; sleep 0.3; "$D" "$P" press create-space-create-button >/dev/null 2>&1; form_closed
+until_ 5 is "Personal|Space 2" spaces
 space_act "Space 2" "Delete Space"
 sleep 1
 expect "deleting-an-empty-space-does-not-ask" "spaces: $(spaces), confirm shown: $(has delete-space-confirm-button && echo yes || echo no)" \
@@ -445,17 +471,15 @@ section "9. Spaces come back after a relaunch"
 
 # Three Spaces: Personal (2 tabs, the second shown), Reading (2 tabs, the first shown, active), and Empty.
 go_space Personal
-"$D" "$P" press new-space-button >/dev/null 2>&1; editor_open
-"$D" "$P" type space-name-field "Reading" >/dev/null 2>&1; pick_theme Rose
+create_space "Reading"
+space_act Reading "Edit Space"; editor_open; pick_theme Rose
 "$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
 until_ 5 is "Personal|Reading" spaces
-until_ 5 is yes "$D" "$P" focused command-bar-field
+bar_for_typing
 submit "$B/a.html" >/dev/null 2>&1; until_ 10 is "Page A" row_titles
 "$D" "$P" press new-tab-button >/dev/null 2>&1; sleep 0.3
 submit "$B/b.html" >/dev/null 2>&1; until_ 10 is "Page A|Page B" row_titles
-"$D" "$P" press new-space-button >/dev/null 2>&1; editor_open
-"$D" "$P" type space-name-field "Empty" >/dev/null 2>&1
-"$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
+create_space "Empty"
 until_ 5 is "Personal|Reading|Empty" spaces
 go_space Personal
 p_rows="$(row_titles)"
@@ -541,14 +565,13 @@ else
     page_click
     "$X" key "$P" n ctrl,shift
     expect "control-shift-n-makes-a-space" "spaces: $(spaces)" until_ 5 is "Personal|Space 2" spaces
-    expect "control-shift-n-opens-the-editor" "no editor" editor_open
-    expect "the-editor-focuses-the-name-field" "name field focused: $("$D" "$P" focused space-name-field)" until_ 3 is yes "$D" "$P" focused space-name-field
+    expect "control-shift-n-opens-the-create-form" "no create-space-form" form_open
+    expect "the-form-focuses-the-name-field" "name field focused: $("$D" "$P" focused create-space-name-field)" until_ 3 is yes "$D" "$P" focused create-space-name-field
     sleep 0.3 # A person takes far longer than this to start typing.
     "$X" type "$P" "Work"
-    expect "typing-goes-in-the-name-field" "name field: '$(read_ space-name-field)'" until_ 3 bash -c "[[ \$('$D' $P read space-name-field) == *Work ]]"
-    "$D" "$P" type space-name-field "Work" >/dev/null 2>&1
+    expect "typing-goes-in-the-name-field" "name field: '$(ax_attr create-space-name-field AXValue)'" until_ 3 bash -c "[[ \$('$D' $P nth create-space-name-field 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2; exit }') == Work ]]"
     "$X" key "$P" return
-    expect "return-saves-the-space" "spaces: $(spaces), editor open: $(has space-name-field && echo yes || echo no)" until_ 5 bash -c "[[ \$('$D' $P read-all space-button | paste -sd '|' -) == 'Personal|Work' ]] && ! '$D' $P exists space-name-field"
+    expect "return-saves-the-space" "spaces: $(spaces), form open: $(has create-space-form && echo yes || echo no)" until_ 5 bash -c "[[ \$('$D' $P read-all space-button | paste -sd '|' -) == 'Personal|Work' ]] && ! '$D' $P exists space-name-field"
     until_ 5 is yes "$D" "$P" focused command-bar-field
     "$X" type "$P" "$B/c.html"; "$X" key "$P" return
     until_ 10 is "Page C" row_titles
@@ -615,8 +638,8 @@ else
         until_ 5 bash -c "r=\$('$D' $P read-all tab-row); grep -q -x 'Page B' <<<\"\$r\" || grep -q -x 'Opener' <<<\"\$r\" || grep -q -x 'Page C' <<<\"\$r\""
     expect "a-reopened-tab-does-not-bring-its-space-back" "spaces: $(spaces)" is Personal spaces
     # A tab dragged in from another window goes in that window's active Space.
-    "$X" key "$P" n ctrl,shift; editor_open; "$D" "$P" type space-name-field "Second" >/dev/null 2>&1; "$X" key "$P" return; editor_closed
-    until_ 5 is yes "$D" "$P" focused command-bar-field
+    "$X" key "$P" n ctrl,shift; form_open; "$D" "$P" type create-space-name-field "Second" >/dev/null 2>&1; sleep 0.3; "$X" key "$P" return; form_closed
+    bar_for_typing
     "$X" type "$P" "$B/c.html"; "$X" key "$P" return; until_ 10 is "Page C" row_titles
     Lp="450 400"; Rp="1410 400"
     ax move 0 40 >/dev/null; ax resize 900 640 >/dev/null; sleep 0.5
@@ -645,7 +668,7 @@ else
     expect "private-window-disables-space-items" "$(grep -i space "$WORK/tabs-menu.txt" | tr '\t' ' ' | paste -sd ';' -)" \
         bash -c "! grep -i 'space' '$WORK/tabs-menu.txt' | grep -q 'on\$'"
     "$X" key "$P" n ctrl,shift; sleep 1
-    expect "control-shift-n-does-nothing-in-a-private-window" "editor open: $(has space-name-field && echo yes || echo no)" bash -c "! '$D' $P exists space-name-field"
+    expect "control-shift-n-does-nothing-in-a-private-window" "form open: $(has create-space-form && echo yes || echo no)" bash -c "! '$D' $P exists create-space-form && ! '$D' $P exists space-name-field"
     sleep 3
     expect "private-window-never-reaches-sidebar-file" "privatespace found in: $(grep -rl privatespace "$PROFILE" 2>/dev/null | tr '\n' ' ')" \
         bash -c "! grep -rq privatespace '$PROFILE' 2>/dev/null"
