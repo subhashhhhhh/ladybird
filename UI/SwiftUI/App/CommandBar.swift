@@ -767,10 +767,13 @@ struct CommandBar: View {
     // The chosen row: a soft grey of the Space's hue, lighter than the body in dark (as Ardia's #565473), with white
     // text; a pale one in light, with dark text.
     private var selectionColor: Color {
-        let isDark = colorScheme == .dark
-        let space = window.shownTheme.shownColors(dark: isDark)[1]
+        Self.selectionColor(theme: window.shownTheme, isDark: colorScheme == .dark)
+    }
+
+    static func selectionColor(theme: SpaceTheme, isDark: Bool) -> Color {
+        let space = theme.shownColors(dark: isDark)[1]
         let hue = NSColor(srgbRed: space.red, green: space.green, blue: space.blue, alpha: 1).hueComponent
-        return Self.color(hue: hue, saturation: isDark ? 0.18 : 0.2, lightness: isDark ? 0.39 : 0.88)
+        return color(hue: hue, saturation: isDark ? 0.18 : 0.2, lightness: isDark ? 0.39 : 0.88)
     }
 
     // HSL, as the design numbers are given.

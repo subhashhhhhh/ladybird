@@ -503,6 +503,8 @@ struct WelcomeOverlay: View {
                 .frame(width: size.width, height: size.height)
                 .scaleEffect(scale)
                 .offset(x: shift, y: finishing ? 0 : 20)
+                // NB: Bring things over shows the browser's own icon and what it holds instead.
+                .opacity(chapter == .bring && !finishing ? 0 : 1)
                 .accessibilityHidden(true)
             if chapter == .yours, !finishing {
                 YoursTiles()
@@ -607,7 +609,7 @@ private struct WindowToBe: View {
                 .frame(width: pageWidth, height: pageHeight)
                 .offset(x: sidebarOnRight ? inset - gap : 240 + gap, y: inset)
             if showsCommandBar {
-                CommandBarPart(typed: played)
+                CommandBarPart(typed: played, theme: theme)
                     .frame(width: 652)
                     .offset(x: (size.width - 652) / 2, y: size.height * 0.22 - gap * 2)
                     .opacity(played || beat.chapter == .finish ? 1 : 0)
@@ -710,8 +712,10 @@ private struct PagePart: View {
     }
 }
 
+// As the real bar looks in dark: its near-solid body and the chosen row in a soft grey of the Space's hue.
 private struct CommandBarPart: View {
     let typed: Bool
+    let theme: SpaceTheme
 
     var body: some View {
         VStack(spacing: 0) {
@@ -731,7 +735,9 @@ private struct CommandBarPart: View {
             }
             .padding(6)
         }
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .foregroundStyle(.white)
+        .background(Color(red: 0x2A / 255, green: 0x2A / 255, blue: 0x2A / 255).opacity(0.92), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
         .shadow(color: .black.opacity(0.3), radius: 28, y: 12)
     }
 
@@ -744,7 +750,7 @@ private struct CommandBarPart: View {
         .font(.system(size: 14))
         .padding(.horizontal, 10)
         .frame(height: 36)
-        .background(selected ? Color.white.opacity(0.15) : .clear, in: RoundedRectangle(cornerRadius: 8))
+        .background(selected ? CommandBar.selectionColor(theme: theme, isDark: true) : .clear, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 
@@ -780,6 +786,7 @@ private struct YoursTiles: View {
                         .accessibilityValue(selected ? "selected" : "")
                         .accessibilityAddTraits(selected ? .isSelected : [])
                         .accessibilityIdentifier("welcome-space-color-\(preset.name)")
+                        .help(preset.name)
                     }
                 }
             }
@@ -819,7 +826,7 @@ private struct BringCard: View {
             if let source = model.selectedSource {
                 Image(nsImage: Self.icon(for: source.browser))
                     .resizable()
-                    .frame(width: 72, height: 72)
+                    .frame(width: 112, height: 112)
                     .accessibilityHidden(true)
                 let counts = model.counts[source.id]
                 VStack(spacing: 0) {
@@ -828,7 +835,8 @@ private struct BringCard: View {
                     countRow("Passwords", counts?.passwords, counted: counts != nil)
                     countRow("Sign-ins", counts?.cookieSites, counted: counts != nil, unit: "sites")
                 }
-                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color(red: 0x2A / 255, green: 0x2A / 255, blue: 0x2A / 255).opacity(0.92), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("welcome-import-counts")
             }
@@ -864,6 +872,7 @@ private struct BringCard: View {
     private func countRow(_ title: String, _ count: Int?, counted: Bool, unit: String? = nil) -> some View {
         HStack {
             Text(verbatim: title)
+                .foregroundStyle(.white.opacity(0.9))
             Spacer()
             Text(verbatim: !counted ? "…" : count.map { "\($0.formatted())\(unit.map { " \($0)" } ?? "")" } ?? "—")
                 .foregroundStyle(.secondary)

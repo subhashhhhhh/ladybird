@@ -171,6 +171,8 @@ struct BrowserWindowView: View {
         .overlay {
             if WelcomeModel.shared.isShowing(in: window) {
                 WelcomeOverlay(window: window)
+                    // NB: The whole window, the title bar's strip too, with only the traffic lights above it.
+                    .ignoresSafeArea()
             }
         }
         // Moving a tab into another container reopens it there (LAD-54), so the user agrees first.
