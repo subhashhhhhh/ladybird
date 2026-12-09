@@ -62,6 +62,8 @@ final class SidebarStore {
     struct ClosedTabRecord: Codable, Equatable {
         var tabID: Int64
         var space: String
+        // Where it was among its Space's tabs, to go back there.
+        var position: Int?
     }
 
     // A site that always opens in a Space (LAD-27): the Space's container if it keeps its sites apart, else its name.
@@ -226,13 +228,13 @@ final class SidebarStore {
     }
 
     // A tab closed for ⇧⌘T: its Space is kept while the store may bring it back. A tab closed for good keeps nothing.
-    func tabClosed(_ tabID: Int64, space: String?, keepForReopening: Bool) {
+    func tabClosed(_ tabID: Int64, space: String?, position: Int? = nil, keepForReopening: Bool) {
         guard tabID != 0 else { return }
         loadIfNeeded()
         contents.pinnedURLs.removeValue(forKey: String(tabID))
         contents.closedTabs.removeAll { $0.tabID == tabID }
         if keepForReopening, let space {
-            contents.closedTabs.append(ClosedTabRecord(tabID: tabID, space: space))
+            contents.closedTabs.append(ClosedTabRecord(tabID: tabID, space: space, position: position))
             if contents.closedTabs.count > Self.maximumClosedTabs {
                 contents.closedTabs.removeFirst(contents.closedTabs.count - Self.maximumClosedTabs)
             }
@@ -240,11 +242,11 @@ final class SidebarStore {
         scheduleSave()
     }
 
-    func takeClosedTabSpace(_ tabID: Int64) -> String? {
+    func takeClosedTab(_ tabID: Int64) -> ClosedTabRecord? {
         guard tabID != 0 else { return nil }
         loadIfNeeded()
         guard let index = contents.closedTabs.lastIndex(where: { $0.tabID == tabID }) else { return nil }
         defer { scheduleSave() }
-        return contents.closedTabs.remove(at: index).space
+        return contents.closedTabs.remove(at: index)
     }
 }

@@ -911,9 +911,9 @@ final class WindowModel {
         SidebarStore.shared.setWindow(record, for: sessionWindowID)
     }
 
-    private func recordClosed(_ tab: TabModel, keepForReopening: Bool) {
+    private func recordClosed(_ tab: TabModel, position: Int? = nil, keepForReopening: Bool) {
         guard tab.sessionWindowID != 0 else { return }
-        SidebarStore.shared.tabClosed(LBSession.sessionTabID(of: tab.sessionTab), space: tab.spaceID, keepForReopening: keepForReopening)
+        SidebarStore.shared.tabClosed(LBSession.sessionTabID(of: tab.sessionTab), space: tab.spaceID, position: position, keepForReopening: keepForReopening)
         LBSession.tabClosed(tab.sessionTab, keepForReopening: keepForReopening)
         tab.sessionWindowID = 0
     }
@@ -1004,9 +1004,10 @@ final class WindowModel {
         guard let index = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
         let wasSelected = tab.id == selectedTabID
         let list = listTabs
+        let position = tabsOfSpaceSection(of: tab).firstIndex { $0.id == tab.id }
         tabs.remove(at: index)
-        // NB: ⇧⌘T opens it again, with its history, in its Space.
-        recordClosed(tab, keepForReopening: keepForReopening)
+        // NB: ⇧⌘T opens it again, with its history, in its Space, where it was among the Space's tabs.
+        recordClosed(tab, position: position, keepForReopening: keepForReopening)
         tab.close()
         if wasSelected {
             selectedTabID = nil
@@ -1261,6 +1262,7 @@ final class WindowModel {
         let spaceIDs = adoptSpaces(of: record)
         var index = min(max(startIndex, 0), tabs.count)
         var shown: TabModel?
+        var placeAt: Int?
         for unitIndex in 0..<unit.tabCount {
             let originalID = unit.tabID(at: unitIndex)
             // NB: The tab comes back in its Space's container, so its Space is found first. One whose Space is gone
@@ -1269,7 +1271,9 @@ final class WindowModel {
             if let record {
                 spaceID = record.tabSpaces[String(originalID)].flatMap { spaceIDs[$0] }
             } else {
-                spaceID = SidebarStore.shared.takeClosedTabSpace(originalID)
+                let closed = SidebarStore.shared.takeClosedTab(originalID)
+                spaceID = closed?.space
+                placeAt = closed?.position
             }
             let container = spaces.contains(where: { $0.id == spaceID }) ? container(ofSpace: spaceID) : containerOfActiveSpace
             guard let bridgeTab = LBSession.openTab(unitIndex, of: unit, inWindow: windowID, at: index, container: container) else { continue }
@@ -1277,6 +1281,9 @@ final class WindowModel {
             tab.sessionWindowID = windowID
             tab.spaceID = spaceID
             insert(tab, at: index, activate: false)
+            if let placeAt {
+                place(tab, atPosition: placeAt)
+            }
             if unitIndex == unit.activeTabIndex || shown == nil {
                 shown = tab
             }
@@ -1285,6 +1292,26 @@ final class WindowModel {
         if let shown {
             select(shown)
         }
+    }
+
+    // The tabs among which a tab is listed: its Space's, pinned or not as it is.
+    private func tabsOfSpaceSection(of tab: TabModel) -> [TabModel] {
+        tabs.filter { $0.isPinned == tab.isPinned && (tab.isPinned || $0.spaceID == tab.spaceID) }
+    }
+
+    // A reopened tab goes back where it was among its Space's tabs, or after the last of them if they are fewer now.
+    private func place(_ tab: TabModel, atPosition position: Int) {
+        let others = tabsOfSpaceSection(of: tab).filter { $0.id != tab.id }
+        let without = tabs.filter { $0.id != tab.id }
+        let destination: Int
+        if position < others.count, let before = without.firstIndex(where: { $0.id == others[max(position, 0)].id }) {
+            destination = before
+        } else if let last = others.last, let after = without.firstIndex(where: { $0.id == last.id }) {
+            destination = after + 1
+        } else {
+            return
+        }
+        moveTab(tab, toIndex: destination)
     }
 
     private func recordInSession(_ tab: TabModel, at index: Int, active: Bool) {
