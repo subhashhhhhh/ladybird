@@ -110,7 +110,18 @@ struct CommandBar: View {
                     .accessibilityIdentifier("command-bar-field")
                     // NB: Return from the keyboard goes to the rows or the omnibox before this (see handleKey); this is
                     //     for an assistive app's confirm.
-                    .onSubmit { confirm() }
+                    .onSubmit {
+                        // NB: Text an assistive app set and confirmed at once may not have reached the bar yet; it goes
+                        //     where it says, as the rows are still those of the text before it.
+                        if let typed = textTheBarMissed() {
+                            Self.log("submit of text set without typing")
+                            text = typed
+                            query = typed
+                            go(typed)
+                        } else {
+                            confirm()
+                        }
+                    }
                     .onExitCommand { escape() }
                     .onChange(of: text) { _, newText in
                         // NB: Not while an input method composes, as after a dead key: the text isn't the user's yet.
@@ -321,6 +332,14 @@ struct CommandBar: View {
                 }
             }
         }
+    }
+
+    // The field's own text, if it differs from what the bar has, as when an assistive app set it.
+    private func textTheBarMissed() -> String? {
+        guard siteChip == nil, !isInActions, !isComposing, let editor = window.nsWindow?.firstResponder as? NSTextView, !editor.hasMarkedText() else { return nil }
+        let shown = editor.string
+        guard shown != text, shown != textSetByApp, !shown.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return shown
     }
 
     private func stopFollowingEditor() {
