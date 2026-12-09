@@ -2,7 +2,7 @@
 #
 # TESTER-OWNED acceptance suite for LAD-36 (passkeys). A page's navigator.credentials.create() shows the passkey card
 # (passkey-prompt) with the Authenticator choice: the browser's own option and "Phone or security key", and Cancel;
-# get() with no passkeys goes to the phone or security key step (QR code; focused, as it starts Bluetooth). Cancel and Escape each leave the card and give the
+# get() with no passkeys goes to the security key step (touch a key, or Use a Phone or Tablet, never pressed here). Cancel and Escape each leave the card and give the
 # page NotAllowedError. The suite never completes a create or sign-in: it never picks an option (the browser's starts
 # Touch ID; the phone or key option starts Bluetooth), so it writes nothing to the keychain. It checks the keychain
 # has no "Spinne Passkeys" item it made. The builder must not edit this file. If a check is wrong, message the tester.
@@ -250,21 +250,21 @@ expect "the-page-is-still-waiting" "results: $(results create | paste -sd ' ' -)
 expect "cancel-closes-the-choice" "passkey-prompt still there" until_ 3 card_gone
 expect "the-page-gets-not-allowed" "results: $(results create | paste -sd ' ' -)" until_ 5 is NotAllowedError last_result create
 
-section "2. Signing in with no passkeys (focused: it starts Bluetooth)"
+section "2. Signing in with no passkeys"
 
-# With no passkeys, get() goes straight to the phone or security key step (a QR code), which starts a hybrid session
-# and so Bluetooth; where Bluetooth access is undecided, macOS asks. So only with the user at the Mac.
-if [[ "${FOCUS_OK:-}" != 1 ]]; then
-    echo "  NOT RUN: get() starts Bluetooth, which may raise a macOS prompt. Run with FOCUS_OK=1, with the user's OK."
-else
-    press_page "Use passkey"
-    expect "get-shows-the-card" "no passkey-prompt" until_ 10 has passkey-prompt
-    expect "it-asks-to-sign-in-to-the-site" "title '$(read_ passkey-prompt-title)'" bash -c "[[ \$0 == 'Sign in to localhost' ]]" "$(read_ passkey-prompt-title)"
-    expect "it-shows-a-qr-code" "no passkey-qr-code; body '$(read_ passkey-prompt-body)'" has passkey-qr-code
-    "$D" "$P" press passkey-cancel >/dev/null 2>&1
-    expect "cancel-closes-the-card" "passkey-prompt still there" until_ 3 card_gone
-    expect "the-page-gets-not-allowed-again" "results: $(results get | paste -sd ' ' -)" until_ 5 is NotAllowedError last_result get
-fi
+# With no passkeys, get() goes straight to the security key step: touch a key, or "Use a Phone or Tablet". Only that
+# button starts a hybrid session (and so Bluetooth, where macOS may ask), so this suite never presses it.
+press_page "Use passkey"
+expect "get-shows-the-card" "no passkey-prompt" until_ 10 has passkey-prompt
+expect "it-asks-to-sign-in-to-the-site" "title '$(read_ passkey-prompt-title)'" bash -c "[[ \$0 == 'Sign in to localhost' ]]" "$(read_ passkey-prompt-title)"
+expect "it-waits-for-a-key-touch" "no passkey-touch-indicator; body '$(read_ passkey-prompt-body)'" has passkey-touch-indicator
+expect "it-offers-a-phone-or-tablet" "no passkey-use-phone" has passkey-use-phone
+expect "no-qr-code-until-asked" "passkey-qr-code shown before Use a Phone or Tablet" bash -c "! '$D' $P exists passkey-qr-code"
+expect "no-bluetooth-prompt" "a system alert is in front: $("$D" "$(pgrep -x UserNotificationCenter | head -1)" window-titles 2>/dev/null | head -1)" \
+    bash -c "[[ -z \$(pgrep -x UserNotificationCenter) ]] || ! '$D' \$(pgrep -x UserNotificationCenter | head -1) dump 2>/dev/null | grep -q -i bluetooth"
+"$D" "$P" press passkey-cancel >/dev/null 2>&1
+expect "cancel-closes-the-card" "passkey-prompt still there" until_ 3 card_gone
+expect "the-page-gets-not-allowed-again" "results: $(results get | paste -sd ' ' -)" until_ 5 is NotAllowedError last_result get
 
 section "3. Leaving the page, and a second tab"
 
