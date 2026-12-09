@@ -204,6 +204,9 @@ static void log_windows(NSString* message)
     CAShapeLayer* _swipeIndicator;
     // While the page holds the pointer: where it was locked, in the view's device pixels and on the screen.
     BOOL _pointerLocked;
+    // A drag that chooses the area of a screenshot, from where it started.
+    BOOL _screenshotDragging;
+    NSPoint _screenshotDragStart;
     Web::DevicePixelPoint _pointerLockPosition;
     Web::DevicePixelPoint _pointerLockScreenPosition;
     CALayer<LBCoreAnimationLayerHost>* _hostLayer;
@@ -942,15 +945,6 @@ static void log_windows(NSString* message)
     return _tab.engineView != nullptr;
 }
 
-// NB: SwiftUI draws the screenshot overlay over this view, but AppKit gives the mouse to the view on top in the view
-//     tree, which is this one; so while the overlay shows, the mouse goes past this view to it.
-- (NSView*)hitTest:(NSPoint)point
-{
-    if (_tab.showsScreenshotFrame)
-        return nil;
-    return [super hitTest:point];
-}
-
 - (BOOL)acceptsFirstMouse:(NSEvent*)event
 {
     // NB: A click on the page of a window in the background only brings the window forward, as in Safari.
@@ -1453,6 +1447,16 @@ static NSString* plain_string(id string)
     auto button = Ladybird::mouse_button_from_ns(event);
     if (button == Web::UIEvents::MouseButton::None)
         return;
+    // NB: While the page is frozen under the screenshot overlay, a drag here chooses the area to save, rather than
+    //     reaching the page, as AppKit can give the overlay's mouse to this view.
+    if (_tab.showsScreenshotFrame) {
+        if (button == Web::UIEvents::MouseButton::Primary) {
+            _screenshotDragStart = [self convertPoint:event.locationInWindow fromView:nil];
+            _screenshotDragging = YES;
+            log_windows([NSString stringWithFormat:@"screenshot drag starts on the page view at %.0f,%.0f", _screenshotDragStart.x, _screenshotDragStart.y]);
+        }
+        return;
+    }
     if (self.onMouseDown)
         self.onMouseDown();
     [self.window makeFirstResponder:self];
@@ -1460,8 +1464,34 @@ static NSString* plain_string(id string)
     [self sendMouseEvent:event type:Web::MouseEvent::Type::MouseDown button:button];
 }
 
+// The area dragged out so far, in fractions of the view's size, from the top left.
+- (NSRect)screenshotUnitRectTo:(NSEvent*)event
+{
+    auto point = [self convertPoint:event.locationInWindow fromView:nil];
+    auto size = self.bounds.size;
+    if (size.width <= 0 || size.height <= 0)
+        return NSZeroRect;
+    auto clamp_x = [&](CGFloat x) { return MIN(MAX(x, 0), size.width); };
+    auto clamp_y = [&](CGFloat y) { return MIN(MAX(y, 0), size.height); };
+    auto left = MIN(clamp_x(_screenshotDragStart.x), clamp_x(point.x));
+    auto right = MAX(clamp_x(_screenshotDragStart.x), clamp_x(point.x));
+    auto top = MIN(clamp_y(_screenshotDragStart.y), clamp_y(point.y));
+    auto bottom = MAX(clamp_y(_screenshotDragStart.y), clamp_y(point.y));
+    return NSMakeRect(left / size.width, top / size.height, (right - left) / size.width, (bottom - top) / size.height);
+}
+
 - (void)mouseUpWithEvent:(NSEvent*)event
 {
+    if (_screenshotDragging) {
+        _screenshotDragging = NO;
+        auto rect = [self screenshotUnitRectTo:event];
+        log_windows([NSString stringWithFormat:@"screenshot area on the page view: %.3f,%.3f %.3f×%.3f of the page", rect.origin.x, rect.origin.y, rect.size.width, rect.size.height]);
+        if (_tab.onScreenshotSelection)
+            _tab.onScreenshotSelection(rect, YES);
+        return;
+    }
+    if (_tab.showsScreenshotFrame)
+        return;
     auto button = Ladybird::mouse_button_from_ns(event);
     if (button == Web::UIEvents::MouseButton::None)
         return;
@@ -1477,6 +1507,13 @@ static NSString* plain_string(id string)
 
 - (void)mouseMoved:(NSEvent*)event
 {
+    if (_screenshotDragging) {
+        if (_tab.onScreenshotSelection)
+            _tab.onScreenshotSelection([self screenshotUnitRectTo:event], NO);
+        return;
+    }
+    if (_tab.showsScreenshotFrame)
+        return;
     [self sendMouseEvent:event type:Web::MouseEvent::Type::MouseMove button:Web::UIEvents::MouseButton::None];
 }
 

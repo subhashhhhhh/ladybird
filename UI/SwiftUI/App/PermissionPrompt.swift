@@ -424,7 +424,11 @@ struct ScreenshotSelection: View {
     @State private var start: CGPoint?
     @State private var end: CGPoint?
 
-    private var selection: CGRect? {
+    private func selection(in size: CGSize) -> CGRect? {
+        // NB: A drag the page view took instead shows the same way.
+        if start == nil, let unit = tab.screenshotSelection {
+            return CGRect(x: unit.minX * size.width, y: unit.minY * size.height, width: unit.width * size.width, height: unit.height * size.height)
+        }
         guard let start, let end else { return nil }
         return CGRect(x: min(start.x, end.x), y: min(start.y, end.y), width: abs(end.x - start.x), height: abs(end.y - start.y))
     }
@@ -440,13 +444,13 @@ struct ScreenshotSelection: View {
                 Rectangle()
                     .fill(.black.opacity(0.45))
                     .reverseMask {
-                        if let selection {
+                        if let selection = selection(in: proxy.size) {
                             Rectangle().frame(width: selection.width, height: selection.height)
                                 .position(x: selection.midX, y: selection.midY)
                         }
                     }
                     .accessibilityHidden(true)
-                if let selection {
+                if let selection = selection(in: proxy.size) {
                     Rectangle()
                         .strokeBorder(.white, lineWidth: 1)
                         .frame(width: selection.width, height: selection.height)
@@ -460,11 +464,15 @@ struct ScreenshotSelection: View {
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 4, coordinateSpace: .local)
                 .onChanged { value in
+                    if start == nil {
+                        BrowserController.log("screenshot drag starts on the overlay at \(Int(value.startLocation.x)),\(Int(value.startLocation.y))")
+                    }
                     start = clamped(value.startLocation, to: proxy.size)
                     end = clamped(value.location, to: proxy.size)
                 }
                 .onEnded { _ in
                     defer { start = nil; end = nil }
+                    let selection = selection(in: proxy.size)
                     BrowserController.log("screenshot area: \(selection.map { "\(Int($0.minX)),\(Int($0.minY)) \(Int($0.width))×\(Int($0.height))" } ?? "none") of \(Int(proxy.size.width))×\(Int(proxy.size.height)) points")
                     guard let selection, selection.width >= 4, selection.height >= 4 else { return }
                     tab.saveScreenshot(of: CGRect(x: selection.minX / proxy.size.width, y: selection.minY / proxy.size.height,

@@ -655,6 +655,9 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)saveScreenshotOfFrameRect:(CGRect)unitRect;
 // Whether the page's frame is frozen under the screenshot overlay, which then takes the mouse.
 @property (readonly) BOOL showsScreenshotFrame;
+// A drag on the page view while it is frozen: the area so far, in fractions of the page's size from the top left, and
+// whether the drag ended.
+@property (copy, nullable) void (^onScreenshotSelection)(NSRect unitRect, BOOL ended);
 - (void)saveVisibleScreenshot;
 - (void)saveFullPageScreenshot;
 - (void)endScreenshot;

@@ -92,6 +92,8 @@ final class TabModel: Identifiable {
     // A screenshot being taken (LAD-43): the page's frame, frozen for the user to select part of.
     private(set) var screenshotFrame: NSImage?
     private(set) var isTakingScreenshot = false
+    // The area being dragged out on the page view, in fractions of the page's size.
+    private(set) var screenshotSelection: CGRect?
     var onPointerLockChange: (() -> Void)?
     var onCloseRequest: (() -> Void)?
     // The page asks whether to leave it (beforeunload). The window asks the user and answers once: true to leave.
@@ -302,6 +304,19 @@ final class TabModel: Identifiable {
                         self.blockedResources = self.tab.blockedResources
                         self.canToggleContentBlocking = self.tab.canToggleContentBlocking
                     }
+                }
+            }
+        }
+        tab.onScreenshotSelection = { [weak self] rect, ended in
+            MainActor.assumeIsolated {
+                guard let self, self.isTakingScreenshot else { return }
+                if ended {
+                    self.screenshotSelection = nil
+                    if rect.width * 1000 >= 4, rect.height * 1000 >= 4 {
+                        self.saveScreenshot(of: rect)
+                    }
+                } else {
+                    self.screenshotSelection = rect
                 }
             }
         }
@@ -608,6 +623,7 @@ final class TabModel: Identifiable {
         guard isTakingScreenshot else { return }
         isTakingScreenshot = false
         screenshotFrame = nil
+        screenshotSelection = nil
         tab.endScreenshot()
     }
 
