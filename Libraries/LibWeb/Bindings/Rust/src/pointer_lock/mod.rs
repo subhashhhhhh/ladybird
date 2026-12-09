@@ -402,6 +402,9 @@ fn handle_lock_request_response(vm: &Vm, page_id: u64, response: u8) {
     //     page that asked already, so it hears from that page that it let go.
     let element_can_lock =
         is_connected(element) && cpp_document(document).is_fully_active() && document == request_document;
+    if std::env::var_os("LADYBIRD_LOG_POINTER_LOCK").is_some() { // FORK: Says why a lock the chrome answered was refused, for the SwiftUI frontend's checks.
+        eprintln!("PointerLock: response {}, connected {}, fully active {}, same document {}", response, is_connected(element), cpp_document(document).is_fully_active(), document == request_document); // FORK: As above.
+    } // FORK: As above.
     if response != GRANTED || !element_can_lock {
         if response == GRANTED {
             // SAFETY: The node is a live document.
