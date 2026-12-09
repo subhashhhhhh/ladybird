@@ -1948,10 +1948,12 @@ private struct RowMouseView: NSViewRepresentable {
                 // NB: A press on a row of a window that isn't in front would only bring the window forward, so a tab
                 //     couldn't be dragged out of it, as from a window left with one tab after another took the rest.
                 //     The window comes forward first, and the press then acts as in the window in front, as in Safari.
-                if !isRightClick, let window = event.window, !window.isKeyWindow {
+                if !isRightClick, let window = event.window {
                     nonisolated(unsafe) let event = event
                     MainActor.assumeIsolated {
-                        if view(under: event) != nil {
+                        let onRow = view(under: event) != nil
+                        BrowserController.log("left press: on a sidebar row \(onRow), window key \(window.isKeyWindow), app active \(NSApp.isActive)")
+                        if onRow, !window.isKeyWindow {
                             BrowserController.log("a press on a sidebar row of a window not in front brings it forward")
                             window.makeKeyAndOrderFront(nil)
                         }
@@ -2080,6 +2082,7 @@ private struct RowMouseView: NSViewRepresentable {
                 let title = item.title
                 let target = MenuAction {
                     RightClickDiagnostics.record("ran \(title)")
+                    BrowserController.log("row menu item picked: \(title)")
                     action()
                 }
                 menuItem.target = target
