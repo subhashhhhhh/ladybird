@@ -73,6 +73,7 @@ void NotificationManager::show(WebContentPage& page, u64 page_notification_id, W
         .tag = data.tag,
         .is_private = page.view().session().is_private(),
     };
+    record.container_id = page.view().session().container_id; // FORK: LAD-26
 
     // Same origin and same tag take the place of the earlier notification (the spec's oldNotification): Its page
     // hears that it closed, and the platform replaces it in place.
@@ -80,6 +81,8 @@ void NotificationManager::show(WebContentPage& page, u64 page_notification_id, W
     if (!data.tag.is_empty()) {
         for (size_t index = 0; index < m_records.size(); ++index) {
             auto const& existing = m_records[index];
+            if (existing.container_id != record.container_id) // FORK: LAD-26
+                continue; // FORK: LAD-26
             if (existing.tag == data.tag && existing.is_private == record.is_private && existing.origin.is_same_origin(origin)) {
                 replaces = existing.id;
                 report_closed(existing, false);
@@ -92,11 +95,15 @@ void NotificationManager::show(WebContentPage& page, u64 page_notification_id, W
     // An origin shows a bounded number of notifications at a time; the oldest makes room for a new one.
     size_t live_for_origin = 0;
     for (auto const& existing : m_records) {
+        if (existing.container_id != record.container_id) // FORK: LAD-26
+            continue; // FORK: LAD-26
         if (existing.is_private == record.is_private && existing.origin.is_same_origin(origin))
             ++live_for_origin;
     }
     while (live_for_origin >= max_live_notifications_per_origin) {
         for (size_t index = 0; index < m_records.size(); ++index) {
+            if (m_records[index].container_id != record.container_id) // FORK: LAD-26
+                continue; // FORK: LAD-26
             if (m_records[index].is_private == record.is_private && m_records[index].origin.is_same_origin(origin)) {
                 close_record_from_browser(index);
                 --live_for_origin;
@@ -262,7 +269,19 @@ void NotificationManager::backend_did_click(u64 id)
     auto page_id = record.page_id;
     auto traversable = record.traversable;
     auto is_private = record.is_private;
+    auto container_id = record.container_id; // FORK: LAD-26
     m_records.remove(*index);
+    // FORK: The site opens in the notification's container, if it came from one (LAD-26).
+    RefPtr<BrowsingSession> container_session; // FORK: LAD-26
+    if (container_id.has_value()) { // FORK: LAD-26
+        auto session = Application::the().container_session(*container_id); // FORK: LAD-26
+        if (session.is_error()) { // FORK: LAD-26
+            warnln("Unable to open container {} for a notification: {}", *container_id, session.error()); // FORK: LAD-26
+            return; // FORK: LAD-26
+        } // FORK: LAD-26
+        container_session = session.release_value(); // FORK: LAD-26
+    } // FORK: LAD-26
+    Application::ScopedSessionForNewViews session_scope { container_session }; // FORK: LAD-26
     Application::the().open_url_in_new_tab_from_notification(origin_url, page_id, traversable.ptr(), is_private);
 }
 

@@ -795,6 +795,7 @@ ViewState View::current_state() const
         if (auto page = traversable().display_page(); page && page->is_open())
             state.web_content_pid = web_content_pid();
     }
+    state.container_id = session().container_id; // FORK: LAD-26
     return state;
 }
 

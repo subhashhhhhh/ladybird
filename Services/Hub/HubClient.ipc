@@ -251,6 +251,8 @@ struct Hub::ViewState {
     Gfx::Color page_background_color;
     Optional<URL::Origin> permission_origin;
     Vector<WebView::SitePermissionRow> site_permission_rows;
+    // FORK: The container the view is in, if it is in one (LAD-26).
+    Optional<String> container_id;
 }
 
 // What the Hub tells the UI.

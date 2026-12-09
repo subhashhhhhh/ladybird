@@ -73,6 +73,8 @@ private:
         // Tag replacement and the per-origin cap never reach across sessions, so a private window's notification
         // can't close a normal window's and the other way around.
         IsPrivate is_private { IsPrivate::No };
+        // FORK: Nor across containers, whose notifications are kept apart as their sessions are (LAD-26).
+        Optional<String> container_id {}; // FORK: LAD-26
     };
 
     NotificationManager() = default;

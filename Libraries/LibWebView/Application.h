@@ -236,6 +236,7 @@ public:
     private: // FORK: LAD-26
         RefPtr<BrowsingSession> m_previous; // FORK: LAD-26
     }; // FORK: LAD-26
+    static RefPtr<BrowsingSession> session_for_new_views() { return the().m_session_for_new_views; } // FORK: LAD-26
     template<typename Callback> // FORK: LAD-26
     void for_each_container_session(Callback callback) // FORK: LAD-26
     { // FORK: LAD-26

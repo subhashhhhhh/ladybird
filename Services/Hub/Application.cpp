@@ -167,7 +167,8 @@ Optional<WebView::ViewImplementation&> Application::open_blank_new_tab(Web::HTML
     RefPtr<WebView::BrowsingSession> related_session; // FORK: LAD-26
     if (related_view) // FORK: LAD-26
         related_session = related_view->session(); // FORK: LAD-26
-    else if (auto active_view = active_web_view(); active_view.has_value()) // FORK: LAD-26
+    // FORK: NB: One that something put in a container already, as a notification's click does, stays in it.
+    else if (auto active_view = active_web_view(); active_view.has_value() && !WebView::Application::session_for_new_views()) // FORK: LAD-26
         related_session = active_view->session(); // FORK: LAD-26
     WebView::Application::ScopedSessionForNewViews session_scope { move(related_session) }; // FORK: LAD-26
     auto* view = const_cast<Application&>(*this).create_view_for_new_tab(move(initial_state));
@@ -531,6 +532,13 @@ void Application::open_url_in_new_tab_from_notification(URL::URL const& url, Web
         if (auto view = canonical_traversable->view(); view.has_value())
             view_id = view->view_id();
     }
+    // FORK: A container's notification opens its site in the container, which the UI, that only hears of the view,
+    //       can't know once the notification's page has gone (LAD-26).
+    if (auto session = WebView::Application::session_for_new_views(); session && session->container_id.has_value()) { // FORK: LAD-26
+        if (auto view = open_blank_new_tab(Web::HTML::ActivateTab::Yes, nullptr); view.has_value()) // FORK: LAD-26
+            view->load_from_browser_ui(url); // FORK: LAD-26
+        return; // FORK: LAD-26
+    } // FORK: LAD-26
     if (auto* ui = ConnectionFromUI::the())
         ui->async_app_open_url_in_new_tab_from_notification(url, view_id, is_private);
 }

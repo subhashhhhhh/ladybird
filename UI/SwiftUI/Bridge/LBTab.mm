@@ -109,7 +109,6 @@ static LBWindowPlacement* placement_from_hints(Web::HTML::WebViewHints const& hi
 
 @interface LBTab ()
 - (nullable instancetype)initForNewViewPrivate:(BOOL)isPrivate container:(nullable NSString*)containerID;
-@property (readwrite, copy, nullable) NSString* containerID;
 - (nullable instancetype)initWithView:(OwnPtr<Ladybird::SwiftUIView>)view;
 @end
 
@@ -708,6 +707,15 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
     return _view && _view->is_private();
 }
 
+// NB: The Hub says which container a view is in, so that a tab it opened, as for a page or a notification, knows too.
+- (nullable NSString*)containerID
+{
+    if (!_view || !_view->state().container_id.has_value())
+        return nil;
+    auto const& id = *_view->state().container_id;
+    return [[NSString alloc] initWithBytes:id.bytes().data() length:id.bytes().size() encoding:NSUTF8StringEncoding];
+}
+
 - (BOOL)needsBeforeUnloadCheck
 {
     return _view && _view->needs_beforeunload_check();
@@ -817,13 +825,6 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
     return [[LBTab alloc] initForNewViewPrivate:isPrivate container:containerID];
 }
 
-+ (nullable LBTab*)tabAdoptingViewID:(uint64_t)viewID isPrivate:(BOOL)isPrivate container:(nullable NSString*)containerID
-{
-    auto* tab = [LBTab tabAdoptingViewID:viewID isPrivate:isPrivate];
-    tab.containerID = containerID;
-    return tab;
-}
-
 + (nullable LBTab*)tabAdoptingViewID:(uint64_t)viewID isPrivate:(BOOL)isPrivate
 {
     auto view = Ladybird::SwiftUIView::adopt(viewID, websites_prefer_dark(), isPrivate);
@@ -854,9 +855,7 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         dbgln("SwiftUI: Could not open a tab: {}", view.error());
         return nil;
     }
-    auto* tab = [self initWithView:view.release_value()];
-    tab.containerID = containerID;
-    return tab;
+    return [self initWithView:view.release_value()];
 }
 
 - (nullable instancetype)initWithView:(OwnPtr<Ladybird::SwiftUIView>)view
@@ -1184,8 +1183,8 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         auto* opener = LBHub.tabOpener;
         // NB: What a private page opens is private too.
         auto is_private = strong_self && strong_self.isPrivate;
-        // NB: And what a container's page opens is in the container, as the Hub made it.
-        auto* tab = opener ? [LBTab tabAdoptingViewID:new_view_id isPrivate:is_private container:strong_self.containerID] : nil;
+        // NB: And what a container's page opens is in the container, as the Hub made it; the view says which.
+        auto* tab = opener ? [LBTab tabAdoptingViewID:new_view_id isPrivate:is_private] : nil;
         if (!tab) {
             if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected())
                 hub->async_destroy_view(new_view_id);

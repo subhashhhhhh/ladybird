@@ -1186,16 +1186,24 @@ private struct SpaceButton: View {
             .frame(width: 26, height: 26)
             .background(Circle().fill(.white.opacity(isActive ? 0.28 : (isHovered || isTargeted ? 0.16 : 0.08))))
             .overlay(Circle().strokeBorder(space.theme.color.opacity(0.9), lineWidth: isActive ? 0 : 2))
+            // A Space that keeps its sites separate says so: its sign-ins aren't the other Spaces'.
+            .overlay(alignment: .bottomTrailing) {
+                if space.keepsSitesApart {
+                    SeparateSitesMark(size: 11)
+                        .offset(x: 3, y: 3)
+                }
+            }
             .contentShape(Circle())
             .onTapGesture { window.switchToSpace(space.id) }
             .onDrop(of: [.plainText], isTargeted: $isTargeted) { providers in
                 TabDragItem.receive(providers, into: window, at: .space(space.id))
                 return true
             }
-            .help(space.name)
+            .help(space.keepsSitesApart ? "\(space.name) (sites kept separate)" : space.name)
             .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: menuItems))
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(space.name)
+            .accessibilityValue(space.keepsSitesApart ? "separate" : "")
             .modifier(DialogWaitingHint(isWaiting: hasWaitingDialog))
             .accessibilityAddTraits(isActive ? [.isSelected, .isButton] : .isButton)
             .accessibilityAction(.default) { window.switchToSpace(space.id) }
@@ -1214,6 +1222,22 @@ private struct SpaceButton: View {
             items.append(.init(title: "Delete Space") { window.requestDeleteSpace(space.id) })
         }
         return items
+    }
+}
+
+// The mark of a Space that keeps its sites separate, with sign-ins, cookies and storage of its own.
+private struct SeparateSitesMark: View {
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: "shield.lefthalf.filled")
+            .font(.system(size: size * 0.62, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: size, height: size)
+            .background(Circle().fill(Color.accentColor))
+            .overlay(Circle().strokeBorder(.black.opacity(0.25), lineWidth: 0.5))
+            .help("Sites in this Space are kept separate")
+            .accessibilityLabel("Sites kept separate")
     }
 }
 
@@ -1241,7 +1265,13 @@ private struct SpaceEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Edit Space").font(.headline)
+            HStack(spacing: 6) {
+                Text("Edit Space").font(.headline)
+                if keepsSitesApart {
+                    SeparateSitesMark(size: 14)
+                        .accessibilityIdentifier("space-editor-separate-mark")
+                }
+            }
             TextField("Name", text: $name)
                 .focused($nameIsFocused)
                 .onAppear {

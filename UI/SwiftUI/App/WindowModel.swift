@@ -1710,7 +1710,14 @@ final class BrowserController: NSObject, LBTabOpener {
                 openWindow(with: [tab], isPrivate: isPrivate)
                 return
             }
-            window.openNewTab(url: url)
+            // NB: Never in the active Space's container: a page that isn't in one notified. The tab goes to a Space
+            //     without one, as a container's notification goes to its own, which the Hub opens.
+            guard let tab = TabModel(isPrivate: isPrivate) else { return }
+            if let selectedTab = window.selectedTab {
+                tab.matchViewport(of: selectedTab)
+            }
+            tab.load(url)
+            window.insert(tab, after: window.tabs.last, activate: true, joinsFolder: false)
             NSApp.activate()
             window.nsWindow?.makeKeyAndOrderFront(nil)
         }
