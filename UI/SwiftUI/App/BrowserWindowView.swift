@@ -1325,7 +1325,7 @@ private struct SidebarRow: View {
         .onTapGesture(perform: primary)
         // NB: In a List, SwiftUI's own hover and context menu don't see the pointer reliably, so an AppKit view tracks
         //     both. Every click goes through it to the row. Not while a folder's name is edited, which takes the clicks.
-        .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: menuItems).allowsHitTesting(!isRenaming))
+        .overlay(RowMouseView(onHover: { isHovered = $0 }, menuItems: menuItems, dragTab: tab, onPress: primary).allowsHitTesting(!isRenaming))
         .accessibilityElement(children: .contain)
         .accessibilityLabel(title)
         .accessibilityValue(value)
@@ -1917,6 +1917,9 @@ private struct RowMouseView: NSViewRepresentable {
 
     let onHover: (Bool) -> Void
     let menuItems: [MenuItem]
+    // A tab's row: the tab it drags, and what a click on it does, for a window that isn't key (see TrackingView).
+    var dragTab: TabModel? = nil
+    var onPress: (() -> Void)? = nil
 
     func makeNSView(context: Context) -> TrackingView {
         let view = TrackingView()
@@ -1927,11 +1930,17 @@ private struct RowMouseView: NSViewRepresentable {
     func updateNSView(_ view: TrackingView, context: Context) {
         view.onHover = onHover
         view.menuItems = menuItems
+        view.dragTab = dragTab
+        view.onPress = onPress
     }
 
-    final class TrackingView: NSView {
+    final class TrackingView: NSView, NSDraggingSource {
         var onHover: ((Bool) -> Void)?
         var menuItems: [MenuItem] = []
+        weak var dragTab: TabModel?
+        var onPress: (() -> Void)?
+        private var pressLocation: NSPoint?
+        private var isDragging = false
         private var trackingArea: NSTrackingArea?
         private var isInside = false
 
@@ -1949,21 +1958,12 @@ private struct RowMouseView: NSViewRepresentable {
             RightClickDiagnostics.record("monitor installed")
             monitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
                 let isRightClick = event.type == .rightMouseDown || event.modifierFlags.contains(.control)
-                // NB: A press on a row of a window that isn't in front would only bring the window forward, so a tab
-                //     couldn't be dragged out of it, as from a window left with one tab after another took the rest.
-                //     The window comes forward first, and the press then acts as in the window in front, as in Safari.
+                // NB: A press on a row of a window that isn't key goes to the row's own view (see hitTest), which brings
+                //     the window forward itself; this only says what was pressed.
                 if !isRightClick, let window = event.window {
                     nonisolated(unsafe) let event = event
                     MainActor.assumeIsolated {
-                        // NB: In a window that isn't key, the rows' views may not answer for the point, so anything of
-                        //     the window but its page counts: the page's first click only brings its window forward.
-                        let onRow = view(under: event) != nil
-                        let onSidebar = onRow || isOutsidePage(event)
-                        BrowserController.log("left press: on a sidebar row \(onRow), outside the page \(onSidebar), window key \(window.isKeyWindow), app active \(NSApp.isActive)")
-                        if onSidebar, !window.isKeyWindow, BrowserController.shared.allWindows.contains(where: { $0.nsWindow === window && !$0.isPopup }) {
-                            BrowserController.log("a press on a sidebar row of a window not in front brings it forward")
-                            window.makeKeyAndOrderFront(nil)
-                        }
+                        BrowserController.log("left press: on a sidebar row \(view(under: event) != nil), outside the page \(isOutsidePage(event)), window key \(window.isKeyWindow), app active \(NSApp.isActive)")
                     }
                     return event
                 }
@@ -2079,8 +2079,49 @@ private struct RowMouseView: NSViewRepresentable {
         }
 
         // Clicks go to the row under it, and so does the accessibility tree.
+        // NB: SwiftUI's view of a window that isn't key takes a press only to bring the window forward, so a tab couldn't
+        //     be clicked or dragged out of it in one go. There this view takes the press over a tab's row itself: it brings
+        //     the window forward, and a drag starts the tab's drag as SwiftUI's would, or a click shows the tab. In the key
+        //     window it lets every press through to SwiftUI.
         override func hitTest(_ point: NSPoint) -> NSView? {
-            nil
+            guard let window, !window.isKeyWindow, dragTab != nil, frame.contains(point) else { return nil }
+            return self
+        }
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool {
+            true
+        }
+
+        override func mouseDown(with event: NSEvent) {
+            pressLocation = event.locationInWindow
+            isDragging = false
+            BrowserController.log("press on a row of a window not in front: tab \(dragTab.map { String($0.id) } ?? "none")")
+            window?.makeKeyAndOrderFront(nil)
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard !isDragging, let start = pressLocation, let tab = dragTab else { return }
+            let moved = hypot(event.locationInWindow.x - start.x, event.locationInWindow.y - start.y)
+            guard moved >= 4 else { return }
+            isDragging = true
+            let item = NSDraggingItem(pasteboardWriter: TabDragItem.pasteboardItem(for: tab))
+            item.setDraggingFrame(bounds, contents: nil)
+            BrowserController.log("tab drag starts from a window not in front: tab \(tab.id)")
+            beginDraggingSession(with: [item], event: event, source: self)
+        }
+
+        override func mouseUp(with event: NSEvent) {
+            defer { pressLocation = nil }
+            guard !isDragging, pressLocation != nil else { return }
+            onPress?()
+        }
+
+        func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+            context == .withinApplication ? .move : .copy
+        }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+            isDragging = false
         }
 
         override func isAccessibilityElement() -> Bool {
@@ -2140,6 +2181,17 @@ enum TabDragItem {
             let holds = tab.map { model.contains(viewID: $0.id) } ?? false
             BrowserController.log("  window \(model.nsWindow?.windowNumber ?? 0): frame \(Int(frame.minX)),\(Int(frame.minY)) \(Int(frame.width))×\(Int(frame.height)), visible \(model.nsWindow?.isVisible ?? false), key \(model.nsWindow?.isKeyWindow ?? false), popup \(model.isPopup), private \(model.isPrivate), Spaces \(model.spaces.map(\.name).joined(separator: "/")), active \(model.activeSpace.name), tabs \(model.tabs.count), holds the tab \(holds)")
         }
+    }
+
+    // The same as the item provider's, for a drag AppKit starts: the tab's mark as text, and its page's address.
+    static func pasteboardItem(for tab: TabModel) -> NSPasteboardItem {
+        BrowserController.log("tab drag starts: tab \(tab.id), pinned \(tab.isPinned), from AppKit")
+        let item = NSPasteboardItem()
+        item.setString("\(prefix)\(tab.id)", forType: .string)
+        if let url = tab.url {
+            item.setString(url.absoluteString, forType: .URL)
+        }
+        return item
     }
 
     static func itemProvider(for tab: TabModel) -> NSItemProvider {
