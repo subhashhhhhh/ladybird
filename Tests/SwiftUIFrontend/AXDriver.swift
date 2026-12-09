@@ -184,12 +184,13 @@ switch command {
 case "read":
     guard args.count == 4 else { fail("read <identifier>", 2) }
     print(text(element(args[3])))
-case "tree", "tree-press", "tree-menu":
+case "tree", "tree-press", "tree-menu", "tree-set":
     // tree <identifier>: every element under it, one line each: depth, role, then title/description/value in quotes.
     // tree-press <identifier> <role> <name>: presses the first element under it with that role whose title,
     // description or value is that name. For page content, which carries no identifiers. tree-menu: the same, but
     // shows its context menu (AXShowMenu), as a right-click would.
-    guard (command == "tree" && args.count == 4) || (command != "tree" && args.count == 6) else { fail("tree <identifier> | tree-press|tree-menu <identifier> <role> <name>", 2) }
+    // tree-set <identifier> <role> <name> <value>: focuses that element and sets its value (a page's text field).
+    guard (command == "tree" && args.count == 4) || ((command == "tree-press" || command == "tree-menu") && args.count == 6) || (command == "tree-set" && args.count == 7) else { fail("tree <identifier> | tree-press|tree-menu <identifier> <role> <name> | tree-set <identifier> <role> <name> <value>", 2) }
     let root = element(args[3])
     func name(_ e: AXUIElement) -> [String] {
         [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute].compactMap { attribute(e, $0) as? String }.filter { !$0.isEmpty }
@@ -208,9 +209,19 @@ case "tree", "tree-press", "tree-menu":
     walk(root, 0)
     if command != "tree" {
         guard let target = found else { fail("no \(args[4]) named \(args[5]) under \(args[3])") }
-        acting {
-            let result = AXUIElementPerformAction(target, (command == "tree-menu" ? kAXShowMenuAction : kAXPressAction) as CFString)
-            if result != .success { fail("could not press: \(result.rawValue)") }
+        if command == "tree-set" {
+            acting {
+                let focus = AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+                if focus != .success { fail("could not focus: \(focus.rawValue)") }
+                RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+                let set = AXUIElementSetAttributeValue(target, kAXValueAttribute as CFString, args[6] as CFString)
+                if set != .success { fail("could not set the value: \(set.rawValue)") }
+            }
+        } else {
+            acting {
+                let result = AXUIElementPerformAction(target, (command == "tree-menu" ? kAXShowMenuAction : kAXPressAction) as CFString)
+                if result != .success { fail("could not press: \(result.rawValue)") }
+            }
         }
     }
 case "selection":

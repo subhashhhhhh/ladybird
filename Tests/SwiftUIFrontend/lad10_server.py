@@ -388,6 +388,34 @@ PAGES = {
     # kind=sess&v=<v>&c=<document.cookie>.
     "/sess.html": page("Session", "<script>const v = location.search.slice(1); if (v !== 'check') document.cookie = 's=' + v + '; path=/';"
                                   "fetch('/event?kind=sess&v=' + v + '&c=' + encodeURIComponent(document.cookie)); document.title = 'Session ' + v;</script>"),
+    # LAD-56 passwords. The forms never carry real data; POST bodies are read and dropped, never logged.
+    # /login.html POSTs to /welcome.html (no password field there: success). /login-fail.html POSTs to itself (the
+    # password field comes back: failure). /spa-login.html signs in by fetch and removes the form. /auto-login.html
+    # fills and submits itself on load (no user gesture). /frame-login.html frames /login.html from the other host
+    # (127.0.0.1 <-> localhost). /two-fields.html is a change-password form.
+    "/login.html": page("Login", "<form id=f method=post action=/welcome.html>"
+                                 "<input id=user name=user type=email autocomplete=username aria-label=Email>"
+                                 "<input id=pass type=password name=pass aria-label=Password><button id=go type=submit>Sign in</button></form>"
+                                 "<script>document.getElementById('f').addEventListener('submit', () => fetch('/event?kind=submit&page=login'));"
+                                 "for (const id of ['user', 'pass']) document.getElementById(id).addEventListener('input', e => fetch('/event?kind=pwinput&id=' + id + '&len=' + e.target.value.length));</script>"),
+    "/welcome.html": page("Welcome", "<p>Signed in.</p>"),
+    "/login-fail.html": page("Login failed", "<p>Wrong password.</p><form method=post action=/login-fail.html>"
+                                 "<input name=user type=email autocomplete=username aria-label=Email><input type=password name=pass aria-label=Password>"
+                                 "<button type=submit>Sign in</button></form>"),
+    "/spa-login.html": page("SPA login", "<form id=f><input name=user type=email autocomplete=username aria-label=Email>"
+                                 "<input type=password name=pass aria-label=Password><button type=submit>Sign in</button></form>"
+                                 "<script>document.getElementById('f').addEventListener('submit', async e => { e.preventDefault();"
+                                 " await fetch('/ok'); document.getElementById('f').remove(); document.title = 'SPA signed in'; });</script>"),
+    "/auto-login.html": page("Auto login", "<form id=f method=post action=/welcome.html><input name=user type=email autocomplete=username>"
+                                 "<input type=password name=pass aria-label=Password><button type=submit>Sign in</button></form>"
+                                 "<script>const f = document.getElementById('f'); f.user.value = 'auto@example.com'; f.pass.value = 'auto-secret-1';"
+                                 " f.requestSubmit();</script>"),
+    "/frame-login.html": page("Framed login", "<iframe id=fr width=600 height=300></iframe>"
+                                 "<script>const h = location.hostname === '127.0.0.1' ? 'localhost' : '127.0.0.1';"
+                                 " document.getElementById('fr').src = 'http://' + h + ':' + location.port + '/login.html';</script>"),
+    "/two-fields.html": page("Change password", "<form method=post action=/welcome.html><input name=user type=email autocomplete=username>"
+                                 "<input type=password name=current autocomplete=current-password>"
+                                 "<input type=password name=new autocomplete=new-password><button type=submit>Change</button></form>"),
     "/store.html": page("Store", "<script>const v = location.search.slice(1); document.cookie = 'k=' + v + '; max-age=3600; path=/';"
                                  "localStorage.setItem('k', v); fetch('/event?kind=stored&v=' + v + '&c=' + encodeURIComponent(document.cookie));"
                                  "document.title = 'Stored ' + v;</script>"),
@@ -446,7 +474,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, RED_ICON, "image/png")
         if path == "/favicon.ico":
             return self.send(404, "no default favicon", "text/plain")
-        if path in ("/report", "/raf", "/event"):
+        if path in ("/report", "/raf", "/event", "/ok"):
             return self.send(204, "", "text/plain")
         if path == "/tick" or path.startswith("/tick-"):
             return self.send(204, "", "text/plain")
@@ -505,6 +533,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send(200, f.read(), "video/webm" if name.endswith(".webm") else "application/octet-stream")
         if path == "/pushed-by-script":
             return self.send(200, page("Pushed (loaded directly)"))
+        if path in PAGES and PAGES[path] is not None:
+            return self.send(200, PAGES[path])
+        return self.send(404, page("Not found"))
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        length = int(self.headers.get("Content-Length") or 0)
+        self.rfile.read(length)  # dropped: test passwords never reach the log
+        with open(sys.argv[2], "a") as log:
+            log.write("POST " + self.path + "\n")
         if path in PAGES and PAGES[path] is not None:
             return self.send(200, PAGES[path])
         return self.send(404, page("Not found"))
