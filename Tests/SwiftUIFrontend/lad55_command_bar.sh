@@ -530,7 +530,8 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     expect "the-bar-opens-in-compact-mode" "no command-bar" until_ 3 bar_open
     expect "without-bringing-the-sidebar-out" "address-field reachable" bash -c "! '$D' $P exists address-field"
     "$D" "$P" submit command-bar-field "$B/b.html" >/dev/null 2>&1
-    expect "and-works" "$(show)" wait_for 10 tab-title "Page B"
+    # The sidebar is hidden in compact mode, so the window's title says where the tab went.
+    expect "and-works" "window title '$("$D" "$P" window-title 2>/dev/null)'" until_ 10 bash -c "'$D' $P window-title | grep -q 'Page B'"
     expect "the-sidebar-stays-hidden" "address-field reachable" bash -c "sleep 1; ! '$D' $P exists address-field"
     k s cmd
 fi

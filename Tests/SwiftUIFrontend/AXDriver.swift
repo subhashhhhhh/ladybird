@@ -506,6 +506,11 @@ case "window-titles":
     for window in windows() { print(attribute(window, kAXTitleAttribute) as? String ?? "") }
 case "frontmost":
     print(frontmost())
+case "focused-window-title":
+    // The window that has the keyboard (AXFocusedWindow), not the top of the stack: a floating panel can be on top
+    // without being key.
+    guard let window = attribute(app, kAXFocusedWindowAttribute), CFGetTypeID(window) == AXUIElementGetTypeID() else { fail("no focused window") }
+    print(attribute(window as! AXUIElement, kAXTitleAttribute) as? String ?? "")
 case "window-title":
     guard let window = windows().first else { fail("no window") }
     print(attribute(window, kAXTitleAttribute) as? String ?? "")

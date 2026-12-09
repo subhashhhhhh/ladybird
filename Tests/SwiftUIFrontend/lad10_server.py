@@ -301,6 +301,16 @@ PAGES = {
     # A page whose script reports each load (to tell whether scripting runs).
     "/js.html": page("Script", "<p>js</p>", "<script>fetch('/event?kind=js&id=load&v=' + Date.now())</script>"),
     "/a11y.html": A11Y_PAGE,
+    # LAD-62: asks to read the clipboard (twice with ?twice) and says how each request ended. It never shows or reports
+    # what it read: the clipboard may hold the user's things.
+    "/paste.html": page("Paste asking", "<p>paste</p>", "<script>"
+                        "function ask(n) { return navigator.clipboard.readText().then(() => n + ':read', e => n + ':' + e.name); }"
+                        "const twice = location.search.includes('twice'); document.title = 'Paste asking';"
+                        "Promise.all(twice ? [ask(1), ask(2)] : [ask(1)]).then(r => { document.title = 'Paste ' + r.join(' '); });"
+                        "</script>"),
+    # LAD-62: a big link to hover, and one to a long address.
+    "/links.html": page("Links", "<a id=t href='/w/hover-target.html' style='display:block;font-size:80px;padding:40px'>Target</a>"
+                        "<a href='/w/" + "long" * 60 + ".html' style='display:block;font-size:40px;padding:20px'>Long</a>"),
     # A French page and an English one, for translation.
     "/fr.html": '<!DOCTYPE html><html lang="fr"><head><meta charset=utf-8><title>Page en français</title></head><body><p>Bonjour tout le monde. Ceci est une page écrite en français, avec plusieurs phrases pour que la langue soit claire.</p></body></html>',
     "/en.html": '<!DOCTYPE html><html lang="en"><head><meta charset=utf-8><title>English page</title></head><body><p>Hello everyone. This page is written in English, with a few sentences so the language is clear.</p></body></html>',

@@ -97,7 +97,9 @@ launch() {
     P=""
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-    open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO "$@"
+    # SUITE_STDERR=prefix saves each launch's stderr to prefix.<time>.<random>; SUITE_ARGS adds flags (e.g. -LadybirdLogWindows YES).
+    local io=(); [[ -n "${SUITE_STDERR:-}" ]] && io=(--stderr "$SUITE_STDERR.$(date +%s).$RANDOM")
+    open -n -g "${io[@]}" "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO ${SUITE_ARGS:-} "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
         [[ -n "$P" ]] && break
@@ -288,7 +290,9 @@ expect "leaving-the-field-closes-the-rows" "rows: $(sugg)" rows_gone
 submit "$SITE/w/zebra.html?x=1" >/dev/null 2>&1
 expect "an-exact-address-goes-there" "$(show)" until_ 10 url_is "$B/w/zebra.html?x=1"
 submit "ladybird swiftui" >/dev/null 2>&1
-expect "words-still-go-to-search-settings" "$(show)" until_ 10 url_is "about:settings#search"
+# A fresh profile searches Google (the user's choice, 2026-12-09).
+google_search() { [[ "$(read_ tab-url)" == https://www.google.com/search\?*q=ladybird* ]]; }
+expect "words-search-google" "$(show)" until_ 10 google_search
 expect "visiting-settings-records-no-history" "$(history "SELECT url FROM History WHERE url LIKE 'about:%'" | paste -sd ' ' -)" \
     test -z "$(history "SELECT url FROM History WHERE url LIKE 'about:%'")"
 quit_
@@ -314,7 +318,13 @@ else
     in_field() { [[ "$("$D" "$P" focused address-field 2>/dev/null)" == yes ]]; }
     # LAD-55: ⌘L opens the command bar now, so the sidebar's field gets the keyboard directly (as a click in it would),
     # its text all selected; then the text is typed as a person would. lad55 checks ⌘L itself.
-    edit() { "$D" "$P" focus address-field >/dev/null 2>&1; sleep 0.2; k a cmd; t "$1"; }
+    # edit: clicks into the sidebar field as a user would (an AX focus alone may not reach SwiftUI's focus state),
+    # selects all and types with real keys.
+    edit() {
+        local fx fy fw fh; read -r fx fy fw fh <<<"$(frame address-field)"
+        "$X" click "$P" $((fx + fw / 2)) $((fy + fh / 2)); sleep 0.3
+        k a cmd; t "$1"
+    }
 
     "$D" "$P" focus address-field >/dev/null 2>&1
     expect "the-sidebar-field-takes-the-keyboard" "focused: $("$D" "$P" focused address-field)" until_ 2 in_field
@@ -378,8 +388,11 @@ else
     # Typing fast, and an accent.
     k l cmd; "$X" type "$P" "$SITE/w/fast-and-unvisited-name.html"; k return
     expect "fast-typing-loses-nothing" "$(show)" wait_for 10 tab-title "Fast-and-unvisited-name page"
-    k l cmd; t "caf"; k e opt; k e
-    expect "an-accent-types-in-the-field" "field '$(field)'" until_ 2 is "café" field
+    # ⌘L opens the command bar with the address selected, so the accent lands in its field.
+    bar_field_() { "$D" "$P" nth command-bar-field 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; }
+    k l cmd; sleep 0.5; t "caf"; k e opt; k e
+    expect "an-accent-types-in-the-field" "bar field '$(bar_field_)'" until_ 2 is "café" bar_field_
+    k escape; k escape
     k escape; k escape
 
     # A private window records nothing.

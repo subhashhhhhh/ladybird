@@ -100,7 +100,9 @@ launch() {
     P=""
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-    open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO "$@"
+    # SUITE_STDERR=prefix saves each launch's stderr to prefix.<time>.<random>; SUITE_ARGS adds flags (e.g. -LadybirdLogWindows YES).
+    local io=(); [[ -n "${SUITE_STDERR:-}" ]] && io=(--stderr "$SUITE_STDERR.$(date +%s).$RANDOM")
+    open -n -g "${io[@]}" "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO ${SUITE_ARGS:-} "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
         [[ -n "$P" ]] && break
@@ -275,7 +277,7 @@ else
     expect "pip-floats-above-normal-windows" "pip: $(pip_window)" bash -c "[[ \$('$D' $P cg-windows | grep 'Picture-in-Picture$' | cut -d' ' -f1) -gt 0 ]]"
     read -r _ _ _ vw vh _ <<<"$(pip_window)"
     expect "pip-keeps-the-videos-shape" "size ${vw:-?}x${vh:-?}, video 16:9" bash -c "[[ -n '$vw' ]] && (( ${vw:-0} * 9 - ${vh:-0} * 16 < ${vw:-0} / 10 + 9 && ${vh:-0} * 16 - ${vw:-0} * 9 < ${vw:-0} / 10 + 9 ))"
-    expect "pip-does-not-take-focus" "key window: $("$D" "$P" window-title)" bash -c "[[ \$('$D' $P window-title) != Picture-in-Picture ]]"
+    expect "pip-does-not-take-focus" "focused window: $("$D" "$P" focused-window-title 2>&1)" bash -c "t=\$('$D' $P focused-window-title) && [[ -n \$t && \$t != Picture-in-Picture ]]"
     "$X" click "$P" $((px + 300)) $((py + 300))
     expect "leaving-pip-closes-the-window" "state '$(pip_last state)'; pip: $(pip_window)" until_ 5 bash -c "! '$D' $P cg-windows | grep -q 'Picture-in-Picture$'"
     expect "the-page-hears-it-left" "state '$(pip_last state)'" until_ 3 bash -c "[[ \$(grep '^/event?kind=pip&id=state&' '$WORK/requests.log' | tail -1) == *v=out ]]"

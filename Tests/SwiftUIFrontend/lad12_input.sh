@@ -316,6 +316,8 @@ echo "       rows at the start: $(row_titles)"
 sleep 0.5
 # LAD-55: ⌘T opens the command bar, its field empty and with the keyboard.
 # The field's AXValue only: "read" falls back to the AX label, which is the placeholder.
+is() { [[ "$("${@:2}")" == "$1" ]]; } # is <expected> <command...>
+until_() { local deadline=$(($(date +%s) + $1)); shift; while :; do "$@" >/dev/null 2>&1 && return 0; [[ $(date +%s) -ge $deadline ]] && return 1; sleep 0.2; done; }
 bar_value_() { "$D" "$P" nth command-bar-field 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; }
 expect "command-t-opens-the-command-bar" "focused: $("$D" "$P" focused command-bar-field 2>&1)" until_ 3 is yes "$D" "$P" focused command-bar-field
 expect "command-t-starts-an-empty-field" "field '$(bar_value_)'" test "$(bar_value_)" == ""

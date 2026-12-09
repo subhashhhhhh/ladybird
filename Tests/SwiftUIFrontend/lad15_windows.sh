@@ -161,8 +161,9 @@ expect "new-window-opens-the-command-bar" "focused: $(In="$new_title" ax focused
 "$X" key "$P" escape
 "$X" key "$P" l cmd
 sleep 0.4
-expect "command-l-on-the-new-tab-page-leaves-the-field-empty" "field: '$(In="$new_title" ax read command-bar-field 2>&1)'" \
-    is "" env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P read command-bar-field"
+# AXValue only: "read" falls back to the placeholder ("Search or enter address") when the field is empty.
+bar_value_in() { AXDRIVER_WINDOW="$new_title" "$D" "$P" nth command-bar-field 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; }
+expect "command-l-on-the-new-tab-page-leaves-the-field-empty" "field: '$(bar_value_in)'" is "" bar_value_in
 "$X" type "$P" "$B/c.html"
 "$X" key "$P" return
 expect "typing-after-command-n-and-command-l-loads-it" "windows: $(titles)" until_ 10 has_window "Page C"
