@@ -184,13 +184,24 @@ add_custom_command(TARGET ladybird_swiftui POST_BUILD
 # The bundle holds its own copies of the helper processes. The engine finds them next to the running executable
 # (WebView::get_paths_for_helper_process). Each copy is redone whenever its helper is rebuilt. The helpers are already
 # signed with their own entitlements when they link, and copying keeps their signatures.
+# A signing identity of this machine's keychain, for a build whose permissions macOS keeps from one build to the next.
+# With the ad-hoc signature ("-"), each build is a new app to macOS, which asks again for what it allowed the last one,
+# as for the Downloads folder, and a prompt that no one answers stops downloads in a background run.
+set(LADYBIRD_SWIFTUI_CODESIGN_IDENTITY "-" CACHE STRING "Identity to sign Ladybird SwiftUI.app with, or - for ad-hoc")
 set(ladybird_swiftui_helper_copies)
 foreach (helper IN LISTS ladybird_helper_processes)
+    # NB: With an identity, each helper's copy is signed with it too, keeping its own entitlements and hardened runtime:
+    #     the Hub keeps the browser's keychain items, which a helper of another identity can't use without asking.
+    set(helper_resign_command "")
+    if (NOT LADYBIRD_SWIFTUI_CODESIGN_IDENTITY STREQUAL "-")
+        set(helper_resign_command COMMAND codesign -s "${LADYBIRD_SWIFTUI_CODESIGN_IDENTITY}" -f --preserve-metadata=entitlements,flags "${ladybird_swiftui_macos_dir}/$<TARGET_FILE_NAME:${helper}>")
+    endif()
     set(helper_copy "${ladybird_swiftui_macos_dir}/$<TARGET_FILE_NAME:${helper}>")
     add_custom_command(
         OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/helper_copies/${helper}.copied"
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${ladybird_swiftui_macos_dir}"
         COMMAND "${CMAKE_COMMAND}" -E copy "$<TARGET_FILE:${helper}>" "${helper_copy}"
+        ${helper_resign_command}
         COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/helper_copies"
         COMMAND "${CMAKE_COMMAND}" -E touch "${CMAKE_CURRENT_BINARY_DIR}/helper_copies/${helper}.copied"
         DEPENDS ${helper}
@@ -219,6 +230,12 @@ add_dependencies(ladybird_swiftui ladybird_swiftui_bundle_contents)
 set_property(TARGET ladybird_swiftui APPEND PROPERTY LINK_DEPENDS
     ${ladybird_swiftui_helper_copies} ${ladybird_swiftui_resource_outputs} "${LADYBIRD_ENTITLEMENTS_FILE}")
 ladybird_codesign_command(ladybird_swiftui_codesign_command ladybird-swiftui-bundle --entitlements "${LADYBIRD_ENTITLEMENTS_FILE}" -v "${ladybird_swiftui_bundle_dir}")
+if (NOT LADYBIRD_SWIFTUI_CODESIGN_IDENTITY STREQUAL "-")
+    list(FIND ladybird_swiftui_codesign_command "-s" ladybird_swiftui_identity_index)
+    math(EXPR ladybird_swiftui_identity_index "${ladybird_swiftui_identity_index} + 1")
+    list(REMOVE_AT ladybird_swiftui_codesign_command ${ladybird_swiftui_identity_index})
+    list(INSERT ladybird_swiftui_codesign_command ${ladybird_swiftui_identity_index} "${LADYBIRD_SWIFTUI_CODESIGN_IDENTITY}")
+endif()
 # NB: POST_BUILD commands run in the order they are added, so this runs after the bundle layout steps above.
 add_custom_command(TARGET ladybird_swiftui POST_BUILD
     COMMAND ${ladybird_swiftui_codesign_command}
