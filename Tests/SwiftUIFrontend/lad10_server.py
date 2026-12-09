@@ -309,6 +309,18 @@ PAGES = {
     "/video.html": VIDEO_PAGE,
     "/fs.html": FS_PAGE,
     "/perm.html": PERM_PAGE,
+    # /passkey.html: buttons that call navigator.credentials.create() and get() for this host, and report how each
+    # ended, as kind=passkey&op=<create|get>&r=<ok|error name>.
+    "/passkey.html": page("Passkeys",
+        "<button id=create onclick=mk()>Create passkey</button> <button id=get onclick=gt()>Use passkey</button>",
+        "<script>const rep = (op, r) => fetch('/event?kind=passkey&op=' + op + '&r=' + encodeURIComponent(r));"
+        "const ch = () => crypto.getRandomValues(new Uint8Array(32));"
+        "function mk() { navigator.credentials.create({ publicKey: { challenge: ch(), rp: { name: 'Test site', id: location.hostname },"
+        " user: { id: new Uint8Array([1, 2, 3, 4]), name: 'tester@example.test', displayName: 'Tester' },"
+        " pubKeyCredParams: [{ type: 'public-key', alg: -7 }], authenticatorSelection: { userVerification: 'required' }, timeout: 60000 } })"
+        ".then(() => rep('create', 'ok'), e => rep('create', e.name)); }"
+        "function gt() { navigator.credentials.get({ publicKey: { challenge: ch(), rpId: location.hostname, userVerification: 'required', timeout: 60000 } })"
+        ".then(() => rep('get', 'ok'), e => rep('get', e.name)); }</script>"),
     "/context.html": CONTEXT_PAGE,
     "/find.html": FIND_PAGE,
     "/a.html": page("Page A", "<p>A</p>"),
