@@ -337,10 +337,10 @@ endpoint HubClient
     view_visited_page(u64 view_id, URL::URL url, Optional<String> title, WebView::HistoryVisitTransition transition) =|
     view_visited_page_title_change(u64 view_id, URL::URL url, String title) =|
     view_did_make_link_to_highlight(u64 view_id, Optional<URL::URL> url) =|
-    // FORK: For the password manager (LAD-56).
-    view_did_submit_sign_in_form(u64 view_id, URL::URL url, String username, String password) =|
-    view_did_interact_with_sign_in_field(u64 view_id, URL::URL url, Gfx::IntRect field_rect) =|
-    view_did_check_for_sign_in_form(u64 view_id, bool shows_sign_in_form) =|
+    // FORK: For the password manager (LAD-56), which only the SwiftUI frontend has.
+    [ForkDefault] view_did_submit_sign_in_form(u64 view_id, URL::URL url, String username, String password) =|
+    [ForkDefault] view_did_interact_with_sign_in_field(u64 view_id, URL::URL url, Gfx::IntRect field_rect) =|
+    [ForkDefault] view_did_check_for_sign_in_form(u64 view_id, bool shows_sign_in_form) =|
     view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon) =|
     view_request_before_unload(u64 view_id, u64 answer_id, String source) =|
     view_request_external_url_confirmation(u64 view_id, u64 answer_id, URL::URL url, URL::Origin initiator_origin, String application_name) =|

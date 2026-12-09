@@ -1179,6 +1179,12 @@ public:
             return_type = message_name_qualified(endpoint.name, message.name, True)
 
         params = ", ".join(f"{p.type} {p.name}" for p in message.inputs)
+        # FORK: A message of the fork's own that a receiver may ignore, so that upstream's receivers (UI/Qt) build
+        #       without handling it: it gets a handler that does nothing.
+        if "ForkDefault" in message.attributes and return_type == "void":  # FORK
+            unused_params = ", ".join(f"[[maybe_unused]] {p.type} {p.name}" for p in message.inputs)  # FORK
+            out.write(f"    virtual void {message.name}({unused_params}) {{ }}\n")  # FORK
+            continue  # FORK
         out.write(f"    virtual {return_type} {message.name}({params}) = 0;\n")
 
     if endpoint.has_messages_received_in_rust():
