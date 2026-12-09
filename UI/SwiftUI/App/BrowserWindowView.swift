@@ -2135,12 +2135,19 @@ enum TabDragItem {
     private static func receive(text: String, into window: WindowModel, at destination: Destination) {
         if text.hasPrefix(prefix), let viewID = UInt64(text.dropFirst(prefix.count)) {
             let tab = BrowserController.shared.tab(withID: viewID)
-            BrowserController.log("tab dropped: \(destination), tab found \(tab != nil), from this window \(tab.map { BrowserController.shared.window(containingTab: $0) === window } ?? false)")
+            // NB: The window the tab is in, other than the one it was dropped in, if any: a tab a window still listed
+            //     after it left must not make a drop from another window look like one from this window.
+            let source = tab.flatMap { tab in
+                BrowserController.shared.allWindows.first { $0 !== window && $0.contains(viewID: tab.id) }
+                    ?? BrowserController.shared.window(containingTab: tab)
+            }
+            let fromThisWindow = source === window
+            BrowserController.log("tab dropped: \(destination), tab found \(tab != nil), from this window \(fromThisWindow), windows holding it \(tab.map { tab in BrowserController.shared.allWindows.filter { $0.contains(viewID: tab.id) }.count } ?? 0)")
             guard let tab else { return }
             switch destination {
             case .list(let index):
                 // A tile dragged onto the list is unpinned.
-                if tab.isPinned, let source = BrowserController.shared.window(containingTab: tab) {
+                if tab.isPinned, let source {
                     source.unpin(tab)
                 }
                 BrowserController.shared.move(tab, to: window, at: index)
@@ -2150,18 +2157,22 @@ enum TabDragItem {
                 window.pin(tab)
             case .space(let spaceID):
                 // A tab dragged onto a Space's button goes in that Space. Into another container, a tab of this window's
-                // list is reopened there once the user agrees (LAD-54); other tabs stay where they are.
-                guard window.canMove(tab, toSpace: spaceID) else {
-                    if BrowserController.shared.window(containingTab: tab) === window {
-                        window.requestMove(tab, toSpace: spaceID)
-                    }
-                    return
-                }
-                if tab.isPinned, let source = BrowserController.shared.window(containingTab: tab) {
+                // list is reopened there once the user agrees (LAD-54). A tab from another window comes to this one
+                // all the same: into that Space if its pages can go there, or else into a Space of their container.
+                if tab.isPinned, let source {
                     source.unpin(tab)
                 }
-                if BrowserController.shared.window(containingTab: tab) !== window {
+                if !fromThisWindow {
                     BrowserController.shared.move(tab, to: window)
+                    if window.canMove(tab, toSpace: spaceID) {
+                        window.move(tab, toSpace: spaceID)
+                    }
+                    window.select(tab)
+                    return
+                }
+                guard window.canMove(tab, toSpace: spaceID) else {
+                    window.requestMove(tab, toSpace: spaceID)
+                    return
                 }
                 window.move(tab, toSpace: spaceID)
             }
