@@ -123,7 +123,7 @@ titles() { "$D" "$P" window-titles 2>/dev/null | paste -sd '|' -; }
 rows() { ax count tab-row; }
 row_titles() { ax read-all tab-row | paste -sd '|' -; }
 row_of() { ax read-all tab-row | grep -n -x -- "$1" | head -1 | cut -d: -f1; }
-row_center() { local x y w h; read -r x y w h <<<"$(ax nth tab-row "$1" frame)"; echo $((x + w / 2)) $((y + h / 2)); }
+row_center() { local x y w h; read -r x y w h <<<"$(ax nth tab-row "$1" frame)"; [[ $h -gt 40 ]] && h=28; echo $((x + w / 2)) $((y + h / 2)); }  # a row is about 28 pt (its AX frame can be taller)
 page_point() { local x y w h; read -r x y w h <<<"$(ax frame page-view)"; echo $((x + w * $1 / 100)) $((y + h * $2 / 100)); }
 # until_ <seconds> <command...>: true once the command succeeds.
 until_() { local i n=$(($1 * 5)); shift; for ((i = 0; i < n; i++)); do "$@" >/dev/null 2>&1 && return 0; sleep 0.2; done; return 1; }

@@ -522,7 +522,7 @@ else
     xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/InputPoster.swift" -o "$X" >/dev/null 2>&1 || fail "inputposter-compiles"
     front() { "$X" activate "$P" 2>/dev/null; until_ 10 is "$P" "$X" frontmost; }
     ax() { AXDRIVER_WINDOW="${In:-}" AXDRIVER_WINDOW_AT="${At:-}" "$D" "$P" "$@" 2>/dev/null; }
-    center() { local x y w h; read -r x y w h <<<"$(ax nth "$1" "$2" frame)"; echo $((x + w / 2)) $((y + h / 2)); }
+    center() { local x y w h; read -r x y w h <<<"$(ax nth "$1" "$2" frame)"; [[ "$1" == tab-row && $h -gt 40 ]] && h=28; echo $((x + w / 2)) $((y + h / 2)); }
     page_point() { local x y w h; read -r x y w h <<<"$(ax frame page-view)"; echo $((x + w * $1 / 100)) $((y + h * $2 / 100)); }
     page_click() { "$X" click "$P" $(page_point 50 50); }
     new_tab() { "$D" "$P" press new-tab-button >/dev/null 2>&1; sleep 0.3; submit "$1" >/dev/null 2>&1; }

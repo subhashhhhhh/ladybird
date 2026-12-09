@@ -306,7 +306,7 @@ sel() { "$D" "$P" selected tab-row 2>/dev/null; }
 title_() { "$D" "$P" read tab-title 2>/dev/null; }
 wait_title() { local i; for ((i = 0; i < $1 * 5; i++)); do [[ "$(title_)" == "$2" ]] && return 0; sleep 0.2; done; return 1; }
 wait_rows() { local i; for ((i = 0; i < 15; i++)); do [[ "$(rows)" == "$1" ]] && return 0; sleep 0.2; done; return 1; }
-row_center() { local x y w h; read -r x y w h <<<"$("$D" "$P" nth tab-row "$1" frame)"; echo $((x + w / 2)) $((y + h / 2)); }
+row_center() { local x y w h; read -r x y w h <<<"$("$D" "$P" nth tab-row "$1" frame)"; [[ $h -gt 40 ]] && h=28; echo $((x + w / 2)) $((y + h / 2)); }  # a row is about 28 pt; see the AX frame check
 row_of() { "$D" "$P" read-all tab-row | grep -n -x -- "$1" | head -1 | cut -d: -f1; } # title -> 1-based row
 go() { "$X" key "$P" l cmd; sleep 0.4; "$X" type "$P" "$1"; "$X" key "$P" return; }
 
