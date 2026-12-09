@@ -276,7 +276,7 @@ else
     menu_at 30 70
     expect "link-menu" "items '$(items)'" items_are "Open Link in New Tab|Open Link in New Window|Open Link in Private Window|-|Copy Link|Download Linked File|Save Link As…"
     pick "Copy Link"
-    expect "copy-link-copies-the-address" "clipboard '$(clip)'" until_ 2 is "$B/b.html" clip
+    expect "copy-link-copies-the-address" "clipboard holds something else (not shown: it may be the user's)" until_ 2 is "$B/b.html" clip
     r0="$(rows)"
     menu_at 30 70; pick "Open Link in New Tab"
     expect "open-link-in-new-tab-adds-a-tab" "rows $r0 then $(rows): $(row_titles)" until_ 5 bash -c "[[ \$('$D' $P count tab-row) -eq $((r0 + 1)) ]]"
@@ -290,17 +290,17 @@ else
     menu_at 30 110
     expect "email-link-menu-copies-the-address" "items '$(items)'" bash -c "[[ \$0 == *'Copy Email Address'* && \$0 != *'Copy Link'* ]]" "$(items)"
     pick "Copy Email Address"
-    expect "copy-email-address-leaves-out-mailto" "clipboard '$(clip)'" until_ 2 is "someone@example.com" clip
+    expect "copy-email-address-leaves-out-mailto" "clipboard holds something else (not shown: it may be the user's)" until_ 2 is "someone@example.com" clip
     menu_at 30 150
     expect "phone-link-menu-copies-the-number" "items '$(items)'" bash -c "[[ \$0 == *'Copy Phone Number'* ]]" "$(items)"
     pick "Copy Phone Number"
-    expect "copy-phone-number-leaves-out-tel" "clipboard '$(clip)'" until_ 2 is "+15550100" clip
+    expect "copy-phone-number-leaves-out-tel" "clipboard holds something else (not shown: it may be the user's)" until_ 2 is "+15550100" clip
 
     # Images.
     menu_at 40 200
     expect "image-menu" "items '$(items)'" items_are "Open Image in New Tab|Open Image|-|Copy Image|Copy Image Address|Save Image As…"
     pick "Copy Image Address"
-    expect "copy-image-address" "clipboard '$(clip)'" until_ 2 is "$B/red.png" clip
+    expect "copy-image-address" "clipboard holds something else (not shown: it may be the user's)" until_ 2 is "$B/red.png" clip
     menu_at 40 200; pick "Copy Image"
     expect "copy-image-puts-an-image-on-the-clipboard" "types: $("$X" clipboard-types)" bash -c "'$X' clipboard-types | grep -q -E 'png|tiff'"
     menu_at 120 200
@@ -327,7 +327,7 @@ else
     menu_at 40 30
     expect "selected-text-menu-starts-with-look-up-then-copy" "items '$(items)'" items_start "Look Up|Copy"
     pick "Copy"
-    expect "copy-copies-the-selection" "clipboard '$(clip)'" until_ 2 is "selectable" clip
+    expect "copy-copies-the-selection" "clipboard holds something else (not shown: it may be the user's)" until_ 2 is "selectable" clip
 
     # After a menu closes (Escape), the page doesn't think the right button is still down: a drag selects, a click follows.
     menu_at 500 400; k escape; sleep 0.3
@@ -354,7 +354,7 @@ else
     expect "video-menu-has-the-media-items" "items '$(items)'" bash -c "[[ \$0 == Pause\|Unmute\|Show\ Controls\|Loop* && \$0 == *'Picture in Picture'* && \$0 == *'Full Screen'* ]]" "$(items)"
     expect "video-menu-ends-with-the-address-items" "items '$(items)'" bash -c "[[ \$0 == *'|-|Open Video in New Tab|Open Video|Copy Video Address' ]]" "$(items)"
     pick "Copy Video Address"
-    expect "copy-video-address" "clipboard '$(clip)'" until_ 2 is "$B/media/v.webm" clip
+    expect "copy-video-address" "clipboard holds something else (not shown: it may be the user's)" until_ 2 is "$B/media/v.webm" clip
     menu_at 160 90; pick "Pause"
     expect "pause-pauses" "video events: $(events_of pip video | tail -3 | paste -sd ';' -)" until_ 3 bash -c "[[ \$(grep '^/event?kind=pip&id=video&' '$WORK/requests.log' | tail -1) == *v=paused ]]"
     menu_at 160 90

@@ -309,7 +309,7 @@ else
     "$X" clipboard-set "old"
     expect "undo-is-enabled-after-typing" "$(menus; item Edit Undo)" enabled Edit Undo
     m Edit "Select All"; m Edit Copy
-    expect "edit-copy-copies-from-the-page" "clipboard '$("$X" clipboard-get)'" until_ 3 is "hello" "$X" clipboard-get
+    expect "edit-copy-copies-from-the-page" "clipboard holds something else (not shown: it may be the user's)" until_ 3 is "hello" "$X" clipboard-get
     m Edit Cut
     expect "edit-cut-cuts-from-the-page" "value '$(value_of i)'" until_ 3 is "" value_of i
     m Edit Paste; m Edit Paste

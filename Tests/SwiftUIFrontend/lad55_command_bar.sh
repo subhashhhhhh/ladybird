@@ -471,6 +471,8 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     t() { "$X" type "$P" "$1"; sleep 0.8; }
     "$X" activate "$P" >/dev/null 2>&1; for _ in $(seq 1 40); do [[ "$("$X" frontmost)" == "$P" ]] && break; "$X" activate "$P" >/dev/null 2>&1; sleep 0.25; done
     go_space Personal
+    # A draft of what was typed before is kept for 45 s: clear it, so the bar starts empty.
+    k t cmd; until_ 3 bar_open; k a cmd; k delete; k escape; bar_shut
     k t cmd
     expect "command-t-opens-it" "no command-bar" until_ 3 bar_open
     expect "empty" "field '$(bar_field)'" is "" bar_field
@@ -700,6 +702,7 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     k escape; bar_shut
     # ↓ on the empty list chooses row 0; Return there goes; Return with nothing chosen refuses until the next key.
     k t cmd; until_ 3 bar_open
+    k a cmd; k delete   # the "abc" draft
     k return
     expect "return-refuses-on-the-empty-list" "value '$(bar_value)'" until_ 2 is "nowhere-to-go" bar_value
     sleep 1.5

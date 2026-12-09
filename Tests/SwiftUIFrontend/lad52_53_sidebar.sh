@@ -256,7 +256,7 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     "$X" clipboard-save "$WORK/clipboard.saved"
     "$X" clipboard-set "nothing yet" >/dev/null 2>&1
     rowact "Page C" "Copy Link"
-    expect "copy-link-copies-the-address" "clipboard '$("$X" clipboard-get)'" until_ 2 is "$B/c.html" "$X" clipboard-get
+    expect "copy-link-copies-the-address" "clipboard holds something else (not shown: it may be the user's)" until_ 2 is "$B/c.html" "$X" clipboard-get
     "$X" clipboard-restore "$WORK/clipboard.saved" && : >"$WORK/clipboard.saved"
 else
     echo "  NOT RUN (Copy Link): it writes the clipboard. Run with FOCUS_OK=1, with the user's OK."
