@@ -11,3 +11,6 @@ Tests/LibWeb/Layout/expected/tree-builder/input-button-types-box-kinds.txt	b9b3f
 Tests/LibWeb/Text/input/input-file-click-on-file-name-opens-picker.html	b9b3fcfa9c: the engine test for the fix
 Tests/LibWeb/Text/expected/input-file-click-on-file-name-opens-picker.txt	b9b3fcfa9c: the engine test for the fix
 Meta/CMake/cmake_options.cmake	b50a1d9244: LADYBIRD_ENABLE_UPDATE_CHECK default OFF (the fork has no release feed; upstream's would offer their app over ours)
+Libraries/LibWebView/Application.cpp	3d533540a6: FORK: (LAD-23) content blocker lists resolve !#include, and the uBlock Origin lists in the catalog
+Libraries/LibWebView/Application.h	3d533540a6: FORK: (LAD-23) content blocker lists resolve !#include, and the uBlock Origin lists in the catalog
+Libraries/LibWebView/Settings.cpp	3d533540a6: FORK: (LAD-23) content blocker lists resolve !#include, and the uBlock Origin lists in the catalog
