@@ -654,21 +654,34 @@ expect "typing-chooses-the-first-row" "chosen $(chosen_no), first $(first_other)
 expect "the-foot-names-the-destination" "chosen '$cr', hint '$(go_hint)'" is "$(hint_for "$ck")" go_hint
 bar_type "zebra quokka marmot"
 until_ 3 bash -c "'$D' $P count command-bar-row | grep -q -v '^0$'"
-# A fresh profile has no search engine: words offer "choose-search-engine", last, never chosen (Return then goes to
-# the search settings).
-lastk="$(bar_rows | tail -1 | cut -d'|' -f1)"
-expect "without-an-engine-the-choose-row-comes-last" "rows: $(shown_rows)" test "$lastk" == choose-search-engine
-expect "and-is-never-chosen" "chosen '$(chosen_row)'" bash -c "[[ \$0 != choose-search-engine\|* ]]" "$(chosen_row)"
+# A fresh profile gets Google with suggestions, once (the user's choice, 2026-12-09): words search Google, and
+# there is no "choose a search engine" row.
+SJ="$(find "$WORK" -name Settings.json -newer "$WORK/port" 2>/dev/null | xargs grep -l '"Google"' 2>/dev/null | head -1)"
+expect "a-fresh-profile-gets-google" "Settings.json: $(find "$WORK" -name Settings.json | head -3 | xargs cat 2>/dev/null | head -c 300)" test -n "$SJ"
+expect "with-suggestions-on" "Settings.json: $(head -c 300 "$SJ" 2>/dev/null)" python3 -c "import json,sys; e=json.load(open(sys.argv[1]))['searchEngine']; sys.exit(0 if e.get('engine')=='Google' and e.get('suggestions') is True else 1)" "$SJ"
+expect "and-the-default-is-set-only-once" "no SearchEngineDefaulted beside $SJ" test -e "$(dirname "$SJ")/SearchEngineDefaulted"
+expect "no-choose-row-with-an-engine" "rows: $(shown_rows)" bash -c "! grep -q '^choose-search-engine|' <<<\"\$0\"" "$(bar_rows)"
+expect "words-are-searched" "rows: $(shown_rows)" has_row '^search\|'
+expect "the-search-row-is-chosen" "chosen '$(chosen_row)'" bash -c "[[ \$0 == search\|* ]]" "$(chosen_row)"
+expect "the-foot-says-google" "hint '$(go_hint)'" bash -c "[[ \$0 == *Google* ]]" "$(go_hint)"
+# Suggestions: Google's suggestions arrive as more search rows. The words are harmless test words.
+bar_type "weather"
+nsearch() { bar_rows | grep -c '^search|'; }
+suggested() { [[ "$(nsearch)" -ge 2 ]]; }
+# Every search row's label starts with the words typed (case aside).
+suggestions_fit() { ! bar_rows | grep '^search|' | cut -d'|' -f2 | grep -v -i -q '^weather'; }
+expect "google-suggests" "search rows $(nsearch); rows: $(shown_rows)" until_ 8 suggested
+expect "suggestions-start-with-the-words" "rows: $(shown_rows)" suggestions_fit
 bar_type "page"
 until_ 3 bash -c "'$D' $P count command-bar-row | grep -q -v '^0$'"
-expect "a-matching-tab-leads-the-choose-row" "rows: $(shown_rows)" bash -c "[[ \$0 == tab\|* ]]" "$(chosen_row)"
+expect "a-matching-tab-leads-the-search-rows" "rows: $(shown_rows)" bash -c "[[ \$0 == tab\|* ]]" "$(chosen_row)"
 # Site search: 2+ letters, one word, the start of a known site or its short name.
 for q in yout:YouTube yt:YouTube wiki:Wikipedia gh:GitHub; do
     bar_type "${q%%:*}"
     expect "site-search-for-${q%%:*}" "rows: $(shown_rows)" until_ 3 bash -c "'$D' $P nth command-bar-row 1 attrs | awk -F '\t' '\$1 == \"AXValue\" { print \$2 }' | grep -q -x site-search && '$D' $P labels command-bar-row | head -1 | grep -q '${q#*:}'"
 done
 bar_type "yout"
-# Nothing may be chosen at all (a fresh profile has no engine, and the choose row is never chosen).
+# Site search is never chosen first (row 2 or later, or nothing).
 expect "site-search-is-never-chosen-first" "chosen $(chosen_no); rows: $(shown_rows)" bash -c "[[ -z \$0 || \$0 -ge 2 ]]" "$(chosen_no)"
 for q in "y" "youtube cats"; do
     bar_type "$q"
