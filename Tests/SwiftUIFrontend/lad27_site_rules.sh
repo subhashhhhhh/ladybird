@@ -246,7 +246,7 @@ row_act() { local n; n="$("$D" "$P" read-all tab-row 2>/dev/null | grep -n -x -F
 in_space() { go_space "$1" >/dev/null 2>&1; "$D" "$P" read-all tab-row 2>/dev/null | grep -q -x -F -- "$2"; }  # space, row title
 rules() { sj 'sorted((r.get("site"), r.get("spaceName"), bool(r.get("container"))) for r in j.get("siteRules", []))'; }
 rule_sites() { sj '" ".join(sorted(r.get("site", "") for r in j.get("siteRules", [])))'; }
-editor_rules() { "$D" "$P" labels space-site-rule 2>/dev/null | paste -sd '|' -; }
+editor_rules() { "$D" "$P" labels space-site-rule 2>/dev/null | sed 's/, Remove .*//' | paste -sd '|' -; }
 cget() { grep "^/event?kind=cget&who=$1&" "$WORK/requests.log" | tail -1; }
 cookie_of() { cget "$1" | sed -E 's/.*[?&]cookie=([^&]*).*/\1/'; }
 
@@ -273,27 +273,33 @@ wait_for 10 tab-title "Set personal"
 
 section "2. A rule from a tab's menu"
 
+# A tab's menu offers a rule for its own Space: "Always Open <host> in <the tab's Space>".
 acts="$(row_actions "Set personal")"
-expect "the-row-offers-always-open-in-work" "actions: $acts" bash -c "grep -q 'Always Open localhost in Work' <<<\"\$0\"" "$acts"
-expect "and-in-reading" "actions: $acts" bash -c "grep -q 'Always Open localhost in Reading' <<<\"\$0\"" "$acts"
-expect "not-in-its-own-space" "actions: $acts" bash -c "! grep -q 'Always Open localhost in Personal' <<<\"\$0\"" "$acts"
-row_act "Set personal" "Always Open localhost in Work"
-expect "the-rule-is-saved" "siteRules: $(rules)" until_ 5 bash -c "[[ \$(cat '$(sidebar_file)' 2>/dev/null) == *siteRules* ]] && grep -q localhost <<<\"\$($(declare -f sj sidebar_file); PROFILE='$PROFILE' sj 'j.get(\"siteRules\")')\""
-expect "a-separate-space-is-named-by-its-container" "siteRules: $(rules)" bash -c "grep -q \"'localhost', .*True\" <<<\"\$0\"" "$(rules)"
+expect "a-personal-tab-offers-personal" "actions: $acts" bash -c "grep -q 'Always Open localhost in Personal' <<<\"\$0\"" "$acts"
+expect "and-no-other-space" "actions: $acts" bash -c "! grep -q -E 'Always Open localhost in (Work|Reading)' <<<\"\$0\"" "$acts"
+go_space Work
+wait_for 10 tab-title "Set work"
+acts="$(row_actions "Set work")"
+expect "a-work-tab-offers-work" "actions: $acts" bash -c "grep -q 'Always Open localhost in Work' <<<\"\$0\"" "$acts"
+row_act "Set work" "Always Open localhost in Work"
+expect "the-rule-is-saved" "siteRules: $(rules)" until_ 5 bash -c "grep -q localhost <<<\"\$0\"" "$(sleep 1; rules)"
+expect "a-separate-space-is-named-by-its-container" "siteRules: $(rules)" bash -c "grep -q '\"localhost\", \"Work\", true' <<<\"\$0\"" "$(rules)"
+acts="$(row_actions "Set work")"
+expect "then-it-offers-stop" "actions: $acts" bash -c "grep -q 'Stop Always Opening localhost in Work' <<<\"\$0\"" "$acts"
+go_space Personal
+acts="$(row_actions "Set personal")"
+expect "a-personal-tab-still-offers-personal" "actions: $acts" bash -c "grep -q 'Always Open localhost in Personal' <<<\"\$0\"" "$acts"
 expect "the-tab-itself-stays" "Personal rows: $(row_titles)" bash -c "'$D' $P read-all tab-row | grep -q -x 'Set personal'"
 
 section "3. Routing a typed address"
 
 typed "$L/c/get.html?routed"
 expect "a-new-tab-goes-to-the-rules-space" "active '$(active)'" until_ 10 is Work active
-expect "and-opens-there" "Work rows: $(row_titles)" until_ 10 bash -c "'$D' $P read-all tab-row | grep -q -x 'Container get'"
+expect "and-opens-there" "Work rows: $(row_titles)" until_ 10 bash -c "'$D' $P read-all tab-row | grep -q -x 'Got routed'"
 until_ 10 bash -c "grep -q '^/event?kind=cget&who=routed&' '$WORK/requests.log'"
 expect "in-works-container" "routed tab saw cookie '$(cookie_of routed)'; $(cget routed)" is work cookie_of routed
-# "Stop" is offered on a tab of that host in the rule's own Space.
-acts="$(row_actions "Container get")"
-expect "a-tab-in-work-offers-stop" "actions: $acts" bash -c "grep -q 'Stop Always Opening localhost in Work' <<<\"\$0\"" "$acts"
 go_space Personal
-expect "personal-did-not-get-it" "Personal rows: $(row_titles)" bash -c "! '$D' $P read-all tab-row | grep -q -x 'Container get'"
+expect "personal-did-not-get-it" "Personal rows: $(row_titles)" bash -c "! '$D' $P read-all tab-row | grep -q -x 'Got routed'"
 # The shown tab's own field: a typed address there is the tab's, so no routing.
 pr="$(rows)"
 row_act "Set personal" "Close Tab" 2>/dev/null; true
@@ -308,8 +314,11 @@ expect "in-personal" "active '$(active)'" is Personal active
 
 section "4. A page's own links"
 
-row_act "Page A" "Always Open 127.0.0.1 in Reading"
-until_ 5 bash -c "grep -q 127.0.0.1 '$(sidebar_file)'"
+go_space Reading
+typed "$B/b.html"; wait_for 10 tab-title "Page B"
+row_act "Page B" "Always Open 127.0.0.1 in Reading"
+expect "a-rule-for-an-ordinary-space" "siteRules: $(rules)" until_ 5 bash -c "grep -q 127.0.0.1 '$(sidebar_file)'"
+go_space Personal
 typed "$B/new-tab-opener.html"
 expect "typed-127-goes-to-reading" "active '$(active)'" until_ 10 is Reading active
 wait_for 10 tab-title "New tab opener"
@@ -336,8 +345,9 @@ space_act Work "Edit Space"; editor_open
 "$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
 expect "done-saves-them" "sites: $(rule_sites)" until_ 3 is "127.0.0.1 example.test localhost" rule_sites
 space_act Work "Edit Space"; editor_open
-n="$("$D" "$P" labels space-site-rule | grep -n -x 'example.test' | head -1 | cut -d: -f1)"
-"$D" "$P" nth space-site-rule-remove-button "${n:-99}" press >/dev/null 2>&1; sleep 0.3
+n="$("$D" "$P" labels space-site-rule | sed 's/, Remove .*//' | grep -n -x 'example.test' | head -1 | cut -d: -f1)"
+# The remove button is merged into the rule's element, as its action "Remove <site>" (no element of its own).
+"$D" "$P" nth space-site-rule "${n:-99}" act "Remove example.test" >/dev/null 2>&1; sleep 0.3
 "$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
 expect "remove-then-done-drops-it" "sites: $(rule_sites)" until_ 3 is "127.0.0.1 localhost" rule_sites
 
@@ -350,7 +360,8 @@ until_ 5 is "Personal|Office|Reading" spaces
 typed "$L/w/lima.html"
 expect "renaming-carries-the-rule" "active '$(active)'" until_ 10 is Office active
 go_space Personal
-expect "the-row-menu-names-the-new-name" "actions: $(row_actions 'Page A')" bash -c "grep -q 'Always Open 127.0.0.1 in Office' <<<\"\$0\"" "$(row_actions 'Page A')"
+expect "the-row-menu-names-the-new-name" "actions: $(go_space Office; row_actions 'Set work')" bash -c "grep -q 'Stop Always Opening localhost in Office' <<<\"\$0\"" "$(go_space Office; row_actions 'Set work')"
+go_space Personal
 space_act Reading "Delete Space"
 until_ 5 has delete-space-confirm-button
 "$D" "$P" press delete-space-confirm-button >/dev/null 2>&1
