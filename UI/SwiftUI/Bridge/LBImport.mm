@@ -106,6 +106,10 @@ static String string_from_ns_string(NSString* string)
             auto url = URL::Parser::basic_parse(string_from_ns_string(urls[i]));
             if (!url.has_value())
                 continue;
+            // NB: A page already in the history is left as it is, so that importing again adds what's missing, as
+            //     the pages an earlier import's cap left out, without counting any visit twice (LAD-64).
+            if (data->history_store().entry_for_url(*url).has_value())
+                continue;
             Optional<String> title;
             if (titles[i].length > 0)
                 title = string_from_ns_string(titles[i]);

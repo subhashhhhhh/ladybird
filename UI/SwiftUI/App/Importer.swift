@@ -40,7 +40,6 @@ enum BrowserImporter {
         let wantsCookies = options.cookies
         let wantsPasswords = options.passwords
         let csvFile = options.passwordsFile
-        let importedBefore = BrowserImport.lastImportedVisit(from: source)
         let read = await Task.detached(priority: .userInitiated) { () -> Read in
             var bookmarks: [BrowserImport.Bookmark] = []
             var visits: [BrowserImport.Visit] = []
@@ -52,8 +51,9 @@ enum BrowserImporter {
                     bookmarks = try BrowserImport.readBookmarks(from: source)
                 }
                 if wantsHistory {
-                    // Only what is newer than the last import of this source, so a second import doesn't double it.
-                    visits = try BrowserImport.readHistory(from: source).filter { visit in importedBefore.map { visit.date > $0 } ?? true }
+                    // NB: Every page: one already in the history is skipped as it's written, so a second import adds
+                    //     only what's missing, as the older pages an import capped at 20,000 left out (LAD-64).
+                    visits = try BrowserImport.readHistory(from: source)
                 }
                 if wantsCookies {
                     cookies = try BrowserImport.readCookies(from: source)
@@ -114,7 +114,7 @@ enum BrowserImporter {
             for start in stride(from: 0, to: visits.count, by: visitBatch) {
                 let batch = visits[start..<min(start + visitBatch, visits.count)]
                 count += LBImport.importVisits(withURLs: batch.map(\.url), titles: batch.map(\.title), dates: batch.map(\.date))
-                progress?("History: \(min(start + visitBatch, visits.count).formatted()) of \(visits.count.formatted()) pages")
+                progress?("Importing history: \(min(start + visitBatch, visits.count).formatted()) of \(visits.count.formatted()) pages…")
                 await Task.yield()
             }
             BrowserController.log("imported \(count) visits in \(Int(Date().timeIntervalSince(started) * 1000)) ms")
