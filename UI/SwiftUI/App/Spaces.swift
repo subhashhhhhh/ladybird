@@ -51,6 +51,10 @@ struct SpaceTheme: Codable, Equatable, Identifiable {
     var intensity: Double = 1
     // How much grain is over the colours: 0 to 1.
     var texture: Double = 0
+    // The kind of texture: grain if none is named, as before there were kinds (LAD-63).
+    var textureKind: TextureKind?
+    // Where the picker's dot is, for a theme made with it, so that it opens where it was (LAD-63).
+    var dot: ThemeDot?
 
     var id: String { name }
 
@@ -158,31 +162,16 @@ struct ThemeBackground: View {
         LinearGradient(colors: theme.shownColors(dark: colorScheme == .dark).map(\.color),
             startPoint: UnitPoint(x: 0.5 - dx, y: 0.5 - dy), endPoint: UnitPoint(x: 0.5 + dx, y: 0.5 + dy))
             .overlay {
-                if theme.texture > 0 {
+                let kind = theme.textureKind ?? .grain
+                if theme.texture > 0, kind != .none {
                     Rectangle()
-                        .fill(ImagePaint(image: Image(decorative: Grain.image, scale: 2), scale: 1))
-                        .opacity(min(theme.texture, 1) * 0.35)
+                        .fill(ImagePaint(image: Image(decorative: kind.image, scale: 2), scale: 1))
+                        .opacity(min(theme.texture, 1) * kind.strength)
                         .blendMode(.overlay)
                 }
             }
             .accessibilityHidden(true)
     }
-}
-
-// A tile of random grey dots, made once.
-private enum Grain {
-    static let image: CGImage = {
-        let size = 128
-        var generator = SystemRandomNumberGenerator()
-        var pixels = [UInt8](repeating: 0, count: size * size)
-        for index in pixels.indices {
-            pixels[index] = UInt8.random(in: 0...255, using: &generator)
-        }
-        let provider = CGDataProvider(data: Data(pixels) as CFData)!
-        return CGImage(width: size, height: size, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: size,
-            space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: 0), provider: provider,
-            decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
-    }()
 }
 
 // A named set of tabs in a window, as Arc's and Zen's Spaces. The window shows one at a time.
@@ -197,11 +186,18 @@ struct Space: Identifiable, Equatable {
     var containerID: String?
     var keepsSitesApart: Bool { containerID != nil }
 
-    // What the Space's button shows: its icon, or else the first letter of its name.
+    // What the Space's button shows: its icon, or else the first letter of its name. An icon of the picker's Icons
+    // (LAD-63) is a symbol's name after "symbol:", which badgeSymbol gives.
     var badge: String {
         let icon = icon.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !icon.isEmpty { return String(icon.prefix(1)) }
+        if !icon.isEmpty, badgeSymbol == nil { return String(icon.prefix(1)) }
         return String(name.prefix(1)).uppercased()
+    }
+
+    static let symbolPrefix = "symbol:"
+
+    var badgeSymbol: String? {
+        icon.hasPrefix(Self.symbolPrefix) ? String(icon.dropFirst(Self.symbolPrefix.count)) : nil
     }
 
     static func personal() -> Space { Space(name: "Personal", theme: .forest) }

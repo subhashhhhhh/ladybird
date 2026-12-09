@@ -739,10 +739,48 @@ final class WindowModel {
             number += 1
         }
         let space = Space(name: "Space \(number)", theme: SpaceTheme.next(after: spaces.map(\.theme)))
+        spaceBeforeCreating = activeSpaceID
         spaces.append(space)
-        // NB: The editor takes the keyboard; the address field gets it once the editor closes.
+        // NB: Its setup shows in the sidebar, as in Zen (LAD-63), and takes the keyboard; the address field gets it
+        //     once the Space is made.
         switchToSpace(space.id, composingIfEmpty: false)
-        editingSpaceID = space.id
+        creatingSpaceID = space.id
+    }
+
+    // The Space being set up in the sidebar, which is only kept if the user makes it, and the one shown before it.
+    var creatingSpaceID: String?
+    private var spaceBeforeCreating: String?
+
+    // The setup's Create: the Space as set up, which the window then shows, with the address field for a first tab.
+    func finishCreatingSpace(name: String, icon: String, theme: SpaceTheme, keepsSitesApart: Bool) {
+        guard let spaceID = creatingSpaceID else { return }
+        updateSpace(spaceID, name: name, icon: icon, theme: theme)
+        if keepsSitesApart {
+            setKeepsSitesApart(true, forSpace: spaceID)
+        }
+        creatingSpaceID = nil
+        spaceBeforeCreating = nil
+        previewTheme = nil
+        BrowserController.log("Space created: \(spaces.count) Spaces")
+        if tabs(inSpace: spaceID).isEmpty {
+            composeNewTab()
+        }
+    }
+
+    // The setup's Cancel: the Space goes, and the one shown before it shows again.
+    func cancelCreatingSpace() {
+        guard let spaceID = creatingSpaceID else { return }
+        creatingSpaceID = nil
+        previewTheme = nil
+        let back = spaceBeforeCreating
+        spaceBeforeCreating = nil
+        if let back, spaces.contains(where: { $0.id == back }) {
+            switchToSpace(back, composingIfEmpty: false)
+        }
+        if tabs(inSpace: spaceID).isEmpty, spaces.count > 1 {
+            spaces.removeAll { $0.id == spaceID }
+            saveSidebar()
+        }
     }
 
     // The editor closes. An empty Space then has the keyboard in the address field, for its first tab.
@@ -752,7 +790,7 @@ final class WindowModel {
     // What the window is coloured with: the private window's purple, or its Space's theme, or the one being edited.
     var shownTheme: SpaceTheme {
         if isPrivate { return .privateWindow }
-        if let previewTheme, editingSpaceID == activeSpaceID { return previewTheme }
+        if let previewTheme, editingSpaceID == activeSpaceID || creatingSpaceID == activeSpaceID { return previewTheme }
         return activeSpace.theme
     }
 
@@ -778,7 +816,9 @@ final class WindowModel {
         if spaces[index].name != oldName {
             SiteRules.shared.spaceRenamed(from: oldName, to: spaces[index])
         }
-        spaces[index].icon = String(icon.trimmingCharacters(in: .whitespacesAndNewlines).prefix(1))
+        let trimmed = icon.trimmingCharacters(in: .whitespacesAndNewlines)
+        // NB: A symbol of the icon picker is kept whole, by its name (LAD-63).
+        spaces[index].icon = trimmed.hasPrefix(Space.symbolPrefix) ? trimmed : String(trimmed.prefix(1))
         spaces[index].theme = theme
         saveSidebar()
     }

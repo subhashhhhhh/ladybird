@@ -682,6 +682,8 @@ private struct SidebarView: View {
 
     private var tab: TabModel? { window.selectedTab }
 
+    private var isCreatingSpace: Bool { window.creatingSpaceID != nil && window.creatingSpaceID == window.activeSpaceID }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             // Leaves room for the window's close, minimize and zoom buttons, which sit over the sidebar.
@@ -900,6 +902,18 @@ private struct SidebarView: View {
             }
         }
         .padding(.horizontal, 10)
+        // A new Space is set up in the sidebar itself (LAD-63), over its usual content.
+        .opacity(isCreatingSpace ? 0 : 1)
+        .allowsHitTesting(!isCreatingSpace)
+        .accessibilityHidden(isCreatingSpace)
+        .overlay {
+            if isCreatingSpace {
+                CreateSpaceForm(window: window)
+                    .id(window.creatingSpaceID)
+                    .transition(.opacity)
+            }
+        }
+        .animation(.spring(duration: 0.25, bounce: 0), value: isCreatingSpace)
         .background(SidebarSwipeView(window: window))
     }
 
@@ -1439,7 +1453,7 @@ private struct SpaceButton: View {
     }
 
     var body: some View {
-        Text(space.badge)
+        SpaceIconView(icon: space.badgeSymbol.map { Space.symbolPrefix + $0 } ?? space.badge, size: 12)
             .font(.system(size: 12, weight: .semibold))
             .foregroundStyle(.white.opacity(isActive ? 1 : 0.7))
             .frame(width: 26, height: 26)
@@ -1485,7 +1499,7 @@ private struct SpaceButton: View {
 }
 
 // The mark of a Space that keeps its sites separate, with sign-ins, cookies and storage of its own.
-private struct SeparateSitesMark: View {
+struct SeparateSitesMark: View {
     let size: CGFloat
 
     var body: some View {
@@ -1511,6 +1525,8 @@ private struct SpaceEditor: View {
     // The sites that always open in this Space (LAD-27), as edited: they change on Done.
     @State private var sites: [String]
     @State private var newSite = ""
+    @State private var showsIconPicker = false
+    @State private var showsThemePicker = false
     @FocusState private var nameIsFocused: Bool
 
     init(window: WindowModel, space: Space) {
@@ -1609,8 +1625,34 @@ private struct SpaceEditor: View {
                     }
                 }
                 .accessibilityIdentifier("space-name-field")
-            TextField("Icon (an emoji or a letter)", text: $icon)
+            HStack(spacing: 10) {
+                Button { showsIconPicker.toggle() } label: {
+                    SpaceIconView(icon: icon, fallback: String(name.prefix(1)).uppercased(), size: 16)
+                        .frame(width: 30, height: 30)
+                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .help("Choose an Icon")
+                .accessibilityLabel("Icon")
                 .accessibilityIdentifier("space-icon-field")
+                .popover(isPresented: $showsIconPicker, arrowEdge: .bottom) {
+                    IconPicker(icon: $icon) { showsIconPicker = false }
+                }
+                Button { showsThemePicker.toggle() } label: {
+                    HStack(spacing: 8) {
+                        ThemeBackground(theme: theme)
+                            .clipShape(Circle())
+                            .frame(width: 18, height: 18)
+                        Text("Theme…")
+                    }
+                }
+                .accessibilityIdentifier("space-theme-picker-button")
+                .popover(isPresented: $showsThemePicker, arrowEdge: .trailing) {
+                    ThemePicker(theme: $theme)
+                }
+            }
+            // The presets the editor always had, for one click.
             LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 8), count: 10), alignment: .leading, spacing: 8) {
                 ForEach(SpaceTheme.presets) { option in
                     ThemeBackground(theme: option)
@@ -1627,7 +1669,6 @@ private struct SpaceEditor: View {
                         .accessibilityIdentifier("space-theme-button")
                 }
             }
-            ThemeCustomizer(theme: $theme)
             if !window.isPrivate {
                 VStack(alignment: .leading, spacing: 4) {
                     Toggle("Keep this Space’s sites separate", isOn: $keepsSitesApart)
