@@ -232,9 +232,12 @@ kc_count() { kc_unlock || { echo 0; return; }; security dump-keychain "$KC" 2>/d
 bar() { has password-save-bar; }
 bar_label() { "$D" "$P" labels password-save-bar 2>/dev/null | head -1; }
 no_bar_for() { sleep "$1"; ! has password-save-bar; }
+# The page's accessibility tree fills in when first asked: wait for the form's fields before setting them.
+fields_ready() { until_ 10 bash -c "'$D' $P tree page-view 2>/dev/null | grep -q 'AXTextField \"Email\"'"; }
 # sign_in <url> <user> <password>: loads the page, sets both fields and presses the button, as a person would.
 sign_in() {
     submit "$1" >/dev/null 2>&1; sleep 1.5
+    fields_ready
     "$D" "$P" tree-set page-view AXTextField Email "$2" >/dev/null 2>&1
     "$D" "$P" tree-set page-view AXTextField Password "$3" >/dev/null 2>&1 || "$D" "$P" tree-set page-view AXSecureTextField Password "$3" >/dev/null 2>&1
     "$D" "$P" tree-press page-view AXButton "Sign in" >/dev/null 2>&1
@@ -271,7 +274,7 @@ section "3. No offer"
 
 sign_in "$O/login.html" alice@example.com "$PW_A"
 expect "not-for-the-same-values" "bar: '$(bar_label)'" no_bar_for 4
-submit "$O/login-fail.html" >/dev/null 2>&1; sleep 1.5
+submit "$O/login-fail.html" >/dev/null 2>&1; sleep 1.5; fields_ready
 "$D" "$P" tree-set page-view AXTextField Email bob@example.com >/dev/null 2>&1
 "$D" "$P" tree-set page-view AXTextField Password "$PW_X" >/dev/null 2>&1 || "$D" "$P" tree-set page-view AXSecureTextField Password "$PW_X" >/dev/null 2>&1
 "$D" "$P" tree-press page-view AXButton "Sign in" >/dev/null 2>&1
@@ -293,7 +296,7 @@ sign_in "$O/login.html" alice@example.com "$PW_B"
 expect "a-new-password-offers-an-update" "label: '$(bar_label)'" until_ 10 bash -c "'$D' $P labels password-save-bar | grep -q '^Update password for'"
 "$D" "$P" press password-save-button >/dev/null 2>&1; bar_shut
 expect "still-one-item" "items: $(kc_count)" test "$(kc_count)" == 1
-submit "$O/spa-login.html" >/dev/null 2>&1; sleep 1.5
+submit "$O/spa-login.html" >/dev/null 2>&1; sleep 1.5; fields_ready
 "$D" "$P" tree-set page-view AXTextField Email carol@example.com >/dev/null 2>&1
 "$D" "$P" tree-set page-view AXTextField Password "$PW_C" >/dev/null 2>&1 || "$D" "$P" tree-set page-view AXSecureTextField Password "$PW_C" >/dev/null 2>&1
 "$D" "$P" tree-press page-view AXButton "Sign in" >/dev/null 2>&1

@@ -307,6 +307,8 @@ BAD_CSV="$WORK/not-an-export.csv"
 printf 'name,secret\nx,lad21-secret-bad\n' >"$BAD_CSV"
 csv_sum() { shasum "$CSV" "$BAD_CSV" | cut -c1-16 | paste -sd ' ' -; }
 CSV_SUM="$(csv_sum)"
+# The page's accessibility tree fills in when first asked: wait for the form's fields before setting them.
+fields_ready() { until_ 10 bash -c "'$D' $P tree page-view 2>/dev/null | grep -q 'AXTextField \"Email\"'"; }
 # do_passwords <source>: imports with only the Passwords switch on.
 do_passwords() {
     local before; before="$(result)"
@@ -338,7 +340,7 @@ section "2. Chrome"
 relaunch "${SECRET[@]}" -LadybirdTestKeychain "$KC" "$O/login.html" || fail "app-restarts"
 wait_for 15 tab-title "Login"
 # A password saved in Spinne first: the CSV's differing one must not replace it.
-submit "$O/login.html" >/dev/null 2>&1; sleep 1.5
+submit "$O/login.html" >/dev/null 2>&1; sleep 1.5; fields_ready
 "$D" "$P" tree-set page-view AXTextField Email alice@example.com >/dev/null 2>&1
 "$D" "$P" tree-set page-view AXTextField Password lad21-secret-spinne >/dev/null 2>&1
 "$D" "$P" tree-press page-view AXButton "Sign in" >/dev/null 2>&1
