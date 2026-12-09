@@ -2,12 +2,12 @@
 #
 # TESTER-OWNED acceptance suite for LAD-36 (passkeys). A page's navigator.credentials.create() shows the passkey card
 # (passkey-prompt) with the Authenticator choice: the browser's own option and "Phone or security key", and Cancel;
-# get() with no passkeys shows "No passkey for <site>" with OK. Cancel, OK and Escape each leave the card and give the
+# get() with no passkeys goes to the phone or security key step (QR code; focused, as it starts Bluetooth). Cancel and Escape each leave the card and give the
 # page NotAllowedError. The suite never completes a create or sign-in: it never picks an option (the browser's starts
 # Touch ID; the phone or key option starts Bluetooth), so it writes nothing to the keychain. It checks the keychain
 # has no "Spinne Passkeys" item it made. The builder must not edit this file. If a check is wrong, message the tester.
 #
-# Background, through accessibility, except Escape (focused, FOCUS_OK=1).
+# Background, through accessibility, except get() and Escape (focused, FOCUS_OK=1).
 #
 # Not tested: Touch ID, a phone, a security key or its PIN step (they need the user and hardware).
 #
@@ -232,7 +232,7 @@ PAGE="http://$LSITE/passkey.html"
 relaunch "$PAGE" || fail "app-starts"
 wait_for 15 tab-title "Passkeys" || fail "page-loads" "$(show)"
 expect "no-card-at-first" "passkey-prompt is there" card_gone
-press_page "Create passkey"
+until_ 10 press_page "Create passkey"
 expect "create-shows-the-card" "no passkey-prompt; $(show)" until_ 10 has passkey-prompt
 expect "the-card-has-a-title" "title '$(read_ passkey-prompt-title)'" bash -c "[[ -n \$0 ]]" "$(read_ passkey-prompt-title)"
 echo "       title: '$(read_ passkey-prompt-title)'; body: '$(read_ passkey-prompt-body)'"
@@ -240,37 +240,43 @@ opts="$(labels_of passkey-option)"
 echo "       options: '$opts'"
 expect "it-offers-two-options" "options: '$opts'" is 2 "$D" "$P" count passkey-option
 expect "one-is-phone-or-security-key" "options: '$opts'" bash -c "[[ \$0 == *'Phone or security key'* ]]" "$opts"
-expect "the-other-is-the-browser" "options: '$opts'" bash -c "[[ \$0 =~ (Ladybird|Spinne) ]]" "$opts"
+expect "the-other-is-this-device" "options: '$opts'" bash -c "[[ \$0 == 'This device|'* ]]" "$opts"
 expect "it-has-cancel" "no passkey-cancel" has passkey-cancel
 expect "the-card-sits-at-the-top-left-of-the-page" "card $(frame passkey-prompt), page $(frame page-view)" \
     bash -c "read -r cx cy _ _ <<<\"\$('$D' $P frame passkey-prompt)\"; read -r px py pw _ <<<\"\$('$D' $P frame page-view)\"; (( cx >= px && cx < px + pw / 2 && cy >= py - 60 && cy < py + 200 ))"
 expect "the-page-is-still-waiting" "results: $(results create | paste -sd ' ' -)" test -z "$(results create)"
 "$D" "$P" press passkey-cancel >/dev/null 2>&1
-expect "cancel-closes-the-card" "passkey-prompt still there" until_ 3 card_gone
+expect "cancel-closes-the-choice" "passkey-prompt still there" until_ 3 card_gone
 expect "the-page-gets-not-allowed" "results: $(results create | paste -sd ' ' -)" until_ 5 is NotAllowedError last_result create
 
-section "2. Signing in with no passkeys"
+section "2. Signing in with no passkeys (focused: it starts Bluetooth)"
 
-press_page "Use passkey"
-expect "get-shows-the-card" "no passkey-prompt" until_ 10 has passkey-prompt
-expect "it-says-there-is-no-passkey" "title '$(read_ passkey-prompt-title)'; body '$(read_ passkey-prompt-body)'" \
-    bash -c "[[ \"\$0 \$1\" == *'No passkey for'*localhost* ]]" "$(read_ passkey-prompt-title)" "$(read_ passkey-prompt-body)"
-expect "with-ok" "no passkey-ok" has passkey-ok
-"$D" "$P" press passkey-ok >/dev/null 2>&1
-expect "ok-closes-the-card" "passkey-prompt still there" until_ 3 card_gone
-expect "the-page-gets-not-allowed-again" "results: $(results get | paste -sd ' ' -)" until_ 5 is NotAllowedError last_result get
+# With no passkeys, get() goes straight to the phone or security key step (a QR code), which starts a hybrid session
+# and so Bluetooth; where Bluetooth access is undecided, macOS asks. So only with the user at the Mac.
+if [[ "${FOCUS_OK:-}" != 1 ]]; then
+    echo "  NOT RUN: get() starts Bluetooth, which may raise a macOS prompt. Run with FOCUS_OK=1, with the user's OK."
+else
+    press_page "Use passkey"
+    expect "get-shows-the-card" "no passkey-prompt" until_ 10 has passkey-prompt
+    expect "it-asks-to-sign-in-to-the-site" "title '$(read_ passkey-prompt-title)'" bash -c "[[ \$0 == 'Sign in to localhost' ]]" "$(read_ passkey-prompt-title)"
+    expect "it-shows-a-qr-code" "no passkey-qr-code; body '$(read_ passkey-prompt-body)'" has passkey-qr-code
+    "$D" "$P" press passkey-cancel >/dev/null 2>&1
+    expect "cancel-closes-the-card" "passkey-prompt still there" until_ 3 card_gone
+    expect "the-page-gets-not-allowed-again" "results: $(results get | paste -sd ' ' -)" until_ 5 is NotAllowedError last_result get
+fi
 
 section "3. Leaving the page, and a second tab"
 
 press_page "Create passkey"; until_ 10 has passkey-prompt
 load_ "$B/a.html" "Page A"
 expect "navigating-away-closes-the-card" "passkey-prompt still there" until_ 3 card_gone
-"$D" "$P" press back-button >/dev/null 2>&1; wait_for 10 tab-title "Passkeys"
-press_page "Create passkey"; until_ 10 has passkey-prompt
+"$D" "$P" press tab-back >/dev/null 2>&1; wait_for 10 tab-title "Passkeys"
+until_ 10 press_page "Create passkey"
+expect "the-card-shows-again-after-going-back" "no passkey-prompt; $(show)" until_ 10 has passkey-prompt
 "$D" "$P" press new-tab-button >/dev/null 2>&1; sleep 0.3; submit "$B/b.html" >/dev/null 2>&1; wait_for 10 tab-title "Page B"
 expect "another-tab-does-not-show-the-card" "passkey-prompt on Page B" card_gone
-"$D" "$P" nth tab-row "$(row_of Passkeys)" press >/dev/null 2>&1
-expect "its-own-tab-still-shows-it" "no passkey-prompt; $(show)" until_ 5 has passkey-prompt
+"$D" "$P" nth tab-row "$("$D" "$P" labels tab-row | grep -n -x Passkeys | head -1 | cut -d: -f1)" press >/dev/null 2>&1
+expect "its-own-tab-still-shows-it" "no passkey-prompt; rows $("$D" "$P" labels tab-row | paste -sd '|' -), selected $(sel); $(show)" until_ 5 has passkey-prompt
 "$D" "$P" press passkey-cancel >/dev/null 2>&1; until_ 3 card_gone
 
 section "4. Escape (focused)"
