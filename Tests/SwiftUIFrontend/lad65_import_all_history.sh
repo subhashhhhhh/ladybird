@@ -289,7 +289,7 @@ echo "       made: Ardia $A_ALL pages, Zen $Z_ALL pages"
 HOME_SUM="$(tree_sum)"
 # responsive: while an import runs, the app answers AX within 2 s every time it is asked.
 slowest=0
-watch_ui() { local t0 t1; while kill -0 "$1" 2>/dev/null; do t0=$(python3 -c 'import time; print(int(time.time()*1000))'); "$D" "$P" exists address-field >/dev/null 2>&1; t1=$(python3 -c 'import time; print(int(time.time()*1000))'); (( t1 - t0 > slowest )) && slowest=$((t1 - t0)); sleep 0.3; done; echo "$slowest" >"$WORK/slowest"; }
+watch_ui() { local t0 t1; : >"$WORK/progress-seen"; while kill -0 "$1" 2>/dev/null; do "$D" "$P" read import-result 2>/dev/null | grep -E '^Importing .*[0-9] of [0-9]' >>"$WORK/progress-seen"; t0=$(python3 -c 'import time; print(int(time.time()*1000))'); "$D" "$P" exists address-field >/dev/null 2>&1; t1=$(python3 -c 'import time; print(int(time.time()*1000))'); (( t1 - t0 > slowest )) && slowest=$((t1 - t0)); sleep 0.3; done; echo "$slowest" >"$WORK/slowest"; }
 timed_import() {
     local t0 t1; t0=$(date +%s)
     ( do_import "$@" ) & local job=$!
@@ -301,7 +301,8 @@ do_import() {
     local before; before="$(result)"
     pick "$1"; set_toggle import-bookmarks-toggle "$2"; set_toggle import-history-toggle "$3"
     "$D" "$P" press import-button >/dev/null 2>&1
-    until_ 180 bash -c "r=\$('$D' $P read import-result 2>/dev/null); [[ -n \$r && \$r != '$before' && \$r != *ing…* ]]"
+    # Progress reads "Importing history: N of M pages"; the summary that ends it doesn't start with "Importing".
+    until_ 180 bash -c "r=\$('$D' $P read import-result 2>/dev/null); [[ -n \$r && \$r != '$before' && \$r != *ing…* && \$r != Importing* ]]"
 }
 
 section "1. Zen in full"
@@ -314,10 +315,14 @@ timed_import "Zen — default-release" off on
 r="$(result)"
 echo "       took ${ELAPSED}s; the slowest AX answer during it ${SLOWEST}ms"
 expect "zen-imports-every-page" "result: '$r'; pages $h0 then $(history_count), source has $Z_ALL" test "$(( $(history_count) - h0 ))" -ge "$((N))"
-expect "zen-says-how-many" "result: '$r'" bash -c "[[ \$0 == *'150,0'*' pages'* ]]" "$r"
+# The number follows the Mac's own grouping (1,50,005 in India, 150,005 elsewhere), so compare its digits.
+expect "zen-says-how-many" "result: '$r'" bash -c "[[ \$(tr -d ',. \u00a0' <<<\"\$0\") == *150005pages* ]]" "$r"
 expect "zen-in-under-2-minutes" "took ${ELAPSED}s" test "$ELAPSED" -lt 120
 expect "the-app-answers-while-importing" "slowest AX answer ${SLOWEST}ms" test "${SLOWEST:-99999}" -lt 2000
 expect "the-oldest-zen-page-is-there" "no https://zen-$N.example/page" history_has "https://zen-$N.example/page"
+
+# Progress is only seen when the import is slow enough to be sampled (it took ${ELAPSED}s here).
+[[ -s "$WORK/progress-seen" ]] && echo "       progress seen: $(tail -1 "$WORK/progress-seen")" || echo "       (too quick to see its progress)"
 
 section "2. Ardia in full"
 
