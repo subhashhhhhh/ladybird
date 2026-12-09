@@ -1088,6 +1088,9 @@ void Application::start_next_content_blocker_list_update()
             if (network_error.has_value()) {
                 warnln("Unable to update content blocker list: {}", Requests::network_error_to_string(*network_error));
             } else if (!m_content_blocker_list_update_cancelled && m_content_blocker_list_update_response_ok) {
+                // FORK: A list that includes other files is saved once they are in it (LAD-23).
+                if (start_content_blocker_list_includes())
+                    return;
                 if (auto result = save_content_blocker_list(m_active_content_blocker_list_update->path, m_content_blocker_list_update_payload.bytes()); result.is_error())
                     warnln("Unable to save content blocker list update: {}", result.error());
                 else
@@ -1122,7 +1125,159 @@ void Application::stop_current_content_blocker_list_update_and_continue()
 
     m_content_blocker_list_update_cancelled = true;
     m_content_blocker_list_update_request->stop();
+    clear_content_blocker_list_includes();
     finish_current_content_blocker_list_update();
+}
+
+// FORK: uBlock Origin's lists, and others, name files of their own with "!#include <file>" lines, which uBlock Origin
+//       replaces with those files. So do we, before the list is saved: each file from the list's own directory, in
+//       place of its line, so that the "!#if" around a line applies to what it includes. One level deep, as the
+//       included files are what uBlock Origin's own lists include. A file that can't be had leaves its line, which
+//       the engine reads as a comment. (LAD-23)
+bool Application::start_content_blocker_list_includes()
+{
+    VERIFY(m_active_content_blocker_list_update.has_value());
+    auto const& list_url = m_active_content_blocker_list_update->url;
+    auto serialized_list_url = list_url.serialize();
+    auto directory = serialized_list_url.bytes_as_string_view();
+    directory = directory.substring_view(0, directory.find_last('/').map([](auto index) { return index + 1; }).value_or(directory.length()));
+
+    auto payload = m_content_blocker_list_update_payload.bytes();
+    m_content_blocker_list_includes.clear();
+    size_t line_start = 0;
+    while (line_start < payload.size()) {
+        size_t line_end = line_start;
+        while (line_end < payload.size() && payload[line_end] != '\n')
+            ++line_end;
+        auto line = StringView { payload.slice(line_start, line_end - line_start) }.trim_whitespace();
+        if (line.starts_with("!#include "sv)) {
+            auto file = line.substring_view(10).trim_whitespace();
+            auto url = URL::Parser::basic_parse(file, list_url);
+            // NB: Only a file beside the list, as uBlock Origin allows.
+            if (url.has_value() && !file.contains(".."sv) && url->serialize().bytes_as_string_view().starts_with(directory))
+                m_content_blocker_list_includes.append({ line_start, line_end, url.release_value(), {} });
+        }
+        line_start = line_end + 1;
+    }
+    if (m_content_blocker_list_includes.is_empty())
+        return false;
+
+    m_next_content_blocker_list_include = 0;
+    fetch_next_content_blocker_list_include();
+    return true;
+}
+
+void Application::fetch_next_content_blocker_list_include()
+{
+    if (m_content_blocker_list_update_cancelled)
+        return;
+    if (m_next_content_blocker_list_include >= m_content_blocker_list_includes.size()) {
+        finish_content_blocker_list_includes();
+        return;
+    }
+
+    auto continue_with_next = [this] {
+        Core::deferred_invoke([this] {
+            if (m_content_blocker_list_update_cancelled || m_content_blocker_list_includes.is_empty())
+                return;
+            m_content_blocker_list_include_request = nullptr;
+            ++m_next_content_blocker_list_include;
+            fetch_next_content_blocker_list_include();
+        });
+    };
+
+    auto client = request_server_client();
+    if (client.is_error()) {
+        m_content_blocker_list_includes[m_next_content_blocker_list_include].contents.clear();
+        continue_with_next();
+        return;
+    }
+    auto request_headers = HTTP::HeaderList::create();
+    request_headers->set({ "User-Agent"sv, Web::default_user_agent });
+    auto const& include = m_content_blocker_list_includes[m_next_content_blocker_list_include];
+    m_content_blocker_list_include_ok = false;
+    m_content_blocker_list_include_request = client.value()->start_request(
+        "GET"sv, include.url, {}, *request_headers, {}, HTTP::CacheMode::NoStore,
+        HTTP::Cookie::IncludeCredentials::No);
+    if (!m_content_blocker_list_include_request) {
+        continue_with_next();
+        return;
+    }
+
+    // NB: A stopped request doesn't finish, so the next file comes here.
+    auto timeout = Core::Timer::create_single_shot(AK::Duration::from_seconds(30), [this, continue_with_next] {
+        warnln("Content blocker list include download timed out");
+        if (m_content_blocker_list_includes.is_empty() || !m_content_blocker_list_include_request)
+            return;
+        m_content_blocker_list_include_ok = false;
+        m_content_blocker_list_includes[m_next_content_blocker_list_include].contents.clear();
+        m_content_blocker_list_include_request->stop();
+        continue_with_next();
+    });
+    m_content_blocker_list_include_request->set_stop_callback([timeout] { timeout->stop(); });
+    timeout->start();
+
+    auto append = [this](ReadonlyBytes data) {
+        if (m_content_blocker_list_includes.is_empty() || !m_content_blocker_list_include_ok)
+            return;
+        auto& contents = m_content_blocker_list_includes[m_next_content_blocker_list_include].contents;
+        if (data.size() > maximum_content_blocker_list_size - min(contents.size(), maximum_content_blocker_list_size) || contents.try_append(data).is_error()) {
+            m_content_blocker_list_include_ok = false;
+            contents.clear();
+        }
+    };
+    m_content_blocker_list_include_request->set_unbuffered_request_callbacks(
+        [this](NonnullRefPtr<HTTP::HeaderList>, Optional<u32> response_code, Optional<String> const&, Requests::CacheState) {
+            m_content_blocker_list_include_ok = response_code.has_value() && *response_code >= 200 && *response_code < 300;
+        },
+        [append](Requests::ResponseData data) { append(data.bytes()); },
+        [append](Core::ImmutableBytes data) { append(data.bytes()); },
+        [this, timeout, continue_with_next](u64, Requests::RequestTimingInfo const&, Optional<Requests::NetworkError> network_error) {
+            timeout->stop();
+            if (m_content_blocker_list_includes.is_empty())
+                return;
+            auto& include = m_content_blocker_list_includes[m_next_content_blocker_list_include];
+            if (network_error.has_value() || !m_content_blocker_list_include_ok) {
+                warnln("Unable to download {} for a content blocker list", include.url.serialize());
+                include.contents.clear();
+            }
+            continue_with_next();
+        });
+}
+
+void Application::finish_content_blocker_list_includes()
+{
+    auto payload = m_content_blocker_list_update_payload.bytes();
+    ByteBuffer assembled;
+    size_t position = 0;
+    bool fits = true;
+    for (auto const& include : m_content_blocker_list_includes) {
+        fits = fits && !assembled.try_append(payload.slice(position, include.line_start - position)).is_error();
+        if (include.contents.is_empty())
+            fits = fits && !assembled.try_append(payload.slice(include.line_start, include.line_end - include.line_start)).is_error();
+        else
+            fits = fits && !assembled.try_append(include.contents.bytes()).is_error();
+        position = include.line_end;
+    }
+    fits = fits && !assembled.try_append(payload.slice(position)).is_error();
+
+    if (!fits || assembled.size() > maximum_content_blocker_list_size) {
+        warnln("Unable to update content blocker list: with what it includes, it exceeds {} bytes", maximum_content_blocker_list_size);
+    } else if (auto result = save_content_blocker_list(m_active_content_blocker_list_update->path, assembled.bytes()); result.is_error()) {
+        warnln("Unable to save content blocker list update: {}", result.error());
+    } else {
+        m_content_blocker_list_update_had_success = true;
+    }
+    clear_content_blocker_list_includes();
+    finish_current_content_blocker_list_update();
+}
+
+void Application::clear_content_blocker_list_includes()
+{
+    if (auto request = move(m_content_blocker_list_include_request))
+        request->stop();
+    m_content_blocker_list_includes.clear();
+    m_next_content_blocker_list_include = 0;
 }
 
 void Application::finish_current_content_blocker_list_update()

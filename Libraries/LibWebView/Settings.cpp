@@ -817,6 +817,13 @@ void Settings::reset_to_defaults()
     add_list("easyListCookie"sv, "EasyList Cookie List"sv, "Blocks cookie banners and other cookie notices."sv, "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt"sv);
     add_list("fanboyAnnoyances"sv, "Fanboy's Annoyance List"sv, "Blocks pop-ups, social widgets, newsletters, and other annoyances."sv, "https://secure.fanboy.co.nz/fanboy-annoyance.txt"sv);
     add_list("fanboySocial"sv, "Fanboy's Social Blocking List"sv, "Blocks social media widgets and other social content."sv, "https://easylist.to/easylist/fanboy-social.txt"sv);
+    // FORK: uBlock Origin's own lists, which name parts of themselves with "!#include" lines that list updates resolve.
+    //       Off, as every list is, until the user turns them on. (LAD-23)
+    add_list("ublockFilters"sv, "uBlock filters"sv, "uBlock Origin's own list: ads, trackers and pop-ups the other lists miss."sv, "https://ublockorigin.github.io/uAssets/filters/filters.txt"sv);
+    add_list("ublockPrivacy"sv, "uBlock filters – Privacy"sv, "uBlock Origin's list of trackers and the tracking that other lists miss."sv, "https://ublockorigin.github.io/uAssets/filters/privacy.txt"sv);
+    add_list("ublockBadware"sv, "uBlock filters – Badware risks"sv, "Blocks sites known to spread malware, scams and unwanted software."sv, "https://ublockorigin.github.io/uAssets/filters/badware.txt"sv);
+    add_list("ublockUnbreak"sv, "uBlock filters – Unbreak"sv, "Fixes sites that other lists break."sv, "https://ublockorigin.github.io/uAssets/filters/unbreak.txt"sv);
+    add_list("ublockQuickFixes"sv, "uBlock filters – Quick fixes"sv, "uBlock Origin's newest fixes, before they go in its other lists."sv, "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt"sv);
     add_list("adblockWarningRemoval"sv, "Adblock Warning Removal List"sv, "Blocks warnings aimed at people who use a content blocker."sv, "https://easylist-downloads.adblockplus.org/antiadblockfilters.txt"sv);
     add_list("abpindo"sv, "ABPindo"sv, "Blocks advertising on Indonesian and Malaysian websites."sv, "https://raw.githubusercontent.com/heradhis/indonesianadblockrules/master/subscriptions/abpindo.txt"sv, ListCategory::Language);
     add_list("abpvn"sv, "ABPVN List"sv, "Blocks advertising on Vietnamese websites."sv, "https://abpvn.com/filter/abpvn-IPl6HE.txt"sv, ListCategory::Language);

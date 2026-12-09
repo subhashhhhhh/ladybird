@@ -533,6 +533,11 @@ private:
     void did_receive_content_blocker_list_update_data(ReadonlyBytes);
     void stop_current_content_blocker_list_update_and_continue();
     void finish_current_content_blocker_list_update();
+    // FORK: Lists such as uBlock Origin's split themselves into files that "!#include" lines name (LAD-23).
+    bool start_content_blocker_list_includes();
+    void fetch_next_content_blocker_list_include();
+    void finish_content_blocker_list_includes();
+    void clear_content_blocker_list_includes();
     ErrorOr<NonnullRawPtr<Core::GeolocationProvider>> ensure_geolocation_provider();
     void update_permission_defaults();
     void update_os_location_authorization();
@@ -684,6 +689,17 @@ private:
     RefPtr<Requests::Request> m_content_blocker_list_update_request;
     bool m_content_blocker_list_update_cancelled { false };
     bool m_content_blocker_list_update_had_success { false };
+    // FORK: The included files of the list being updated, each to go in place of its line (LAD-23).
+    struct ContentBlockerListInclude {
+        size_t line_start { 0 };
+        size_t line_end { 0 };
+        URL::URL url;
+        ByteBuffer contents;
+    };
+    Vector<ContentBlockerListInclude> m_content_blocker_list_includes;
+    size_t m_next_content_blocker_list_include { 0 };
+    RefPtr<Requests::Request> m_content_blocker_list_include_request;
+    bool m_content_blocker_list_include_ok { false };
 
     RefPtr<WebDriverBrowserConnection> m_webdriver_browser_connection;
     bool m_webdriver_browser_connection_failed { false };
