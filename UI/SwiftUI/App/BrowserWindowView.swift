@@ -1159,6 +1159,7 @@ private struct SidebarRow: View {
     private func primary() {
         if let tab {
             window.select(tab)
+            BrowserController.log("row clicked: tab \(tab.id), window key \(window.nsWindow?.isKeyWindow ?? false), selected after \(window.selectedTabID.map(String.init) ?? "none")")
         } else if let folder, !isRenaming {
             withAnimation(.easeOut(duration: 0.15)) { window.toggleFolder(folder.id) }
         }
