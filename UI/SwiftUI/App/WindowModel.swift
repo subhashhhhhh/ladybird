@@ -632,6 +632,13 @@ final class WindowModel {
         for stored in record.spaces {
             if let existing = spaces.first(where: { $0.name.compare(stored.name, options: .caseInsensitive) == .orderedSame }) {
                 ids[stored.id] = existing.id
+                // NB: A window that opens has a Personal Space of its own already, with the first theme: the stored one's
+                //     look wins while it holds no tabs, so the user's theme and icon come back.
+                if tabs(inSpace: existing.id).isEmpty, let index = spaces.firstIndex(where: { $0.id == existing.id }) {
+                    let restored = Space(record: stored)
+                    spaces[index].theme = restored.theme
+                    spaces[index].icon = restored.icon
+                }
             } else {
                 var space = Space(record: stored)
                 if spaces.contains(where: { $0.id == space.id }) {
