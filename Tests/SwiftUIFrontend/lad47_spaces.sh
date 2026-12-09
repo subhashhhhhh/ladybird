@@ -628,9 +628,11 @@ else
         is Personal bash -c "AXDRIVER_WINDOW_AT='$Rp' '$D' $P read-all space-button | paste -sd '|' -"
     read -r tx ty tw th <<<"$(At="$Lp" ax frame tab-list)"
     xl=$(At="$Rp" ax read-all tab-row | grep -n -x 'Ticker x' | cut -d: -f1)
-    "$X" drag "$P" $(At="$Rp" center tab-row "$xl") $((tx + tw / 2)) $((ty + 40)) 40
+    drag_from="$(At="$Rp" center tab-row "$xl")"; drag_to="$((tx + tw / 2)) $((ty + 40))"
+    frames="L $(At="$Lp" ax window-frame | tr '\n' ' ')/ R $(At="$Rp" ax window-frame | tr '\n' ' ')/ L list $tx $ty $tw $th / from $drag_from to $drag_to"
+    "$X" drag "$P" $drag_from $drag_to 40
     sleep 1.5
-    expect "a-tab-dragged-in-goes-in-the-active-space" "left rows: $(At="$Lp" ax read-all tab-row | paste -sd '|' -), active '$(At="$Lp" ax nth space-button "$(At="$Lp" ax selected space-button)" read)'" \
+    expect "a-tab-dragged-in-goes-in-the-active-space" "$frames; left rows: $(At="$Lp" ax read-all tab-row | paste -sd '|' -), active '$(At="$Lp" ax nth space-button "$(At="$Lp" ax selected space-button)" read)'" \
         bash -c "AXDRIVER_WINDOW_AT='$Lp' '$D' $P read-all tab-row | grep -q -x 'Ticker x' && [[ \$(AXDRIVER_WINDOW_AT='$Lp' '$D' $P selected space-button) == 2 ]]"
     # A private window: one Space, no switcher, Space items disabled, nothing stored.
     "$X" key "$P" n cmd,shift

@@ -92,7 +92,8 @@ launch() {
     P=""
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-    open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO "$@"
+    local io=(); [[ -n "${SUITE_STDERR:-}" ]] && io=(--stderr "$SUITE_STDERR.$(date +%s).$RANDOM")
+    open -n -g "${io[@]}" "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO ${SUITE_ARGS:-} "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
         [[ -n "$P" ]] && break
@@ -146,13 +147,13 @@ section "1. A page asks to read the clipboard"
 launch -ApplePersistenceIgnoreState YES --profile-path "$PROFILE" "$B/paste.html" || { fail "app-starts"; exit 1; }
 until_ 30 has address-field
 # The engine asks only on a user's gesture, so the page asks when its button is pressed.
-ask_() { until_ 10 title_is "Paste asking"; "$D" "$P" tree-press page-view AXButton "Ask to paste" >/dev/null 2>&1; }
+ask_() { until_ 10 title_is "Paste asking"; "$D" "$P" tree-press page-view AXButton "Ask to paste" >/dev/null 2>&1; until_ 3 title_is "Paste waiting" || echo "       (the page never saw the press: $(show))"; }
 ask_
 expect "the-card-shows" "$(show)" until_ 10 has paste-request
 expect "it-has-a-title" "title '$(read_ paste-request-title)'" test -n "$(read_ paste-request-title)"
 expect "it-offers-paste" "no paste-request-allow" has paste-request-allow
 expect "and-deny" "no paste-request-deny" has paste-request-deny
-expect "the-page-waits" "$(show)" title_is "Paste asking"
+expect "the-page-waits" "$(show)" title_is "Paste waiting"
 "$D" "$P" press paste-request-deny >/dev/null 2>&1
 expect "deny-closes-the-card" "card still there" until_ 3 bash -c "! '$D' $P exists paste-request"
 expect "deny-refuses-the-page" "$(show)" until_ 5 title_is "Paste 1:NotAllowedError"

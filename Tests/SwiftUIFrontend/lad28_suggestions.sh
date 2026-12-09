@@ -332,14 +332,16 @@ else
 
     # Inline completion. As upstream's omnibox does, text that is already an address (an IP, or any host with a port)
     # goes where it says and is never completed; completion fills in while the text isn't yet one. So the visited page
-    # is on "localhost:PORT" and the typed text is "localh".
+    # is on "localhost:PORT", typed twice, and the typed text is "localh".
     LH="localhost:$PORT"
+    # Inline completion needs a strong intent: two typed visits to the site (AutocompleteRanker's has_strong_intent).
+    submit "http://$LH/a.html" >/dev/null 2>&1; wait_for 10 tab-title "Page A"
     submit "http://$LH/w/giraffe.html" >/dev/null 2>&1; wait_for 10 tab-title "Giraffe page"
     sel_() { "$D" "$P" selection address-field 2>/dev/null; }
     completed() { local v; v="$(field)"; [[ "$v" == localh?* && "$v" == "localh$(sel_)" && -n "$(sel_)" ]]; }
     edit "localh"
     expect "inline-completion-fills-in-a-visited-address" "field '$(field)', selected '$(sel_)'; rows $(sugg)" until_ 2 completed
-    expect "the-completion-is-the-visited-host" "field '$(field)'" bash -c "[[ \$0 == localhost* ]]" "$(field)"
+    expect "the-completion-is-the-visited-host" "field '$(field)'" bash -c "[[ \$0 == localhost:$PORT* ]]" "$(field)"
     k return
     expect "return-goes-to-the-completed-address" "$(show)" until_ 10 bash -c "[[ \$('$D' $P read tab-url) == http://$LH/* ]]"
 

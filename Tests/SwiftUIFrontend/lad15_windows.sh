@@ -191,7 +191,7 @@ sleep 1
 In="Ticker m" ax move 960 40 >/dev/null; In="Ticker m" ax resize 900 640 >/dev/null
 sleep 0.8
 expect "moved-tab-is-alone-in-its-window" "rows: $(At="$R" row_titles)" is "Ticker m" env At="$R" bash -c "AXDRIVER_WINDOW_AT=\"\$At\" '$D' $P read-all tab-row | paste -sd '|' -"
-expect "moved-tab-leaves-its-old-window" "rows there: $(At="$L" row_titles)" is "Welcome" env At="$L" bash -c "AXDRIVER_WINDOW_AT=\"\$At\" '$D' $P read-all tab-row | paste -sd '|' -"
+expect "moved-tab-leaves-its-old-window" "rows there: $(At="$L" row_titles)" is "Page A" env At="$L" bash -c "AXDRIVER_WINDOW_AT=\"\$At\" '$D' $P read-all tab-row | paste -sd '|' -"
 expect "moved-page-is-not-reloaded" "requests for the page: before $t_before, now $(requests '/named-ticker.html?m')" is "$t_before" requests '/named-ticker.html?m'
 a="$(ticks_of m)"; sleep 2
 expect "moved-page-keeps-running" "ticks in 2 s: $(($(ticks_of m) - a))" test $(($(ticks_of m) - a)) -ge 3
@@ -223,9 +223,9 @@ expect "right-click-opens-the-row-menu" "no menu-layer window of the app on scre
 "$X" key "$P" return
 sleep 1.5
 expect "right-click-menu-moves-the-tab" "windows: $(titles), ids: $("$D" "$P" window-ids | tr '\n' ' '), the old one was $old_id" \
-    bash -c "[[ \$('$D' $P windows) == 2 ]] && ! '$D' $P window-ids | grep -q -x '$old_id' && '$D' $P window-titles | grep -q -x Welcome"
-if has_window Welcome; then
-    In="Welcome" ax move 0 40 >/dev/null; In="Welcome" ax resize 900 640 >/dev/null
+    bash -c "[[ \$('$D' $P windows) == 2 ]] && ! '$D' $P window-ids | grep -q -x '$old_id' && '$D' $P window-titles | grep -q -x 'Page A'"
+if has_window "Page A"; then
+    In="Page A" ax move 0 40 >/dev/null; In="Page A" ax resize 900 640 >/dev/null
 fi
 sleep 0.8
 

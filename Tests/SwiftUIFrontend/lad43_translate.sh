@@ -288,6 +288,8 @@ else
     n_shots="$(new_shots | wc -l)"
     "$D" "$P" menu View "Take Screenshot…" >/dev/null 2>&1; until_ 3 overlay
     read -r px py _ _ <<<"$(frame page-view)"
+    # The window must be key first, or AppKit spends the press bringing it forward (first mouse).
+    "$X" activate "$P" >/dev/null 2>&1; sleep 0.5
     "$X" drag "$P" $((px + 50)) $((py + 50)) $((px + 250)) $((py + 150)) 20
     expect "a-drag-saves-that-area" "new: $(new_shots | paste -sd ' ' -)" until_ 10 bash -c "[[ \$(comm -13 <(echo \"$SHOTS_BEFORE\") <(ls '$HOME/Downloads' | grep '^screenshot-.*\\.png\$' | sort) | wc -l) -gt $n_shots ]]"
     shot2="$(new_shots | tail -1)"

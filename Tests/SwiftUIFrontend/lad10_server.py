@@ -306,7 +306,7 @@ PAGES = {
     "/paste.html": page("Paste asking", "<button id=ask style='font-size:30px'>Ask to paste</button>", "<script>"
                         "function ask(n) { return navigator.clipboard.readText().then(() => n + ':read', e => n + ':' + e.name); }"
                         "addEventListener('DOMContentLoaded', () => document.getElementById('ask').onclick = () => {"
-                        " const twice = location.search.includes('twice');"
+                        " const twice = location.search.includes('twice'); document.title = 'Paste waiting';"
                         " Promise.all(twice ? [ask(1), ask(2)] : [ask(1)]).then(r => { document.title = 'Paste ' + r.join(' '); }); });"
                         "</script>"),
     # LAD-62: a big link to hover, and one to a long address.

@@ -42,3 +42,4 @@ Services/Hub/HubServer.ipc	6afceef053: FORK: (LAD-26) containers: a session per 
 Services/Hub/View.cpp	6afceef053: FORK: (LAD-26) containers: a session per separate Space
 Libraries/LibWeb/HTML/SignInForms.cpp	6bea13d8a5: new fork file (LAD-56): spots sign-in forms, holds a submission until the result is known, fills on the UI's choice
 Libraries/LibWeb/HTML/SignInForms.h	6bea13d8a5: new fork file (LAD-56): the sign-in form watcher's interface
+Libraries/LibWeb/Bindings/Rust/src/pointer_lock/mod.rs	8d5f707ab5: FORK: log why a granted pointer lock is refused (diagnostic; drop once fixed)

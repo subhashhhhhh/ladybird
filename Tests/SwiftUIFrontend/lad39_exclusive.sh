@@ -102,6 +102,7 @@ launch() {
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
     # SUITE_STDERR=prefix saves each launch's stderr to prefix.<time>.<random>; SUITE_ARGS adds flags (e.g. -LadybirdLogWindows YES).
     local io=(); [[ -n "${SUITE_STDERR:-}" ]] && io=(--stderr "$SUITE_STDERR.$(date +%s).$RANDOM")
+    [[ -n "${SUITE_ENV:-}" ]] && io+=(--env "$SUITE_ENV")
     open -n -g "${io[@]}" "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO ${SUITE_ARGS:-} "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done

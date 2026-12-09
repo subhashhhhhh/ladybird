@@ -86,7 +86,9 @@ PORT="$(cat "$WORK/port")"
 B="http://127.0.0.1:$PORT"
 
 before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO -ApplePersistenceIgnoreState YES --temporary-profile "$B/input.html?t"
+# SUITE_STDERR=prefix saves the app's stderr; SUITE_ARGS adds flags (e.g. -LadybirdLogWindows YES).
+IO=(); [[ -n "${SUITE_STDERR:-}" ]] && IO=(--stderr "$SUITE_STDERR.$(date +%s).$RANDOM")
+open -n -g "${IO[@]}" "$APP" --args ${SUITE_ARGS:-} -LadybirdSkipWelcome YES -LadybirdShowEngineStatus YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO -ApplePersistenceIgnoreState YES --temporary-profile "$B/input.html?t"
 for _ in $(seq 1 80); do
     for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
     [[ -n "$P" ]] && break

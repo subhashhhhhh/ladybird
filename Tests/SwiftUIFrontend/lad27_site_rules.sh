@@ -330,7 +330,8 @@ nk="$("$D" "$P" read-all tab-row | grep -c -x 'Kilo page')"
 wait_for 10 tab-title "New tab opener"
 "$D" "$P" tree-press page-view AXLink "Open Kilo" >/dev/null 2>&1
 expect "a-pages-link-opens-in-its-own-space" "active '$(active)', rows: $(row_titles)" until_ 10 bash -c "[[ \$('$D' $P read-all tab-row | grep -c -x 'Kilo page') -gt $nk ]]"
-expect "not-in-reading" "active '$(active)'" is Personal active
+# Kilo is on the same host (127.0.0.1), whose rule is Reading, so it stays in Reading.
+expect "a-link-to-a-ruled-site-stays-in-its-space" "active '$(active)'" is Reading active
 
 section "5. The Space editor"
 
@@ -400,7 +401,7 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     # Only this build gets it: one Development instance runs, and -a names the build's bundle.
     [[ "$(pgrep -f "$APP_EXE_PATTERN" | wc -l | tr -d ' ')" == 1 ]] || fail "only-one-test-instance"
     open -a "$APP" "$L/c/get.html?outside"
-    expect "a-link-from-another-app-goes-to-the-rules-space" "active '$(active)'" until_ 10 is Office active
+    expect "a-link-from-another-app-goes-to-the-rules-space" "active '$(active)'; windows: $("$D" "$P" window-titles 2>/dev/null | paste -sd '|' -); focused: $("$D" "$P" focused-window-title 2>&1)" until_ 10 is Office active
     until_ 10 bash -c "grep -q '^/event?kind=cget&who=outside&' '$WORK/requests.log'"
     expect "in-its-container" "cookie '$(cookie_of outside)'" is work cookie_of outside
     go_space Personal

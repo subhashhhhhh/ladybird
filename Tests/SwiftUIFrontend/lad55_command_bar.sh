@@ -508,6 +508,8 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     expect "return-does-the-chosen-row" "chosen '$chosen'; $(show)" until_ 5 is "Page A" read_ tab-title
     expect "the-chosen-row-was-page-a" "chosen '$chosen'" bash -c "[[ \$0 == *'|Page A|'* ]]" "$chosen"
     # Upstream completes only text that isn't yet an address (a host with a port is one), so type part of the host.
+    # Inline completion needs two typed visits to the site (AutocompleteRanker's has_strong_intent).
+    open_new; "$D" "$P" submit command-bar-field "$L/a.html" >/dev/null 2>&1; wait_for 10 tab-title "Page A"
     open_new; "$D" "$P" submit command-bar-field "$L/w/kilo.html" >/dev/null 2>&1; wait_for 10 tab-title "Kilo page"
     k t cmd; t "localh"
     k tab
@@ -524,7 +526,11 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     expect "open-location-opens-the-bar" "no command-bar" until_ 3 bar_open
     expect "it-holds-the-full-url" "field '$(bar_field)', tab $u9" is "$u9" bar_field
     t "kilo"
-    expect "open-location-leaves-the-shown-tab-out" "rows: $(shown_rows); $(show)" bash -c "[[ \$('$D' $P read tab-title) != 'Kilo page' ]] || ! '$D' $P labels command-bar-row | grep -q -x 'Kilo page'"
+    # The shown tab (its title and host) is never offered; a same-titled tab on another host may be.
+    h9="${u9#*://}"; h9="${h9%%/*}"; t9="$(read_ tab-title)"
+    not_shown_offered() { ! shown_offered; }
+    shown_offered() { bar_rows | grep -q -F -x -- "tab|$t9|Switch to tab, $h9" || bar_rows | grep -q -F -- "tab|$t9|Switch to tab, $h9, selected"; }
+    expect "open-location-leaves-the-shown-tab-out" "shown '$t9' on $h9; rows: $(shown_rows)" not_shown_offered
     k escape; bar_shut
     "$D" "$P" press compact-mode-button >/dev/null 2>&1
     until_ 3 bash -c "! '$D' $P exists address-field"

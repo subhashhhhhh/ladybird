@@ -368,7 +368,7 @@ expect "and-the-bar-opens" "no command-bar" until_ 5 bar_open
 expect "welcome-json-is-written" "Welcome.json: $(wjson)" finished
 expect "the-sidebar-side-is-written" "LadybirdSidebarOnRight '$(pref LadybirdSidebarOnRight)'" is 1 pref LadybirdSidebarOnRight
 expect "edge-to-edge-is-written" "LadybirdPageEdgeToEdge '$(pref LadybirdPageEdgeToEdge)'" is 1 pref LadybirdPageEdgeToEdge
-expect "the-spaces-colour-is-written" "Sidebar.json: $(sidebar_json | head -c 300)" until_ 5 bash -c "find '$PROFILE' -name Sidebar.json | xargs grep -q -i '\"$LCOLOR\"'"
+expect "the-spaces-colour-is-written" "want '$LCOLOR'; themes: $(themes | grep -o -E '"[a-z]*(theme|colou?r)[a-z]*" *: *"[^"]*"' | paste -sd ' ' - | head -c 300); files: $(find "$PROFILE" -name Sidebar.json | wc -l | tr -d ' ')" until_ 5 bash -c "find '$PROFILE' -name Sidebar.json | xargs grep -q -i '\"$LCOLOR\"'"
 read -r wx _ ww _ <<<"$(frame_)"; read -r ax _ _ _ <<<"$(frame address-field)"
 expect "the-sidebar-is-on-the-right-now" "address field x $ax, window x $wx w $ww" test "${ax:-0}" -gt "$((wx + ww / 2))"
 expect "it-never-crashes" "pid $P gone" kill -0 "$P"
