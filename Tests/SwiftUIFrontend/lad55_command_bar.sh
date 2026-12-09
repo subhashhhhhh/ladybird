@@ -430,7 +430,7 @@ expect "it-asks" "no container-move-confirm-button" until_ 5 has container-move-
 expect "naming-the-space" "alert: $("$D" "$P" dump 2>/dev/null | grep -o 'Reopen the tab in[^"]*' | head -1)" bash -c "'$D' $P dump | grep -q 'Reopen the tab in “Apart”?'"
 "$D" "$P" press container-move-cancel-button >/dev/null 2>&1
 expect "cancel-closes-the-alert" "container-move-confirm-button still there" until_ 5 bash -c "! '$D' $P exists container-move-confirm-button"
-expect "and-leaves-the-tab" "rows $pm then $(rows); $(show)" bash -c "[[ \$('$D' $P count tab-row) == $pm ]] && '$D' $P read-all tab-row | grep -q -x 'Container get'"
+expect "and-leaves-the-tab" "rows $pm then $(rows); $(show)" bash -c "[[ \$('$D' $P count tab-row) == $pm ]] && '$D' $P read-all tab-row | grep -q -x 'Got moved'"
 open_new; bar_type "move apart"
 choose '^command\|Move Tab to Apart…\|'
 until_ 5 has container-move-confirm-button
@@ -441,7 +441,7 @@ until_ 15 bash -c "[[ \$(grep -c '^/event?kind=cget&who=moved&' '$WORK/requests.
 mc="$(grep '^/event?kind=cget&who=moved&' "$WORK/requests.log" | tail -1 | sed -E 's/.*[?&]cookie=([^&]*).*/\1/')"
 expect "it-reopens-in-the-target-container" "reopened tab saw cookie '$mc'" test "$mc" == apart
 go_space Apart
-expect "at-the-end-of-aparts-list" "Apart rows: $(row_titles)" bash -c "[[ \$('$D' $P read-all tab-row | tail -1) == 'Container get' ]]"
+expect "at-the-end-of-aparts-list" "Apart rows: $(row_titles)" bash -c "[[ \$('$D' $P read-all tab-row | tail -1) == 'Got moved' ]]"
 go_space Personal
 
 section "6. The omnibox"

@@ -292,7 +292,7 @@ do_import "Chrome — Personal" on on
 r="$(result)"
 expect "the-result-counts-them" "result: '$r'" bash -c "[[ \$0 == *'5 bookmarks'* && \$0 == *'2,504 pages'* && \$0 == *'Chrome — Personal'* ]]" "$r"
 expect "bookmarks-go-into-one-folder-at-the-end" "folders: $(imported_folders); top level: $(marks | grep -v '^ ' | paste -sd '|' -)" \
-    bash -c "[[ \$(marks | grep -v '^ ' | tail -1) == 'Imported from Chrome — Personal/' ]]"
+    bash -c "[[ \$0 == 'Imported from Chrome — Personal/' ]]" "$(marks | grep -v '^ ' | tail -1)"
 m="$(marks)"
 expect "with-the-browsers-own-folders" "bookmarks: $(head -20 <<<"$m" | paste -sd ';' -)" bash -c "grep -q -E '^  Bookmarks [bB]ar/' <<<\"\$0\" && grep -q -E '^  Other [bB]ookmarks/' <<<\"\$0\"" "$m"
 expect "nested-folders-kept" "bookmarks: $(paste -sd ';' <<<"$m")" bash -c "grep -q -E '^ +Docs/' <<<\"\$0\" && grep -q -F 'SQLite — Docs|https://sqlite.example/docs.html' <<<\"\$0\"" "$m"
@@ -335,7 +335,8 @@ section "5. Only bookmarks and history, and nothing left behind"
 
 expect "the-fixture-home-is-only-read" "checksum $HOME_SUM then $(tree_sum)" is "$HOME_SUM" tree_sum
 expect "no-copies-are-left" "spinne-import-* folders: $COPIES_BEFORE then $(import_copies)" is "$COPIES_BEFORE" import_copies
-leaked="$(find "$PROFILE" \( -name 'Login Data*' -o -name '*.binarycookies' -o -name 'Cookies' -o -name 'History.db' -o -name 'places.sqlite' -o -name 'Bookmarks.plist' \) 2>/dev/null | head -3 | tr '\n' ' ')"
+# Spinne's own history store is data/History.db; Safari's would be a second one.
+leaked="$( (find "$PROFILE" -name History.db ! -path "$PROFILE/data/History.db"; find "$PROFILE" \( -name 'Login Data*' -o -name '*.binarycookies' -o -name 'Cookies' -o -name 'places.sqlite' -o -name 'Bookmarks.plist' \) ) 2>/dev/null | head -3 | tr '\n' ' ')"
 expect "no-other-browsers-files-in-the-profile" "found: $leaked" test -z "$leaked"
 ck="$(find "$PROFILE" -type f -print0 2>/dev/null | xargs -0 grep -l -a -E 'cafe\.example|newest\.example' 2>/dev/null | grep -v -i -E 'bookmark|histor|\.db' | head -3 | tr '\n' ' ')"
 expect "fixture-hosts-only-in-bookmarks-and-history" "also in: $ck" test -z "$ck"
