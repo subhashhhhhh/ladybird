@@ -144,13 +144,19 @@ struct BrowserWindowView: View {
         // The command bar (LAD-55), over the page and the sidebar both, so it is the same in compact mode.
         .overlay(alignment: .top) {
             if window.commandBarTarget != nil {
-                ZStack(alignment: .top) {
-                    Color.black.opacity(0.15)
-                        .onTapGesture { window.closeCommandBar() }
-                        .accessibilityHidden(true)
-                    CommandBar(window: window)
-                        .padding(.top, 90)
+                // Its top at 22% of the way down, 652 wide or 774 on a wide window, as Ardia's (LAD-58). The list hangs
+                // below it, so the field never moves. It opens and closes without motion.
+                GeometryReader { geometry in
+                    ZStack(alignment: .top) {
+                        Color.black.opacity(0.15)
+                            .onTapGesture { window.closeCommandBar() }
+                            .accessibilityHidden(true)
+                        CommandBar(window: window, width: geometry.size.width >= 1700 ? 774 : 652)
+                            .padding(.top, (geometry.size.height * 0.22).rounded())
+                    }
                 }
+                .transition(.identity)
+                .transaction { $0.animation = nil }
             }
         }
         // Moving a tab into another container reopens it there (LAD-54), so the user agrees first.

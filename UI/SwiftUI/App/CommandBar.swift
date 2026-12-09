@@ -11,110 +11,155 @@ import SwiftUI
 // The command bar (LAD-55): one box over the page, as Arc's, Zen's and Yab's. What is typed into it is an address to go
 // to or words to search for, as the omnibox suggests (LAD-28), the name of an open tab to show, or the name of a command,
 // from the same list as the menu bar's. ⌘T opens it for a new tab, ⌘L for the tab shown.
+//
+// How it looks and behaves follows the best of the reference browsers (LAD-58, references/COMMAND-BAR-COMPARE.md): one
+// ranked list in one row style, recent tabs before anything is typed, an Actions list on Tab, a site to search on Tab,
+// Escape backing out one step at a time, and no motion but a shake when Return has nowhere to go.
 struct CommandBar: View {
     let window: WindowModel
+    var width: CGFloat = 652
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var text = ""
     // The text the app put in the field, rather than the user: no edit, so the omnibox isn't told of it.
     @State private var textSetByApp = ""
-    // What the user typed, which the tab and command rows are found by: not what the omnibox put in the field.
+    // What the user typed, which the rows are found by: not what the omnibox completed in the field.
     @State private var query = ""
     @FocusState private var fieldIsFocused: Bool
     @State private var hasHadFocus = false
     @State private var suggestions = AddressSuggestions()
-    // The tab or command row chosen with the arrow keys, if one is, before the omnibox's rows.
-    @State private var selection: Int?
-    // ⌘Return opens what was chosen in a new tab, even from the tab shown.
+    // The row chosen with the arrow keys. Until the user moves, the first row that goes somewhere is chosen.
+    @State private var chosenRow: Int?
+    @State private var userChoseRow = false
+    // Return's variants: ⌘ opens a new tab, ⌥ opens beside the tab shown.
     @State private var opensInNewTab = false
+    @State private var opensInSplit = false
+    // Tab on the empty field lists every command, with an "Actions" pill.
+    @State private var isInActions = false
+    // A site to search, as a chip in the field, after Tab on "Search YouTube".
+    @State private var siteChip: SiteSearch?
+    // The rows stay as they are while the pointer is over them, so that what it is about to click doesn't move.
+    @State private var isPointerOverList = false
+    @State private var heldRows: [BarRow]?
+    @State private var heldQuery = ""
+    // Return had nowhere to go: a red ring, and a shake, until the next key.
+    @State private var nowhereToGo = false
+    @State private var shakes = 0
+    @State private var frequentSites: [LBHistorySite] = []
+    // Keys typed after ⌘T but before the field has the keyboard, which the field gets once it does.
+    @State private var earlyKeys = ""
+    @State private var earlyKeyMonitor: Any?
 
-    private static let maximumTabRows = 4
-    private static let maximumCommandRows = 5
+    private static let maximumRows = 8
+    private static let maximumTabRows = 2
+    private static let maximumCommandRows = 4
+    private static let maximumRecentTabs = 5
+    private static let maximumFrequentSites = 3
+    private static let draftLifetime: TimeInterval = 45
+    private static let rowHeight: CGFloat = 36
+    private static let rowSpacing: CGFloat = 4
 
     private var opensForNewTab: Bool { window.commandBarTarget == .newTab }
 
     var body: some View {
+        let rows = self.rows
+        let selected = selectedRow(in: rows)
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: opensForNewTab ? "plus" : "magnifyingglass")
+                    .font(.system(size: 16))
                     .foregroundStyle(.secondary)
-                    .frame(width: 18)
+                    .frame(width: 20)
                     .accessibilityHidden(true)
-                TextField(opensForNewTab ? "Search, enter an address, or find a tab or command" : "Search or enter address", text: $text)
+                if isInActions {
+                    Pill(text: "Actions")
+                        .accessibilityIdentifier("command-bar-actions-pill")
+                }
+                if let siteChip {
+                    Pill(text: siteChip.name)
+                        .accessibilityIdentifier("command-bar-site-chip")
+                }
+                TextField(placeholder, text: $text)
                     .textFieldStyle(.plain)
-                    .font(.system(size: 17))
+                    .font(.system(size: 18))
                     .focused($fieldIsFocused)
                     .accessibilityIdentifier("command-bar-field")
                     // NB: Return from the keyboard goes to the rows or the omnibox before this (see handleKey); this is
                     //     for an assistive app's confirm.
                     .onSubmit { confirm() }
-                    .onExitCommand { window.closeCommandBar() }
+                    .onExitCommand { escape() }
                     .onChange(of: text) { _, newText in
                         // NB: Not while an input method composes, as after a dead key: the text isn't the user's yet.
                         guard fieldIsFocused, newText != textSetByApp, !isComposing else { return }
                         query = newText
-                        selection = nil
-                        suggestions.textEdited(newText, cursorAtEnd: cursorIsAtEnd)
+                        userChoseRow = false
+                        chosenRow = nil
+                        if siteChip == nil, !isInActions {
+                            suggestions.textEdited(newText, cursorAtEnd: cursorIsAtEnd)
+                        }
                     }
             }
-            .padding(.horizontal, 16)
-            .frame(height: 52)
+            .padding(.horizontal, 18)
+            .frame(height: 56)
 
-            let tabs = tabRows
-            let commands = commandRows
-            if !tabs.isEmpty || !commands.isEmpty || suggestions.isVisible {
+            if !rows.isEmpty {
                 Divider()
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 2) {
-                        if !tabs.isEmpty {
-                            SectionTitle(text: "Switch to Tab")
-                            ForEach(Array(tabs.enumerated()), id: \.element.tab.id) { index, match in
-                                OwnRow(icon: match.tab.favicon.map(Image.init(nsImage:)) ?? Image(systemName: "square.on.square"),
-                                    title: match.tab.title.isEmpty ? match.tab.siteForDisplay : match.tab.title,
-                                    detail: match.window === window ? match.tab.siteForDisplay : "\(match.tab.siteForDisplay) · other window",
-                                    shortcut: nil, kind: "tab", isSelected: selection == index) {
-                                    perform(row: index)
-                                }
+                ScrollViewReader { scroller in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: Self.rowSpacing) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                rowView(row, isSelected: selected == index) { perform(rows[index]) }
+                                    .id(row.id)
                             }
                         }
-                        if !commands.isEmpty {
-                            SectionTitle(text: "Commands")
-                            ForEach(Array(commands.enumerated()), id: \.element.id) { index, command in
-                                OwnRow(icon: Image(systemName: "command"), title: command.title(window), detail: nil,
-                                    shortcut: command.shortcutText, kind: "command", isSelected: selection == tabs.count + index) {
-                                    perform(row: tabs.count + index)
-                                }
-                            }
-                        }
-                        if suggestions.isVisible {
-                            if !tabs.isEmpty || !commands.isEmpty {
-                                SectionTitle(text: "Go or Search")
-                            }
-                            ForEach(Array(suggestions.rows.enumerated()), id: \.offset) { index, row in
-                                SuggestionRow(row: row, isSelected: selection == nil && index == suggestions.selectedRow)
-                                    .contentShape(Rectangle())
-                                    .onTapGesture { suggestions.choose(row: index) }
-                                    .accessibilityAction(.default) { suggestions.choose(row: index) }
-                                    .accessibilityIdentifier("command-bar-row")
-                            }
+                        .padding(6)
+                    }
+                    .frame(maxHeight: CGFloat(Self.maximumRows) * (Self.rowHeight + Self.rowSpacing) + 12)
+                    .fixedSize(horizontal: false, vertical: !isInActions)
+                    .onChange(of: selected) { _, index in
+                        if let index, index < rows.count {
+                            scroller.scrollTo(rows[index].id)
                         }
                     }
-                    .padding(6)
                 }
-                .frame(maxHeight: 420)
-                .fixedSize(horizontal: false, vertical: true)
+                .onHover { inside in
+                    isPointerOverList = inside
+                    heldRows = inside ? rows : nil
+                    heldQuery = query
+                }
+            }
+
+            if let destination = goDestination(rows: rows, selected: selected) {
+                Divider()
+                HStack(spacing: 6) {
+                    KeyPlate(key: "↩")
+                    Text(verbatim: destination)
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 14)
+                .frame(height: 30)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(Text(verbatim: "Return: \(destination)"))
+                .accessibilityIdentifier("command-bar-go-hint")
             }
         }
-        .frame(width: 640)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.white.opacity(0.12)))
-        .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
+        .frame(width: width)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16)
+            .strokeBorder(nowhereToGo ? Color.red.opacity(0.85) : Color.primary.opacity(0.12), lineWidth: nowhereToGo ? 1.5 : 0.5))
+        .shadow(color: .black.opacity(0.28), radius: 28, y: 12)
+        .modifier(Shake(amount: CGFloat(shakes)))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Command Bar")
+        .accessibilityValue(nowhereToGo ? "nowhere-to-go" : "")
         .accessibilityIdentifier("command-bar")
         .onAppear {
             suggestions.onShowText = { shown, selectionStart in
                 // NB: Setting the text would end a composition the user is in the middle of.
-                guard !isComposing else { return }
+                guard !isComposing, siteChip == nil, !isInActions else { return }
                 setText(shown)
                 // NB: After SwiftUI has put the text in the field editor.
                 DispatchQueue.main.async {
@@ -125,7 +170,7 @@ struct CommandBar: View {
                 }
             }
             suggestions.onCommit = { committed, url in
-                go(url?.absoluteString ?? committed)
+                go(url?.absoluteString ?? committed, url: url)
             }
             suggestions.keyInterceptor = { event in handleKey(event) }
             start()
@@ -140,24 +185,46 @@ struct CommandBar: View {
                 // The user went elsewhere, as by clicking the page: the bar closes, and does nothing. A new tab is
                 // still composed if the keyboard went to the sidebar's address field, which takes it from here.
                 suggestions.endEditing()
+                saveDraft()
                 let keepsComposing = window.nsWindow?.firstResponder is NSTextView
                 window.closeCommandBar(focusingPage: false, keepsComposing: keepsComposing)
             }
         }
         .onDisappear {
+            stopKeepingEarlyKeys()
             suggestions.keyInterceptor = nil
             suggestions.endEditing()
         }
     }
 
+    private var placeholder: String {
+        if let siteChip { return "Search \(siteChip.name)" }
+        if isInActions { return "Find an action" }
+        return opensForNewTab ? "Search, enter an address, or find a tab or command" : "Search or enter address"
+    }
+
     // MARK: Opening
 
-    // The bar starts over: the tab's address to type over, or nothing for a new tab, all selected.
+    // The bar starts over: the tab's address to type over, or for a new tab nothing, or what was typed in the last
+    // 45 seconds and left, all selected.
     private func start() {
-        selection = nil
+        chosenRow = nil
+        userChoseRow = false
         opensInNewTab = false
-        query = ""
-        setText(opensForNewTab ? "" : editableURL)
+        opensInSplit = false
+        isInActions = false
+        siteChip = nil
+        nowhereToGo = false
+        heldRows = nil
+        var initial = opensForNewTab ? "" : editableURL
+        if opensForNewTab, let draft = window.commandBarDraft, Date().timeIntervalSince(draft.savedAt) < Self.draftLifetime {
+            initial = draft.text
+        }
+        window.commandBarDraft = nil
+        query = opensForNewTab ? initial : ""
+        setText(initial)
+        frequentSites = window.isPrivate ? [] : LBCommandBarData.frequentSites(Self.maximumFrequentSites + 8)
+        keepEarlyKeys()
         // NB: The page view has the keyboard, and keeps it from SwiftUI's focus unless AppKit lets go of it first.
         DispatchQueue.main.async {
             if window.nsWindow?.firstResponder is LBPageView {
@@ -168,9 +235,40 @@ struct CommandBar: View {
                 suggestions.beginEditing(text, isPrivate: window.isPrivate, window: window.nsWindow)
             }
             DispatchQueue.main.async {
-                (window.nsWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+                let editor = window.nsWindow?.firstResponder as? NSTextView
+                editor?.selectAll(nil)
+                if !query.isEmpty {
+                    suggestions.textEdited(query, cursorAtEnd: true)
+                }
+                // What was typed while the field was getting the keyboard goes in as typed, over the selection.
+                let typed = earlyKeys
+                stopKeepingEarlyKeys()
+                if let editor, !typed.isEmpty {
+                    editor.insertText(typed, replacementRange: editor.selectedRange())
+                }
             }
         }
+    }
+
+    private func keepEarlyKeys() {
+        stopKeepingEarlyKeys()
+        earlyKeys = ""
+        earlyKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.window === window.nsWindow, !(event.window?.firstResponder is NSTextView),
+                event.modifierFlags.intersection([.command, .control]).isEmpty,
+                let characters = event.characters, !characters.isEmpty,
+                characters.unicodeScalars.allSatisfy({ !CharacterSet.controlCharacters.contains($0) && !(0xF700...0xF8FF).contains($0.value) })
+            else { return event }
+            earlyKeys += characters
+            return nil
+        }
+    }
+
+    private func stopKeepingEarlyKeys() {
+        if let earlyKeyMonitor {
+            NSEvent.removeMonitor(earlyKeyMonitor)
+        }
+        earlyKeyMonitor = nil
     }
 
     private func setText(_ newText: String) {
@@ -193,49 +291,139 @@ struct CommandBar: View {
         return NSMaxRange(editor.selectedRange()) == (editor.string as NSString).length
     }
 
-    // MARK: Rows of its own
-
-    private struct TabMatch {
-        let tab: TabModel
-        let window: WindowModel
+    // What the user typed and left is kept for the next ⌘T, for a while.
+    private func saveDraft() {
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        if opensForNewTab, siteChip == nil, !isInActions, !typed.isEmpty {
+            window.commandBarDraft = (query, Date())
+        }
     }
 
-    // What the user typed, as words to find, ignoring case.
-    private var queryWords: [String] {
-        query.lowercased().split(whereSeparator: \.isWhitespace).map(String.init)
+    // MARK: Rows
+
+    // The rows shown: held as they were while the pointer is over them and the typed text is the same.
+    private var rows: [BarRow] {
+        if isPointerOverList, let heldRows, heldQuery == query {
+            return heldRows
+        }
+        return computedRows
     }
 
-    private static func matches(_ words: [String], in haystacks: [String]) -> Bool {
-        let haystack = haystacks.joined(separator: " ").lowercased()
-        return words.allSatisfy { haystack.contains($0) }
+    private var computedRows: [BarRow] {
+        if isInActions { return actionRows }
+        if siteChip != nil { return [] }
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        return typed.isEmpty ? emptyRows : rankedRows(for: typed)
     }
 
-    // Open tabs whose title or address has what was typed, in every window of the same kind: a private window's bar
-    // finds only private tabs, and a normal one's only normal tabs. Not the tab shown when the bar is for it (⌘L), as
-    // the user is there already; after ⌘T it is one to go back to like any other.
-    private var tabRows: [TabMatch] {
-        let words = queryWords
-        guard !words.isEmpty else { return [] }
-        var found: [TabMatch] = []
-        let windows = [window] + BrowserController.shared.allWindows.filter { $0 !== window && $0.isPrivate == window.isPrivate && !$0.isPopup }
-        for candidate in windows {
-            for tab in candidate.tabs where opensForNewTab || !(candidate === window && tab.id == window.selectedTabID) {
-                if Self.matches(words, in: [tab.title, tab.url?.absoluteString ?? ""]) {
-                    found.append(TabMatch(tab: tab, window: candidate))
-                    if found.count == Self.maximumTabRows {
-                        return found
-                    }
+    // The windows whose tabs the bar finds: a private window's bar only private ones, and a normal one's only normal.
+    private var windowsToSearch: [WindowModel] {
+        [window] + BrowserController.shared.allWindows.filter { $0 !== window && $0.isPrivate == window.isPrivate && !$0.isPopup }
+    }
+
+    private var frontTabID: UInt64? { window.selectedTabID }
+
+    // Before anything is typed: the tabs shown last, the newest first and not the tab in front, then the sites visited
+    // most that aren't open. No headers, as in Ardia's and Yab's bars.
+    private var emptyRows: [BarRow] {
+        var tabs: [(TabModel, WindowModel)] = []
+        for candidate in windowsToSearch {
+            for tab in candidate.tabs where !(candidate === window && tab.id == frontTabID) {
+                tabs.append((tab, candidate))
+            }
+        }
+        tabs.sort { $0.0.lastShownAt > $1.0.lastShownAt }
+        var rows = tabs.prefix(Self.maximumRecentTabs).map { BarRow(tab: $0.0, in: $0.1) }
+        let openURLs = Set(windowsToSearch.flatMap(\.tabs).compactMap { $0.url?.absoluteString })
+        for site in frequentSites where !openURLs.contains(site.url) && rows.count < Self.maximumRecentTabs + Self.maximumFrequentSites {
+            if rows.filter({ if case .frequent = $0.kind { true } else { false } }).count == Self.maximumFrequentSites { break }
+            rows.append(BarRow(id: "frequent:\(site.url)", kind: .frequent(site)))
+        }
+        return rows
+    }
+
+    private func tabScore(_ tab: TabModel, _ typed: String) -> Double? {
+        let quality = [CommandBarRanking.quality(of: typed, in: tab.title),
+            CommandBarRanking.quality(of: typed, in: tab.siteForDisplay),
+            CommandBarRanking.quality(of: typed, in: tab.url?.absoluteString ?? "").map { min($0, CommandBarRanking.contained) }]
+            .compactMap { $0 }.max()
+        guard let quality else { return nil }
+        // Tabs shown long ago a little lower: never enough to pass a better kind of match.
+        let hours = min(Date().timeIntervalSince(tab.lastShownAt) / 3600, 48)
+        return quality - 0.1 * hours / 48
+    }
+
+    private func commandScore(_ command: BrowserCommand, _ typed: String) -> Double? {
+        let byTitle = CommandBarRanking.quality(of: typed, in: command.title(window))
+        let byKeyword = command.keywords.compactMap { CommandBarRanking.quality(of: typed, in: $0) }.max()
+            .map { min($0, CommandBarRanking.contained) }
+        guard let quality = [byTitle, byKeyword].compactMap({ $0 }).max() else { return nil }
+        return quality + CommandLearning.shared.bonus(for: command.id)
+    }
+
+    // One list, at most 8 rows: a site to search first, as a hint; then the command named exactly or the page the
+    // omnibox completed; a tab that matches well; the search; the commands; and the rest of the tabs and pages.
+    private func rankedRows(for typed: String) -> [BarRow] {
+        var rows: [BarRow] = []
+        if let site = SiteSearch.matching(typed) {
+            rows.append(BarRow(id: "site:\(site.name)", kind: .siteSearch(site)))
+        }
+
+        var commands: [(BrowserCommand, Double)] = []
+        if typed.count >= 2 {
+            commands = commandCandidates.compactMap { command in commandScore(command, typed).map { (command, $0) } }
+                .sorted { $0.1 > $1.1 }
+        }
+        var tabs: [(BarRow, Double)] = []
+        for candidate in windowsToSearch {
+            for tab in candidate.tabs where opensForNewTab || !(candidate === window && tab.id == frontTabID) {
+                if let score = tabScore(tab, typed) {
+                    tabs.append((BarRow(tab: tab, in: candidate), score))
                 }
             }
         }
-        return found
+        tabs.sort { $0.1 > $1.1 }
+        tabs = Array(tabs.prefix(Self.maximumTabRows))
+
+        // A private window's bar never shows the history.
+        var omnibox = suggestions.isVisible
+            ? suggestions.rows.enumerated().filter { !(window.isPrivate && $0.element.kind == .history) }
+                .map { BarRow(id: "omnibox:\($0.offset):\($0.element.text)", kind: .suggestion($0.offset, $0.element)) }
+            : []
+
+        if let exact = commands.first, exact.1 >= CommandBarRanking.exact {
+            rows.append(BarRow(command: exact.0))
+            commands.removeFirst()
+        } else if let completed = suggestions.selectedRow, let index = omnibox.firstIndex(where: { $0.omniboxIndex == completed }),
+            omnibox[index].suggestion?.kind != .search {
+            rows.append(omnibox.remove(at: index))
+        }
+        if let best = tabs.first, best.1 >= CommandBarRanking.wordPrefix - 0.1 {
+            rows.append(best.0)
+            tabs.removeFirst()
+        }
+        if let search = omnibox.firstIndex(where: { $0.suggestion?.kind == .search }) {
+            rows.append(omnibox.remove(at: search))
+        }
+        rows += commands.prefix(Self.maximumCommandRows).map { BarRow(command: $0.0) }
+        rows += tabs.map(\.0)
+        rows += omnibox
+        return Array(rows.prefix(Self.maximumRows))
     }
 
-    // Commands whose name has what was typed, of those that can be done now: the menu bar's, and going to or moving the
-    // tab to each other Space of the window.
-    private var commandRows: [BrowserCommand] {
-        let words = queryWords
-        guard !words.isEmpty else { return [] }
+    // Every command that can be done now, after Tab on the empty field: those that match what is typed then, best first.
+    private var actionRows: [BarRow] {
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty else {
+            return commandCandidates.map { BarRow(command: $0) }
+        }
+        return commandCandidates.compactMap { command in commandScore(command, typed).map { (command, $0) } }
+            .sorted { $0.1 > $1.1 }
+            .map { BarRow(command: $0.0) }
+    }
+
+    // The commands that can be done now: the menu bar's, and going to or moving the tab to each other Space.
+    private var commandCandidates: [BrowserCommand] {
         var commands = BrowserCommands.all.filter { $0.showsInCommandBar }
         if !window.isPrivate {
             for space in window.spaces where space.id != window.activeSpaceID {
@@ -255,36 +443,75 @@ struct CommandBar: View {
                 })
             }
         }
-        return Array(commands.filter { command in
-            command.isAvailable(window) && command.isOfferedInBar() && Self.matches(words, in: [command.title(window)] + command.keywords)
-        }.prefix(Self.maximumCommandRows))
+        return commands.filter { $0.isAvailable(window) && $0.isOfferedInBar() }
     }
 
-    private func perform(row: Int) {
-        let tabs = tabRows
-        if row < tabs.count {
-            let match = tabs[row]
-            window.closeCommandBar(focusingPage: false)
-            match.window.select(match.tab)
-            if match.window !== window {
-                match.window.nsWindow?.makeKeyAndOrderFront(nil)
-            }
-            match.window.focusPage()
-            return
+    // The row Return does: the one the user chose, or else the first that goes somewhere, once something is typed.
+    private func selectedRow(in rows: [BarRow]) -> Int? {
+        if userChoseRow {
+            return chosenRow.flatMap { $0 < rows.count ? $0 : nil }
         }
-        let commands = commandRows
-        guard row - tabs.count < commands.count else { return }
-        let command = commands[row - tabs.count]
-        window.closeCommandBar()
-        let openWindow = openWindow
-        command.perform(CommandContext(window: window, openWindow: { openWindow(id: $0) }))
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        guard isInActions || !typed.isEmpty else { return nil }
+        return rows.firstIndex { !$0.isHint }
     }
 
-    // MARK: Going
+    // MARK: Doing
+
+    private func perform(_ row: BarRow) {
+        switch row.kind {
+        case .tab(let tab, let tabWindow):
+            window.commandBarDraft = nil
+            window.closeCommandBar(focusingPage: false)
+            tabWindow.select(tab)
+            if tabWindow !== window {
+                tabWindow.nsWindow?.makeKeyAndOrderFront(nil)
+            }
+            tabWindow.focusPage()
+        case .command(let command):
+            let shown = rows.compactMap { row -> String? in if case .command(let c) = row.kind { c.id } else { nil } }
+            CommandLearning.shared.picked(command.id, passingOver: isInActions ? [] : shown)
+            window.closeCommandBar()
+            let openWindow = openWindow
+            command.perform(CommandContext(window: window, openWindow: { openWindow(id: $0) }))
+        case .suggestion(let index, let suggestion):
+            // NB: Rows held still under the pointer may no longer be the omnibox's, which then can't be asked for them.
+            if index < suggestions.rows.count, suggestions.rows[index] === suggestion {
+                if index == suggestions.selectedRow {
+                    suggestions.returnPressed()
+                } else {
+                    suggestions.choose(row: index)
+                }
+            } else {
+                go(suggestion.text)
+            }
+        case .siteSearch(let site):
+            enterSiteChip(site)
+        case .frequent(let site):
+            go(site.url, url: URL(string: site.url))
+        }
+    }
+
+    private func enterSiteChip(_ site: SiteSearch) {
+        siteChip = site
+        query = ""
+        userChoseRow = false
+        chosenRow = nil
+        setText("")
+    }
 
     private func confirm() {
-        if let selection {
-            perform(row: selection)
+        if let siteChip {
+            let typed = query.trimmingCharacters(in: .whitespaces)
+            guard !typed.isEmpty, let url = siteChip.url(for: typed) else { return refuse() }
+            go(url.absoluteString, url: url)
+            return
+        }
+        let rows = self.rows
+        if let index = selectedRow(in: rows) {
+            perform(rows[index])
+        } else if isInActions || text.trimmingCharacters(in: .whitespaces).isEmpty {
+            refuse()
         } else if suggestions.isAvailable {
             suggestions.returnPressed()
         } else {
@@ -292,9 +519,26 @@ struct CommandBar: View {
         }
     }
 
-    private func go(_ input: String) {
+    // ⇧⌘Return searches for what was typed, even when it looks like an address.
+    private func search() {
+        let typed = (siteChip == nil ? text : query).trimmingCharacters(in: .whitespaces)
+        guard !typed.isEmpty else { return refuse() }
+        let url = siteChip.flatMap { $0.url(for: typed) } ?? LBCommandBarData.searchURL(forQuery: typed)
+        guard let url else { return refuse() }
+        go(url.absoluteString, url: url)
+    }
+
+    private func go(_ input: String, url: URL? = nil) {
         let newTab = opensForNewTab || opensInNewTab || window.selectedTab == nil
+        let split = opensInSplit
         opensInNewTab = false
+        opensInSplit = false
+        window.commandBarDraft = nil
+        if split, let url, window.selectedTab != nil, let tab = window.openNewTab(url: url, activate: false) {
+            window.closeCommandBar()
+            window.openInSplitView(tab)
+            return
+        }
         if newTab {
             if window.openNewTab(userInput: input) {
                 window.closeCommandBar()
@@ -304,79 +548,239 @@ struct CommandBar: View {
         }
     }
 
-    // The keys the bar takes before the omnibox: ↑ and ↓ through its own rows first, Return and ⌘Return to do the
-    // row chosen, Tab to take the completion, and Escape to close. Nil leaves a key to the omnibox.
+    // Return had nowhere to go: the box shakes, and a red ring stays until the next key.
+    private func refuse() {
+        nowhereToGo = true
+        if reduceMotion {
+            return
+        }
+        withAnimation(.linear(duration: 0.36)) {
+            shakes += 1
+        }
+    }
+
+    // Escape backs out one step: from the Actions list, from the site's chip, from a row the user chose; then it
+    // closes the bar, keeping what was typed for the next ⌘T.
+    private func escape() {
+        if isInActions {
+            isInActions = false
+            query = ""
+            setText("")
+        } else if siteChip != nil {
+            siteChip = nil
+            query = ""
+            setText("")
+        } else if userChoseRow {
+            userChoseRow = false
+            chosenRow = nil
+        } else {
+            saveDraft()
+            window.closeCommandBar()
+        }
+    }
+
+    // The keys the bar takes before the omnibox. Nil leaves a key to the omnibox.
     private func handleKey(_ event: NSEvent) -> Bool? {
+        nowhereToGo = false
         let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
-        let ownCount = tabRows.count + commandRows.count
+        let rows = self.rows
+        let selected = selectedRow(in: rows)
         switch event.keyCode {
         case 125 where modifiers.isEmpty: // ↓
-            if let current = selection {
-                if current + 1 < ownCount {
-                    selection = current + 1
-                } else if suggestions.selectNextSuggestion() {
-                    selection = nil
-                }
-                return true
-            }
-            if ownCount > 0, !suggestions.omniboxHasSelection {
-                selection = 0
-                return true
-            }
-            return nil
+            guard !rows.isEmpty else { return true }
+            chosenRow = selected.map { min($0 + 1, rows.count - 1) } ?? 0
+            userChoseRow = true
+            return true
         case 126 where modifiers.isEmpty: // ↑
-            if let current = selection {
-                selection = current > 0 ? current - 1 : nil
-                return true
-            }
-            if ownCount > 0, suggestions.selectedRow == 0 {
-                _ = suggestions.selectPreviousSuggestion()
-                selection = ownCount - 1
-                return true
-            }
-            return nil
+            guard !rows.isEmpty else { return true }
+            chosenRow = selected.map { max($0 - 1, 0) } ?? 0
+            userChoseRow = true
+            return true
         case 36, 76: // Return and Enter
-            if modifiers == .command {
-                opensInNewTab = true
-            } else if !modifiers.isEmpty {
-                return nil
+            switch modifiers {
+            case []: break
+            case .command: opensInNewTab = true
+            case .option: opensInSplit = true
+            case [.command, .shift]:
+                search()
+                return true
+            default: return nil
             }
             confirm()
             return true
         case 48 where modifiers.isEmpty: // Tab
-            _ = suggestions.acceptCompletion()
+            if !isInActions, siteChip == nil, text.isEmpty {
+                isInActions = true
+                query = ""
+                userChoseRow = false
+                chosenRow = nil
+            } else if !isInActions, siteChip == nil, let first = rows.first, case .siteSearch(let site) = first.kind {
+                enterSiteChip(site)
+            } else if isInActions || siteChip != nil || !suggestions.acceptCompletion() {
+                if !rows.isEmpty {
+                    chosenRow = selected.map { ($0 + 1) % rows.count } ?? 0
+                    userChoseRow = true
+                }
+            }
+            return true
+        case 51 where modifiers == .shift: // ⇧⌫ takes the page chosen out of the history.
+            guard let selected, case .suggestion(_, let suggestion) = rows[selected].kind, suggestion.kind == .history else { return nil }
+            LBCommandBarData.removeHistoryEntry(forURL: suggestion.text)
+            heldRows = nil
+            suggestions.textEdited(query, cursorAtEnd: true)
+            return true
+        case 51 where modifiers.isEmpty: // ⌫ on the empty field leaves the Actions list or the site.
+            guard text.isEmpty, isInActions || siteChip != nil else { return nil }
+            isInActions = false
+            siteChip = nil
             return true
         case 53: // Escape
-            window.closeCommandBar()
+            escape()
             return true
         default:
             return nil
         }
     }
-}
 
-private struct SectionTitle: View {
-    let text: String
+    // Where Return goes, as the foot of the bar names it.
+    private func goDestination(rows: [BarRow], selected: Int?) -> String? {
+        if let siteChip {
+            return query.trimmingCharacters(in: .whitespaces).isEmpty ? nil : "Search \(siteChip.name)"
+        }
+        if let selected, selected < rows.count {
+            switch rows[selected].kind {
+            case .tab: return "Switch to Tab"
+            case .command: return "Run"
+            case .suggestion(_, let suggestion):
+                return suggestion.kind == .search ? (LBCommandBarData.searchEngineName() ?? "Search") : "Open"
+            case .siteSearch(let site): return "Search \(site.name)"
+            case .frequent: return "Open"
+            }
+        }
+        return isInActions || text.trimmingCharacters(in: .whitespaces).isEmpty ? nil : "Go"
+    }
 
-    var body: some View {
-        Text(text)
-            .font(.system(size: 11, weight: .semibold))
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 8)
-            .padding(.top, 6)
-            .padding(.bottom, 2)
-            .accessibilityAddTraits(.isHeader)
+    // MARK: Drawing
+
+    // The selected row's colour: the Space's, darkened until white text on it reaches 4.5:1, as Yab's bar does.
+    private var selectionColor: Color {
+        let base = window.shownTheme.shownColors(dark: true)[1]
+        var factor = 1.0
+        // White's contrast with a colour of luminance L is 1.05 / (L + 0.05): 4.5:1 needs L at most 0.183.
+        while base.scaled(by: factor).luminance > 0.183, factor > 0.05 {
+            factor -= 0.05
+        }
+        return base.scaled(by: factor).color
+    }
+
+    @ViewBuilder
+    private func rowView(_ row: BarRow, isSelected: Bool, action: @escaping () -> Void) -> some View {
+        switch row.kind {
+        case .tab(let tab, let tabWindow):
+            BarRowView(icon: tab.favicon.map(Image.init(nsImage:)) ?? Image(systemName: "square.on.square"),
+                title: tab.title.isEmpty ? tab.siteForDisplay : tab.title,
+                detail: tabWindow === window ? tab.siteForDisplay : "\(tab.siteForDisplay) · other window",
+                hint: "Switch to Tab", keys: [], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, action: action)
+        case .command(let command):
+            BarRowView(icon: Image(systemName: "command"), title: command.title(window), detail: nil, hint: nil,
+                keys: KeyPlate.keys(of: command.shortcutText), kind: row.kindName, isSelected: isSelected,
+                selectionColor: selectionColor, action: action)
+        case .suggestion(_, let suggestion):
+            BarRowView(icon: suggestion.faviconPNG.flatMap(NSImage.init(data:)).map(Image.init(nsImage:))
+                    ?? Image(systemName: Self.symbol(for: suggestion.kind)),
+                title: suggestion.title ?? suggestion.text,
+                detail: suggestion.title == nil ? nil : (suggestion.subtitle ?? suggestion.text),
+                hint: suggestion.kind == .search ? LBCommandBarData.searchEngineName() : nil, keys: [], kind: row.kindName,
+                isSelected: isSelected, selectionColor: selectionColor, action: action)
+        case .siteSearch(let site):
+            BarRowView(icon: Image(systemName: "magnifyingglass"), title: "Search \(site.name)", detail: site.host, hint: nil,
+                keys: ["⇥"], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, action: action)
+        case .frequent(let site):
+            BarRowView(icon: site.faviconPNG.flatMap(NSImage.init(data:)).map(Image.init(nsImage:)) ?? Image(systemName: "clock"),
+                title: site.title ?? URL(string: site.url)?.host() ?? site.url, detail: URL(string: site.url)?.host(), hint: nil,
+                keys: [], kind: row.kindName, isSelected: isSelected, selectionColor: selectionColor, action: action)
+        }
+    }
+
+    private static func symbol(for kind: LBSuggestionKind) -> String {
+        switch kind {
+        case .history: "clock"
+        case .bookmark: "star"
+        case .search: "magnifyingglass"
+        default: "globe"
+        }
     }
 }
 
-// A row for an open tab or a command: what it is, where or what it does, and a command's shortcut.
-private struct OwnRow: View {
+// One row of the bar: an open tab, a command, a page or search the omnibox suggests, a site to search, or a site
+// visited often.
+private struct BarRow: Identifiable {
+    enum Kind {
+        case tab(TabModel, WindowModel)
+        case command(BrowserCommand)
+        case suggestion(Int, LBSuggestion)
+        case siteSearch(SiteSearch)
+        case frequent(LBHistorySite)
+    }
+
+    let id: String
+    let kind: Kind
+
+    init(id: String, kind: Kind) {
+        self.id = id
+        self.kind = kind
+    }
+
+    init(tab: TabModel, in window: WindowModel) {
+        self.init(id: "tab:\(tab.id)", kind: .tab(tab, window))
+    }
+
+    init(command: BrowserCommand) {
+        self.init(id: "command:\(command.id)", kind: .command(command))
+    }
+
+    // A row that only offers something, which Return doesn't do until the user chooses it.
+    var isHint: Bool {
+        if case .siteSearch = kind { true } else { false }
+    }
+
+    var omniboxIndex: Int? {
+        if case .suggestion(let index, _) = kind { index } else { nil }
+    }
+
+    var suggestion: LBSuggestion? {
+        if case .suggestion(_, let suggestion) = kind { suggestion } else { nil }
+    }
+
+    // The row's kind, as assistive apps and the tester's checks read it.
+    var kindName: String {
+        switch kind {
+        case .tab: "tab"
+        case .command: "command"
+        case .siteSearch: "site-search"
+        case .frequent: "history"
+        case .suggestion(_, let suggestion):
+            switch suggestion.kind {
+            case .history: "history"
+            case .bookmark: "bookmark"
+            case .search: "search"
+            default: "address"
+            }
+        }
+    }
+}
+
+// Every row looks the same, as in Ardia's bar: 36 tall, a 16 pt icon, the title, the detail muted after it, and a hint
+// or keys on the right. The selected row is the Space's colour, with white text.
+private struct BarRowView: View {
     let icon: Image
     let title: String
     let detail: String?
-    let shortcut: String?
+    let hint: String?
+    let keys: [String]
     let kind: String
     let isSelected: Bool
+    let selectionColor: Color
     let action: () -> Void
 
     var body: some View {
@@ -385,41 +789,113 @@ private struct OwnRow: View {
                 .resizable()
                 .scaledToFit()
                 .frame(width: 16, height: 16)
-                .foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 1) {
+                .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.secondary))
+            HStack(spacing: 6) {
                 Text(verbatim: title)
                     .lineLimit(1)
-                if let detail, !detail.isEmpty {
-                    Text(verbatim: detail)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .layoutPriority(1)
+                if let detail, !detail.isEmpty, detail != title {
+                    Text(verbatim: "— \(detail)")
                         .lineLimit(1)
+                        .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.75)) : AnyShapeStyle(.secondary))
                 }
             }
             Spacer(minLength: 8)
-            if kind == "tab" {
-                Text("Switch to Tab")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+            if let hint {
+                Text(verbatim: hint)
+                    .font(.system(size: 12))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(.white.opacity(0.75)) : AnyShapeStyle(.secondary))
             }
-            if let shortcut {
-                Text(verbatim: shortcut)
-                    .font(.system(size: 12, design: .rounded))
-                    .foregroundStyle(.secondary)
+            if !keys.isEmpty {
+                HStack(spacing: 3) {
+                    ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
+                        KeyPlate(key: key, onSelection: isSelected)
+                    }
+                }
             }
         }
-        .font(.system(size: 13))
-        .padding(.horizontal, 8)
-        .padding(.vertical, 5)
-        .background(isSelected ? Color.accentColor.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: 7))
+        .font(.system(size: 14))
+        .foregroundStyle(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.primary))
+        .padding(.horizontal, 10)
+        .frame(height: 36)
+        .background(isSelected ? selectionColor : .clear, in: RoundedRectangle(cornerRadius: 8))
         .contentShape(Rectangle())
         .onTapGesture(perform: action)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: title))
-        .accessibilityHint(Text(verbatim: [kind == "tab" ? "Switch to tab" : "Command", detail, shortcut].compactMap { $0 }.joined(separator: ", ")))
+        .accessibilityHint(Text(verbatim: [kindDescription, detail, keys.isEmpty ? nil : keys.joined(), isSelected ? "selected" : nil]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: ", ")))
         .accessibilityValue(kind)
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
         .accessibilityAction(.default, action)
         .accessibilityIdentifier("command-bar-row")
+    }
+
+    private var kindDescription: String {
+        switch kind {
+        case "tab": "Switch to tab"
+        case "command": "Command"
+        case "site-search": "Search the site"
+        case "search": "Search"
+        default: "Page"
+        }
+    }
+}
+
+// A key on a little plate, as a shortcut's.
+private struct KeyPlate: View {
+    let key: String
+    var onSelection = false
+
+    var body: some View {
+        Text(verbatim: key)
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .frame(minWidth: 18, minHeight: 18)
+            .padding(.horizontal, key.count > 1 ? 4 : 0)
+            .background(onSelection ? Color.white.opacity(0.18) : Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+    }
+
+    // A shortcut's keys, as "⇧⌘T" becomes ⇧, ⌘ and T.
+    static func keys(of shortcut: String?) -> [String] {
+        guard let shortcut else { return [] }
+        var keys: [String] = []
+        var rest = Substring(shortcut)
+        while let first = rest.first, "⌃⌥⇧⌘".contains(first) {
+            keys.append(String(first))
+            rest = rest.dropFirst()
+        }
+        if !rest.isEmpty {
+            keys.append(String(rest))
+        }
+        return keys
+    }
+}
+
+// The pill before the field: "Actions", or the site to search.
+private struct Pill: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: text)
+            .font(.system(size: 13, weight: .medium))
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .background(Color.accentColor.opacity(0.18), in: Capsule())
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(verbatim: text))
+    }
+}
+
+// The bar shakes sideways once when Return has nowhere to go, as Search's and Yab's do.
+private struct Shake: GeometryEffect {
+    var amount: CGFloat
+
+    var animatableData: CGFloat {
+        get { amount }
+        set { amount = newValue }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 7 * sin(amount * .pi * 6), y: 0))
     }
 }

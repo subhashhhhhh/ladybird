@@ -134,6 +134,7 @@ add_executable(ladybird_swiftui
     App/Passwords.swift
     App/PasswordStore.swift
     App/CommandBar.swift
+    App/CommandBarRanking.swift
     App/FindBar.swift
     App/DownloadsButton.swift
     App/Bookmarks.swift

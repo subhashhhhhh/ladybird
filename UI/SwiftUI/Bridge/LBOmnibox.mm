@@ -4,7 +4,11 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/HashTable.h>
+#include <AK/QuickSort.h>
+#include <LibURL/Parser.h>
 #include <LibWebView/AutocompleteRanker.h>
+#include <LibWebView/HistoryStore.h>
 #include <LibWebView/Omnibox.h>
 #include <LibWebView/StringConversionsMacOS.h>
 #include <UI/SwiftUI/Engine/BrowserData.h>
@@ -270,6 +274,81 @@ static String ak_string(NSString* string)
         return -1;
     auto selected = _omnibox->popup().selected_suggestion;
     return selected.has_value() ? static_cast<NSInteger>(*selected) : -1;
+}
+
+@end
+
+@implementation LBHistorySite
+
+- (instancetype)initWithEntry:(WebView::HistoryEntry const&)entry
+{
+    if (!(self = [super init]))
+        return nil;
+    _url = ns_string(entry.url);
+    if (entry.title.has_value() && !entry.title->is_empty())
+        _title = ns_string(*entry.title);
+    if (entry.favicon_png.has_value())
+        _faviconPNG = [NSData dataWithBytes:entry.favicon_png->data() length:entry.favicon_png->size()];
+    return self;
+}
+
+@end
+
+@implementation LBCommandBarData
+
++ (NSArray<LBHistorySite*>*)frequentSites:(NSInteger)limit
+{
+    auto* data = Ladybird::BrowserData::the();
+    if (!data || limit <= 0)
+        return @[];
+    auto entries = data->history_store().list_entries({}, 0, 500);
+    quick_sort(entries, [](auto const& a, auto const& b) { return a.decayed_visit_score > b.decayed_visit_score; });
+    NSMutableArray<LBHistorySite*>* sites = [NSMutableArray array];
+    HashTable<String> hosts;
+    for (auto const& entry : entries) {
+        if (entry.decayed_visit_score <= 0)
+            break;
+        auto url = URL::Parser::basic_parse(entry.url);
+        if (!url.has_value() || (url->scheme() != "http"sv && url->scheme() != "https"sv) || !url->host().has_value())
+            continue;
+        if (hosts.set(MUST(String::from_utf8(url->serialized_host()))) != HashSetResult::InsertedNewEntry)
+            continue;
+        [sites addObject:[[LBHistorySite alloc] initWithEntry:entry]];
+        if (static_cast<NSInteger>(sites.count) == limit)
+            break;
+    }
+    return sites;
+}
+
++ (void)removeHistoryEntryForURL:(NSString*)url
+{
+    auto* data = Ladybird::BrowserData::the();
+    auto parsed = URL::Parser::basic_parse(WebView::ns_string_to_string(url));
+    if (data && parsed.has_value())
+        data->history_store().remove_entry_for_url(*parsed);
+}
+
+static Optional<WebView::SearchEngine> command_bar_search_engine()
+{
+    auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected();
+    if (!hub || !hub->settings())
+        return {};
+    return hub->settings()->search_engine_settings().engine;
+}
+
++ (NSString*)searchEngineName
+{
+    auto engine = command_bar_search_engine();
+    return engine.has_value() ? ns_string(engine->name) : nil;
+}
+
++ (NSURL*)searchURLForQuery:(NSString*)query
+{
+    auto engine = command_bar_search_engine();
+    if (!engine.has_value())
+        return nil;
+    auto url = engine->format_search_query_for_navigation(WebView::ns_string_to_string(query));
+    return [NSURL URLWithString:ns_string(url)];
 }
 
 @end

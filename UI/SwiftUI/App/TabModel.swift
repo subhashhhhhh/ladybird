@@ -20,6 +20,8 @@ final class TabModel: Identifiable {
     private(set) var canGoForward = false
     private(set) var zoomLevel = 1.0
     private(set) var favicon: NSImage?
+    // When the tab was last the one shown, before another was: the command bar lists recent tabs by it (LAD-58).
+    @ObservationIgnored var lastShownAt = Date.distantPast
 
     // How many times the engine told this tab about a change. For tests and the debug card.
     private(set) var changeCount = 0

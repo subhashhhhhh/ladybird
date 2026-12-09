@@ -767,4 +767,22 @@ typedef NS_ENUM(NSInteger, LBSuggestionKind) {
 @property (nonatomic, copy, nullable) void (^onCommit)(NSString* text, NSURL* _Nullable url);
 @end
 
+// A site from the history, as the command bar shows the ones visited most (LAD-58).
+@interface LBHistorySite : NSObject
+@property (nonatomic, readonly, copy) NSString* url;
+@property (nonatomic, readonly, copy, nullable) NSString* title;
+@property (nonatomic, readonly, copy, nullable) NSData* faviconPNG;
+@end
+
+// What the command bar asks of the history and the search engine (LAD-58).
+@interface LBCommandBarData : NSObject
+// The sites visited most of late, one page for each host, best first.
++ (NSArray<LBHistorySite*>*)frequentSites:(NSInteger)limit;
+// Takes a page out of the history, as the user asked from a row that suggested it.
++ (void)removeHistoryEntryForURL:(NSString*)url;
+// The search engine's name, as "Google", and its address for a search.
++ (nullable NSString*)searchEngineName;
++ (nullable NSURL*)searchURLForQuery:(NSString*)query;
+@end
+
 NS_ASSUME_NONNULL_END

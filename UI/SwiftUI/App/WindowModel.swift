@@ -22,6 +22,8 @@ final class WindowModel {
                 exitPageFullscreen(byUser: true)
             }
             guard oldValue != selectedTabID, let oldValue, let previous = tabs.first(where: { $0.id == oldValue }) else { return }
+            // The command bar lists tabs by when they were last shown (LAD-58).
+            previous.lastShownAt = Date()
             previous.closeSelectDropdown(itemID: nil, reason: "tab hidden")
         }
     }
@@ -121,6 +123,9 @@ final class WindowModel {
     var isShowingImporter = false
     // Counts the requests to open the bar, which starts it over even while it is open.
     private(set) var commandBarRequests = 0
+    // What was typed into the bar for a new tab when it closed without going anywhere, which the next ⌘T brings
+    // back for a while (LAD-58), as Zen's and Search's bars do.
+    @ObservationIgnored var commandBarDraft: (text: String, savedAt: Date)?
 
     // The AppKit window this model's view is in, once it is on screen.
     weak var nsWindow: NSWindow? {
