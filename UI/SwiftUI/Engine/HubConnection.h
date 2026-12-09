@@ -193,6 +193,7 @@ private:
     virtual void view_link_unhover(u64 view_id) override;
     virtual void view_request_paste_confirmation(u64 view_id, u64 answer_id) override;
     virtual void view_cancel_paste_confirmation(u64 view_id) override;
+    virtual void view_show_validation_message(u64 view_id, Gfx::IntPoint position, Utf16String message) override;
     virtual void capture_request_authorization(WebView::CaptureDevice) override;
     virtual void view_fullscreen_window(u64 view_id) override;
     virtual void app_did_enable_devtools(u16 port) override;

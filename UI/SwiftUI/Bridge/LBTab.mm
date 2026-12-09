@@ -1037,6 +1037,13 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         if (strong_self.onPasteRequestChange)
             strong_self.onPasteRequestChange();
     };
+    _view->on_show_validation_message = [weak_self](Gfx::IntPoint position, Utf16String const& message) {
+        LBTab* strong_self = weak_self;
+        if (!strong_self || !strong_self.onShowValidationMessage || !strong_self->_view)
+            return;
+        auto scale = strong_self->_view->device_pixel_ratio();
+        strong_self.onShowValidationMessage(WebView::utf16_string_to_ns_string(message), NSMakePoint(position.x() / scale, position.y() / scale));
+    };
     _view->on_link_unhover = [weak_self] {
         LBTab* strong_self = weak_self;
         if (strong_self && strong_self.onLinkHover)

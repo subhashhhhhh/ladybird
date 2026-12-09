@@ -585,6 +585,8 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 // The page asks to read the clipboard (navigator.clipboard.readText()). asksToPaste is whether it waits on the user, who
 // answers with answerPaste: once; changes call onPasteRequestChange.
 @property (readonly) BOOL asksToPaste;
+// Why a form wasn't sent, at a point of the page in points, as by the field the user must fix.
+@property (copy, nullable) void (^onShowValidationMessage)(NSString* message, NSPoint position);
 @property (copy, nullable) void (^onPasteRequestChange)(void);
 - (void)answerPaste:(BOOL)allowed;
 - (void)fillSignInFormForURL:(NSURL*)url username:(NSString*)username password:(NSString*)password;

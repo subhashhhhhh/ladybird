@@ -184,6 +184,14 @@ final class TabModel: Identifiable {
     private(set) var hoveredLink: String?
     // The page waits on the user to let it read the clipboard.
     private(set) var asksToPaste = false
+    // Why a form wasn't sent, by the field to fix, for a few seconds.
+    struct ValidationMessage: Equatable {
+        let id = UUID()
+        let text: String
+        let position: CGPoint
+    }
+    private(set) var validationMessage: ValidationMessage?
+    @ObservationIgnored private var validationMessageTask: Task<Void, Never>?
     // Counts up for each ⌘F, so that the bar's field takes the keyboard again, with its text selected.
     private(set) var findFocusRequests = 0
 
@@ -325,6 +333,9 @@ final class TabModel: Identifiable {
         }
         tab.onSubmitSignInForm = { [weak self] url, username, password in
             MainActor.assumeIsolated { self?.signInFormWasSubmitted(url: url, username: username, password: password) }
+        }
+        tab.onShowValidationMessage = { [weak self] text, position in
+            MainActor.assumeIsolated { self?.showValidationMessage(text, at: position) }
         }
         tab.onPasteRequestChange = { [weak self] in
             MainActor.assumeIsolated {
@@ -613,6 +624,22 @@ final class TabModel: Identifiable {
         tab.exitFullscreen()
     }
 
+    private func showValidationMessage(_ text: String, at position: CGPoint) {
+        validationMessageTask?.cancel()
+        let message = ValidationMessage(text: text, position: position)
+        validationMessage = message
+        validationMessageTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, self?.validationMessage?.id == message.id else { return }
+            self?.validationMessage = nil
+        }
+    }
+
+    func hideValidationMessage() {
+        validationMessageTask?.cancel()
+        validationMessage = nil
+    }
+
     func answerPaste(_ allowed: Bool) {
         tab.answerPaste(allowed)
     }
@@ -767,6 +794,7 @@ final class TabModel: Identifiable {
         // NB: A page that goes elsewhere under the pointer may not say it left the link.
         if tab.url != url {
             hoveredLink = nil
+            hideValidationMessage()
         }
         url = tab.url
         siteForDisplay = tab.siteForDisplay ?? ""

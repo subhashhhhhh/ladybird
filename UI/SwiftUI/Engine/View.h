@@ -123,6 +123,8 @@ public:
     // The page asks to read the clipboard; the answer is given once. Cancelled if the page stops waiting.
     Function<void(Function<void(bool)>)> on_request_paste_confirmation;
     Function<void()> on_cancel_paste_confirmation;
+    // Why a form wasn't sent ("Please fill out this field."), at a point of the page in device pixels.
+    Function<void(Gfx::IntPoint, Utf16String const&)> on_show_validation_message;
     // A right click in the page, or the menu key: the menu to show, at request.widget_position in device pixels.
     Function<void(WebView::ContextMenuRequest const&)> on_request_context_menu;
 

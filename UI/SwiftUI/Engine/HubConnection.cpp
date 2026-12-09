@@ -500,6 +500,12 @@ void SwiftUIHubConnection::view_cancel_paste_confirmation(u64 view_id)
         view->on_cancel_paste_confirmation();
 }
 
+void SwiftUIHubConnection::view_show_validation_message(u64 view_id, Gfx::IntPoint position, Utf16String message)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_show_validation_message)
+        view->on_show_validation_message(position, message);
+}
+
 void SwiftUIHubConnection::view_request_dictionary_lookup(u64 view_id, WebView::DictionaryLookup lookup, Gfx::IntPoint position)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_request_dictionary_lookup)

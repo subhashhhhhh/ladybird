@@ -371,6 +371,15 @@ private struct PageCard: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                         .zIndex(4)
                 }
+                if let message = tab.validationMessage {
+                    ValidationBubble(message: message.text)
+                        .id(message.id)
+                        .offset(x: max(0, message.position.x), y: max(0, message.position.y))
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .allowsHitTesting(false)
+                        .transition(.opacity)
+                        .zIndex(4)
+                }
                 if tab.asksToPaste {
                     PasteRequestCard(tab: tab)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -417,6 +426,51 @@ private struct PageCard: View {
                 .fill(Color(nsColor: .windowBackgroundColor))
                 .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
         }
+    }
+}
+
+// Why a form wasn't sent ("Please fill out this field."), by the field to fix, as the system's tooltip shows it in the
+// Qt frontend.
+private struct ValidationBubble: View {
+    let message: String
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Image(systemName: "exclamationmark.circle.fill")
+                .foregroundStyle(.orange)
+                .accessibilityHidden(true)
+            // NB: As wide as the message needs, wrapping past 260 points.
+            WidthLimit(maxWidth: 260) {
+                Text(verbatim: message)
+                    .font(.system(size: 12))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 7)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.08)))
+        .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+        .fixedSize()
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("validation-message")
+    }
+}
+
+// Its content as wide as it needs, but no wider than maxWidth, wrapping as text does; unlike .frame(maxWidth:), which
+// takes all the width it is offered up to its limit.
+private struct WidthLimit: Layout {
+    let maxWidth: CGFloat
+
+    private func proposal(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: min(proposal.width ?? maxWidth, maxWidth), height: nil)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(self.proposal(proposal)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: self.proposal(proposal))
     }
 }
 
