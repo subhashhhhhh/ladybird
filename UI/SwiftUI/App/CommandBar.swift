@@ -242,13 +242,15 @@ struct CommandBar: View {
                 commands.append(BrowserCommand("switch-to-space-\(space.id)", "Switch to Space \(space.name)", keywords: ["space"]) {
                     $0.window?.switchToSpace(space.id)
                 })
-                commands.append(BrowserCommand("move-tab-to-space-\(space.id)", "Move Tab to \(space.name)", keywords: ["space"],
+                // NB: Into another container, the tab is reopened once the user agrees (LAD-54), so the title asks.
+                let asks = window.selectedTab.map { !window.canMove($0, toSpace: space.id) } ?? false
+                commands.append(BrowserCommand("move-tab-to-space-\(space.id)", "Move Tab to \(space.name)\(asks ? "…" : "")", keywords: ["space"],
                     isAvailable: { window in
-                        guard let window, let tab = window.selectedTab, !tab.isPinned else { return false }
-                        return window.canMove(tab, toSpace: space.id)
+                        guard let window, let tab = window.selectedTab else { return false }
+                        return window.canRequestMove(tab, toSpace: space.id)
                     }) { context in
                     if let window = context.window, let tab = window.selectedTab {
-                        window.move(tab, toSpace: space.id)
+                        window.requestMove(tab, toSpace: space.id)
                     }
                 })
             }

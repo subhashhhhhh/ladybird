@@ -765,6 +765,43 @@ final class WindowModel {
 
     // Moves a tab of the list to another Space of the window. The window stays on its Space; if it showed the tab, it
     // shows the next one.
+    // A tab to reopen in another Space's container, once the user agrees to (LAD-54).
+    struct ContainerMoveRequest: Equatable {
+        let tabID: UInt64
+        let spaceID: String
+    }
+    var containerMoveRequest: ContainerMoveRequest?
+
+    // Moves a tab to another Space as the user asked: as it is, if the Space is of the tab's container, or else, once
+    // the user agrees, reopened at its address in that Space's container, as its pages can't leave their own.
+    func requestMove(_ tab: TabModel, toSpace spaceID: String) {
+        guard !tab.isPinned, tab.spaceID != spaceID, spaces.contains(where: { $0.id == spaceID }) else { return }
+        if canMove(tab, toSpace: spaceID) {
+            move(tab, toSpace: spaceID)
+        } else if tab.url != nil {
+            containerMoveRequest = ContainerMoveRequest(tabID: tab.id, spaceID: spaceID)
+        }
+    }
+
+    // Whether a tab can go to the Space at all: moved, or reopened there.
+    func canRequestMove(_ tab: TabModel, toSpace spaceID: String) -> Bool {
+        !tab.isPinned && tab.spaceID != spaceID && (canMove(tab, toSpace: spaceID) || tab.url != nil)
+    }
+
+    // The tab closes, and a tab at its address opens at the end of the Space's list, in the Space's container. Its
+    // history, form data and sign-ins stay behind. Reopen Closed Tab brings the old one back in its own Space.
+    func reopen(_ tab: TabModel, inSpace spaceID: String) {
+        containerMoveRequest = nil
+        guard !tab.isPinned, let url = tab.url, spaces.contains(where: { $0.id == spaceID }),
+            let copy = TabModel(isPrivate: isPrivate, container: container(ofSpace: spaceID)) else { return }
+        copy.matchViewport(of: tab)
+        copy.load(url)
+        copy.spaceID = spaceID
+        insert(copy, after: tabs.last, activate: false, joinsFolder: false)
+        close(tab)
+        saveSidebar()
+    }
+
     func move(_ tab: TabModel, toSpace spaceID: String) {
         guard !tab.isPinned, tab.spaceID != spaceID, spaces.contains(where: { $0.id == spaceID }) else { return }
         guard canMove(tab, toSpace: spaceID) else { return }

@@ -141,6 +141,23 @@ struct BrowserWindowView: View {
                 }
             }
         }
+        // Moving a tab into another container reopens it there (LAD-54), so the user agrees first.
+        .alert(
+            "Reopen the tab in “\(window.spaces.first { $0.id == window.containerMoveRequest?.spaceID }?.name ?? "")”?",
+            isPresented: Binding(get: { window.containerMoveRequest != nil }, set: { if !$0 { window.containerMoveRequest = nil } })
+        ) {
+            Button("Reopen") {
+                if let request = window.containerMoveRequest, let tab = window.tabs.first(where: { $0.id == request.tabID }) {
+                    window.reopen(tab, inSpace: request.spaceID)
+                }
+                window.containerMoveRequest = nil
+            }
+            .accessibilityIdentifier("container-move-confirm-button")
+            Button("Cancel", role: .cancel) { window.containerMoveRequest = nil }
+                .accessibilityIdentifier("container-move-cancel-button")
+        } message: {
+            Text("That Space keeps its sites apart, so the page reloads there, without this tab’s history, and you may need to sign in again.")
+        }
         .alert(
             "Delete “\(window.spaces.first { $0.id == window.spacePendingDeletion }?.name ?? "")”?",
             isPresented: Binding(get: { window.spacePendingDeletion != nil }, set: { if !$0 { window.spacePendingDeletion = nil } })
@@ -1009,12 +1026,14 @@ private struct SidebarRow: View {
         if tab.folderID != nil {
             actions.append(Action(title: "Remove from Folder") { window.move(tab, toFolder: nil) })
         }
-        // NB: Only Spaces of the tab's container: its pages can't leave theirs.
-        let otherSpaces = window.spaces.filter { $0.id != tab.spaceID && window.canMove(tab, toSpace: $0.id) }
+        // NB: To a Space of another container, the tab is reopened, after the user agrees (LAD-54), as its pages can't
+        //     leave their own: the item asks, so it says so.
+        let otherSpaces = window.spaces.filter { $0.id != tab.spaceID && window.canRequestMove(tab, toSpace: $0.id) }
         if !otherSpaces.isEmpty {
             actions.append(nil)
             for space in otherSpaces {
-                actions.append(Action(title: "Move to \(space.name)") { window.move(tab, toSpace: space.id) })
+                let asks = !window.canMove(tab, toSpace: space.id)
+                actions.append(Action(title: "Move to \(space.name)\(asks ? "…" : "")") { window.requestMove(tab, toSpace: space.id) })
             }
         }
         // "Always open this site in…" (LAD-27), for the Space the tab is in.
@@ -1923,8 +1942,14 @@ enum TabDragItem {
                 BrowserController.shared.move(tab, to: window)
                 window.pin(tab)
             case .space(let spaceID):
-                // A tab dragged onto a Space's button goes in that Space, if it has the tab's container.
-                guard window.canMove(tab, toSpace: spaceID) else { return }
+                // A tab dragged onto a Space's button goes in that Space. Into another container, a tab of this window's
+                // list is reopened there once the user agrees (LAD-54); other tabs stay where they are.
+                guard window.canMove(tab, toSpace: spaceID) else {
+                    if BrowserController.shared.window(containingTab: tab) === window {
+                        window.requestMove(tab, toSpace: spaceID)
+                    }
+                    return
+                }
                 if tab.isPinned, let source = BrowserController.shared.window(containingTab: tab) {
                     source.unpin(tab)
                 }
