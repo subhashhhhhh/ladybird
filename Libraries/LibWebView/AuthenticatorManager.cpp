@@ -597,6 +597,12 @@ void AuthenticatorManager::cancel_security_key_ceremony(u64 view_id)
         cancel_security_key_ceremony(view_id, ceremony->id);
 }
 
+void AuthenticatorManager::use_phone_for_security_key_ceremony(u64 view_id) // FORK: LAD-36
+{ // FORK: LAD-36
+    if (auto ceremony = m_security_key_ceremonies.get(view_id); ceremony.has_value() && ceremony->hybrid_session) // FORK: LAD-36
+        ceremony->hybrid_session->start_scanning(); // FORK: LAD-36
+} // FORK: LAD-36
+
 void AuthenticatorManager::cancel_security_key_ceremony(u64 view_id, u64 ceremony_id)
 {
     // NB: The prompt of a ceremony that is over can still say that the user cancelled it.

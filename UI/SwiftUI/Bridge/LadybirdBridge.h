@@ -667,6 +667,9 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)submitPasskeyPin:(NSString*)pin;
 // The user leaves the step: Cancel, OK, Escape, or a click elsewhere.
 - (void)leavePasskeyPrompt;
+// The user chose a phone on the card that asks for a security key: only then does the browser use Bluetooth, which the
+// system may ask the user to allow.
+- (void)usePhoneForPasskey;
 // Translation (LAD-43): whether the page is offered to be translated, and what to.
 @property (readonly) BOOL translationOffered;
 @property (readonly) BOOL isTranslated;

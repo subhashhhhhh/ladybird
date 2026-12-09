@@ -15,6 +15,7 @@
 #include <LibHTTP/HeaderList.h>
 #include <LibRequests/RequestClient.h>
 #include <LibWebCommon/Loader/UserAgent.h>
+#include <LibWebView/AuthenticatorManager.h> // FORK: LAD-36
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CaptureAuthorizer.h>
 #include <LibWebView/CrashReportStore.h>
@@ -1126,6 +1127,12 @@ void ConnectionFromUI::view_check_for_sign_in_form(u64 view_id) // FORK: LAD-56
     if (auto* view = find_view(view_id)) // FORK: LAD-56
         view->check_for_sign_in_form(); // FORK: LAD-56
 } // FORK: LAD-56
+
+void ConnectionFromUI::view_use_phone_for_passkey(u64 view_id) // FORK: LAD-36
+{ // FORK: LAD-36
+    if (auto* view = find_view(view_id)) // FORK: LAD-36
+        WebView::AuthenticatorManager::the().use_phone_for_security_key_ceremony(view->view_id()); // FORK: LAD-36
+} // FORK: LAD-36
 
 void ConnectionFromUI::view_set_window_position(u64 view_id, Gfx::IntPoint position)
 {

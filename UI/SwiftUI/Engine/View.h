@@ -113,6 +113,7 @@ public:
     // the answer to whether the page shows a sign-in form.
     void fill_sign_in_form(URL::URL const&, String const& username, String const& password);
     void check_for_sign_in_form();
+    void use_phone_for_passkey();
     Function<void(URL::URL const&, String const& username, String const& password)> on_submit_sign_in_form;
     Function<void(URL::URL const&, Gfx::IntRect)> on_interact_with_sign_in_field;
     Function<void(bool)> on_check_for_sign_in_form;

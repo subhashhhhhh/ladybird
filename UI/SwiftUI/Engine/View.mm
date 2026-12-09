@@ -360,6 +360,12 @@ void SwiftUIView::check_for_sign_in_form()
         hub->async_view_check_for_sign_in_form(m_view_id);
 }
 
+void SwiftUIView::use_phone_for_passkey()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_use_phone_for_passkey(m_view_id);
+}
+
 void SwiftUIView::find_in_page_end()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())

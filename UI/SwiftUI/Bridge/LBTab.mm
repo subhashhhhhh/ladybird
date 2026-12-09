@@ -541,7 +541,7 @@ static LBPasskeyPrompt* security_key_prompt(WebView::SecurityKeyPromptKind kind,
     auto size = qr_code_size(qr_code);
     auto* prompt = [[LBPasskeyPrompt alloc] initWithStep:LBPasskeyStepSecurityKey
                                                    title:[NSString stringWithFormat:kind == WebView::SecurityKeyPromptKind::SignIn ? @"Sign in to %@" : @"Create a passkey for %@", site]
-                                                    body:size.has_value() ? @"Scan this code with the camera of your phone, or connect your security key and touch it." : @"Connect your security key and touch it."];
+                                                    body:size.has_value() ? @"Connect your security key and touch it, or use a phone or tablet." : @"Connect your security key and touch it."];
     if (size.has_value()) {
         prompt->_qrCode = [NSData dataWithBytes:qr_code.data() length:qr_code.size()];
         prompt->_qrCodeSize = *size;
@@ -1611,6 +1611,12 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
     auto on_pin = move(_passkeyOnPin);
     [self waitForNextPasskeyStep];
     on_pin(WebView::ns_string_to_string(pin));
+}
+
+- (void)usePhoneForPasskey
+{
+    if (_view && _passkeyPrompt && _passkeyPrompt.step == LBPasskeyStepSecurityKey && _passkeyPrompt.qrCode)
+        _view->use_phone_for_passkey();
 }
 
 - (void)leavePasskeyPrompt

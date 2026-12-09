@@ -58,6 +58,10 @@ public:
     // Stops the request, and tells the phone when it already has it.
     void cancel();
 
+    // FORK: Looks for the phone over Bluetooth, once the user chose to use one. Until then the system has no
+    // FORK: reason to ask the user to allow Bluetooth.
+    void start_scanning(); // FORK: LAD-36
+
 private:
     explicit HybridSession(FFI::HybridCeremony*);
 
@@ -77,6 +81,7 @@ private:
     OwnPtr<BluetoothAdvertScanner> m_scanner;
     RefPtr<Requests::WebSocket> m_tunnel;
     bool m_is_done { false };
+    bool m_waits_for_user_to_choose_phone { true }; // FORK: LAD-36
 
     OnAttestation m_on_attestation;
     OnAssertions m_on_assertions;

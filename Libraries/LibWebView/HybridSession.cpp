@@ -57,6 +57,12 @@ RefPtr<HybridSession> HybridSession::create(FFI::HybridCeremony* ceremony)
     if (!has_qr_code)
         return {};
 
+    // FORK: Bluetooth waits until the user chooses a phone; see start_scanning().
+    if (session->m_waits_for_user_to_choose_phone && !BluetoothAdvertScanner::is_supported()) // FORK: LAD-36
+        return {}; // FORK: LAD-36
+    if (session->m_waits_for_user_to_choose_phone) // FORK: LAD-36
+        return session; // FORK: LAD-36
+
     session->m_scanner = BluetoothAdvertScanner::create();
     if (!session->m_scanner)
         return {};
@@ -85,6 +91,39 @@ RefPtr<HybridSession> HybridSession::create(FFI::HybridCeremony* ceremony)
         });
     return session;
 }
+
+void HybridSession::start_scanning() // FORK: LAD-36
+{ // FORK: LAD-36
+    if (!m_waits_for_user_to_choose_phone || m_is_done) // FORK: LAD-36
+        return; // FORK: LAD-36
+    m_waits_for_user_to_choose_phone = false; // FORK: LAD-36
+    m_scanner = BluetoothAdvertScanner::create(); // FORK: LAD-36
+    if (!m_scanner) { // FORK: LAD-36
+        set_state(PhonePromptState::NoBluetooth); // FORK: LAD-36
+        return; // FORK: LAD-36
+    } // FORK: LAD-36
+    m_scanner->start( // FORK: LAD-36
+        { FFI::SERVICE_DATA_UUID, FFI::LEGACY_SERVICE_DATA_UUID }, // FORK: LAD-36
+        [this](ReadonlyBytes service_data) { did_receive_advert(service_data); }, // FORK: LAD-36
+        [this](BluetoothAdvertScanner::Availability availability) { // FORK: LAD-36
+            if (m_tunnel || m_is_done) // FORK: LAD-36
+                return; // FORK: LAD-36
+            switch (availability) { // FORK: LAD-36
+            case BluetoothAdvertScanner::Availability::Available: // FORK: LAD-36
+                set_state(PhonePromptState::ShowsQRCode); // FORK: LAD-36
+                break; // FORK: LAD-36
+            case BluetoothAdvertScanner::Availability::PoweredOff: // FORK: LAD-36
+                set_state(PhonePromptState::BluetoothIsOff); // FORK: LAD-36
+                break; // FORK: LAD-36
+            case BluetoothAdvertScanner::Availability::NotAllowed: // FORK: LAD-36
+                set_state(PhonePromptState::BluetoothIsNotAllowed); // FORK: LAD-36
+                break; // FORK: LAD-36
+            case BluetoothAdvertScanner::Availability::NotSupported: // FORK: LAD-36
+                set_state(PhonePromptState::NoBluetooth); // FORK: LAD-36
+                break; // FORK: LAD-36
+            } // FORK: LAD-36
+        }); // FORK: LAD-36
+} // FORK: LAD-36
 
 HybridSession::HybridSession(FFI::HybridCeremony* ceremony)
     : m_ceremony(ceremony)

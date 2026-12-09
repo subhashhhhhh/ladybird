@@ -114,6 +114,8 @@ public:
 
     // Stops what the view waits for from a security key. The ceremony then fails.
     void cancel_security_key_ceremony(u64 view_id);
+    // FORK: The user of the view chose to use a phone for the ceremony: the browser starts to look for it.
+    void use_phone_for_security_key_ceremony(u64 view_id); // FORK: LAD-36
     // Whether the user of the view is asked for the ceremony of this request at the moment.
     bool is_ceremony_with_user(u64 view_id, CeremonyCancellation const&) const;
 

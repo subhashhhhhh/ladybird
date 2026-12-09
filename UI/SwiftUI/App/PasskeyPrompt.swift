@@ -14,6 +14,8 @@ struct PasskeyPromptCard: View {
     let tab: TabModel
     let prompt: LBPasskeyPrompt
     @State private var pin = ""
+    // The step on which the user chose a phone, which then shows its QR code (LAD-36).
+    @State private var phoneStepID: UInt64?
     @State private var pinAgain = ""
     @FocusState private var focus: Focus?
 
@@ -140,7 +142,22 @@ struct PasskeyPromptCard: View {
 
     @ViewBuilder
     private var securityKey: some View {
-        if let qrCode = prompt.qrCode {
+        if prompt.qrCode != nil, phoneStepID != prompt.stepID {
+            // NB: Bluetooth, and the system's request to allow it, wait until the user chooses a phone.
+            ProgressView()
+                .controlSize(.small)
+                .frame(maxWidth: .infinity)
+                .accessibilityLabel("Waiting for your security key")
+                .accessibilityIdentifier("passkey-touch-indicator")
+            button("Use a Phone or Tablet", id: "passkey-use-phone") {
+                phoneStepID = prompt.stepID
+                tab.usePhoneForPasskey()
+            }
+        } else if let qrCode = prompt.qrCode {
+            Text("Scan this code with the camera of your phone or tablet.")
+                .font(.system(size: 12))
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
             if let status = prompt.phoneStatus {
                 // NB: A phone that scanned the QR code has no more use for it, and no other phone can use it.
                 Text(verbatim: status)

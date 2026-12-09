@@ -616,6 +616,10 @@ final class TabModel: Identifiable {
         tab.leavePasskeyPrompt()
     }
 
+    func usePhoneForPasskey() {
+        tab.usePhoneForPasskey()
+    }
+
     func permissionPromptWasShown() {
         tab.permissionPromptWasShown()
     }
