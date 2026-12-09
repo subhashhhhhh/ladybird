@@ -450,6 +450,24 @@ void SwiftUIHubConnection::view_request_context_menu(u64 view_id, WebView::Conte
         view->on_request_context_menu(request);
 }
 
+void SwiftUIHubConnection::view_did_submit_sign_in_form(u64 view_id, URL::URL url, String username, String password)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_submit_sign_in_form)
+        view->on_submit_sign_in_form(url, username, password);
+}
+
+void SwiftUIHubConnection::view_did_interact_with_sign_in_field(u64 view_id, URL::URL url, Gfx::IntRect field_rect)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_interact_with_sign_in_field)
+        view->on_interact_with_sign_in_field(url, field_rect);
+}
+
+void SwiftUIHubConnection::view_did_check_for_sign_in_form(u64 view_id, bool shows_sign_in_form)
+{
+    if (auto* view = SwiftUIView::find(view_id); view && view->on_check_for_sign_in_form)
+        view->on_check_for_sign_in_form(shows_sign_in_form);
+}
+
 void SwiftUIHubConnection::view_request_dictionary_lookup(u64 view_id, WebView::DictionaryLookup lookup, Gfx::IntPoint position)
 {
     if (auto* view = SwiftUIView::find(view_id); view && view->on_request_dictionary_lookup)

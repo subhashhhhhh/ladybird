@@ -28,6 +28,7 @@
 #include <LibWeb/HTML/FormAssociatedElement.h>
 #include <LibWeb/HTML/HTMLFormElement.h>
 #include <LibWeb/HTML/HTMLInputElement.h>
+#include <LibWeb/HTML/SignInForms.h> // FORK: LAD-56
 #include <LibWeb/HTML/HTMLTextAreaElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/HTML/Parser/HTMLParser.h>
@@ -333,6 +334,7 @@ void FormAssociatedTextControlElement::run_text_control_step(DOM::RustFFI::TextC
 void FormAssociatedTextControlElement::user_interacted_with_web_authentication_field()
 {
     set_text_control_flag(DOM::RustFFI::TEXT_CONTROL_USER_INTERACTED_SINCE_FOCUS, true);
+    user_interacted_with_possible_sign_in_field(text_control_to_html_element()); // FORK: LAD-56
     if (!DOM::RustFFI::rust_html_autocomplete_credential_type_is_webauthn(&text_control_to_html_element()))
         return;
     auto& document = text_control_to_html_element().document();

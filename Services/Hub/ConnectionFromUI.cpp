@@ -1115,6 +1115,18 @@ void ConnectionFromUI::view_find_in_page(u64 view_id, Utf16String query, AK::Cas
     }
 }
 
+void ConnectionFromUI::view_fill_sign_in_form(u64 view_id, URL::URL url, String username, String password) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (auto* view = find_view(view_id)) // FORK: LAD-56
+        view->fill_sign_in_form(url, username, password); // FORK: LAD-56
+} // FORK: LAD-56
+
+void ConnectionFromUI::view_check_for_sign_in_form(u64 view_id) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (auto* view = find_view(view_id)) // FORK: LAD-56
+        view->check_for_sign_in_form(); // FORK: LAD-56
+} // FORK: LAD-56
+
 void ConnectionFromUI::view_set_window_position(u64 view_id, Gfx::IntPoint position)
 {
     if (auto* view = find_view(view_id)) {

@@ -499,6 +499,8 @@ public:
     void set_editing_history_state(bool can_undo, bool can_redo);
     bool can_undo() const { return m_can_undo; }
     bool can_redo() const { return m_can_redo; }
+    void fill_sign_in_form(URL::URL const&, String const& username, String const& password); // FORK: LAD-56
+    void check_for_sign_in_form(); // FORK: LAD-56
     void find_in_page(Utf16String const& query, CaseSensitivity = CaseSensitivity::CaseInsensitive);
     void find_in_page_next_match();
     void find_in_page_previous_match();
@@ -904,6 +906,9 @@ public:
 protected:
     virtual void did_request_context_menu(ContextMenuRequest) { }
     virtual void did_make_link_to_highlight(Optional<URL::URL>) { }
+    virtual void did_submit_sign_in_form(URL::URL const&, String const&, String const&) { } // FORK: LAD-56
+    virtual void did_interact_with_sign_in_field(URL::URL const&, Gfx::IntRect) { } // FORK: LAD-56
+    virtual void did_check_for_sign_in_form(bool) { } // FORK: LAD-56
 
     void will_apply_history_traversal_step(Web::HTML::CrossProcessId operation_id);
     void did_apply_top_level_history_traversal_step(Web::HTML::CrossProcessId operation_id);

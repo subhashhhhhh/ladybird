@@ -62,6 +62,7 @@
 #include <LibWeb/FileAPI/BlobURLStore.h>
 #include <LibWeb/Gamepad/GamepadRegistry.h>
 #include <LibWeb/HTML/AutoplaySettings.h>
+#include <LibWeb/HTML/SignInForms.h> // FORK: LAD-56
 #include <LibWeb/HTML/BroadcastChannel.h>
 #include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
@@ -3259,6 +3260,18 @@ void ConnectionFromClient::find_in_page(Web::PageId page_id, Utf16String query, 
     auto result = page->page().find_in_page({ .string = query, .case_sensitivity = case_sensitivity, .dim_page = true });
     async_did_find_in_page(page_id, result.current_match_index, result.total_match_count);
 }
+
+void ConnectionFromClient::fill_sign_in_form(Web::PageId page_id, URL::URL url, String username, String password) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (auto page = this->page(page_id); page.has_value()) // FORK: LAD-56
+        (void)Web::HTML::fill_sign_in_form(page->page(), url, username, password); // FORK: LAD-56
+} // FORK: LAD-56
+
+void ConnectionFromClient::check_for_sign_in_form(Web::PageId page_id) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (auto page = this->page(page_id); page.has_value()) // FORK: LAD-56
+        async_did_check_for_sign_in_form(page_id, Web::HTML::page_shows_sign_in_form(page->page())); // FORK: LAD-56
+} // FORK: LAD-56
 
 void ConnectionFromClient::find_in_page_next_match(Web::PageId page_id)
 {

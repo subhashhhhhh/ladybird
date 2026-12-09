@@ -1088,6 +1088,25 @@ void WebContentPage::did_set_device_pixel_ratio_for_testing(double device_pixel_
     view().set_device_pixel_ratio_for_testing(*this, device_pixel_ratio);
 }
 
+// FORK: For the password manager, of the tab's own page only (LAD-56).
+void WebContentPage::did_submit_sign_in_form(URL::URL url, String username, String password) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (displays_tab()) // FORK: LAD-56
+        view().did_submit_sign_in_form(url, username, password); // FORK: LAD-56
+} // FORK: LAD-56
+
+void WebContentPage::did_interact_with_sign_in_field(URL::URL url, Gfx::IntRect field_rect) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (displays_tab()) // FORK: LAD-56
+        view().did_interact_with_sign_in_field(url, field_rect); // FORK: LAD-56
+} // FORK: LAD-56
+
+void WebContentPage::did_check_for_sign_in_form(bool shows_sign_in_form) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (displays_tab()) // FORK: LAD-56
+        view().did_check_for_sign_in_form(shows_sign_in_form); // FORK: LAD-56
+} // FORK: LAD-56
+
 void WebContentPage::did_find_in_page(size_t current_match_index, Optional<size_t> total_match_count)
 {
     if (displays_tab()) {

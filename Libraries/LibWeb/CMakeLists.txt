@@ -424,6 +424,7 @@ set(SOURCES
     HTML/Scripting/WorkletEnvironmentSettingsObject.cpp
     HTML/SessionHistoryEntry.cpp
     HTML/SharedResourceRequest.cpp
+    HTML/SignInForms.cpp # FORK: LAD-56
     HTML/AnimatedBitmapDecodedImageData.cpp
     HTML/AnimatedDecodedImageData.cpp
     HTML/SharedWorkerGlobalScope.cpp

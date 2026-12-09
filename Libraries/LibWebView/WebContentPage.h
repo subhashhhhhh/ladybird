@@ -362,6 +362,9 @@ private:
     virtual void did_request_get_assertion(u64 request_id, Web::HTML::CrossProcessId document_id, Web::WebAuthentication::GetAssertionRequest request) override;
     virtual void did_cancel_web_authentication_request(u64 request_id) override;
     virtual void did_focus_web_authentication_field(Web::HTML::CrossProcessId document_id) override;
+    virtual void did_submit_sign_in_form(URL::URL url, String username, String password) override; // FORK: LAD-56
+    virtual void did_interact_with_sign_in_field(URL::URL url, Gfx::IntRect field_rect) override; // FORK: LAD-56
+    virtual void did_check_for_sign_in_form(bool shows_sign_in_form) override; // FORK: LAD-56
     virtual void did_request_file_picker(Web::HTML::FileFilter accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) override;
     virtual void did_finish_handling_input_event(u64 event_id, Web::EventResult event_result) override;
     virtual void did_update_input_method_state(Optional<Web::DevicePixelRect> caret_rect, bool is_enabled, i32 cursor_position, i32 anchor_position, Utf16String text_before_cursor, Utf16String text_after_cursor) override;

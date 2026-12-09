@@ -1484,6 +1484,16 @@ void PageClient::page_did_cancel_web_authentication_request(u64 request_id)
     client().async_did_cancel_web_authentication_request(m_id, request_id);
 }
 
+void PageClient::page_did_submit_sign_in_form(URL::URL const& url, String const& username, String const& password) // FORK: LAD-56
+{ // FORK: LAD-56
+    client().async_did_submit_sign_in_form(m_id, url, username, password); // FORK: LAD-56
+} // FORK: LAD-56
+
+void PageClient::page_did_interact_with_sign_in_field(URL::URL const& url, Gfx::IntRect field_rect) // FORK: LAD-56
+{ // FORK: LAD-56
+    client().async_did_interact_with_sign_in_field(m_id, url, field_rect); // FORK: LAD-56
+} // FORK: LAD-56
+
 void PageClient::page_did_focus_web_authentication_field(Web::HTML::CrossProcessId document_id)
 {
     client().async_did_focus_web_authentication_field(m_id, document_id);

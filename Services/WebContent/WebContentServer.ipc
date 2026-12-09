@@ -270,6 +270,9 @@ endpoint WebContentServer routed by Web::PageId page_id
     find_in_page_next_match(Web::PageId page_id) =|
     find_in_page_previous_match(Web::PageId page_id) =|
     find_in_page_end(Web::PageId page_id) =|
+    // FORK: The password manager's fill, and its check of whether a sign-in failed (LAD-56).
+    fill_sign_in_form(Web::PageId page_id, URL::URL url, String username, String password) =|
+    check_for_sign_in_form(Web::PageId page_id) =|
 
     set_content_blocking_policy(Web::PageId page_id, bool enabled, Vector<String> disabled_sites) =|
     set_content_blockers(Core::AnonymousBuffer patterns) =|

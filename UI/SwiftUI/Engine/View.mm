@@ -191,6 +191,9 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_request_color_picker = nullptr;
     view->on_request_date_picker = nullptr;
     view->on_find_in_page_result = nullptr;
+    view->on_submit_sign_in_form = nullptr;
+    view->on_interact_with_sign_in_field = nullptr;
+    view->on_check_for_sign_in_form = nullptr;
     view->on_request_context_menu = nullptr;
     view->on_request_permission = nullptr;
     view->on_request_external_url_confirmation = nullptr;
@@ -343,6 +346,18 @@ void SwiftUIView::find_in_page_previous_match()
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
         hub->async_view_find_in_page_previous_match(m_view_id);
+}
+
+void SwiftUIView::fill_sign_in_form(URL::URL const& url, String const& username, String const& password)
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_fill_sign_in_form(m_view_id, url, username, password);
+}
+
+void SwiftUIView::check_for_sign_in_form()
+{
+    if (auto* hub = SwiftUIHubConnection::the_if_connected())
+        hub->async_view_check_for_sign_in_form(m_view_id);
 }
 
 void SwiftUIView::find_in_page_end()

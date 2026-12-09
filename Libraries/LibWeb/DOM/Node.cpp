@@ -93,6 +93,7 @@
 #include <LibWeb/HTML/HTMLFieldSetElement.h>
 #include <LibWeb/HTML/HTMLFormControlsCollection.h>
 #include <LibWeb/HTML/HTMLFormElement.h>
+#include <LibWeb/HTML/SignInForms.h> // FORK: LAD-56
 #include <LibWeb/HTML/HTMLHtmlElement.h>
 #include <LibWeb/HTML/HTMLIFrameElement.h>
 #include <LibWeb/HTML/HTMLImageElement.h>
@@ -3831,7 +3832,9 @@ public:
         case RustFFI::FormStep::FireSubmitEvent: {
             auto& form = as<HTML::HTMLFormElement>(*target);
             auto submit_event = HTML::create_submit_event(HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(form)), HTML::EventNames::submit, { .bubbles = true, .cancelable = true }, other ? &as<HTML::HTMLElement>(*other) : nullptr);
-            return form.dispatch_event(*submit_event);
+            auto should_continue = form.dispatch_event(*submit_event); // FORK: LAD-56
+            HTML::form_did_fire_submit_event(form); // FORK: LAD-56
+            return should_continue; // FORK: LAD-56
         }
         case RustFFI::FormStep::FireResetEvent: {
             auto reset_event = Event::create(HTML::EventNames::reset, HighResolutionTime::current_high_resolution_time(HTML::relevant_settings_object(*target)));

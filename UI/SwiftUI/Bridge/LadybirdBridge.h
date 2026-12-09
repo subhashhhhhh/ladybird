@@ -573,6 +573,16 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 - (void)endFindInPage;
 @property (copy, nullable) void (^onFindResult)(NSInteger currentMatchIndex, NSInteger totalMatchCount);
 
+// The password manager (LAD-56), for the tab's top-level document only. onSubmitSignInForm: a sign-in form was
+// submitted, with the page's URL. onInteractWithSignInField: the user reached a sign-in field, with its rect in the
+// page's points. checkForSignInForm answers through onCheckForSignInForm whether the page shows a password field.
+// fillSignInFormForURL: fills the form the user is in, if the page is still of that URL's origin.
+@property (copy, nullable) void (^onSubmitSignInForm)(NSURL* url, NSString* username, NSString* password);
+@property (copy, nullable) void (^onInteractWithSignInField)(NSURL* url, NSRect fieldRect);
+@property (copy, nullable) void (^onCheckForSignInForm)(BOOL showsSignInForm);
+- (void)fillSignInFormForURL:(NSURL*)url username:(NSString*)username password:(NSString*)password;
+- (void)checkForSignInForm;
+
 // Full screen (LAD-39): the page asks to go full screen, or to leave it. The window answers the first with
 // setIsFullscreen: once it is, or with denyFullscreen. exitFullscreen is the user leaving it, as with the window's button.
 @property (copy, nullable) void (^onFullscreenRequest)(void);

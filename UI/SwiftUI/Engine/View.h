@@ -108,6 +108,14 @@ public:
     void find_in_page_previous_match();
     void find_in_page_end();
     Function<void(size_t current_match_index, Optional<size_t> total_match_count)> on_find_in_page_result;
+
+    // The password manager (LAD-56): the page's sign-ins, the sign-in fields the user reaches (in device pixels), and
+    // the answer to whether the page shows a sign-in form.
+    void fill_sign_in_form(URL::URL const&, String const& username, String const& password);
+    void check_for_sign_in_form();
+    Function<void(URL::URL const&, String const& username, String const& password)> on_submit_sign_in_form;
+    Function<void(URL::URL const&, Gfx::IntRect)> on_interact_with_sign_in_field;
+    Function<void(bool)> on_check_for_sign_in_form;
     // A right click in the page, or the menu key: the menu to show, at request.widget_position in device pixels.
     Function<void(WebView::ContextMenuRequest const&)> on_request_context_menu;
 

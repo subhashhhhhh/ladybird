@@ -231,6 +231,8 @@ private:
     virtual void view_find_in_page_next_match(u64 view_id) override;
     virtual void view_find_in_page_previous_match(u64 view_id) override;
     virtual void view_find_in_page_end(u64 view_id) override;
+    virtual void view_fill_sign_in_form(u64 view_id, URL::URL url, String username, String password) override; // FORK: LAD-56
+    virtual void view_check_for_sign_in_form(u64 view_id) override; // FORK: LAD-56
     virtual void view_report_website_issue(u64 view_id) override;
     virtual void view_request_accessibility_tree(u64 view_id) override;
     virtual void view_perform_accessibility_action(u64 view_id, i64 node_id, String action, Optional<double> value) override;

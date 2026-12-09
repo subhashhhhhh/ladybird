@@ -407,6 +407,8 @@ private:
     virtual void page_did_request_get_assertion(u64 request_id, Web::HTML::CrossProcessId document_id, Web::WebAuthentication::GetAssertionRequest const&) override;
     virtual void page_did_cancel_web_authentication_request(u64 request_id) override;
     virtual void page_did_focus_web_authentication_field(Web::HTML::CrossProcessId document_id) override;
+    virtual void page_did_submit_sign_in_form(URL::URL const& url, String const& username, String const& password) override; // FORK: LAD-56
+    virtual void page_did_interact_with_sign_in_field(URL::URL const& url, Gfx::IntRect field_rect) override; // FORK: LAD-56
     virtual bool page_did_request_is_user_verifying_platform_authenticator_available() override;
     virtual String page_did_request_virtual_authenticator_command_for_testing(String const& command, String const& parameters) override;
     virtual void page_did_finish_test(Utf16String const& text) override;

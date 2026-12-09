@@ -2541,6 +2541,16 @@ void ViewImplementation::redo()
     host.async_redo();
 }
 
+void ViewImplementation::fill_sign_in_form(URL::URL const& url, String const& username, String const& password) // FORK: LAD-56
+{ // FORK: LAD-56
+    page().async_fill_sign_in_form(url, username, password); // FORK: LAD-56
+} // FORK: LAD-56
+
+void ViewImplementation::check_for_sign_in_form() // FORK: LAD-56
+{ // FORK: LAD-56
+    page().async_check_for_sign_in_form(); // FORK: LAD-56
+} // FORK: LAD-56
+
 void ViewImplementation::find_in_page(Utf16String const& query, CaseSensitivity case_sensitivity)
 {
     page().async_find_in_page(query, case_sensitivity);

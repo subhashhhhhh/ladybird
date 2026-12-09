@@ -888,6 +888,24 @@ void View::did_request_context_menu(WebView::ContextMenuRequest request)
     }
 }
 
+void View::did_submit_sign_in_form(URL::URL const& url, String const& username, String const& password) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (auto* ui = ConnectionFromUI::the()) // FORK: LAD-56
+        ui->async_view_did_submit_sign_in_form(view_id(), url, username, password); // FORK: LAD-56
+} // FORK: LAD-56
+
+void View::did_interact_with_sign_in_field(URL::URL const& url, Gfx::IntRect field_rect) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (auto* ui = ConnectionFromUI::the()) // FORK: LAD-56
+        ui->async_view_did_interact_with_sign_in_field(view_id(), url, field_rect); // FORK: LAD-56
+} // FORK: LAD-56
+
+void View::did_check_for_sign_in_form(bool shows_sign_in_form) // FORK: LAD-56
+{ // FORK: LAD-56
+    if (auto* ui = ConnectionFromUI::the()) // FORK: LAD-56
+        ui->async_view_did_check_for_sign_in_form(view_id(), shows_sign_in_form); // FORK: LAD-56
+} // FORK: LAD-56
+
 void View::did_make_link_to_highlight(Optional<URL::URL> url)
 {
     if (auto* ui = ConnectionFromUI::the())

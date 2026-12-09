@@ -1131,6 +1131,8 @@ public:
     virtual void page_did_request_get_assertion([[maybe_unused]] u64 request_id, [[maybe_unused]] HTML::CrossProcessId document_id, [[maybe_unused]] WebAuthentication::GetAssertionRequest const&) { }
     virtual void page_did_cancel_web_authentication_request([[maybe_unused]] u64 request_id) { }
     virtual void page_did_focus_web_authentication_field([[maybe_unused]] HTML::CrossProcessId document_id) { }
+    virtual void page_did_submit_sign_in_form([[maybe_unused]] URL::URL const& url, [[maybe_unused]] String const& username, [[maybe_unused]] String const& password) { } // FORK: LAD-56
+    virtual void page_did_interact_with_sign_in_field([[maybe_unused]] URL::URL const& url, [[maybe_unused]] Gfx::IntRect field_rect) { } // FORK: LAD-56
     virtual bool page_did_request_is_user_verifying_platform_authenticator_available() { return false; }
     virtual String page_did_request_virtual_authenticator_command_for_testing([[maybe_unused]] String const& command, [[maybe_unused]] String const& parameters) { return "{}"_string; }
 

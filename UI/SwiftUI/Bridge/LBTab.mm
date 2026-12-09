@@ -990,6 +990,25 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         if (strong_self && strong_self.onFindResult)
             strong_self.onFindResult(static_cast<NSInteger>(current_match_index), total_match_count.has_value() ? static_cast<NSInteger>(*total_match_count) : -1);
     };
+    _view->on_submit_sign_in_form = [weak_self](URL::URL const& url, String const& username, String const& password) {
+        LBTab* strong_self = weak_self;
+        auto* ns_url = [NSURL URLWithString:WebView::string_to_ns_string(url.serialize())];
+        if (strong_self && strong_self.onSubmitSignInForm && ns_url)
+            strong_self.onSubmitSignInForm(ns_url, WebView::string_to_ns_string(username), WebView::string_to_ns_string(password));
+    };
+    _view->on_interact_with_sign_in_field = [weak_self](URL::URL const& url, Gfx::IntRect field_rect) {
+        LBTab* strong_self = weak_self;
+        auto* ns_url = [NSURL URLWithString:WebView::string_to_ns_string(url.serialize())];
+        if (!strong_self || !strong_self.onInteractWithSignInField || !ns_url || !strong_self->_view)
+            return;
+        auto scale = strong_self->_view->device_pixel_ratio();
+        strong_self.onInteractWithSignInField(ns_url, NSMakeRect(field_rect.x() / scale, field_rect.y() / scale, field_rect.width() / scale, field_rect.height() / scale));
+    };
+    _view->on_check_for_sign_in_form = [weak_self](bool shows_sign_in_form) {
+        LBTab* strong_self = weak_self;
+        if (strong_self && strong_self.onCheckForSignInForm)
+            strong_self.onCheckForSignInForm(shows_sign_in_form);
+    };
     _view->on_request_permission = [weak_self](WebView::PermissionPromptRequest const& request, Function<void(Web::Permissions::PromptOutcome)> on_outcome) {
         LBTab* strong_self = weak_self;
         if (!strong_self) {
@@ -1813,6 +1832,19 @@ static Vector<u64> layer_ids(NSArray<NSNumber*>* ids)
         ? @"x-apple.systempreferences:com.apple.preference.security?Privacy_LocationServices"
         : @"x-apple.systempreferences:com.apple.Notifications-Settings.extension";
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:url]];
+}
+
+- (void)fillSignInFormForURL:(NSURL*)url username:(NSString*)username password:(NSString*)password
+{
+    auto parsed = URL::Parser::basic_parse(WebView::ns_string_to_string(url.absoluteString));
+    if (_view && parsed.has_value())
+        _view->fill_sign_in_form(*parsed, WebView::ns_string_to_string(username), WebView::ns_string_to_string(password));
+}
+
+- (void)checkForSignInForm
+{
+    if (_view)
+        _view->check_for_sign_in_form();
 }
 
 - (void)findInPage:(NSString*)query caseSensitive:(BOOL)caseSensitive

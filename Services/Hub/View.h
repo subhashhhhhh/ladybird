@@ -71,6 +71,9 @@ private:
     virtual Gfx::IntPoint to_widget_position(Gfx::IntPoint content_position) const override { return content_position; }
     virtual void did_request_context_menu(WebView::ContextMenuRequest) override;
     virtual void did_make_link_to_highlight(Optional<URL::URL>) override;
+    virtual void did_submit_sign_in_form(URL::URL const&, String const&, String const&) override; // FORK: LAD-56
+    virtual void did_interact_with_sign_in_field(URL::URL const&, Gfx::IntRect) override; // FORK: LAD-56
+    virtual void did_check_for_sign_in_form(bool) override; // FORK: LAD-56
     virtual void did_change_session_history(WebView::SessionHistorySnapshot const&, URL::URL const&) override;
     virtual void did_visit_page(URL::URL const&, Optional<String> const& title, WebView::HistoryVisitTransition) override;
     virtual void did_change_visited_page_title(URL::URL const&, String const&) override;
