@@ -211,9 +211,13 @@ enum AppearanceChoice: String, CaseIterable {
         AppearanceChoice(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .auto
     }
 
+    // NB: The launch applies the choice it finds without saving it: one given as an argument (-SpinneAppearance dark) is
+    //     for that launch, and saved it would be every later launch's.
     @MainActor
-    func apply() {
-        UserDefaults.standard.set(rawValue, forKey: Self.key)
+    func apply(saving: Bool = true) {
+        if saving {
+            UserDefaults.standard.set(rawValue, forKey: Self.key)
+        }
         AppearanceState.shared.choice = self
         // NB: Every window follows the app's appearance, and SwiftUI's colour scheme follows the window's. A window with an
         //     appearance of its own would keep it, so none is left with one.

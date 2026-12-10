@@ -34,8 +34,17 @@ enum LaunchPreview {
     private static var didShow = false
 
     static func showOnce(in window: WindowModel) {
-        guard !didShow, let names = UserDefaults.standard.string(forKey: "SpinneShow") else { return }
+        guard !didShow else { return }
         didShow = true
+        // -SpinneSwitch dark,light,auto: each choice of appearance in turn, as the picker's buttons make it, the first six
+        // seconds after the first window shows and then four seconds apart.
+        if let choices = UserDefaults.standard.string(forKey: "SpinneSwitch") {
+            for (index, name) in choices.split(separator: ",").enumerated() {
+                guard let choice = AppearanceChoice(rawValue: String(name)) else { continue }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 6 + 4 * Double(index)) { choice.apply() }
+            }
+        }
+        guard let names = UserDefaults.standard.string(forKey: "SpinneShow") else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             for name in names.split(separator: ",").map(String.init) {
                 switch name {
@@ -380,12 +389,6 @@ struct HistoryWindowView: View {
             LibrarySidebar {
                 LibraryListRow(symbol: "clock.arrow.circlepath", title: "All History", isSelected: true) {}
                     .accessibilityIdentifier("history-all")
-                Text("Each Space’s history will show here once Spinne records where you browsed.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Spinne.ink3)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
-                    .padding(.top, 14)
             }
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top) {

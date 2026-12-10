@@ -51,7 +51,7 @@ struct LadybirdApp: App {
         BrowserController.shared.install()
         // Light, dark or the system's, as the theme picker's buttons last set it (LAD-63).
         if AppearanceChoice.current != .auto {
-            AppearanceChoice.current.apply()
+            AppearanceChoice.current.apply(saving: false)
         }
         LBSession.start()
     }

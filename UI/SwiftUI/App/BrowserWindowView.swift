@@ -329,14 +329,12 @@ private struct PageCard: View {
 
     var body: some View {
         ZStack {
-            if tab == nil {
-                Text("Press ⌘T to open a new tab")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Spinne.ink3)
-                    .accessibilityIdentifier("no-tab-hint")
-            }
             PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius, onMouseDown: onMouseDown)
                 .opacity(tab == nil ? 0 : 1)
+                .allowsHitTesting(tab != nil)
+            if tab == nil {
+                EmptyPage(window: window)
+            }
             // What the page asks of the user shows over it, and only while its tab is shown.
             if let tab, tab.showsCrashScreen {
                 CrashScreen(tab: tab)
@@ -431,6 +429,54 @@ private struct PageCard: View {
     }
 }
 
+// What the page's place shows while the window has no tab: a web, faint, and where to start.
+private struct EmptyPage: View {
+    let window: WindowModel
+
+    var body: some View {
+        ZStack {
+            WebDrawing(spokes: 12, nodes: false)
+                .frame(width: 560, height: 560)
+                .opacity(0.16)
+                .accessibilityHidden(true)
+            VStack(spacing: 14) {
+                Button { window.composeNewTab() } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 14, weight: .medium))
+                        Text("Search or enter address")
+                        Spacer(minLength: 12)
+                        ForEach(["⌘", "T"], id: \.self) { key in
+                            Text(verbatim: key)
+                                .font(.system(size: 11, weight: .medium))
+                                .frame(width: 20, height: 20)
+                                .background(Spinne.paper2, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Spinne.rule))
+                        }
+                    }
+                    .font(.system(size: 15))
+                    .foregroundStyle(Spinne.ink3)
+                    .padding(.horizontal, 16)
+                    .frame(width: 420, height: 46)
+                    .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Spinne.rule))
+                    .shadow(color: .black.opacity(0.07), radius: 10, y: 4)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Search or enter address")
+                .accessibilityIdentifier("empty-page-search")
+                Text("Press ⌘T to open a new tab")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Spinne.ink3)
+                    .accessibilityIdentifier("no-tab-hint")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
+    }
+}
+
 // Why a form wasn't sent ("Please fill out this field."), by the field to fix, as the system's tooltip shows it in the
 // Qt frontend.
 private struct ValidationBubble: View {
@@ -482,16 +528,17 @@ private struct LinkStatus: View {
 
     var body: some View {
         GeometryReader { proxy in
+            // NB: On a ground of its own, not a material: over a page's text, the material left the address unreadable.
             Text(link)
-                .font(.system(size: 11))
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11.5))
+                .foregroundStyle(Spinne.ink2)
                 .lineLimit(1)
                 .truncationMode(.middle)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(.primary.opacity(0.08)))
-                .shadow(color: .black.opacity(0.12), radius: 3, y: 1)
+                .padding(.horizontal, 9)
+                .padding(.vertical, 5)
+                .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(Spinne.rule))
+                .shadow(color: .black.opacity(0.14), radius: 4, y: 1)
                 .frame(maxWidth: proxy.size.width * 0.6, alignment: .leading)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
         }

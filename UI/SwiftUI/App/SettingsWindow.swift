@@ -239,6 +239,8 @@ private struct SettingsSwitch: View {
 private struct Segments<Value: Hashable>: View {
     let options: [(Value, String)]
     @Binding var selection: Value
+    // An id for each segment, for what drives the app: "settings-appearance" gives "settings-appearance-light".
+    var segmentID: ((Value) -> String)?
 
     var body: some View {
         HStack(spacing: 2) {
@@ -257,10 +259,28 @@ private struct Segments<Value: Hashable>: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(option.1)
                 .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier(segmentID?(option.0) ?? "")
             }
         }
         .padding(3)
         .background(Spinne.tint, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+    }
+}
+
+// A pop-up as the design has it: the choice in ink on a white control with a rule, not the system's grey one.
+private struct PopupFace: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .buttonStyle(.borderless)
+            .tint(Spinne.ink)
+            .fixedSize()
+            .padding(.leading, 10)
+            .padding(.trailing, 6)
+            .frame(height: 30)
+            .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Spinne.rule))
     }
 }
 
@@ -362,8 +382,7 @@ private struct SettingsPaneView: View {
                         Text("The windows from last time").tag(true)
                         Text("A new window").tag(false)
                     }
-                    .labelsHidden()
-                    .fixedSize()
+                    .modifier(PopupFace())
                     .onChange(of: restores) { _, value in LBSettings.restoresPreviousSession = value }
                     .accessibilityIdentifier("settings-restore-session")
                 }
@@ -389,7 +408,8 @@ private struct SettingsPaneView: View {
                 SettingsRow(title: "Appearance") {
                     // NB: Read from the one place that knows, so the theme picker's buttons and these agree.
                     Segments(options: [(AppearanceChoice.auto, "With my Mac"), (.light, "Light"), (.dark, "Dark")],
-                        selection: Binding(get: { AppearanceState.shared.choice }, set: { $0.apply() }))
+                        selection: Binding(get: { AppearanceState.shared.choice }, set: { $0.apply() }),
+                        segmentID: { "settings-appearance-\($0.rawValue)" })
                         .accessibilityIdentifier("settings-appearance")
                 }
                 SettingsRow(title: "Sidebar") {
@@ -419,8 +439,7 @@ private struct SettingsPaneView: View {
                             Text("\(Int((value * 100).rounded()))%").tag(value)
                         }
                     }
-                    .labelsHidden()
-                    .fixedSize()
+                    .modifier(PopupFace())
                     .onChange(of: zoom) { _, value in LBSettings.defaultZoom = value }
                     .accessibilityIdentifier("settings-zoom")
                 }
@@ -466,8 +485,7 @@ private struct SettingsPaneView: View {
                         Text("4 hours").tag(240)
                         Text("Never").tag(0)
                     }
-                    .labelsHidden()
-                    .fixedSize()
+                    .modifier(PopupFace())
                     .onChange(of: discardMinutes) { _, value in LBSettings.discardHiddenTabsAfterMinutes = value }
                     .accessibilityIdentifier("settings-tab-sleep")
                 }
@@ -603,8 +621,7 @@ private struct SettingsPaneView: View {
                         Text("Block sound").tag(1)
                         Text("Block sound and video").tag(2)
                     }
-                    .labelsHidden()
-                    .fixedSize()
+                    .modifier(PopupFace())
                     .onChange(of: autoplay) { _, value in LBSettings.autoplayPolicy = value }
                     .accessibilityIdentifier("settings-autoplay")
                 }
