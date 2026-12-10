@@ -43,3 +43,7 @@ Services/Hub/View.cpp	6afceef053: FORK: (LAD-26) containers: a session per separ
 Libraries/LibWeb/HTML/SignInForms.cpp	6bea13d8a5: new fork file (LAD-56): spots sign-in forms, holds a submission until the result is known, fills on the UI's choice
 Libraries/LibWeb/HTML/SignInForms.h	6bea13d8a5: new fork file (LAD-56): the sign-in form watcher's interface
 Libraries/LibWeb/Bindings/Rust/src/pointer_lock/mod.rs	61226f8eee: FORK: log why a granted pointer lock is refused (diagnostic; drop once fixed)
+Base/res/ladybird/ladybird.css	f657d51f88: FORK: (LAD-71) Spinne's palette for its own pages, appended in light mode over upstream's
+Base/res/ladybird/about-pages/bookmarks.html	f657d51f88: FORK: (LAD-71) Spinne's design for Bookmarks, an appended <style>
+Base/res/ladybird/about-pages/history.html	f657d51f88: FORK: (LAD-71) Spinne's design for History, an appended <style>
+Base/res/ladybird/about-pages/settings.html	f657d51f88: FORK: (LAD-72) Spinne's design for Settings, an appended <style>
