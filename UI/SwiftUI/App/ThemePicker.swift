@@ -5,6 +5,7 @@
  */
 
 import AppKit
+import LadybirdBridge
 import SwiftUI
 
 // The theme picker of a Space (LAD-63), in the spirit of Zen's: a round canvas where a dot's direction is the hue and
@@ -210,13 +211,26 @@ enum AppearanceChoice: String, CaseIterable {
         AppearanceChoice(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .auto
     }
 
+    // The colour scheme Spinne's windows take: the chosen one, or the system's (nil).
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .auto: nil
+        case .light: .light
+        case .dark: .dark
+        }
+    }
+
+    @MainActor
     func apply() {
         UserDefaults.standard.set(rawValue, forKey: Self.key)
+        AppearanceState.shared.choice = self
         switch self {
         case .auto: NSApplication.shared.appearance = nil
         case .light: NSApplication.shared.appearance = NSAppearance(named: .aqua)
         case .dark: NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
         }
+        // NB: The pages follow the app's appearance, not the system's, so they're told of it as they are of the system's.
+        LBHub.appAppearanceDidChange()
     }
 
     var symbol: String {
@@ -234,6 +248,14 @@ enum AppearanceChoice: String, CaseIterable {
         case .dark: "Dark"
         }
     }
+}
+
+// Spinne's choice of appearance, which its windows' colour scheme follows (LAD-69).
+@MainActor
+@Observable
+final class AppearanceState {
+    static let shared = AppearanceState()
+    var choice = AppearanceChoice.current
 }
 
 private func tick() {

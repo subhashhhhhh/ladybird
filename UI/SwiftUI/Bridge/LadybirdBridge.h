@@ -408,6 +408,8 @@ typedef NS_ENUM(NSInteger, LBTaskRowKind) {
 @property (class, readonly, copy) NSArray<NSString*>* unhandledMessageNames;
 // Opens the tabs the engine asks for. Without one, they close at once.
 @property (class, weak, nullable) id<LBTabOpener> tabOpener;
+// Spinne's own Light or Dark was chosen: the pages and the Hub take the app's appearance (LAD-69).
++ (void)appAppearanceDidChange;
 + (LBDownloadsSummary*)downloadsSummaryForPrivate:(BOOL)isPrivate;
 // The session's downloads, the newest first, and what can be done with one (LAD-70).
 + (NSArray<LBDownloadItem*>*)downloadsForPrivate:(BOOL)isPrivate;

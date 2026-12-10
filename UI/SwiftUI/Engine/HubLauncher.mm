@@ -115,7 +115,7 @@ Hub::UIInfo current_ui_info()
     Hub::UIInfo info;
 
     // NB: On macOS, WebContent resolves system-ui with CoreText, so neither font family is sent, as in the Qt frontend.
-    auto* appearance = [[NSApplication sharedApplication] effectiveAppearance];
+    auto* appearance = NSApp.appearance ?: NSApp.effectiveAppearance;
     auto is_dark = [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
     info.interface_color_scheme = is_dark ? Web::CSS::PreferredColorScheme::Dark : Web::CSS::PreferredColorScheme::Light;
 
@@ -158,6 +158,20 @@ Hub::UIInfo current_ui_info()
     return info;
 }
 
+// The app's appearance, as the system's or as Spinne's own choice of Light or Dark sets it (LAD-69), goes to every page
+// and the Hub: internal pages' prefers-color-scheme, and websites' when they follow the system. NB: The app's effective
+// appearance changes a turn after it is set.
+void app_appearance_did_change()
+{
+    dispatch_async(dispatch_get_main_queue(), ^{
+        auto* appearance = NSApp.appearance ?: NSApp.effectiveAppearance;
+        auto is_dark = [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
+        SwiftUIView::update_appearance_of_all_views(is_dark);
+        if (auto* hub = SwiftUIHubConnection::the_if_connected())
+            hub->async_ui_info_changed(current_ui_info());
+    });
+}
+
 // The scrollbars follow System Settings while the browser runs, as in the Qt frontend.
 static void observe_ui_info_changes()
 {
@@ -173,14 +187,7 @@ static void observe_ui_info_changes()
 
     // Light or dark, the highlight color, and the accessibility display options: the pages and the Hub follow them
     // (LAD-41). NB: The app's effective appearance changes a turn after the system says so.
-    static constexpr auto appearance_changed = [] {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            auto* appearance = NSApp.effectiveAppearance;
-            auto is_dark = [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
-            SwiftUIView::update_appearance_of_all_views(is_dark);
-            send();
-        });
-    };
+    static constexpr auto appearance_changed = [] { app_appearance_did_change(); };
     [NSDistributedNotificationCenter.defaultCenter addObserverForName:@"AppleInterfaceThemeChangedNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) { appearance_changed(); }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSSystemColorsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) { appearance_changed(); }];
     [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification*) { send(); }];

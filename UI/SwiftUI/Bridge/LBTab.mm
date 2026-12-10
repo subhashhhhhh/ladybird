@@ -115,7 +115,7 @@ static LBWindowPlacement* placement_from_hints(Web::HTML::WebViewHints const& hi
 
 static bool websites_prefer_dark()
 {
-    auto* appearance = NSApplication.sharedApplication.effectiveAppearance;
+    auto* appearance = NSApp.appearance ?: NSApp.effectiveAppearance;
     return [[appearance bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]] isEqualToString:NSAppearanceNameDarkAqua];
 }
 

@@ -35,5 +35,7 @@ ErrorOr<HubLaunch> launch_hub(Vector<ByteString> const& browser_arguments);
 
 // What only the UI can tell the Hub, from what this app supports today and the system's settings.
 Hub::UIInfo current_ui_info();
+// Tells every page and the Hub the app's appearance, after the system's changed or Spinne's own choice did.
+void app_appearance_did_change();
 
 }

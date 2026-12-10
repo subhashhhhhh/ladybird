@@ -109,7 +109,8 @@ struct SpaceTheme: Codable, Equatable, Identifiable {
         let maximumLuminance = 0.183
         return stops.map { stop in
             var color = stop.mixed(with: neutral, by: 1 - min(max(intensity, 0), 1))
-            color = dark ? color.scaled(by: 0.85) : color.mixed(with: ThemeColor(1, 1, 1), by: 0.12)
+            // NB: In light, the Space's colour is a lighter value of itself, as in the design (LAD-69).
+            color = dark ? color.scaled(by: 0.85) : color.mixed(with: ThemeColor(1, 1, 1), by: 0.24)
             // Darkening scales the luminance by about the square of the factor's gamma; a few steps get it under.
             var steps = 0
             while color.luminance > maximumLuminance, steps < 20 {

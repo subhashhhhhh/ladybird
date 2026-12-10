@@ -467,6 +467,11 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
     return [NSURL URLWithString:to_ns_string(url.serialize().to_byte_string())] ?: [NSURL URLWithString:@"about:newtab"];
 }
 
++ (void)appAppearanceDidChange
+{
+    Ladybird::app_appearance_did_change();
+}
+
 + (NSArray<LBDownloadItem*>*)downloadsForPrivate:(BOOL)isPrivate
 {
     auto downloads = Ladybird::SwiftUIDownloads::the().downloads_of_session(isPrivate ? WebView::IsPrivate::Yes : WebView::IsPrivate::No);
