@@ -60,6 +60,7 @@ struct CommandBar: View {
     private static let maximumRows = 8
     private static let maximumTabRows = 2
     private static let maximumCommandRows = 4
+    private static let maximumPageRows = 4
     private static let maximumRecentTabs = 5
     private static let maximumFrequentSites = 3
     private static let draftLifetime: TimeInterval = 45
@@ -160,7 +161,10 @@ struct CommandBar: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: Self.rowSpacing) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
-                                if index == 0 || rows[index - 1].section(isEmptyQuery: query.isEmpty) != row.section(isEmptyQuery: query.isEmpty) {
+                                // NB: Only over the lists the bar offers by itself. What answers typed text is one list,
+                                //     best first, as in Zen and Arc: headings between its rows came back over and over
+                                //     as pages and searches took turns.
+                                if query.isEmpty || isInActions, index == 0 || rows[index - 1].section(isEmptyQuery: query.isEmpty) != row.section(isEmptyQuery: query.isEmpty) {
                                     Text(verbatim: row.section(isEmptyQuery: query.isEmpty))
                                         .font(.system(size: 12, weight: .semibold))
                                         .foregroundStyle(colorScheme == .dark ? AnyShapeStyle(.secondary) : AnyShapeStyle(Spinne.ink3))
@@ -572,8 +576,30 @@ struct CommandBar: View {
         }
         rows += commands.prefix(Self.maximumCommandRows).map { BarRow(command: $0.0) }
         rows += tabs.map(\.0)
-        rows += omnibox
+        // The pages from the history and bookmarks together, before the searches the search engine suggests, rather
+        // than taking turns with them. A few, so that some searches always show.
+        let pages = omnibox.filter { $0.suggestion?.kind != .search }
+        let searches = omnibox.filter { $0.suggestion?.kind == .search }
+        rows += pages.prefix(Self.maximumPageRows)
+        rows += searches
+        rows += pages.dropFirst(Self.maximumPageRows)
         return Array(rows.prefix(Self.maximumRows - chooseEngine.count)) + chooseEngine
+    }
+
+    // An address as a row's second line shows it: without the scheme, "www." and a lone trailing slash.
+    static func addressForDisplay(_ text: String) -> String {
+        var shown = text
+        for prefix in ["https://", "http://"] where shown.lowercased().hasPrefix(prefix) {
+            shown = String(shown.dropFirst(prefix.count))
+            if shown.lowercased().hasPrefix("www.") {
+                shown = String(shown.dropFirst(4))
+            }
+            if shown.hasSuffix("/"), shown.dropLast().firstIndex(of: "/") == nil {
+                shown = String(shown.dropLast())
+            }
+            return shown
+        }
+        return text
     }
 
     // Every command that can be done now, after Tab on the empty field: those that match what is typed then, best first.
@@ -910,7 +936,9 @@ struct CommandBar: View {
         case .suggestion(_, let suggestion):
             BarRowView(icon: rowIcon(row),
                 title: suggestion.title ?? suggestion.text,
-                detail: suggestion.title == nil ? nil : (suggestion.subtitle ?? suggestion.text),
+                // NB: A bookmark shows its address, as a page from the history does, not the folders it is filed in:
+                //     the address is often what the typed words matched.
+                detail: suggestion.title == nil ? nil : Self.addressForDisplay(suggestion.kind == .bookmark ? suggestion.text : (suggestion.subtitle ?? suggestion.text)),
                 hint: suggestion.kind == .search ? LBCommandBarData.searchEngineName() : nil, keys: [], kind: row.kindName,
                 isSelected: isSelected, selectionColor: selectionColor, isDark: colorScheme == .dark, action: action)
         case .siteSearch(let site):
