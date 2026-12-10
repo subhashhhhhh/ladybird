@@ -28,113 +28,156 @@ struct CreateSpaceForm: View {
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canCreate: Bool { !trimmedName.isEmpty && window.isSpaceNameAvailable(trimmedName, for: window.creatingSpaceID) }
 
+    // The icons offered at once, as in the design (LAD-68); the picker has the rest.
+    private static let quickSymbols = ["briefcase.fill", "book.fill", "house.fill", "leaf.fill", "music.note", "gamecontroller.fill", "cup.and.saucer.fill"]
+    // The colours offered at once: flat, one each.
+    private static let quickColors: [ThemeColor] = [ThemeColor(0x2E / 255.0, 0x43 / 255.0, 0xA3 / 255.0), ThemeColor(0x1D / 255.0, 0x5B / 255.0, 0x73 / 255.0),
+        ThemeColor(0x1E / 255.0, 0x66 / 255.0, 0x52 / 255.0), ThemeColor(0x7A / 255.0, 0x5A / 255.0, 0x12 / 255.0),
+        ThemeColor(0x96 / 255.0, 0x30 / 255.0, 0x49 / 255.0), ThemeColor(0x5B / 255.0, 0x2F / 255.0, 0x8F / 255.0)]
+
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.8))
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            VStack(spacing: 6) {
-                Text("Create a Space")
-                    .font(.system(size: 17, weight: .semibold))
-                Text("Spaces keep your tabs apart, each with its own look.")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.55))
-                    .multilineTextAlignment(.center)
+        VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("New Space")
+                    .font(.system(size: 19, weight: .bold))
+                    .foregroundStyle(.white)
+                Text("Tabs, a colour and, if you like, its own sign-ins.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.78))
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .foregroundStyle(.white)
-            .padding(.top, 36)
-            .padding(.bottom, 26)
             .entrance(isLeaving: isLeaving, order: 0)
 
-            VStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 6) {
+                label("Name")
                 HStack(spacing: 8) {
-                    Button { showsIconPicker.toggle() } label: {
-                        SpaceIconView(icon: icon, fallback: trimmedName.isEmpty ? nil : String(trimmedName.prefix(1)).uppercased(), size: 16)
-                            .frame(width: 26, height: 26)
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.white.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: icon.isEmpty ? [3, 2] : [])))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.borderless)
-                    .help("Choose an Icon")
-                    .accessibilityLabel("Icon")
-                    .accessibilityIdentifier("create-space-icon-button")
-                    .popover(isPresented: $showsIconPicker, arrowEdge: .bottom) {
-                        IconPicker(icon: $icon) { showsIconPicker = false }
-                    }
-                    TextField("Space Name", text: $name)
+                    SpaceIconView(icon: icon, fallback: trimmedName.isEmpty ? nil : String(trimmedName.prefix(1)).uppercased(), size: 13)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(width: 16)
+                        .accessibilityHidden(true)
+                    TextField("Name", text: $name)
                         .textFieldStyle(.plain)
+                        .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.white)
                         .focused($nameIsFocused)
                         .onSubmit(create)
                         .accessibilityIdentifier("create-space-name-field")
                 }
-                .padding(.vertical, 7)
-                .padding(.horizontal, 8)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .entrance(isLeaving: isLeaving, order: 1)
-
-                HStack {
-                    Text("Sign-ins")
-                        .foregroundStyle(.white.opacity(0.85))
-                        .help("Whether this Space shares sign-ins with the others, or keeps its own")
-                    Spacer()
-                    Menu {
-                        Button("Shared with Other Spaces") { keepsSitesApart = false }
-                        Button("Kept Separate") { keepsSitesApart = true }
-                    } label: {
-                        HStack(spacing: 4) {
-                            if keepsSitesApart {
-                                SeparateSitesMark(size: 11)
-                            }
-                            Text(keepsSitesApart ? "Separate" : "Shared")
-                        }
-                    }
-                    .menuStyle(.borderlessButton)
-                    .fixedSize()
-                    .padding(.vertical, 4)
-                    .padding(.horizontal, 8)
-                    .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 6))
-                    .accessibilityIdentifier("create-space-sign-ins")
-                }
-                .font(.system(size: 13))
-                .padding(.vertical, 4)
-                .padding(.leading, 8)
-                .padding(.trailing, 4)
-                .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                .entrance(isLeaving: isLeaving, order: 2)
-
-                Button { showsThemePicker.toggle() } label: {
-                    HStack(spacing: 8) {
-                        ThemeBackground(theme: theme)
-                            .clipShape(Circle())
-                            .overlay(Circle().strokeBorder(.white.opacity(0.5), lineWidth: 1))
-                            .frame(width: 16, height: 16)
-                        Text("Theme…")
-                    }
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.9))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .accessibilityIdentifier("create-space-theme-button")
-                .popover(isPresented: $showsThemePicker, arrowEdge: .trailing) {
-                    ThemePicker(theme: $theme)
-                }
-                .entrance(isLeaving: isLeaving, order: 3)
+                .padding(.horizontal, 12)
+                .frame(height: 38)
+                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
+            .entrance(isLeaving: isLeaving, order: 1)
 
-            Spacer(minLength: 20)
+            VStack(alignment: .leading, spacing: 6) {
+                label("Icon")
+                LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 6), count: 5), alignment: .leading, spacing: 6) {
+                    ForEach(Self.quickSymbols, id: \.self) { symbol in
+                        let value = Space.symbolPrefix + symbol
+                        let isOn = icon == value
+                        Button { icon = isOn ? "" : value } label: {
+                            Image(systemName: symbol)
+                                .font(.system(size: 14))
+                                .foregroundStyle(isOn ? AnyShapeStyle(Spinne.ink) : AnyShapeStyle(.white.opacity(0.85)))
+                                .frame(width: 34, height: 34)
+                                .background(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.12)), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel(symbol.replacingOccurrences(of: ".fill", with: "").replacingOccurrences(of: ".", with: " "))
+                        .accessibilityAddTraits(isOn ? .isSelected : [])
+                        .accessibilityIdentifier("create-space-icon-choice")
+                    }
+                    Button { showsIconPicker.toggle() } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 34, height: 34)
+                            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.white.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help("More icons and emojis")
+                    .accessibilityLabel("Icon")
+                    .accessibilityIdentifier("create-space-icon-button")
+                    .popover(isPresented: $showsIconPicker, arrowEdge: .trailing) {
+                        IconPicker(icon: $icon) { showsIconPicker = false }
+                    }
+                }
+            }
+            .entrance(isLeaving: isLeaving, order: 2)
+
+            VStack(alignment: .leading, spacing: 6) {
+                label("Colour")
+                HStack(spacing: 7) {
+                    ForEach(Array(Self.quickColors.enumerated()), id: \.offset) { _, color in
+                        let isOn = theme.colors == [color]
+                        Button { theme = SpaceTheme(name: SpaceTheme.custom, colors: [color]) } label: {
+                            Circle()
+                                .fill(color.color)
+                                .overlay(Circle().strokeBorder(.white.opacity(isOn ? 1 : 0.45), lineWidth: isOn ? 2.5 : 1))
+                                .frame(width: 24, height: 24)
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Colour")
+                        .accessibilityAddTraits(isOn ? .isSelected : [])
+                        .accessibilityIdentifier("create-space-colour")
+                    }
+                    Button { showsThemePicker.toggle() } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 24, height: 24)
+                            .overlay(Circle().strokeBorder(.white.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.borderless)
+                    .help("More colours")
+                    .accessibilityLabel("Theme")
+                    .accessibilityIdentifier("create-space-theme-button")
+                    .popover(isPresented: $showsThemePicker, arrowEdge: .trailing) {
+                        ThemePicker(theme: $theme)
+                    }
+                }
+            }
+            .entrance(isLeaving: isLeaving, order: 3)
+
+            VStack(alignment: .leading, spacing: 6) {
+                label("Sign-ins")
+                HStack(spacing: 0) {
+                    signInChoice("Shared", separate: false)
+                    signInChoice("Separate", separate: true)
+                }
+                .padding(3)
+                .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Sign-ins")
+                .accessibilityValue(keepsSitesApart ? "Separate" : "Shared")
+                .accessibilityIdentifier("create-space-sign-ins")
+                Text(keepsSitesApart
+                    ? "\(trimmedName.isEmpty ? "This Space" : trimmedName) keeps its own cookies: sites here won't see you signed in from your other Spaces."
+                    : "Sites here see you signed in, as in your other Spaces.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.75))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .entrance(isLeaving: isLeaving, order: 4)
 
             VStack(spacing: 8) {
                 Button(action: create) {
                     Text("Create Space")
-                        .font(.system(size: 13, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(Spinne.ink.opacity(canCreate ? 1 : 0.45))
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(theme.color.opacity(canCreate ? 1 : 0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.white.opacity(0.12)))
-                        .foregroundStyle(.white.opacity(canCreate ? 1 : 0.5))
+                        .frame(height: 38)
+                        .background(.white.opacity(canCreate ? 1 : 0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
@@ -144,19 +187,21 @@ struct CreateSpaceForm: View {
                 Button(action: cancel) {
                     Text("Cancel")
                         .font(.system(size: 13))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
-                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .foregroundStyle(.white.opacity(0.85))
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 30)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
                 .accessibilityIdentifier("create-space-cancel-button")
             }
-            .padding(.bottom, 10)
-            .entrance(isLeaving: isLeaving, order: 4)
+            .padding(.top, 2)
+            .entrance(isLeaving: isLeaving, order: 5)
+            Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .padding(.top, 14)
+        .padding(.horizontal, 8)
         .onExitCommand(perform: cancel)
         .onChange(of: theme) { _, changed in window.previewTheme = changed }
         .onAppear {
@@ -171,6 +216,24 @@ struct CreateSpaceForm: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Create a Space")
         .accessibilityIdentifier("create-space-form")
+    }
+
+    private func signInChoice(_ title: String, separate: Bool) -> some View {
+        let isOn = keepsSitesApart == separate
+        return Button { keepsSitesApart = separate } label: {
+            HStack(spacing: 6) {
+                if separate { Image(systemName: "person.2.fill").font(.system(size: 11)) }
+                Text(title).font(.system(size: 13, weight: isOn ? .semibold : .regular))
+            }
+            .foregroundStyle(isOn ? AnyShapeStyle(Spinne.ink) : AnyShapeStyle(.white.opacity(0.85)))
+            .frame(maxWidth: .infinity)
+            .frame(height: 30)
+            .background(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(isOn ? .isSelected : [])
     }
 
     private func create() {

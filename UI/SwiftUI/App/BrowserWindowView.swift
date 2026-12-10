@@ -922,9 +922,16 @@ private struct SidebarView: View {
         .accessibilityHidden(isCreatingSpace)
         .overlay {
             if isCreatingSpace {
-                CreateSpaceForm(window: window)
-                    .id(window.creatingSpaceID)
-                    .transition(.opacity)
+                // Only the form, below the window's buttons, with the Space thread at the foot, where the new Space is the
+                // white bead (LAD-68): the pins, the address field and the tabs belong to Spaces that exist.
+                VStack(spacing: 10) {
+                    CreateSpaceForm(window: window)
+                        .id(window.creatingSpaceID)
+                    SpaceSwitcher(window: window)
+                }
+                .padding(.top, 38)
+                .padding(.horizontal, 10)
+                .transition(.opacity)
             }
         }
         .animation(.spring(duration: 0.25, bounce: 0), value: isCreatingSpace)
