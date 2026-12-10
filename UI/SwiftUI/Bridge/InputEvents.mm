@@ -535,8 +535,11 @@ bool is_browser_reserved_key_equivalent(NSEvent* event)
         return true;
     if (modifiers == (NSEventModifierFlagControl | NSEventModifierFlagShift) && character == 'n')
         return true;
+    // Clear Browsing Data: ⇧⌘⌫, as in Chrome and Firefox, wherever the keyboard is.
+    // NB: AppKit binds it to deleting to the line's start, as ⌘⌫, so the page would take it as that edit and report it
+    //     handled, with a text field or without one, and the menu would never hear of it.
     if (modifiers == (NSEventModifierFlagCommand | NSEventModifierFlagShift))
-        return character == 'n' || character == 't';
+        return character == 'n' || character == 't' || character == NSDeleteCharacter;
     if (modifiers != NSEventModifierFlagCommand)
         return false;
     // New and closed windows and tabs, the address field, reload, quit, hide, minimize, and switching windows.
