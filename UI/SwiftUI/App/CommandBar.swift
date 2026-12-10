@@ -63,10 +63,10 @@ struct CommandBar: View {
     private static let maximumRecentTabs = 5
     private static let maximumFrequentSites = 3
     private static let draftLifetime: TimeInterval = 45
-    private static let rowHeight: CGFloat = 36
-    private static let rowSpacing: CGFloat = 4
+    private static let rowHeight: CGFloat = 44
+    private static let rowSpacing: CGFloat = 2
     // Concentric corners: the box's, and the rows' inside the list's inset.
-    private static let cornerRadius: CGFloat = 20
+    private static let cornerRadius: CGFloat = 16
     private static let listInset: CGFloat = 8
 
     private var opensForNewTab: Bool { window.commandBarTarget == .newTab }
@@ -135,17 +135,41 @@ struct CommandBar: View {
                             suggestions.textEdited(newText, cursorAtEnd: cursorIsAtEnd)
                         }
                     }
+                // The Space the bar opens things in, as a tag at the field's end (LAD-67).
+                if !window.isPrivate {
+                    Text(verbatim: window.activeSpace.name)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(colorScheme == .dark ? AnyShapeStyle(.secondary) : AnyShapeStyle(Spinne.ink2))
+                        .padding(.horizontal, 8)
+                        .frame(height: 22)
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(colorScheme == .dark ? Color.white.opacity(0.15) : Spinne.rule))
+                        .accessibilityLabel(Text(verbatim: "Space: \(window.activeSpace.name)"))
+                        .accessibilityIdentifier("command-bar-space-tag")
+                }
             }
             .padding(.horizontal, 18)
             .frame(height: 56)
             .contentShape(Rectangle())
             .onTapGesture { fieldIsFocused = true }
+            .overlay(alignment: .bottom) {
+                Rectangle().fill(colorScheme == .dark ? Color.white.opacity(0.08) : Spinne.rule).frame(height: 1).accessibilityHidden(true)
+            }
 
             if !rows.isEmpty {
                 ScrollViewReader { scroller in
                     ScrollView {
                         VStack(alignment: .leading, spacing: Self.rowSpacing) {
                             ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                if index == 0 || rows[index - 1].section(isEmptyQuery: query.isEmpty) != row.section(isEmptyQuery: query.isEmpty) {
+                                    Text(verbatim: row.section(isEmptyQuery: query.isEmpty))
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(colorScheme == .dark ? AnyShapeStyle(.secondary) : AnyShapeStyle(Spinne.ink3))
+                                        .padding(.horizontal, 6)
+                                        .padding(.top, index == 0 ? 6 : 8)
+                                        .padding(.bottom, 2)
+                                        .accessibilityAddTraits(.isHeader)
+                                        .accessibilityIdentifier("command-bar-section")
+                                }
                                 rowView(row, isSelected: selected == index, isHovered: hoveredRowID == row.id) { perform(rows[index]) }
                                     .id(row.id)
                                     .onContinuousHover { phase in
@@ -165,7 +189,7 @@ struct CommandBar: View {
                         .padding(.top, 2)
                         .padding(.bottom, Self.listInset)
                     }
-                    .frame(maxHeight: CGFloat(Self.maximumRows) * (Self.rowHeight + Self.rowSpacing) + Self.listInset)
+                    .frame(maxHeight: CGFloat(Self.maximumRows) * (Self.rowHeight + Self.rowSpacing) + 4 * 30 + Self.listInset)
                     .fixedSize(horizontal: false, vertical: !isInActions)
                     .onChange(of: selected) { _, index in
                         if let index, index < rows.count {
@@ -182,28 +206,21 @@ struct CommandBar: View {
 
             // The foot: its own band, a little darker, with where Return goes on a pill at the right, as Ardia's Go pill.
             if let destination = goDestination(rows: rows, selected: selected) {
-                HStack(spacing: 0) {
+                HStack(spacing: 18) {
+                    FootHint(key: "↩", label: destination, isDark: colorScheme == .dark)
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel(Text(verbatim: "Return: \(destination)"))
+                        .accessibilityIdentifier("command-bar-go-hint")
+                    FootHint(key: "⌘↩", label: "In a new tab", isDark: colorScheme == .dark)
+                    FootHint(key: "esc", label: "Close", isDark: colorScheme == .dark)
                     Spacer(minLength: 0)
-                    HStack(spacing: 6) {
-                        Text(verbatim: destination)
-                            .font(.system(size: 15, weight: .semibold))
-                            .lineLimit(1)
-                        Text(verbatim: "↩")
-                            .font(.system(size: 13, weight: .medium))
-                            .opacity(0.6)
-                    }
-                    .foregroundStyle(colorScheme == .dark ? Color.white : Color(white: 0.1))
-                    .padding(.leading, 12)
-                    .padding(.trailing, 7)
-                    .frame(height: 32)
-                    .modifier(FootCapsule(isDark: colorScheme == .dark, reduceTransparency: reduceTransparency))
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(Text(verbatim: "Return: \(destination)"))
-                    .accessibilityIdentifier("command-bar-go-hint")
                 }
-                .padding(.horizontal, Self.listInset)
-                .padding(.bottom, Self.listInset)
-                .frame(height: 32 + Self.listInset)
+                .padding(.horizontal, 18)
+                .frame(height: 40)
+                .background(colorScheme == .dark ? Color.white.opacity(0.04) : Spinne.paper2)
+                .overlay(alignment: .top) {
+                    Rectangle().fill(colorScheme == .dark ? Color.white.opacity(0.08) : Spinne.rule).frame(height: 1)
+                }
             }
         }
         .frame(width: width)
@@ -863,8 +880,8 @@ struct CommandBar: View {
     @ViewBuilder
     private func rowView(_ row: BarRow, isSelected: Bool, isHovered: Bool, action: @escaping () -> Void) -> some View {
         rowContent(row, isSelected: isSelected, action: action)
-            .background(isHovered && !isSelected ? Color.primary.opacity(0.05) : .clear,
-                in: RoundedRectangle(cornerRadius: Self.cornerRadius - Self.listInset, style: .continuous))
+            .background(isHovered && !isSelected ? Color.primary.opacity(0.04) : .clear,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func rowIcon(_ row: BarRow) -> Image {
@@ -944,6 +961,22 @@ private struct BarRow: Identifiable {
         self.init(id: "command:\(command.id)", kind: .command(command))
     }
 
+    // The heading the row falls under, which shows where the kind of row changes (LAD-67).
+    func section(isEmptyQuery: Bool) -> String {
+        switch kind {
+        case .tab: isEmptyQuery ? "Recent tabs" : "Open tabs"
+        case .command: "Commands"
+        case .siteSearch: "Search"
+        case .frequent: "Visited often"
+        case .suggestion(_, let suggestion):
+            switch suggestion.kind {
+            case .search, .chooseSearchEngine: "Search"
+            case .history, .bookmark: "Bookmarks and history"
+            default: "Go to"
+            }
+        }
+    }
+
     // A row that only offers something, which Return doesn't do until the user chooses it.
     var isHint: Bool {
         switch kind {
@@ -995,24 +1028,24 @@ private struct BarRowView: View {
     let action: () -> Void
 
     var body: some View {
-        HStack(spacing: 10) {
-            // Bare icons, as all four reference bars have.
+        HStack(spacing: 12) {
+            // The icon in a soft square (LAD-67).
             icon
                 .resizable()
                 .scaledToFit()
                 .frame(width: 16, height: 16)
-                .foregroundStyle(titleColor.opacity(isSelected ? 0.9 : 0.6))
-                .frame(width: 20)
-            HStack(spacing: 0) {
+                .foregroundStyle(titleColor.opacity(0.75))
+                .frame(width: 28, height: 28)
+                .background(isDark ? Color.white.opacity(0.06) : Spinne.paper2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: title)
-                    .font(.system(size: 15, weight: isSelected ? .semibold : .regular))
+                    .font(.system(size: 14, weight: .medium))
                     .foregroundStyle(titleColor)
                     .lineLimit(1)
-                    .layoutPriority(1)
                 if let detail, !detail.isEmpty, detail != title {
-                    Text(verbatim: " — \(detail)")
-                        .font(.system(size: 13))
-                        .foregroundStyle(titleColor.opacity(0.55))
+                    Text(verbatim: detail)
+                        .font(.system(size: 12))
+                        .foregroundStyle(detailColor)
                         .lineLimit(1)
                 }
             }
@@ -1020,20 +1053,20 @@ private struct BarRowView: View {
             if let hint {
                 Text(verbatim: hint)
                     .font(.system(size: 12))
-                    .foregroundStyle(titleColor.opacity(isSelected ? 0.75 : 0.4))
+                    .foregroundStyle(detailColor)
             }
             if !keys.isEmpty {
                 HStack(spacing: 3) {
                     ForEach(Array(keys.enumerated()), id: \.offset) { _, key in
-                        KeyPlate(key: key, onSelection: isSelected && isDark)
+                        KeyPlate(key: key, onSelection: false)
                     }
                 }
             }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 36)
+        .padding(.horizontal, 8)
+        .frame(height: 44)
         // NB: No animation: the chosen row changes at once.
-        .background(isSelected ? selectionColor : .clear, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(isSelected ? (isDark ? Color.white.opacity(0.12) : Spinne.tint) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .transaction { $0.animation = nil }
         .contentShape(Rectangle())
         .onTapGesture(perform: action)
@@ -1047,8 +1080,10 @@ private struct BarRowView: View {
         .accessibilityIdentifier("command-bar-row")
     }
 
+    private var detailColor: Color { isDark ? .white.opacity(0.55) : Spinne.ink2 }
+
     // White in dark, as Ardia's titles; near black in light, the chosen row too.
-    private var titleColor: Color { isDark ? .white : Color(white: 0.1) }
+    private var titleColor: Color { isDark ? .white : Spinne.ink }
 
     private var kindDescription: String {
         switch kind {
@@ -1093,6 +1128,29 @@ private struct KeyPlate: View {
     }
 }
 
+// A key and what it does, in the bar's foot (LAD-67).
+private struct FootHint: View {
+    let key: String
+    let label: String
+    let isDark: Bool
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(verbatim: key)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(isDark ? Color.white : Spinne.ink)
+                .padding(.horizontal, 5)
+                .frame(minWidth: 20, minHeight: 20)
+                .background(isDark ? Color.white.opacity(0.1) : Color.white, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(isDark ? Color.white.opacity(0.15) : Spinne.rule))
+            Text(verbatim: label)
+                .font(.system(size: 12))
+                .foregroundStyle(isDark ? Color.white.opacity(0.7) : Spinne.ink2)
+                .lineLimit(1)
+        }
+    }
+}
+
 // The pill before the field: "Actions", or the site to search.
 private struct Pill: View {
     let text: String
@@ -1132,11 +1190,11 @@ private struct BarSurface: ViewModifier {
     let cornerRadius: CGFloat
 
     static func color(isDark: Bool) -> ThemeColor {
-        isDark ? ThemeColor(0x2D / 255.0, 0x2D / 255.0, 0x2D / 255.0) : ThemeColor(0xFB / 255.0, 0xFB / 255.0, 0xFB / 255.0)
+        isDark ? ThemeColor(0x2D / 255.0, 0x2D / 255.0, 0x2D / 255.0) : ThemeColor(1, 1, 1)
     }
 
     static func glassTint(isDark: Bool) -> ThemeColor {
-        isDark ? ThemeColor(0x2A / 255.0, 0x2A / 255.0, 0x2A / 255.0) : ThemeColor(0xFB / 255.0, 0xFB / 255.0, 0xFB / 255.0)
+        isDark ? ThemeColor(0x2A / 255.0, 0x2A / 255.0, 0x2A / 255.0) : ThemeColor(1, 1, 1)
     }
 
     static func usesGlass(reduceTransparency: Bool) -> Bool {
