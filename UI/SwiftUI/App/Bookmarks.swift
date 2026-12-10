@@ -381,7 +381,7 @@ struct BookmarksButton: View {
             BookmarkMenus.appendItems(bookmarks.rootItems, to: menu)
             menu.addItem(.separator())
             menu.addItem(BlockMenuItem(title: "Show All Bookmarks") {
-                BookmarkMenus.open(URL(string: "about:bookmarks")!, inNewTab: true)
+                AppWindows.open("bookmarks")
             })
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
         } label: {

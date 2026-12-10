@@ -1,0 +1,450 @@
+/*
+ * Copyright (c) 2026-present, the Ladybird developers.
+ *
+ * SPDX-License-Identifier: BSD-2-Clause
+ */
+
+import LadybirdBridge
+import SwiftUI
+
+// Spinne's Bookmarks and History (LAD-71), windows of their own in the design of the mockups and of Settings: a lilac
+// list on the left, and on the right a large title, a search, and the entries in a white card. about:bookmarks and
+// about:history stay as upstream's.
+
+// Opens one of the app's own windows from code with no SwiftUI environment of its own, as an AppKit menu's item.
+@MainActor
+enum AppWindows {
+    static var opener: OpenWindowAction?
+
+    static func open(_ id: String) {
+        if let opener {
+            opener(id: id)
+        } else if id == "bookmarks" {
+            BrowserController.shared.activateOrOpenTab(with: URL(string: "about:bookmarks")!)
+        } else if id == "history" {
+            BrowserController.shared.activateOrOpenTab(with: URL(string: "about:history")!)
+        }
+    }
+}
+
+// A page opened from either window: in the window used last, which comes forward.
+@MainActor
+private func openInBrowser(_ url: URL, inNewTab: Bool = true) {
+    if let window = BrowserController.shared.frontWindow, !window.isPrivate {
+        _ = window.openNewTab(url: url)
+        window.nsWindow?.makeKeyAndOrderFront(nil)
+    } else {
+        BrowserController.shared.activateOrOpenTab(with: url)
+    }
+}
+
+// The list on the left, as Settings' is.
+private struct LibrarySidebar<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            content
+            Spacer()
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 44)
+        .frame(width: 250)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Spinne.paper)
+    }
+}
+
+private struct LibraryListRow: View {
+    let symbol: String
+    let title: String
+    var count: Int?
+    var depth = 0
+    var dot: Color?
+    let isSelected: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 10) {
+                if let dot {
+                    Circle().fill(dot).frame(width: 10, height: 10).frame(width: 16)
+                } else {
+                    Image(systemName: symbol).font(.system(size: 12)).frame(width: 16)
+                }
+                Text(title).font(.system(size: 14, weight: isSelected ? .semibold : .regular)).lineLimit(1)
+                Spacer()
+                if let count {
+                    Text("\(count)").font(.system(size: 12)).monospacedDigit().opacity(0.75)
+                }
+            }
+            .foregroundStyle(isSelected ? Color.white : Spinne.ink)
+            .padding(.leading, 10 + CGFloat(depth) * 16)
+            .padding(.trailing, 10)
+            .frame(height: 34)
+            .background(isSelected ? Spinne.brand : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+}
+
+private struct LibrarySearchField: View {
+    let prompt: String
+    @Binding var text: String
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Spinne.ink3)
+            TextField(prompt, text: $text).textFieldStyle(.plain)
+        }
+        .font(.system(size: 14))
+        .padding(.horizontal, 14)
+        .frame(height: 38)
+        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Spinne.rule))
+    }
+}
+
+private struct LibraryCard<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) { content }
+            .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Spinne.rule))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+private struct HeaderButton: View {
+    let symbol: String
+    let title: String
+    var isDestructive = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Label(title, systemImage: symbol)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(isDestructive ? Color(red: 0.7, green: 0.15, blue: 0.12) : Spinne.ink)
+                .padding(.horizontal, 12)
+                .frame(height: 32)
+                .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Spinne.rule))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+// MARK: - Bookmarks
+
+struct BookmarksWindowView: View {
+    private let bookmarks = BookmarksModel.shared
+    // The folder shown, or nil for every bookmark.
+    @State private var folderID: String?
+    @State private var search = ""
+    @State private var selectedID: String?
+
+    private struct Row: Identifiable {
+        let item: LBBookmarkItem
+        let folder: String
+        var id: String { item.identifier }
+    }
+
+    // Every bookmark under the items, with the folder each is in.
+    private static func flatten(_ items: [LBBookmarkItem], folder: String, into rows: inout [Row]) {
+        for item in items {
+            if item.isFolder {
+                flatten(item.children, folder: item.displayTitle, into: &rows)
+            } else {
+                rows.append(Row(item: item, folder: folder))
+            }
+        }
+    }
+
+    private static func count(_ items: [LBBookmarkItem]) -> Int {
+        items.reduce(0) { $0 + ($1.isFolder ? count($1.children) : 1) }
+    }
+
+    private var shownFolder: LBBookmarkItem? { folderID.flatMap { LBBookmarks.item(withID: $0) } }
+
+    private var rows: [Row] {
+        var rows: [Row] = []
+        if let folder = shownFolder {
+            Self.flatten(folder.children, folder: folder.displayTitle, into: &rows)
+        } else {
+            Self.flatten(bookmarks.rootItems, folder: "Bookmarks", into: &rows)
+        }
+        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !query.isEmpty else { return rows }
+        return rows.filter { "\($0.item.displayTitle) \($0.item.url?.absoluteString ?? "")".lowercased().contains(query) }
+    }
+
+    var body: some View {
+        let all = Self.count(bookmarks.rootItems)
+        HStack(spacing: 0) {
+            LibrarySidebar {
+                LibraryListRow(symbol: "bookmark.fill", title: "All Bookmarks", count: all, isSelected: folderID == nil) { folderID = nil }
+                    .accessibilityIdentifier("bookmarks-all")
+                Text("Folders")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Spinne.ink3)
+                    .padding(.leading, 10)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
+                ScrollView {
+                    VStack(spacing: 2) {
+                        ForEach(bookmarks.folders, id: \.item.identifier) { folder in
+                            LibraryListRow(symbol: "folder.fill", title: folder.item.displayTitle, count: Self.count(folder.item.children),
+                                depth: folder.depth, isSelected: folderID == folder.item.identifier) { folderID = folder.item.identifier }
+                                .accessibilityIdentifier("bookmarks-folder")
+                        }
+                    }
+                }
+            }
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Bookmarks").font(.system(size: 28, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
+                        Text("\(shownFolder?.displayTitle ?? "All") · \(rows.count) bookmark\(rows.count == 1 ? "" : "s")")
+                            .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
+                            .accessibilityIdentifier("bookmarks-subtitle")
+                    }
+                    Spacer()
+                    HeaderButton(symbol: "folder.badge.plus", title: "New Folder") {
+                        folderID = LBBookmarks.addFolder(withTitle: "New Folder", inFolder: folderID)
+                    }
+                    .accessibilityIdentifier("bookmarks-new-folder")
+                    HeaderButton(symbol: "square.and.arrow.down", title: "Import…") {
+                        guard let window = BrowserController.shared.frontWindow else { return }
+                        window.isShowingImporter = true
+                        window.nsWindow?.makeKeyAndOrderFront(nil)
+                    }
+                    .accessibilityIdentifier("bookmarks-import")
+                }
+                LibrarySearchField(prompt: "Search", text: $search).accessibilityIdentifier("bookmarks-search")
+                HStack(spacing: 0) {
+                    Text("Name").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Address").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Folder").frame(width: 130, alignment: .leading)
+                }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Spinne.ink3)
+                .padding(.horizontal, 16)
+                ScrollView {
+                    if rows.isEmpty {
+                        Text(search.isEmpty ? "No bookmarks here yet. ⌘D bookmarks the page you're on." : "No bookmarks match.")
+                            .font(.system(size: 13)).foregroundStyle(Spinne.ink2).frame(maxWidth: .infinity).padding(.top, 40)
+                    } else {
+                        LibraryCard {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, row in
+                                if index > 0 { Rectangle().fill(Spinne.rule).frame(height: 1) }
+                                bookmarkRow(row)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 32)
+            .padding(.top, 36)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Spinne.paper2)
+        }
+        .foregroundStyle(Spinne.ink)
+        .environment(\.colorScheme, .light)
+        .frame(minWidth: 860, minHeight: 540)
+        .ignoresSafeArea()
+        .accessibilityIdentifier("bookmarks-window")
+    }
+
+    private func bookmarkRow(_ row: Row) -> some View {
+        let isSelected = selectedID == row.id
+        return HStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Group {
+                    if let favicon = row.item.favicon {
+                        Image(nsImage: favicon).resizable().interpolation(.high)
+                    } else {
+                        Image(systemName: "globe").foregroundStyle(Spinne.ink3)
+                    }
+                }
+                .frame(width: 16, height: 16)
+                Text(row.item.displayTitle).font(.system(size: 14)).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Text(row.item.url.map { $0.absoluteString.replacingOccurrences(of: "https://", with: "") } ?? "")
+                .font(.system(size: 13)).foregroundStyle(Spinne.ink2).lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(row.folder).font(.system(size: 13)).foregroundStyle(Spinne.ink2).lineLimit(1).frame(width: 130, alignment: .leading)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 46)
+        .background(isSelected ? Spinne.tint : Color.clear)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { if let url = row.item.url { openInBrowser(url) } }
+        .onTapGesture { selectedID = row.id }
+        .contextMenu {
+            if let url = row.item.url {
+                Button("Open in New Tab") { openInBrowser(url) }
+                Button("Copy Link") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                }
+            }
+            Divider()
+            Button("Delete") { LBBookmarks.removeItem(row.id) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(row.item.displayTitle)
+        .accessibilityValue(row.item.url?.absoluteString ?? "")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default) { if let url = row.item.url { openInBrowser(url) } }
+        .accessibilityAction(named: "Delete") { LBBookmarks.removeItem(row.id) }
+        .accessibilityIdentifier("bookmarks-row")
+    }
+}
+
+// MARK: - History
+
+struct HistoryWindowView: View {
+    @State private var search = ""
+    @State private var entries: [LBHistorySite] = []
+    @State private var limit = 300
+
+    // The days, the newest first, each with its visits.
+    private var days: [(Date, [LBHistorySite])] {
+        let calendar = Calendar.current
+        var groups: [(Date, [LBHistorySite])] = []
+        for entry in entries {
+            let day = calendar.startOfDay(for: entry.lastVisited)
+            if let last = groups.last, last.0 == day {
+                groups[groups.count - 1].1.append(entry)
+            } else {
+                groups.append((day, [entry]))
+            }
+        }
+        return groups
+    }
+
+    private func reload() {
+        entries = LBCommandBarData.history(matching: search.trimmingCharacters(in: .whitespaces), offset: 0, limit: limit)
+    }
+
+    private static func dayTitle(_ day: Date) -> String {
+        let calendar = Calendar.current
+        let long = day.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        if calendar.isDateInToday(day) { return "Today — \(long)" }
+        if calendar.isDateInYesterday(day) { return "Yesterday" }
+        return long
+    }
+
+    var body: some View {
+        HStack(spacing: 0) {
+            LibrarySidebar {
+                LibraryListRow(symbol: "clock.arrow.circlepath", title: "All History", isSelected: true) {}
+                    .accessibilityIdentifier("history-all")
+                Text("Each Space’s history will show here once Spinne records where you browsed.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Spinne.ink3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 10)
+                    .padding(.top, 14)
+            }
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("History").font(.system(size: 28, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
+                        Text(entries.isEmpty ? "Nothing yet" : "\(entries.count)\(entries.count == limit ? "+" : "") pages")
+                            .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
+                    }
+                    Spacer()
+                    HeaderButton(symbol: "trash", title: "Clear Browsing Data…", isDestructive: true) {
+                        openInBrowser(URL(string: "about:settings#clearBrowsingData")!)
+                    }
+                    .accessibilityIdentifier("history-clear")
+                }
+                LibrarySearchField(prompt: "Search", text: $search).accessibilityIdentifier("history-search")
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 18) {
+                        if entries.isEmpty {
+                            Text(search.isEmpty ? "Pages you visit show here." : "No pages match.")
+                                .font(.system(size: 13)).foregroundStyle(Spinne.ink2).frame(maxWidth: .infinity).padding(.top, 40)
+                        }
+                        ForEach(days, id: \.0) { day, visits in
+                            VStack(alignment: .leading, spacing: 8) {
+                                Text(Self.dayTitle(day)).font(.system(size: 14, weight: .semibold)).accessibilityAddTraits(.isHeader)
+                                LibraryCard {
+                                    ForEach(Array(visits.enumerated()), id: \.offset) { index, visit in
+                                        if index > 0 { Rectangle().fill(Spinne.rule).frame(height: 1) }
+                                        historyRow(visit)
+                                    }
+                                }
+                            }
+                        }
+                        if entries.count == limit {
+                            HeaderButton(symbol: "ellipsis", title: "Show More") { limit += 300; reload() }
+                                .frame(maxWidth: .infinity)
+                                .accessibilityIdentifier("history-more")
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 32)
+            .padding(.top, 36)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(Spinne.paper2)
+        }
+        .foregroundStyle(Spinne.ink)
+        .environment(\.colorScheme, .light)
+        .frame(minWidth: 860, minHeight: 540)
+        .ignoresSafeArea()
+        .onAppear(perform: reload)
+        .onChange(of: search) { _, _ in limit = 300; reload() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in reload() }
+        .accessibilityIdentifier("history-window")
+    }
+
+    private func historyRow(_ visit: LBHistorySite) -> some View {
+        let host = URL(string: visit.url)?.host() ?? visit.url
+        return HStack(spacing: 14) {
+            Text(visit.lastVisited.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: 13)).monospacedDigit().foregroundStyle(Spinne.ink2).frame(width: 52, alignment: .leading)
+            Group {
+                if let data = visit.faviconPNG, let image = NSImage(data: data) {
+                    Image(nsImage: image).resizable().interpolation(.high)
+                } else {
+                    Image(systemName: "globe").foregroundStyle(Spinne.ink3)
+                }
+            }
+            .frame(width: 16, height: 16)
+            Text(visit.title ?? visit.url).font(.system(size: 14)).lineLimit(1)
+            Spacer(minLength: 12)
+            Text(host).font(.system(size: 13)).foregroundStyle(Spinne.ink2).lineLimit(1)
+        }
+        .padding(.horizontal, 16)
+        .frame(height: 44)
+        .contentShape(Rectangle())
+        .onTapGesture { if let url = URL(string: visit.url) { openInBrowser(url) } }
+        .contextMenu {
+            Button("Open in New Tab") { if let url = URL(string: visit.url) { openInBrowser(url) } }
+            Button("Copy Link") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(visit.url, forType: .string)
+            }
+            Divider()
+            Button("Remove from History") { LBCommandBarData.removeHistoryEntry(forURL: visit.url); reload() }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(visit.title ?? visit.url)
+        .accessibilityValue(visit.url)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction(.default) { if let url = URL(string: visit.url) { openInBrowser(url) } }
+        .accessibilityAction(named: "Remove from History") { LBCommandBarData.removeHistoryEntry(forURL: visit.url); reload() }
+        .accessibilityIdentifier("history-row")
+    }
+}

@@ -103,6 +103,8 @@ struct BrowserWindowView: View {
         .ignoresSafeArea()
         // The title bar is hidden, but the Window menu, Mission Control and the Dock still show the window's title.
         .navigationTitle(windowTitle)
+        // NB: Code outside SwiftUI, as AppKit menus, opens the app's own windows through this.
+        .onAppear { AppWindows.opener = openWindow }
         // Spinne's own Light or Dark, or the system's (LAD-69).
         .preferredColorScheme(AppearanceState.shared.choice.colorScheme)
         .focusedSceneValue(\.browserWindow, window)
@@ -1532,7 +1534,7 @@ private struct SpaceButton: View {
                 // NB: What the shown Space's menu offers is also an action of its bead, for assistive apps.
                 if isActive {
                     Button("Clear") { window.closeUnpinnedTabs() }
-                    Button("Show All Bookmarks") { BookmarkMenus.open(URL(string: "about:bookmarks")!, inNewTab: true) }
+                    Button("Show All Bookmarks") { AppWindows.open("bookmarks") }
                 }
                 if window.spaces.count > 1 {
                     Button("Delete Space") { window.requestDeleteSpace(space.id) }
@@ -1548,7 +1550,7 @@ private struct SpaceButton: View {
             items.append(.init(title: "Edit Theme…") { window.startEditingTheme() })
             items.append(.separator)
             items.append(.init(title: "Clear Unpinned Tabs") { window.closeUnpinnedTabs() })
-            items.append(.init(title: "Show All Bookmarks") { BookmarkMenus.open(URL(string: "about:bookmarks")!, inNewTab: true) })
+            items.append(.init(title: "Show All Bookmarks") { AppWindows.open("bookmarks") })
             items.append(.separator)
         }
         if window.spaces.count > 1 {

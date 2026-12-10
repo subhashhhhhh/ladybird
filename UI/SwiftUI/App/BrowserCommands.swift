@@ -163,14 +163,14 @@ enum BrowserCommands {
     // The tab goes to the start page, as Safari's and upstream's Qt browser's Home (LAD-57).
     static let home = BrowserCommand("home", "Home", keywords: ["start page", "new tab page"],
         shortcut: KeyboardShortcut("h", modifiers: [.command, .shift]), isAvailable: hasTab) { $0.window?.selectedTab?.load(LBHub.newTabPageURL) }
-    static let history = BrowserCommand("history", "Show All History", shortcut: KeyboardShortcut("y")) { _ in open("about:history") }
+    static let history = BrowserCommand("history", "Show All History", shortcut: KeyboardShortcut("y")) { $0.openWindow("history") }
     static let clearBrowsingData = BrowserCommand("clear-browsing-data", "Clear Browsing Data…", keywords: ["cookies", "cache", "delete history"],
         shortcut: KeyboardShortcut(.delete, modifiers: [.command, .shift])) { _ in open("about:settings#clearBrowsingData") }
     static let bookmark = BrowserCommand("bookmark", title: { window in
         window.flatMap { w in w.selectedTab?.url.map { BookmarksModel.shared.isBookmarked($0) } } == true ? "Edit Bookmark…" : "Bookmark This Page…"
     }, keywords: ["favorite", "save"], shortcut: KeyboardShortcut("d"), isAvailable: { $0?.selectedTab?.url != nil }) { $0.window?.toggleBookmarkEditor() }
-    static let showBookmarks = BrowserCommand("show-bookmarks", "Show All Bookmarks", shortcut: KeyboardShortcut("b", modifiers: [.command, .option])) { _ in
-        open("about:bookmarks")
+    static let showBookmarks = BrowserCommand("show-bookmarks", "Show All Bookmarks", shortcut: KeyboardShortcut("b", modifiers: [.command, .option])) {
+        $0.openWindow("bookmarks")
     }
     // NB: Not from a private window, which keeps nothing.
     static let importFromBrowser = BrowserCommand("import", "Import from Another Browser…",

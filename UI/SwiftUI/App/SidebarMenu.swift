@@ -72,7 +72,7 @@ struct SidebarMenu: View {
         Button("Reopen Closed Tab") { BrowserController.shared.reopenClosed(from: window) }
         Button("Clear Unpinned Tabs") { window.closeUnpinnedTabs() }
             .disabled(window.listTabs.isEmpty)
-        Button("Show All Bookmarks") { BookmarkMenus.open(URL(string: "about:bookmarks")!, inNewTab: true) }
+        Button("Show All Bookmarks") { AppWindows.open("bookmarks") }
         Divider()
         Button("Edit Space…") { window.editingSpaceID = window.activeSpaceID }
             .disabled(window.isPrivate)

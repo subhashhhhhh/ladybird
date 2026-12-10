@@ -71,6 +71,17 @@ struct LadybirdApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1000, height: 700)
+        // Spinne's own Bookmarks and History (LAD-71).
+        Window("Bookmarks", id: "bookmarks") {
+            BookmarksWindowView()
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1100, height: 720)
+        Window("History", id: "history") {
+            HistoryWindowView()
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1100, height: 720)
         Window("Passwords", id: "passwords") {
             PasswordsView()
         }

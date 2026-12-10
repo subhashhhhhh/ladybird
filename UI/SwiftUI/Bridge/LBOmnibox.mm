@@ -295,6 +295,8 @@ static String ak_string(NSString* string)
         _title = ns_string(*entry.title);
     if (entry.favicon_png.has_value())
         _faviconPNG = [NSData dataWithBytes:entry.favicon_png->data() length:entry.favicon_png->size()];
+    _lastVisited = [NSDate dateWithTimeIntervalSince1970:entry.last_visited_time.milliseconds_since_epoch() / 1000.0];
+    _visitCount = static_cast<NSInteger>(entry.visit_count);
     return self;
 }
 
@@ -330,6 +332,18 @@ static String ak_string(NSString* string)
         if (static_cast<NSInteger>(sites.count) == limit)
             break;
     }
+    return sites;
+}
+
++ (NSArray<LBHistorySite*>*)historyMatching:(NSString*)query offset:(NSInteger)offset limit:(NSInteger)limit
+{
+    auto* data = Ladybird::BrowserData::the();
+    if (!data || limit <= 0 || offset < 0)
+        return @[];
+    auto entries = data->history_store().list_entries(WebView::ns_string_to_string(query), static_cast<size_t>(offset), static_cast<size_t>(limit));
+    NSMutableArray<LBHistorySite*>* sites = [NSMutableArray arrayWithCapacity:entries.size()];
+    for (auto const& entry : entries)
+        [sites addObject:[[LBHistorySite alloc] initWithEntry:entry]];
     return sites;
 }
 

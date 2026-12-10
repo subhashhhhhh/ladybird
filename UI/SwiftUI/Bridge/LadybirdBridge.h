@@ -845,6 +845,8 @@ typedef NS_ENUM(NSInteger, LBSuggestionKind) {
 @property (nonatomic, readonly, copy) NSString* url;
 @property (nonatomic, readonly, copy, nullable) NSString* title;
 @property (nonatomic, readonly, copy, nullable) NSData* faviconPNG;
+@property (nonatomic, readonly, copy) NSDate* lastVisited;
+@property (nonatomic, readonly) NSInteger visitCount;
 @end
 
 // A list of filters the content blocker can use, for Settings' Ad Blocking (LAD-72).
@@ -894,6 +896,9 @@ typedef NS_ENUM(NSInteger, LBSuggestionKind) {
 + (void)setSearchEngineNamed:(NSString*)name suggestions:(BOOL)suggestions;
 + (BOOL)contentBlockerEnabled;
 + (void)setContentBlockerEnabled:(BOOL)enabled;
+// The history, the page visited last first, those whose title or address has the query, for Spinne's History window
+// (LAD-71).
++ (NSArray<LBHistorySite*>*)historyMatching:(NSString*)query offset:(NSInteger)offset limit:(NSInteger)limit;
 // Takes a page out of the history, as the user asked from a row that suggested it.
 + (void)removeHistoryEntryForURL:(NSString*)url;
 // The search engine's name, as "Google", and its address for a search.
