@@ -181,11 +181,10 @@ struct DownloadsPageView: View {
                             .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
                     }
                     Spacer()
-                    Button("Clear List") { LBHub.clearInactiveDownloads(forPrivate: window.isPrivate) }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 13))
-                        .foregroundStyle(Spinne.brandInk)
-                        .disabled(all.allSatisfy { $0.status == .inProgress || $0.status == .paused })
+                    let nothingToClear = all.allSatisfy { $0.status == .inProgress || $0.status == .paused }
+                    HeaderButton(symbol: "xmark.circle", title: "Clear List") { LBHub.clearInactiveDownloads(forPrivate: window.isPrivate) }
+                        .disabled(nothingToClear)
+                        .opacity(nothingToClear ? 0.5 : 1)
                         .accessibilityIdentifier("downloads-page-clear")
                 }
                 HStack(spacing: 8) {

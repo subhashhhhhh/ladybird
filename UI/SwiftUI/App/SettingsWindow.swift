@@ -124,9 +124,9 @@ struct SettingsWindowView: View {
                 }
                 Spacer()
             }
-            .padding(.horizontal, 14)
+            .padding(.horizontal, 12)
             .padding(.top, 22)
-            .frame(width: 230)
+            .frame(width: 210)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(Spinne.paper)
 
@@ -204,13 +204,17 @@ private struct SettingsRow<Control: View>: View {
     var body: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.system(size: 14))
+                Text(title).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
                 if let detail {
                     Text(detail).font(.system(size: 12)).foregroundStyle(Spinne.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: 12)
+            // NB: The control keeps its width and the words beside it wrap: in a narrow page its segments were cut
+            //     ("Edge to e…").
             control
+                .fixedSize()
+                .layoutPriority(1)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 12)
@@ -248,6 +252,8 @@ private struct Segments<Value: Hashable>: View {
                     Text(option.1)
                         .font(.system(size: 13, weight: selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Spinne.ink : Spinne.ink2)
+                        .lineLimit(1)
+                        .fixedSize()
                         .padding(.horizontal, 12)
                         .frame(height: 28)
                         .background(selected ? Spinne.chip : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))

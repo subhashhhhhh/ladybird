@@ -147,9 +147,9 @@ private struct LibrarySidebar<Content: View>: View {
             content
             Spacer()
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 12)
         .padding(.top, 22)
-        .frame(width: 230)
+        .frame(width: 210)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Spinne.paper)
     }
@@ -218,7 +218,7 @@ private struct LibraryCard<Content: View>: View {
     }
 }
 
-private struct HeaderButton: View {
+struct HeaderButton: View {
     let symbol: String
     let title: String
     var isDestructive = false
@@ -286,17 +286,17 @@ struct BookmarksWindowView: View {
     var body: some View {
         let all = Self.count(bookmarks.rootItems)
         HStack(spacing: 0) {
+            // NB: No side column while there are no folders to choose between: the window's own sidebar is beside it.
+            if !bookmarks.folders.isEmpty {
             LibrarySidebar {
                 LibraryListRow(symbol: "bookmark.fill", title: "All Bookmarks", count: all, isSelected: folderID == nil) { folderID = nil }
                     .accessibilityIdentifier("bookmarks-all")
-                if !bookmarks.folders.isEmpty {
-                    Text("Folders")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Spinne.ink3)
-                        .padding(.leading, 10)
-                        .padding(.top, 14)
-                        .padding(.bottom, 4)
-                }
+                Text("Folders")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Spinne.ink3)
+                    .padding(.leading, 10)
+                    .padding(.top, 14)
+                    .padding(.bottom, 4)
                 ScrollView {
                     VStack(spacing: 2) {
                         ForEach(bookmarks.folders, id: \.item.identifier) { folder in
@@ -306,6 +306,7 @@ struct BookmarksWindowView: View {
                         }
                     }
                 }
+            }
             }
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top) {

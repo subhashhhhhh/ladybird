@@ -1892,7 +1892,8 @@ private struct SpaceEditor: View {
                 }
                 VStack(alignment: .leading, spacing: 6) {
                     label("Colour")
-                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 7), count: 7), alignment: .leading, spacing: 7) {
+                    // NB: Six across: the eleven presets and "more" make two even rows.
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 24), spacing: 4), count: 6), alignment: .leading, spacing: 8) {
                         ForEach(SpaceTheme.presets) { option in
                             let isOn = option.name == theme.name
                             Circle()
@@ -1931,6 +1932,9 @@ private struct SpaceEditor: View {
                             .toggleStyle(.switch)
                             .font(.system(size: 13))
                             .disabled(!canChangeKeepsSitesApart)
+                            // NB: Plainly unavailable, where the system's disabled switch on the sidebar read as neither
+                            //     on nor off.
+                            .opacity(canChangeKeepsSitesApart ? 1 : 0.5)
                             .accessibilityIdentifier("space-keeps-sites-apart-toggle")
                         Text(keepsSitesApartExplanation)
                             .font(.system(size: 11))
