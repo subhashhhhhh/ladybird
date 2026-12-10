@@ -42,12 +42,14 @@ final class AddressSuggestions {
             omnibox.onCommit = { [weak self] text, url in self?.onCommit?(text, url) }
             self.omnibox = omnibox
         }
+        Self.log("begin editing: \(text.count)")
         omnibox?.beginEditing(text)
         watchKeys(in: window)
     }
 
     func endEditing() {
         stopWatchingKeys()
+        Self.log("end editing")
         omnibox?.endEditing()
         refreshRows()
     }
@@ -68,6 +70,7 @@ final class AddressSuggestions {
     }
 
     func dismiss() {
+        Self.log("rows dismissed")
         omnibox?.popupDismissed()
     }
 
@@ -157,6 +160,7 @@ final class AddressSuggestions {
         isVisible = omnibox.isPopupVisible
         rows = isVisible ? omnibox.popupSuggestions : []
         selectedRow = omnibox.popupSelectedRow >= 0 ? omnibox.popupSelectedRow : nil
+        Self.log("rows: showing \(isVisible), \(rows.count), selected \(selectedRow ?? -1)")
     }
 
     // The field's keys that the omnibox takes: ↑ and ↓ through the rows, → and End to take the completion, Return to
