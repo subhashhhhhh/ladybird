@@ -324,7 +324,8 @@ y_new="$(y_of new-tab-button)" y_row="$(row "$(r 1)" frame | cut -d' ' -f2)"
 expect "new-tab-sits-between-the-field-and-the-list" "field $ay…, new tab $y_new, first row $y_row" \
     bash -c "[[ ${y_new:-0} -gt ${ay:-0} && $y_new -lt ${y_row:-0} ]]"
 expect "no-space-header" "space-title is there" bash -c "! '$D' $P exists space-title && ! '$D' $P exists space-menu-button"
-expect "no-pin-hint-without-pins" "pinned-tiles $("$D" "$P" frame pinned-tiles 2>/dev/null)" bash -c "h=\$('$D' $P frame pinned-tiles 2>/dev/null | cut -d' ' -f4); [[ -z \$h || \$h -le 8 ]]"
+# With no pins the pinned area is only a thin place to drop a tab on (10 pt since the redesign), with nothing drawn.
+expect "no-pin-hint-without-pins" "pinned-tiles $("$D" "$P" frame pinned-tiles 2>/dev/null)" bash -c "h=\$('$D' $P frame pinned-tiles 2>/dev/null | cut -d' ' -f4); [[ -z \$h || \$h -le 12 ]]"
 "$D" "$P" press new-tab-button >/dev/null 2>&1
 sleep 0.4
 # LAD-55: the new tab button opens the command bar, its field empty and with the keyboard.

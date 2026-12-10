@@ -195,10 +195,12 @@ wait_state 5 ' idle ' >/dev/null
 before_requests="$(wc -l <"$WORK/requests.log")"
 submit "hello world"
 sleep 2
-# With no search engine (a fresh profile, as upstream), upstream's omnibox sends words to the search-engine chooser.
+# A fresh profile searches with Google (the fork's default since 2026-12-09), so words go there and not to the local
+# server. The search is a real request to Google: with no network this check fails.
 expect "text-that-is-not-a-url-requests-nothing" "requests went from $before_requests to $(wc -l <"$WORK/requests.log")" \
     test "$(wc -l <"$WORK/requests.log")" -eq "$before_requests"
-expect "text-that-is-not-a-url-opens-the-search-chooser" "url $(read_ tab-url)" test "$(read_ tab-url)" == "about:settings#search"
+expect "text-that-is-not-a-url-is-searched-for" "url $(read_ tab-url), wanted https://www.google.com/search?q=hello%20world..." \
+    bash -c "[[ \"$(read_ tab-url)\" == 'https://www.google.com/search?q=hello%20world'* || \"$(read_ tab-url)\" == 'https://www.google.com/search?q=hello+world'* ]]"
 expect "app-alive-after-text-that-is-not-a-url" "the app ended" kill -0 "$P"
 
 # The field follows the page's URL after every load, not only most of the time.

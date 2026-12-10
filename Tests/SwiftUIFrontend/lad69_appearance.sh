@@ -510,10 +510,24 @@ else
     fi
     defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
     n="buttons-settings"
-    # Settings' segments share one identifier; they are told apart by their order and their titles.
-    seg_titles() { "$D" "$P" read-all settings-appearance 2>/dev/null | paste -sd '|' -; }
-    seg_chosen() { case "$("$D" "$P" selected settings-appearance 2>/dev/null)" in 1) echo auto ;; 2) echo light ;; 3) echo dark ;; *) echo "none-or-several" ;; esac; }
-    seg_press() { "$D" "$P" nth settings-appearance "$1" press >/dev/null 2>&1; }
+    # Each segment has its own identifier (settings-appearance-auto, -light, -dark) inside a group named
+    # settings-appearance. Up to 925e49f839 the three shared the group's identifier and are told apart by their order.
+    own_ids() { "$D" "$P" exists settings-appearance-auto 2>/dev/null; }
+    seg_titles() {
+        if own_ids; then for i in auto light dark; do "$D" "$P" read settings-appearance-$i 2>/dev/null; done | paste -sd '|' -
+        else "$D" "$P" read-all settings-appearance 2>/dev/null | paste -sd '|' -; fi
+    }
+    seg_chosen() {
+        local c
+        if own_ids; then c="$(for i in auto light dark; do [[ -n "$("$D" "$P" selected settings-appearance-$i 2>/dev/null)" ]] && echo $i; done | paste -sd ' ' -)"
+        else case "$("$D" "$P" selected settings-appearance 2>/dev/null)" in 1) c=auto ;; 2) c=light ;; 3) c=dark ;; *) c="" ;; esac; fi
+        echo "${c:-none}"
+    }
+    seg_press() {
+        local names=(auto light dark)
+        if own_ids; then "$D" "$P" press "settings-appearance-${names[$1 - 1]}" >/dev/null 2>&1
+        else "$D" "$P" nth settings-appearance "$1" press >/dev/null 2>&1; fi
+    }
     fresh
     if launch $(mac Light) -SpinneShow settings:appearance --profile-path "$PROFILE"; then
         expect "settings-has-its-three-segments" "segments: '$(seg_titles)', wanted 'With my Mac|Light|Dark'" until_ 30 is "With my Mac|Light|Dark" seg_titles
