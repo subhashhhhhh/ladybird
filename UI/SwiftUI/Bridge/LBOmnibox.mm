@@ -13,6 +13,7 @@
 #include <LibWebView/SearchEngine.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/StringConversionsMacOS.h>
+#include <LibWebView/URL.h>
 #include <UI/SwiftUI/Engine/BrowserData.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 
@@ -179,7 +180,12 @@ static String ak_string(NSString* string)
             engine = hub->settings()->search_engine_settings().engine;
         auto url = WebView::url_for_omnibox_destination(input, strong_self->_omnibox->destination_kind_for_last_commit(), engine, WebView::AppendTLD::No);
         NSURL* ns_url = nil;
-        if (url.has_value())
+        // NB: A link for another app, as facetime: or tel:, is not a search for its text. The omnibox's row for the text
+        //     as typed is a search whenever the text isn't an address for the web, so with a search engine chosen the
+        //     link went to the engine, and what was typed left the Mac. It goes on as typed instead, and the tab asks
+        //     about the app, or searches when there is none (LBTab loadUserInput:, LAD-42).
+        auto is_for_another_app = WebView::classify_user_input(input).classification == WebView::UserInputClassification::ExternalURL;
+        if (url.has_value() && !is_for_another_app)
             ns_url = [NSURL URLWithString:WebView::string_to_ns_string(url->serialize())];
         strong_self.onCommit(ns_string(input), ns_url);
     };
