@@ -11,6 +11,8 @@
 #   2. One word: the pages come together, before the suggested searches, with no headings between.
 #   3. A page found by a word of its address shows that address, without "http://".
 #   4. The list follows the text: after one query is replaced by another, no row of the first is left.
+#   5. The same when the bar is opened again: no text's rows are dropped, an emptied field drops them, and a text typed
+#      again gets its rows.
 #
 # Usage: Tests/SwiftUIFrontend/lad67_page_matches.sh [build-dir]
 
@@ -209,6 +211,45 @@ for i in $(seq 1 12); do
     if [[ $ok == no ]]; then stale=$((stale + 1)); first_stale="${first_stale:-try $i: field '$(bar_field)', rows 3 s later: $(shown)}"; fi
 done
 if [[ $stale -eq 0 ]]; then pass "the-rows-are-the-new-texts-every-time (12 of 12)"; else fail "the-rows-are-the-new-texts-every-time" "the old text's rows stayed in $stale of 12 tries; $first_stale"; fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "5. The list follows the text when the bar is opened again"
+
+# The bug of 2026-12-10: the bar dropped any change to the text it had last put in the field itself (an emptied field
+# at its first opening, a restored draft at the next), so the rows stayed one text behind: the last text of every
+# second opening here, and the rows of "zebra" under a field emptied again.
+close_bar() { "$D" "$P" focus address-field >/dev/null 2>&1; sleep 0.5; "$D" "$P" unfocus address-field >/dev/null 2>&1; until_ 5 bash -c "! '$D' $P exists command-bar"; }
+typed_row() { bar_rows | grep -q -F "search|$1|"; }
+"$D" "$P" type command-bar-field "" >/dev/null 2>&1; sleep 0.5; close_bar; sleep 1
+lost=0; first_lost=""
+for opening in 1 2 3 4; do
+    "$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 5 has command-bar-field
+    sleep 0.8
+    for t in ze zeb zebra "zebra qu"; do
+        "$D" "$P" type command-bar-field "$t" >/dev/null 2>&1
+        if ! until_ 3 typed_row "$t"; then lost=$((lost + 1)); first_lost="${first_lost:-opening $opening, '$t': field '$(bar_field)', rows: $(shown)}"; fi
+    done
+    "$D" "$P" type command-bar-field "" >/dev/null 2>&1; sleep 0.5; close_bar; sleep 1
+done
+if [[ $lost -eq 0 ]]; then pass "every-text-of-four-openings-gets-its-rows (16 of 16)"; else fail "every-text-of-four-openings-gets-its-rows" "$lost of 16 texts kept the rows of the text before; first: $first_lost"; fi
+
+"$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 5 has command-bar-field
+sleep 0.8
+"$D" "$P" type command-bar-field "zebra" >/dev/null 2>&1
+until_ 3 typed_row zebra
+"$D" "$P" type command-bar-field "" >/dev/null 2>&1
+sleep 1.5
+if bar_rows | grep -q -i 'zebra'; then fail "an-emptied-field-drops-the-texts-rows" "field '$(bar_field)', rows: $(shown)"; else pass "an-emptied-field-drops-the-texts-rows"; fi
+# A draft: text left in the bar comes back when it is opened again; typing on from a shorter text to the same text
+# gets that text's rows.
+"$D" "$P" type command-bar-field "taylor" >/dev/null 2>&1; until_ 3 typed_row taylor
+close_bar; sleep 1
+"$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 5 has command-bar-field
+sleep 0.8
+draft="$(bar_field)"
+"$D" "$P" type command-bar-field "tay" >/dev/null 2>&1; until_ 3 typed_row tay
+"$D" "$P" type command-bar-field "taylor" >/dev/null 2>&1
+if until_ 3 typed_row taylor; then pass "the-same-text-typed-again-gets-its-rows"; else fail "the-same-text-typed-again-gets-its-rows" "the bar reopened holding '$draft'; field now '$(bar_field)', rows: $(shown)"; fi
 
 "$D" "$P" quit >/dev/null 2>&1
 for _ in $(seq 1 40); do kill -0 "$P" 2>/dev/null || break; sleep 0.25; done
