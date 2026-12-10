@@ -263,10 +263,15 @@ done
 expect "resizing-never-blocks-for-long" "the slowest resize step took ${slowest} ms (limit 100)" test "$slowest" -le 100
 expect "app-responsive-after-resizing" "heartbeat: $(read_ engine-heartbeat)" bash -c "a=\$('$D' $P read engine-heartbeat); sleep 2.2; b=\$('$D' $P read engine-heartbeat); [[ \$a != \$b ]]"
 sleep 1
-capture resized 1000 640
+# The last drag asks for 1000×640. A screen with less room below the window (the built-in 1440×900 one) gives less
+# height: the checks go by the size the window got, which must be near what was asked.
+read -r _ _ rw rh <<<"$("$D" "$P" window-frame 2>/dev/null)"
+expect "after-resizing-the-window-is-about-the-size-asked" "window ${rw:-?}×${rh:-?}, asked 1000×640; screen $("$D" "$P" screens 2>/dev/null | head -1)" \
+    test "${rw:-0}" -eq 1000 -a "${rh:-0}" -le 640 -a "${rh:-0}" -ge 560
+capture resized "$rw" "$rh"
 check_page resized "after-resizing"
 read -r _ _ cw ch <<<"${CARD:-0 0 0 0}"
-expect "after-resizing-card-follows-the-window" "card ${cw}×${ch} px in a 1000×640 window" test "$cw" -gt 600 -a "$ch" -gt 500
+expect "after-resizing-card-follows-the-window" "card ${cw}×${ch} px in a ${rw}×${rh} window" test "$cw" -gt 600 -a "$ch" -gt "$(((rh - 140) * SCALE))"
 RESIZE="$(last_report resize)"
 expect "after-resizing-page-layout-follows" "innerWidth×innerHeight $(field "$RESIZE" iw)×$(field "$RESIZE" ih), card ${cw}×${ch} px" \
     bash -c "[[ \$(echo '$(field "$RESIZE" iw) * $SCALE_F' | bc | cut -d. -f1) == $cw && \$(echo '$(field "$RESIZE" ih) * $SCALE_F' | bc | cut -d. -f1) == $ch ]]"
@@ -275,7 +280,7 @@ expect "after-resizing-viewport-follows" "page-frame: '$(pf)', card ${cw}×${ch}
 expect "after-resizing-frame-line-follows" "page-frame: '$(pf)', card ${cw}×${ch}" \
     bash -c "[[ \"\$0\" == 'frame shown · viewport ${cw}×${ch}' ]]" "$(pf)"
 expect "after-resizing-window-size-reaches-the-page" "outerWidth×outerHeight $(field "$RESIZE" ow)×$(field "$RESIZE" oh)" \
-    test "$(field "$RESIZE" ow)x$(field "$RESIZE" oh)" == "1000x640"
+    test "$(field "$RESIZE" ow)x$(field "$RESIZE" oh)" == "${rw}x${rh}"
 
 # While a drag is going on, the page is never stretched.
 read -r _ _ w0 h0 <<<"$("$D" "$P" window-frame)"
