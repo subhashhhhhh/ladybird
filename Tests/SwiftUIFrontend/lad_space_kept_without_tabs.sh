@@ -15,6 +15,7 @@
 #   6. The only window closed and its tab reopened: the renamed Space only, no new Personal beside it.
 #   7. Two windows have the same Spaces: a new window starts with them, and a rename or a new Space in one shows in
 #      the other, before and after a quit.
+#   8. A Space deleted in one window is gone from the other and stays gone; its tab there closes and can be reopened.
 #
 # Usage: Tests/SwiftUIFrontend/lad_space_kept_without_tabs.sh [build-dir]
 
@@ -75,12 +76,13 @@ mkdir -p "$WORK/pages"
 printf '<!doctype html><title>Page A</title><p>a' >"$WORK/pages/a.html"
 PAGE_URL="file://$WORK/pages/a.html"
 
-# Starts a background copy on $PROFILE with the given arguments; sets P. The appearance is fixed so colours compare.
+# Starts a background copy on $PROFILE with the given arguments; sets P. The appearance is fixed so colours compare,
+# and the size so a new window has room to open beside the first (the build keeps its last window's frame otherwise).
 launch() {
     P=""
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-    open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO -SpinneAppearance dark --profile-path "$PROFILE" "$@"
+    open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO -SpinneAppearance dark -SpinneWindowSize 1200x800 --profile-path "$PROFILE" "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
         [[ -n "$P" ]] && break
@@ -304,6 +306,78 @@ if launch "$PAGE_URL"; then
     fi
 else
     fail "two-launches"
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "7. A Space deleted in one window is gone from the other"
+
+# two_with_second <label>: window 1 has Page A in the first Space and Page B in "Second"; then a New Window, which is
+# in front. Returns 1 if that could not be set up.
+two_with_second() {
+    PROFILE="$WORK/profile-$1"; mkdir -p "$PROFILE"
+    launch "$PAGE_URL" || return 1
+    until_ 15 is "Page A" front || return 1
+    "$D" "$P" press new-space-button >/dev/null 2>&1; until_ 5 has create-space-name-field || return 1
+    "$D" "$P" type create-space-name-field "Second" >/dev/null 2>&1; sleep 0.3
+    "$D" "$P" press create-space-create-button >/dev/null 2>&1; sleep 1
+    "$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 3 has command-bar-field || return 1
+    "$D" "$P" submit command-bar-field "file://$WORK/pages/b.html" >/dev/null 2>&1
+    until_ 15 is "Page B" front || return 1
+    sleep 1
+    "$D" "$P" menu File "New Window" >/dev/null 2>&1
+    until_ 5 bash -c "[[ \"\$('$D' $P window-titles | head -1)\" != 'Page B' ]]" || return 1
+    sleep 1
+    [[ "$(front_spaces)" == "Personal|Second" ]]
+}
+# The new window's own New Tab page is in "Second" too (the Space the first window was showing), so the question is
+# about two tabs, one in each window, and the new window is left with no tab.
+delete_second() { # in the window in front; answers the question if there is one. Prints what was asked.
+    AXDRIVER_WINDOW="$(front)" "$D" "$P" nth space-button 2 act "Delete Space" >/dev/null 2>&1
+    if until_ 4 has delete-space-confirm-button; then
+        echo "asked: $("$D" "$P" dump 2>/dev/null | awk -F '\t' '$2 == "AXStaticText" && $3 ~ /close/ { print $3; exit }')"
+        "$D" "$P" press delete-space-confirm-button >/dev/null 2>&1
+    else
+        echo "not asked"
+    fi
+}
+no_second_in_file() { ! grep -q '"name" *: *"Second"' "$(find "$PROFILE" -name Sidebar.json | head -1)"; }
+
+if two_with_second delete-a; then
+    pass "delete-two-windows-with-a-second-space"
+    asked="$(delete_second)"
+    expect "delete-asks-and-counts-the-tabs-of-both-windows" "the delete was $asked; wanted a question about 2 tabs" bash -c "[[ '$asked' == 'asked: '*'2 tabs close'* ]]"
+    expect "delete-takes-it-from-the-window-in-front" "spaces: $(front_spaces)" until_ 5 is "Personal" front_spaces
+    # A later save from either window must not bring it back.
+    AXDRIVER_WINDOW="$(front)" rename_space "Kept"
+    sleep 2
+    expect "delete-and-from-the-file-after-a-later-save" "Sidebar.json windows: $(file_spaces)" no_second_in_file
+    expect "delete-still-gone-in-front" "spaces: $(front_spaces)" is "Kept" front_spaces
+    expect "delete-closed-its-tab-in-the-other-window" "titled windows: $(titled)" bash -c "! '$WL' $P | cut -f4 | grep -qx 'Page B'"
+    finish || fail "delete-quits" "still running 10 s after Quit"
+    if launch; then
+        sleep 2
+        # The new window had no tab left, so only the first comes back.
+        expect "delete-the-window-with-a-tab-comes-back" "titled windows: $(titled)" is "Page A" titled
+        expect "delete-gone-after-a-launch" "the window in front ('$(front)') has spaces: $(front_spaces); file: $(file_spaces)" is "Kept" front_spaces
+        expect "delete-left-the-first-windows-other-tab" "rows: $(front_rows)" is "Page A" front_rows
+        finish || fail "delete-quits-again" "still running 10 s after Quit"
+    else
+        fail "delete-launches-again"
+    fi
+else
+    fail "delete-two-windows-with-a-second-space" "window in front '$(front)', its spaces: $(front_spaces), titled windows: $(titled)"
+    finish
+fi
+
+if two_with_second delete-b; then
+    delete_second >/dev/null
+    until_ 5 is "Personal" front_spaces
+    "$D" "$P" menu File "Reopen Closed Tab" >/dev/null 2>&1
+    expect "delete-reopen-closed-tab-brings-the-tab-back" "titled windows: $(titled); the window in front has rows: $(front_rows), spaces: $(front_spaces)" until_ 10 bash -c "'$WL' $P | cut -f4 | grep -qx 'Page B'"
+    finish || fail "delete-quits-a-third-time" "still running 10 s after Quit"
+else
+    fail "delete-two-windows-again" "window in front '$(front)', its spaces: $(front_spaces)"
+    finish
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------
