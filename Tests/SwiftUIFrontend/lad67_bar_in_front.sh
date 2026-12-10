@@ -29,7 +29,9 @@ if [[ "${FOCUS_OK:-}" != 1 ]]; then
     exit 2
 fi
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad67f.XXXXXX")"
-crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
+# Only the test build's reports (by its bundle identifier; a report hides the path under the home folder): the user's
+# own Spinne (/Applications) may crash while a suite runs.
+crash_reports() { local f; for f in ~/Library/Logs/DiagnosticReports/Spinne-*; do [[ -f "$f" ]] && grep -q -m1 -F '"CFBundleIdentifier":"org.spinne.Spinne.Development"' "$f" 2>/dev/null && basename "$f"; done | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
 defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null

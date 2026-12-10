@@ -30,7 +30,9 @@ APP="$BUILD_DIR/bin/Spinne.app"
 APP_EXE_PATTERN="bin/Spinne.app/Contents/MacOS/Spinne"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad32-tests.XXXXXX")"
 # Crash reports the app leaves while this suite runs (a crash on quit shows nowhere else).
-crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
+# Only the test build's reports (by its bundle identifier; a report hides the path under the home folder): the user's
+# own Spinne (/Applications) may crash while a suite runs.
+crash_reports() { local f; for f in ~/Library/Logs/DiagnosticReports/Spinne-*; do [[ -f "$f" ]] && grep -q -m1 -F '"CFBundleIdentifier":"org.spinne.Spinne.Development"' "$f" 2>/dev/null && basename "$f"; done | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 PROFILE="$WORK/profile"
 DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
@@ -300,7 +302,7 @@ for kind in data blob; do
         pass "the-app-lives-through-a-$kind-download"
         # Spinne's Downloads page lists it (the button's panel shows only while the app is in front).
         load_ "about:downloads" "" >/dev/null 2>&1; sleep 1.5
-        listed() { { "$D" "$P" labels download-row; "$D" "$P" read-all download-row; } 2>/dev/null | grep -q -F "$TAG-$kind.txt"; }
+        listed() { local all; all="$({ "$D" "$P" labels download-row; "$D" "$P" read-all download-row; } 2>/dev/null)"; grep -q -F "$TAG-$kind.txt" <<<"$all"; }
         expect "the-$kind-download-is-listed" "rows: $({ "$D" "$P" labels download-row; "$D" "$P" read-all download-row; } 2>/dev/null | paste -sd ';' - | cut -c1-300)" until_ 4 listed
     else
         fail "the-app-lives-through-a-$kind-download" "pid $P ended after the download"

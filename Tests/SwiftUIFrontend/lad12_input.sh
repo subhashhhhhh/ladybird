@@ -38,7 +38,9 @@ fi
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad12-tests.XXXXXX")"
 # Crash reports the app leaves while this suite runs (a crash on quit shows nowhere else).
-crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
+# Only the test build's reports (by its bundle identifier; a report hides the path under the home folder): the user's
+# own Spinne (/Applications) may crash while a suite runs.
+crash_reports() { local f; for f in ~/Library/Logs/DiagnosticReports/Spinne-*; do [[ -f "$f" ]] && grep -q -m1 -F '"CFBundleIdentifier":"org.spinne.Spinne.Development"' "$f" 2>/dev/null && basename "$f"; done | sort; }
 CRASH_REPORTS_BEFORE="$(crash_reports)"
 PASSED=0
 FAILED=0
