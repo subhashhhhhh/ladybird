@@ -118,6 +118,7 @@ launch() {
     P=""
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
+    FRONT_BEFORE="$(front_pid)"
     open -n -g --stderr "$WORK/stderr.$(date +%s).$RANDOM.log" "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO \
         -ApplePersistenceIgnoreState YES ${SUITE_ARGS:-} "$@"
     for _ in $(seq 1 80); do
@@ -129,9 +130,17 @@ launch() {
     STARTED_PIDS+=" $P"
     return 0
 }
-# Ends one app this suite started, and waits for it. Prints "slow" if it had to be killed.
+# The pid of the frontmost app, from LaunchServices (no Accessibility needed).
+front_pid() { lsappinfo info "$(lsappinfo front 2>/dev/null)" 2>/dev/null | sed -n 's/.*pid = \([0-9][0-9]*\).*/\1/p' | head -1; }
+# Launches that ended with our copy in front of the user's own app. A copy that follows one of ours which was already
+# in front (say the user clicked its window) is not counted: it took nothing from the user.
+CAME_FORWARD=""
+# Ends one app this suite started, and waits for it. Returns 1 if it had to be killed.
 finish() {
     local pid="$1"
+    if [[ "$(front_pid)" == "$pid" && " $STARTED_PIDS " != *" $FRONT_BEFORE "* ]]; then
+        CAME_FORWARD+=" ${n:-launch}(pid $pid)"
+    fi
     "$D" "$pid" quit >/dev/null 2>&1 || kill -TERM "$pid" 2>/dev/null
     for _ in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.25; done
     kill -9 "$pid" 2>/dev/null
@@ -179,6 +188,15 @@ DARK_GROUNDS=(171330 1D1839 272147)
 grounds() { if [[ "$1" == dark ]]; then echo "${DARK_GROUNDS[@]}"; else echo "${LIGHT_GROUNDS[@]}"; fi; }
 # Captures are in the display's colours, a little off the palette's: this far per channel is still the same colour.
 TOL=14
+# tenth_lighter "<r g b ...>" "<r g b ...>": is the first colour the second mixed with a tenth of white, within 8?
+tenth_lighter() {
+    local a=($1) b=($2) i want
+    [[ ${#a[@]} -ge 3 && ${#b[@]} -ge 3 ]] || return 1
+    for i in 0 1 2; do
+        want=$((b[i] + (255 - b[i]) / 10))
+        (( a[i] - want <= 8 && want - a[i] <= 8 )) || return 1
+    done
+}
 # is_mode <dark|light> <luminance>: a dark surface is under 75, a light one over 190.
 is_mode() { if [[ "$1" == dark ]]; then lt "$2" 75; else gt "$2" 190; fi; }
 
@@ -253,10 +271,13 @@ for choice in light dark; do
         until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' '\$4 == \"History\"')\" ]]"
         sleep 1.5
         check_windows "launch-$choice" "$choice"
-        # The browser window with no tab: its page area is the palette's paper.
+        # The browser window with no tab, as Zen's: the page's place is the window's colour, a tenth lighter than the
+        # sidebar, with nothing on it.
         if shot "$(win_id Spinne)" "launch-$choice-browser"; then
-            c="$(common "launch-$choice-browser" "$PAGE_REGION")"
-            expect "launch-$choice-empty-page-is-on-$choice-paper" "commonest colour $c, wanted one of $(grounds "$choice") within $TOL" near_one_of "$c" "$TOL" $(grounds "$choice")
+            c="$(common "launch-$choice-browser" "$PAGE_REGION")"; sc="$(common "launch-$choice-browser" "$SIDE_REGION")"
+            expect "launch-$choice-empty-page-is-the-windows-colour-a-tenth-lighter" "page $c, sidebar $sc (r g b percent); wanted the sidebar's colour mixed with a tenth of white, within 8" \
+                tenth_lighter "$c" "$sc"
+            expect "launch-$choice-empty-page-has-nothing-on-it" "the commonest colour covers ${c##* }% of the page's middle, wanted 97% or more" bash -c "[[ ${c##* } -ge 97 ]]"
         else
             fail "launch-$choice-browser-window-can-be-captured" "window titles: $(titles)"
         fi
@@ -522,6 +543,7 @@ kill "$HINT_SERVER" 2>/dev/null
 # ---------------------------------------------------------------------------------------------------------------------
 section "Summary"
 
+expect "no-background-launch-came-to-the-front" "frontmost when their checks ended:$CAME_FORWARD (opened with open -g; a click on a test window by the user does this too)" test -z "$CAME_FORWARD"
 sleep 5 # ReportCrash takes a few seconds to write a report.
 new_crashes="$(comm -13 <(echo "$CRASH_REPORTS_BEFORE") <(crash_reports) | tr '\n' ' ')"
 expect "the-app-never-crashed" "new crash reports in ~/Library/Logs/DiagnosticReports: $new_crashes" test -z "$new_crashes"
