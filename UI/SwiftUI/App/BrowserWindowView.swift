@@ -742,6 +742,12 @@ private struct CompactSidebar: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: onRight ? .topTrailing : .topLeading)
         .animation(.easeOut(duration: 0.18), value: window.isSidebarPeeking)
+        // NB: The rows slide in under a still pointer, and each one the pointer was over on the way stayed lit.
+        .onChange(of: window.isSidebarPeeking) { _, _ in
+            for delay in [0.1, 0.3] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { RowMouseView.TrackingView.checkAllStillInside() }
+            }
+        }
     }
 }
 
@@ -2593,6 +2599,14 @@ private struct RowMouseView: NSViewRepresentable {
         private func checkStillInside() {
             if isInside, !isUnderPointer {
                 setInside(false)
+            }
+        }
+
+        // Every lit row asks again whether the pointer is over it, after the rows moved together under a still pointer,
+        // as when compact mode's sidebar slides in.
+        static func checkAllStillInside() {
+            for other in views {
+                other.view?.checkStillInside()
             }
         }
 
