@@ -307,6 +307,32 @@ typedef NS_ENUM(NSInteger, LBSitePermissionDecision) {
 @property (readonly, copy) NSString* tooltip;
 @end
 
+// One download, for the sidebar's downloads panel (LAD-70).
+typedef NS_ENUM(NSInteger, LBDownloadStatus) {
+    LBDownloadStatusInProgress,
+    LBDownloadStatusPaused,
+    LBDownloadStatusCompleted,
+    LBDownloadStatusCanceled,
+    LBDownloadStatusFailed,
+};
+
+@interface LBDownloadItem : NSObject
+@property (readonly) uint64_t identifier;
+@property (readonly, copy) NSString* fileName;
+@property (readonly, copy) NSString* path;
+// The site it came from, as "drive.google.com".
+@property (readonly, copy) NSString* host;
+@property (readonly) LBDownloadStatus status;
+@property (readonly) int64_t downloadedSize;
+// -1 when the size isn't known.
+@property (readonly) int64_t totalSize;
+// -1 when not known.
+@property (readonly) double secondsRemaining;
+@property (readonly) BOOL canResume;
+@property (readonly, copy, nullable) NSString* error;
+@property (readonly, copy) NSDate* createdTime;
+@end
+
 // The browser's Hub process, which the app starts and talks to over IPC.
 // A row of the Task Manager (LAD-45): one of the browser's processes, a site its pages' processes are listed under, a
 // heading, or a tab or frame a process shows.
@@ -383,6 +409,15 @@ typedef NS_ENUM(NSInteger, LBTaskRowKind) {
 // Opens the tabs the engine asks for. Without one, they close at once.
 @property (class, weak, nullable) id<LBTabOpener> tabOpener;
 + (LBDownloadsSummary*)downloadsSummaryForPrivate:(BOOL)isPrivate;
+// The session's downloads, the newest first, and what can be done with one (LAD-70).
++ (NSArray<LBDownloadItem*>*)downloadsForPrivate:(BOOL)isPrivate;
++ (void)pauseDownload:(uint64_t)identifier;
++ (void)resumeDownload:(uint64_t)identifier;
++ (void)cancelDownload:(uint64_t)identifier;
++ (void)openDownload:(uint64_t)identifier;
++ (void)showDownloadInFinder:(uint64_t)identifier;
+// Takes the finished, canceled and failed downloads off the list.
++ (void)clearInactiveDownloadsForPrivate:(BOOL)isPrivate;
 // Called on each change to a download.
 @property (class, copy, nullable) void (^onDownloadsChange)(void);
 

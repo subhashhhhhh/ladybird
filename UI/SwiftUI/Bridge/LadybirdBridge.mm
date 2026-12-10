@@ -144,6 +144,41 @@ Hub::InitialState const* LBHubInitialState()
 
 @end
 
+static NSString* lb_string(StringView view)
+{
+    return [[NSString alloc] initWithBytes:view.characters_without_null_termination() length:view.length() encoding:NSUTF8StringEncoding] ?: @"";
+}
+
+@implementation LBDownloadItem
+
+- (instancetype)initWithDownload:(Ladybird::SwiftUIDownloads::Download const&)download
+{
+    if (!(self = [super init]))
+        return nil;
+    using Status = WebView::FileDownloader::DownloadStatus;
+    _identifier = download.id;
+    _fileName = lb_string(download.destination.basename());
+    _path = lb_string(download.destination.string().view());
+    _host = lb_string(download.url.serialized_host());
+    switch (download.status) {
+    case Status::InProgress: _status = LBDownloadStatusInProgress; break;
+    case Status::Paused: _status = LBDownloadStatusPaused; break;
+    case Status::Completed: _status = LBDownloadStatusCompleted; break;
+    case Status::Canceled: _status = LBDownloadStatusCanceled; break;
+    case Status::Failed: _status = LBDownloadStatusFailed; break;
+    }
+    _downloadedSize = static_cast<int64_t>(download.downloaded_size);
+    _totalSize = download.total_size.has_value() ? static_cast<int64_t>(*download.total_size) : -1;
+    auto remaining = download.estimated_time_remaining();
+    _secondsRemaining = remaining.has_value() ? remaining->to_milliseconds() / 1000.0 : -1;
+    _canResume = download.can_resume;
+    _error = download.error.has_value() ? lb_string(download.error->bytes_as_string_view()) : nil;
+    _createdTime = [NSDate dateWithTimeIntervalSince1970:download.created_time.seconds_since_epoch()];
+    return self;
+}
+
+@end
+
 @implementation LBHub
 
 + (NSString*)pickerRequestLog
@@ -430,6 +465,48 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
     auto const* hub = Ladybird::SwiftUIHubConnection::the_if_connected();
     auto const& url = hub && hub->settings() ? hub->settings()->new_tab_page_url() : WebView::Settings::default_new_tab_page_url();
     return [NSURL URLWithString:to_ns_string(url.serialize().to_byte_string())] ?: [NSURL URLWithString:@"about:newtab"];
+}
+
++ (NSArray<LBDownloadItem*>*)downloadsForPrivate:(BOOL)isPrivate
+{
+    auto downloads = Ladybird::SwiftUIDownloads::the().downloads_of_session(isPrivate ? WebView::IsPrivate::Yes : WebView::IsPrivate::No);
+    NSMutableArray* items = [NSMutableArray arrayWithCapacity:downloads.size()];
+    for (auto const& download : downloads)
+        [items addObject:[[LBDownloadItem alloc] initWithDownload:download]];
+    [items sortUsingComparator:^NSComparisonResult(LBDownloadItem* a, LBDownloadItem* b) {
+        return [b.createdTime compare:a.createdTime];
+    }];
+    return items;
+}
+
++ (void)pauseDownload:(uint64_t)identifier
+{
+    Ladybird::SwiftUIDownloads::the().pause_download(identifier);
+}
+
++ (void)resumeDownload:(uint64_t)identifier
+{
+    Ladybird::SwiftUIDownloads::the().resume_download(identifier);
+}
+
++ (void)cancelDownload:(uint64_t)identifier
+{
+    Ladybird::SwiftUIDownloads::the().cancel_download(identifier);
+}
+
++ (void)openDownload:(uint64_t)identifier
+{
+    Ladybird::SwiftUIDownloads::the().open(identifier);
+}
+
++ (void)showDownloadInFinder:(uint64_t)identifier
+{
+    Ladybird::SwiftUIDownloads::the().show_in_finder(identifier);
+}
+
++ (void)clearInactiveDownloadsForPrivate:(BOOL)isPrivate
+{
+    Ladybird::SwiftUIDownloads::the().prune_inactive_downloads(isPrivate ? WebView::IsPrivate::Yes : WebView::IsPrivate::No);
 }
 
 + (LBDownloadsSummary*)downloadsSummaryForPrivate:(BOOL)isPrivate

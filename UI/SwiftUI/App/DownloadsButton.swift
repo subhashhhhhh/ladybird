@@ -15,6 +15,9 @@ final class DownloadsModel {
 
     private(set) var normalSession = LBHub.downloadsSummary(forPrivate: false)
     private(set) var privateSession = LBHub.downloadsSummary(forPrivate: true)
+    // Each session's downloads, the newest first, for the downloads panel (LAD-70).
+    private(set) var normalItems = LBHub.downloads(forPrivate: false)
+    private(set) var privateItems = LBHub.downloads(forPrivate: true)
 
     private init() {
         LBHub.onDownloadsChange = { [weak self] in
@@ -28,9 +31,15 @@ final class DownloadsModel {
         isPrivate ? privateSession : normalSession
     }
 
+    func items(isPrivate: Bool) -> [LBDownloadItem] {
+        isPrivate ? privateItems : normalItems
+    }
+
     private func update() {
         normalSession = LBHub.downloadsSummary(forPrivate: false)
         privateSession = LBHub.downloadsSummary(forPrivate: true)
+        normalItems = LBHub.downloads(forPrivate: false)
+        privateItems = LBHub.downloads(forPrivate: true)
     }
 }
 
@@ -41,16 +50,13 @@ struct DownloadsButton: View {
     // At the foot of the sidebar (LAD-66) it is always there, a ringed arrow, as in the design.
     var showsWhenEmpty = false
     private let downloads = DownloadsModel.shared
+    @State private var isShowingPanel = false
 
     var body: some View {
         let summary = downloads.summary(isPrivate: window.isPrivate)
         if summary.hasDownloads || showsWhenEmpty {
             Button {
-                if window.isPrivate {
-                    window.openNewTab(url: URL(string: "about:downloads")!)
-                } else {
-                    BrowserController.shared.activateOrOpenTab(with: URL(string: "about:downloads")!)
-                }
+                isShowingPanel.toggle()
             } label: {
                 ZStack {
                     if summary.activeCount > 0 || showsWhenEmpty {
@@ -78,6 +84,224 @@ struct DownloadsButton: View {
             .accessibilityLabel("Downloads")
             .accessibilityValue(summary.activeCount > 0 ? summary.tooltip : "")
             .accessibilityIdentifier("downloads-button")
+            // The panel of downloads, from the button (LAD-70).
+            .popover(isPresented: $isShowingPanel, arrowEdge: .top) {
+                DownloadsPanel(window: window) { isShowingPanel = false }
+            }
         }
+    }
+}
+
+// The downloads, newest first, in a panel from the sidebar's button (LAD-70): each with its file's own icon; one in
+// progress as a thread being drawn, with Pause and Cancel; a finished one with its size, its site and its time, and Show
+// in Finder; one that failed with why, and Try Again if it can go on.
+struct DownloadsPanel: View {
+    let window: WindowModel
+    let onClose: () -> Void
+    private let downloads = DownloadsModel.shared
+
+    var body: some View {
+        let items = downloads.items(isPrivate: window.isPrivate)
+        let active = items.filter { $0.status == .inProgress || $0.status == .paused }.count
+        VStack(spacing: 0) {
+            HStack {
+                Text("Downloads").font(.system(size: 14, weight: .bold)).foregroundStyle(Spinne.ink)
+                Spacer()
+                if active > 0 {
+                    Text("\(active) in progress").font(.system(size: 12)).foregroundStyle(Spinne.ink2)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 12)
+            .padding(.bottom, 6)
+            if items.isEmpty {
+                Text("Files you download show here.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Spinne.ink2)
+                    .frame(maxWidth: .infinity, minHeight: 80)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        ForEach(Array(items.prefix(30).enumerated()), id: \.element.identifier) { index, item in
+                            DownloadRow(item: item)
+                                .overlay(alignment: .top) {
+                                    if index > 0 { Rectangle().fill(Spinne.rule).frame(height: 1) }
+                                }
+                        }
+                    }
+                }
+                .frame(maxHeight: 420)
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("Show All Downloads") {
+                    onClose()
+                    if window.isPrivate {
+                        window.openNewTab(url: URL(string: "about:downloads")!)
+                    } else {
+                        BrowserController.shared.activateOrOpenTab(with: URL(string: "about:downloads")!)
+                    }
+                }
+                .accessibilityIdentifier("downloads-show-all")
+                Spacer()
+                Button("Clear List") { LBHub.clearInactiveDownloads(forPrivate: window.isPrivate) }
+                    .foregroundStyle(Spinne.ink2)
+                    .disabled(items.allSatisfy { $0.status == .inProgress || $0.status == .paused })
+                    .accessibilityIdentifier("downloads-clear")
+            }
+            .buttonStyle(.borderless)
+            .font(.system(size: 13))
+            .foregroundStyle(Spinne.brand)
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(Spinne.paper2)
+            .overlay(alignment: .top) { Rectangle().fill(Spinne.rule).frame(height: 1) }
+        }
+        .frame(width: 400)
+        .background(.white)
+        .environment(\.colorScheme, .light)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Downloads")
+        .accessibilityIdentifier("downloads-panel")
+    }
+}
+
+private struct DownloadRow: View {
+    let item: LBDownloadItem
+
+    private var isActive: Bool { item.status == .inProgress || item.status == .paused }
+
+    private var fraction: Double? {
+        item.totalSize > 0 ? min(max(Double(item.downloadedSize) / Double(item.totalSize), 0), 1) : nil
+    }
+
+    private static func size(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    private var line: String {
+        switch item.status {
+        case .inProgress, .paused:
+            var parts = [item.totalSize > 0 ? "\(Self.size(item.downloadedSize)) of \(Self.size(item.totalSize))" : Self.size(item.downloadedSize)]
+            if item.status == .paused {
+                parts.append("Paused")
+            } else if item.secondsRemaining >= 0 {
+                let formatter = DateComponentsFormatter()
+                formatter.unitsStyle = .full
+                formatter.maximumUnitCount = 1
+                if let left = formatter.string(from: max(item.secondsRemaining, 1)) { parts.append("about \(left) left") }
+            }
+            return parts.joined(separator: " · ")
+        case .completed:
+            var parts = [Self.size(item.totalSize > 0 ? item.totalSize : item.downloadedSize)]
+            if !item.host.isEmpty { parts.append("from \(item.host)") }
+            parts.append(Calendar.current.isDateInToday(item.createdTime)
+                ? item.createdTime.formatted(date: .omitted, time: .shortened)
+                : item.createdTime.formatted(.relative(presentation: .named)))
+            return parts.joined(separator: " · ")
+        case .canceled:
+            return "Canceled"
+        case .failed:
+            return "Couldn't finish: \(item.error ?? "the download stopped")."
+        @unknown default:
+            return ""
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path))
+                .resizable()
+                .frame(width: 34, height: 34)
+                .opacity(item.status == .canceled ? 0.5 : 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(item.fileName)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Spinne.ink)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                if isActive {
+                    ProgressThread(fraction: fraction, isPaused: item.status == .paused)
+                        .frame(height: 8)
+                }
+                Text(line)
+                    .font(.system(size: 12))
+                    .foregroundStyle(item.status == .failed ? Color(red: 0.70, green: 0.15, blue: 0.12) : Spinne.ink2)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 4)
+            switch item.status {
+            case .inProgress, .paused:
+                Button {
+                    if item.status == .paused { LBHub.resumeDownload(item.identifier) } else { LBHub.pauseDownload(item.identifier) }
+                } label: {
+                    Image(systemName: item.status == .paused ? "play.fill" : "pause.fill").font(.system(size: 11)).frame(width: 22, height: 22).contentShape(Rectangle())
+                }
+                .accessibilityLabel(item.status == .paused ? "Resume" : "Pause")
+                .accessibilityIdentifier("download-pause-button")
+                Button { LBHub.cancelDownload(item.identifier) } label: {
+                    Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).frame(width: 22, height: 22).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Cancel")
+                .accessibilityIdentifier("download-cancel-button")
+            case .completed:
+                Button { LBHub.showDownload(inFinder: item.identifier) } label: {
+                    Image(systemName: "magnifyingglass").font(.system(size: 12)).frame(width: 22, height: 22).contentShape(Rectangle())
+                }
+                .help("Show in Finder")
+                .accessibilityLabel("Show in Finder")
+                .accessibilityIdentifier("download-show-button")
+            case .failed, .canceled:
+                if item.canResume {
+                    Button("Try Again") { LBHub.resumeDownload(item.identifier) }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("download-retry-button")
+                }
+            @unknown default:
+                EmptyView()
+            }
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(Spinne.ink.opacity(0.65))
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) {
+            if item.status == .completed { LBHub.openDownload(item.identifier) }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(item.fileName)
+        .accessibilityValue(line)
+        .accessibilityIdentifier("download-row")
+    }
+}
+
+// A download's progress as a thread drawn out across the row, with a bead at its end; unknown progress, a plain thread.
+private struct ProgressThread: View {
+    let fraction: Double?
+    let isPaused: Bool
+
+    var body: some View {
+        GeometryReader { proxy in
+            let width = proxy.size.width
+            let y = proxy.size.height / 2
+            Path { path in
+                path.move(to: CGPoint(x: 1, y: y))
+                path.addQuadCurve(to: CGPoint(x: width - 1, y: y), control: CGPoint(x: width / 2, y: y + 3))
+            }
+            .stroke(Spinne.rule, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            if let fraction {
+                Path { path in
+                    path.move(to: CGPoint(x: 1, y: y))
+                    path.addQuadCurve(to: CGPoint(x: width - 1, y: y), control: CGPoint(x: width / 2, y: y + 3))
+                }
+                .trim(from: 0, to: fraction)
+                .stroke(isPaused ? Spinne.ink3 : Spinne.brand, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+            }
+        }
+        .accessibilityHidden(true)
     }
 }
