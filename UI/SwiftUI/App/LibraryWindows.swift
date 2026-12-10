@@ -60,20 +60,57 @@ enum NativePage: String, CaseIterable {
 }
 
 // One of Spinne's own pages, in the page's place.
+// The room one of Spinne's own pages has, which decides how it is laid out (see NativePageMetrics).
+private struct NativePageSizeKey: EnvironmentKey {
+    static let defaultValue = CGSize(width: 740, height: 620)
+}
+
+extension EnvironmentValues {
+    var nativePageSize: CGSize {
+        get { self[NativePageSizeKey.self] }
+        set { self[NativePageSizeKey.self] = newValue }
+    }
+}
+
+// How one of Spinne's own pages sits in the page it's given. A browser window is mostly as large as the screen, so the
+// page is laid out for that first: its side column and its content keep to widths that read well, and stand together
+// in the middle with more room above, as Zen's and Firefox's settings do, rather than as a narrow column in the top
+// left corner of an empty page. In a small window they fill it.
+enum NativePageMetrics {
+    static let contentWidth: CGFloat = 860
+
+    static func sideWidth(_ size: CGSize) -> CGFloat {
+        size.width < 900 ? 210 : 236
+    }
+
+    // The room left of the side column and the content together.
+    static func margin(_ size: CGSize, hasSide: Bool) -> CGFloat {
+        max(0, ((size.width - contentWidth - (hasSide ? sideWidth(size) : 0)) / 2).rounded(.down))
+    }
+
+    // The room above the page's title.
+    static func top(_ size: CGSize) -> CGFloat {
+        size.height >= 820 ? 64 : 36
+    }
+}
+
 struct NativePageView: View {
     let page: NativePage
     let window: WindowModel
 
     var body: some View {
-        Group {
-            switch page {
-            case .settings: SettingsWindowView()
-            case .bookmarks: BookmarksWindowView()
-            case .history: HistoryWindowView()
-            case .downloads: DownloadsPageView(window: window)
+        GeometryReader { geometry in
+            Group {
+                switch page {
+                case .settings: SettingsWindowView()
+                case .bookmarks: BookmarksWindowView()
+                case .history: HistoryWindowView()
+                case .downloads: DownloadsPageView(window: window)
+                }
             }
+            .environment(\.nativePageSize, geometry.size)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Spinne.paper2)
         // NB: The engine's page under this one would otherwise go on taking what is typed.
         .onAppear {
@@ -140,6 +177,7 @@ private func openInBrowser(_ url: URL, inNewTab: Bool = true) {
 
 // The list on the left, as Settings' is.
 private struct LibrarySidebar<Content: View>: View {
+    @Environment(\.nativePageSize) private var pageSize
     @ViewBuilder let content: Content
 
     var body: some View {
@@ -148,10 +186,9 @@ private struct LibrarySidebar<Content: View>: View {
             Spacer()
         }
         .padding(.horizontal, 12)
-        .padding(.top, 22)
-        .frame(width: 210)
+        .padding(.top, NativePageMetrics.top(pageSize) + 4)
+        .frame(width: NativePageMetrics.sideWidth(pageSize))
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(Spinne.paper)
     }
 }
 
@@ -242,6 +279,7 @@ struct HeaderButton: View {
 // MARK: - Bookmarks
 
 struct BookmarksWindowView: View {
+    @Environment(\.nativePageSize) private var pageSize
     private let bookmarks = BookmarksModel.shared
     // The folder shown, or nil for every bookmark.
     @State private var folderID: String?
@@ -352,11 +390,12 @@ struct BookmarksWindowView: View {
                 }
             }
             .padding(.horizontal, 32)
-            .padding(.top, 36)
+            .padding(.top, NativePageMetrics.top(pageSize))
             .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Spinne.paper2)
+            .frame(maxWidth: NativePageMetrics.contentWidth, maxHeight: .infinity, alignment: .topLeading)
         }
+        // NB: Together in the middle of a wide page.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(Spinne.ink)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bookmarks-window")
@@ -413,6 +452,7 @@ struct BookmarksWindowView: View {
 // MARK: - History
 
 struct HistoryWindowView: View {
+    @Environment(\.nativePageSize) private var pageSize
     @State private var search = ""
     @State private var entries: [LBHistorySite] = []
     @State private var limit = 300
@@ -486,11 +526,12 @@ struct HistoryWindowView: View {
                 }
             }
             .padding(.horizontal, 32)
-            .padding(.top, 36)
+            .padding(.top, NativePageMetrics.top(pageSize))
             .padding(.bottom, 24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .background(Spinne.paper2)
+            .frame(maxWidth: NativePageMetrics.contentWidth, maxHeight: .infinity, alignment: .topLeading)
         }
+        // NB: Together in the middle of a wide page.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(Spinne.ink)
         .onAppear(perform: reload)
         .onChange(of: search) { _, _ in limit = 300; reload() }

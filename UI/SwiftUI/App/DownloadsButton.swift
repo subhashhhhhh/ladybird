@@ -163,6 +163,7 @@ struct DownloadsPanel: View {
 
 // Every download, as a page of the browser window: what the panel's Show All Downloads opens.
 struct DownloadsPageView: View {
+    @Environment(\.nativePageSize) private var pageSize
     let window: WindowModel
     private let downloads = DownloadsModel.shared
     @State private var search = ""
@@ -217,9 +218,9 @@ struct DownloadsPageView: View {
                 }
             }
             .padding(.horizontal, 32)
-            .padding(.top, 36)
+            .padding(.top, NativePageMetrics.top(pageSize))
             .padding(.bottom, 32)
-            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: NativePageMetrics.contentWidth, alignment: .leading)
             .frame(maxWidth: .infinity, alignment: .center)
         }
         .foregroundStyle(Spinne.ink)

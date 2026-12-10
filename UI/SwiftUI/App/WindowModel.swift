@@ -76,6 +76,7 @@ final class WindowModel {
 
     func windowDidEnterFullScreen() {
         isWindowFullScreen = true
+        updateWindowButtons()
         guard let id = fullscreenTabID, let tab = tabs.first(where: { $0.id == id }) else { return }
         tab.setIsFullscreen(true)
         accessNoticeCount += 1
@@ -99,6 +100,7 @@ final class WindowModel {
 
     func windowDidExitFullScreen() {
         isWindowFullScreen = false
+        updateWindowButtons()
         // NB: The page is let go of first above, so the window leaving full screen for it ends nothing a second time.
         if fullscreenTabID != nil {
             windowWasFullScreenBeforePage = true
@@ -339,7 +341,10 @@ final class WindowModel {
     func updateWindowButtons() {
         guard let nsWindow else { return }
         // NB: With the sidebar on the right, the buttons are over the window's own strip, so they stay.
-        let hidden = usesCompactSidebar && !isSidebarPeeking && !SidebarLayout.shared.isOnRight
+        // NB: Nor in full screen, where they are on the bar that comes down with the menu bar, not over the sidebar:
+        //     hidden there, compact mode left no way to the window's buttons at all.
+        let isFullScreen = isWindowFullScreen || nsWindow.styleMask.contains(.fullScreen)
+        let hidden = usesCompactSidebar && !isSidebarPeeking && !SidebarLayout.shared.isOnRight && !isFullScreen
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             nsWindow.standardWindowButton(kind)?.isHidden = hidden
         }

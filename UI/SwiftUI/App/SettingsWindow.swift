@@ -74,6 +74,7 @@ final class SettingsWindowModel {
 }
 
 struct SettingsWindowView: View {
+    @Environment(\.nativePageSize) private var pageSize
     @Bindable private var model = SettingsWindowModel.shared
     @State private var search = ""
 
@@ -125,10 +126,12 @@ struct SettingsWindowView: View {
                 Spacer()
             }
             .padding(.horizontal, 12)
-            .padding(.top, 22)
-            .frame(width: 210)
+            .padding(.top, NativePageMetrics.top(pageSize) - 14)
+            .frame(width: NativePageMetrics.sideWidth(pageSize))
             .frame(maxHeight: .infinity, alignment: .top)
-            .background(Spinne.paper)
+            // NB: The list and the pane stand together in the middle of a wide page (see NativePageMetrics). The pane's
+            //     scroll view keeps all the room to the right, so the page scrolls with the pointer anywhere there.
+            .padding(.leading, NativePageMetrics.margin(pageSize, hasSide: true))
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
@@ -142,12 +145,11 @@ struct SettingsWindowView: View {
                         .id(model.pane)
                 }
                 .padding(.horizontal, 32)
-                .padding(.top, 36)
+                .padding(.top, NativePageMetrics.top(pageSize))
                 .padding(.bottom, 32)
-                .frame(maxWidth: 720, alignment: .leading)
+                .frame(maxWidth: NativePageMetrics.contentWidth, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(Spinne.paper2)
         }
         .foregroundStyle(Spinne.ink)
         .tint(Spinne.brand)
