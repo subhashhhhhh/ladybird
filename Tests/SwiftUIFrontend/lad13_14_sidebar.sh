@@ -242,7 +242,7 @@ n_before="$(wc -l <"$WORK/requests.log")"
 "$D" "$P" submit address-field "two words" >/dev/null 2>&1
 sleep 2
 # A fresh profile searches Google (the user's choice, 2026-12-09), so words go there; nothing goes to the local server.
-expect "words-are-searched-with-google" "url '$(read_ tab-url)'" bash -c "[[ \$0 == https://www.google.com/search\?*q=two* ]]" "$(read_ tab-url)"
+expect "words-are-searched-with-google" "url '$(read_ tab-url)'" bash -c "[[ \$0 == https://www.google.com/search\?*q=two* || \$0 == https://www.google.com/sorry/*search%3Fq%3Dtwo* ]]" "$(read_ tab-url)"
 expect "words-request-nothing-locally" "requests: $(tail -n +$((n_before + 1)) "$WORK/requests.log" | paste -sd ' ' -)" \
     test "$(wc -l <"$WORK/requests.log")" -eq "$n_before"
 leave_field

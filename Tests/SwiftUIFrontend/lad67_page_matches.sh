@@ -294,6 +294,15 @@ if [[ "$with_tab" -ge 1 ]]; then pass "a-text-an-open-tab-matches-lists-the-tab"
 if [[ "$again_history" -eq 0 ]]; then pass "an-open-page-is-listed-once"; else fail "an-open-page-is-listed-once" "rows for 'something': $rows_something"; fi
 if [[ $missing -eq 0 ]]; then pass "the-bar-comes-back-with-that-texts-rows-too (4 of 4 openings)"; else fail "the-bar-comes-back-with-that-texts-rows-too" "the search row was missing in $missing of 4 openings; $first_missing"; fi
 "$D" "$P" type command-bar-field "" >/dev/null 2>&1; sleep 0.5
+# With its tab closed the page is history again, and is listed as that.
+close_bar; sleep 0.5
+"$D" "$P" press tab-close-button >/dev/null 2>&1
+until_ 5 bash -c "[[ \$('$D' $P count tab-row) == 0 ]]"
+"$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 5 has command-bar-field
+sleep 0.8
+ask "something"
+if bar_rows | grep -q '^history|Something else|' && ! bar_rows | grep -q '^tab|Something else|'; then pass "a-closed-tabs-page-is-listed-from-the-history"; else fail "a-closed-tabs-page-is-listed-from-the-history" "tab rows left: $("$D" "$P" count tab-row 2>/dev/null); rows for 'something': $(shown)"; fi
+"$D" "$P" type command-bar-field "" >/dev/null 2>&1; sleep 0.5
 
 "$D" "$P" quit >/dev/null 2>&1
 for _ in $(seq 1 40); do kill -0 "$P" 2>/dev/null || break; sleep 0.25; done
