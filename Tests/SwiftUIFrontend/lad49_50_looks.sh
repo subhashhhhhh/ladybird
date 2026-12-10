@@ -336,10 +336,26 @@ expect "a-custom-theme-is-saved-while-the-picker-is-open" "theme in Sidebar.json
 strength() { "$D" "$P" nth theme-strength 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValueDescription" { print $2 }' | tr -d '%'; }
 s0="$(strength)"
 expect "strength-says-where-it-stands" "value '$s0', wanted a number of percent" bash -c "[[ '$s0' =~ ^[0-9]+$ ]]"
-"$D" "$P" nth theme-strength 1 act AXDecrement >/dev/null 2>&1; sleep 0.5
+# To VoiceOver it is a slider from 0 to 100 whose number is the percent it says.
+sattr() { "$D" "$P" nth theme-strength 1 attrs 2>/dev/null | awk -F '\t' -v a="$1" '$1 == a { print $2 }'; }
+expect "strength-is-a-slider" "role '$(sattr AXRole)', range '$(sattr AXMinValue)' to '$(sattr AXMaxValue)'" \
+    bash -c "[[ '$(sattr AXRole)' == AXSlider && '$(sattr AXMinValue)' == 0 && '$(sattr AXMaxValue)' == 100 ]]"
+expect "its-number-is-the-percent-it-says" "AXValue '$(sattr AXValue)', says '$(sattr AXValueDescription)'" \
+    bash -c "[[ '$(sattr AXValue)' =~ ^[0-9]+$ && '$(sattr AXValue)%' == '$(sattr AXValueDescription)' ]]"
+# SwiftUI lists the label as AXAttributedDescription: the text, then its font attributes in braces.
+sname="$(sattr AXAttributedDescription)"; sname="${sname%%\{*}"
+expect "strength-has-a-name" "label '$sname'" test "$sname" == "Color Strength"
+# A step is one percent: five of them, so the saved strength is clear of where it began. The file's intensity runs
+# from 0.3 (0%) to 1 (100%).
+for _ in 1 2 3 4 5; do "$D" "$P" nth theme-strength 1 act AXDecrement >/dev/null 2>&1; sleep 0.2; done; sleep 0.4
 s1="$(strength)"
+expect "its-number-follows-a-step-down" "AXValue '$(sattr AXValue)', says '$s1%'" test "$(sattr AXValue)" == "$s1"
 expect "strength-can-be-turned-down" "from $s0% to $s1%" bash -c "[[ '$s1' =~ ^[0-9]+$ && ${s1:-100} -lt ${s0:-0} ]]"
 expect "the-strength-is-saved" "theme in Sidebar.json: $(theme_json | cut -c1-300)" until_ 6 theme_py "t and 0.3 < t.get('intensity', 1) < 0.99"
+"$D" "$P" nth theme-strength 1 act AXIncrement >/dev/null 2>&1; sleep 0.5
+s2="$(strength)"
+expect "strength-can-be-turned-up-again" "from $s1% to $s2%" bash -c "[[ '$s2' =~ ^[0-9]+$ && ${s2:-0} -gt ${s1:-100} ]]"
+expect "and-that-is-saved-too" "strength $s2%; theme in Sidebar.json: $(theme_json | cut -c1-300)" until_ 6 theme_py "t and abs(t.get('intensity', 0) - (0.3 + 0.7 * ${s2:-0} / 100)) < 0.004"
 expect "the-app-lives-through-the-picker" "the app ended" kill -0 "$P"
 # Quit with the picker still open, then the next launch.
 kept="$(theme_json)"
@@ -352,7 +368,7 @@ relaunch -SpinneShow theme "$B/a.html" || fail "app-restarts-with-the-picker"
 wait_for 15 tab-title "Page A"
 until_ 10 has theme-picker
 expect "the-theme-comes-back-with-its-two-colours" "add remove cycle: $(on3); theme in Sidebar.json: $(theme_json | cut -c1-200)" until_ 3 is "yes yes yes" on3
-expect "and-its-strength" "strength $(strength)%, was $s1%" is "$s1" strength
+expect "and-its-strength" "strength $(strength)%, was $s2%" is "$s2" strength
 # A preset is kept as its colour: a custom theme of one colour.
 "$D" "$P" nth theme-preset 8 press >/dev/null 2>&1; until_ 2 is 8 preset
 expect "a-preset-is-saved-as-one-colour" "theme in Sidebar.json: $(theme_json | cut -c1-200)" until_ 6 theme_is_custom_with 1
