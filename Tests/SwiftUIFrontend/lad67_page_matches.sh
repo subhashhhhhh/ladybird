@@ -227,7 +227,9 @@ section "5. The list follows the text when the bar is opened again"
 # The bug of 2026-12-10: the bar dropped any change to the text it had last put in the field itself (an emptied field
 # at its first opening, a restored draft at the next), so the rows stayed one text behind: the last text of every
 # second opening here, and the rows of "zebra" under a field emptied again.
-close_bar() { "$D" "$P" focus address-field >/dev/null 2>&1; sleep 0.5; "$D" "$P" unfocus address-field >/dev/null 2>&1; until_ 5 bash -c "! '$D' $P exists command-bar"; }
+# close_bar: the bar's accessibility escape, which runs what the Escape key runs (it saves the text as the draft).
+close_bar() { "$D" "$P" nth command-bar 1 act Cancel >/dev/null 2>&1; until_ 5 bash -c "! '$D' $P exists command-bar"; }
+if "$D" "$P" nth command-bar 1 actions 2>/dev/null | grep -q -i cancel; then pass "the-bar-offers-escape-to-accessibility"; else fail "the-bar-offers-escape-to-accessibility" "actions of command-bar: $("$D" "$P" nth command-bar 1 actions 2>/dev/null | paste -sd ',' -)"; fi
 typed_row() { bar_rows | grep -q -F "search|$1|"; }
 "$D" "$P" type command-bar-field "" >/dev/null 2>&1; sleep 0.5; close_bar; sleep 1
 lost=0; first_lost=""
@@ -276,7 +278,10 @@ if until_ 3 typed_row taylor; then pass "the-same-text-typed-again-gets-its-rows
 # back with the tab rows alone, no search row and no page.
 "$D" "$P" type command-bar-field "something" >/dev/null 2>&1
 until_ 3 typed_row something
+sleep 1
 with_tab="$(bar_rows | grep -c '^tab|Something else|')"
+again_history="$(bar_rows | grep -c '^history|Something else|')"
+rows_something="$(shown)"
 missing=0; first_missing=""
 for again in 1 2 3 4; do
     close_bar; sleep 1
@@ -285,6 +290,8 @@ for again in 1 2 3 4; do
     if ! typed_row something; then missing=$((missing + 1)); first_missing="${first_missing:-opening $again: field '$(bar_field)', rows 2 s after the bar opened: $(shown)}"; fi
 done
 if [[ "$with_tab" -ge 1 ]]; then pass "a-text-an-open-tab-matches-lists-the-tab"; else fail "a-text-an-open-tab-matches-lists-the-tab" "rows for 'something': $(shown)"; fi
+# The open page is in the history too: it is listed once, as the tab.
+if [[ "$again_history" -eq 0 ]]; then pass "an-open-page-is-listed-once"; else fail "an-open-page-is-listed-once" "rows for 'something': $rows_something"; fi
 if [[ $missing -eq 0 ]]; then pass "the-bar-comes-back-with-that-texts-rows-too (4 of 4 openings)"; else fail "the-bar-comes-back-with-that-texts-rows-too" "the search row was missing in $missing of 4 openings; $first_missing"; fi
 "$D" "$P" type command-bar-field "" >/dev/null 2>&1; sleep 0.5
 
