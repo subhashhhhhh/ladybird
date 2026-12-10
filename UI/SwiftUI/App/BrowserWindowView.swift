@@ -587,6 +587,20 @@ private struct WindowActivityObserver: NSViewRepresentable {
             guard let window else { return }
             model?.nsWindow = window
             model?.updateWindowButtons()
+            // NB: The window's first layout comes after this, as does any AppKit makes later, for whatever reason: the
+            //     buttons and their title bar say when their frames change, and are put back on the top row's middle.
+            DispatchQueue.main.async { [weak self] in self?.model?.positionWindowButtons() }
+            var titlebarViews: [NSView] = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
+            if let titlebar = window.standardWindowButton(.closeButton)?.superview {
+                titlebarViews.append(titlebar)
+                if let container = titlebar.superview { titlebarViews.append(container) }
+            }
+            for view in titlebarViews {
+                view.postsFrameChangedNotifications = true
+                geometryObservers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.model?.positionWindowButtons() }
+                })
+            }
             if let closeButton = window.standardWindowButton(.closeButton) {
                 closeButton.target = self
                 closeButton.action = #selector(closeButtonPressed(_:))
@@ -606,7 +620,7 @@ private struct WindowActivityObserver: NSViewRepresentable {
                 }
             }
             // The session store keeps where the window is, for the next launch.
-            geometryObservers = [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
+            geometryObservers += [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
                 NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated {
                         self?.model?.recordGeometry()
@@ -616,7 +630,8 @@ private struct WindowActivityObserver: NSViewRepresentable {
             }
             // AppKit lays the title bar out again on these too, putting the window's buttons back at its top.
             geometryObservers += [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didExitFullScreenNotification,
-                NSWindow.didEndLiveResizeNotification, NSWindow.didDeminiaturizeNotification].map { name in
+                NSWindow.didEndLiveResizeNotification, NSWindow.didDeminiaturizeNotification, NSWindow.didChangeScreenNotification,
+                NSWindow.didChangeBackingPropertiesNotification].map { name in
                 NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated {
                         self?.model?.positionWindowButtons()
