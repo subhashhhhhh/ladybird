@@ -1185,6 +1185,18 @@ void SwiftUIHubConnection::spell_checker_find_text_replacement(u64 request_id, i
     });
 }
 
+// Spinne keeps its own choice of light or dark and shows it as the app's appearance, which is what the engine's "system"
+// interface theme follows. A theme an older build left in the profile's settings would overrule that choice for every
+// website set to follow Spinne, so it goes back to "system", in the Hub's copy and the file too.
+static void let_interface_theme_follow_the_app(WebView::Settings& settings)
+{
+    auto appearance = settings.appearance();
+    if (appearance.interface_theme == WebView::ThemePreference::System)
+        return;
+    appearance.interface_theme = WebView::ThemePreference::System;
+    settings.set_appearance(appearance);
+}
+
 void SwiftUIHubConnection::did_change_settings(StringView settings_json)
 {
     auto settings = JsonValue::from_string(settings_json);
@@ -1195,6 +1207,7 @@ void SwiftUIHubConnection::did_change_settings(StringView settings_json)
     m_last_known_settings = settings.value().as_object();
     if (m_settings) {
         m_settings->replace_with_json(settings.value(), WebView::Settings::PersistChange::No);
+        let_interface_theme_follow_the_app(*m_settings);
         return;
     }
     m_settings = make<WebView::Settings>(WebView::Settings::create_from_json(settings.value()));
@@ -1203,6 +1216,7 @@ void SwiftUIHubConnection::did_change_settings(StringView settings_json)
         if (auto* hub = SwiftUIHubConnection::the_if_connected())
             hub->send_settings_changes(settings);
     };
+    let_interface_theme_follow_the_app(*m_settings);
 }
 
 void SwiftUIHubConnection::send_settings_changes(JsonValue const& settings)
@@ -1232,6 +1246,7 @@ void SwiftUIHubConnection::settings_changed(ByteString settings_json, u64 last_a
     if (WebView::Settings::changes_between(m_settings->serialize_json().as_object(), new_settings).is_empty())
         return;
     m_settings->replace_with_json(JsonValue { new_settings }, WebView::Settings::PersistChange::No);
+    let_interface_theme_follow_the_app(*m_settings);
     if (on_settings_change)
         on_settings_change();
 }
