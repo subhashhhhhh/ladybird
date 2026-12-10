@@ -42,6 +42,7 @@ struct FindBar: View {
                     fieldIsFocused = true
                 }
                 .onExitCommand(perform: close)
+                .accessibilityAction(.escape, close)
             Text(verbatim: tab.findResult ?? "")
                 .font(.caption)
                 .monospacedDigit()

@@ -97,6 +97,7 @@ struct PasswordFillMenu: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("password-fill-menu")
         .onExitCommand { tab.dismissPasswordFill() }
+        .accessibilityAction(.escape) { tab.dismissPasswordFill() }
     }
 }
 

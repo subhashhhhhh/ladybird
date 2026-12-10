@@ -134,6 +134,7 @@ struct BrowserWindowView: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
                         .shadow(radius: 20)
                         .onExitCommand { window.bookmarkEditor = nil }
+                        .accessibilityAction(.escape) { window.bookmarkEditor = nil }
                 }
                 .id(request.id)
             }
@@ -927,6 +928,9 @@ private struct SidebarView: View {
                     .onExitCommand {
                         addressIsFocused = false
                     }
+                    .accessibilityAction(.escape) {
+                        addressIsFocused = false
+                    }
                     .onChange(of: address) { _, text in
                         // NB: Not while an input method composes, as after a dead key: the text isn't the user's yet.
                         guard text != addressSetByApp, !addressIsComposing else { return }
@@ -1558,6 +1562,7 @@ private struct SidebarRow: View {
             .focused($nameIsFocused)
             .onSubmit(finishRenaming)
             .onExitCommand { window.renamingFolderID = nil }
+            .accessibilityAction(.escape) { window.renamingFolderID = nil }
             .onChange(of: nameIsFocused) { _, focused in
                 if !focused, isRenaming { finishRenaming() }
             }
@@ -2002,6 +2007,7 @@ private struct SpaceEditor: View {
         }
         .onChange(of: theme) { _, new in window.previewTheme = new }
         .onExitCommand { window.finishEditingSpace() }
+        .accessibilityAction(.escape) { window.finishEditingSpace() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("space-editor")
     }

@@ -73,6 +73,7 @@ struct PasskeyPromptCard: View {
         .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
         .padding(10)
         .onExitCommand { tab.leavePasskeyPrompt() }
+        .accessibilityAction(.escape) { tab.leavePasskeyPrompt() }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Passkey")
         .accessibilityIdentifier("passkey-prompt")

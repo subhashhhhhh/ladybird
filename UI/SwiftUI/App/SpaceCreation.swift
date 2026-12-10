@@ -206,6 +206,7 @@ struct CreateSpaceForm: View {
         .padding(.top, 14)
         .padding(.horizontal, 8)
         .onExitCommand(perform: cancel)
+        .accessibilityAction(.escape, cancel)
         .onChange(of: theme) { _, changed in window.previewTheme = changed }
         .onAppear {
             window.previewTheme = theme

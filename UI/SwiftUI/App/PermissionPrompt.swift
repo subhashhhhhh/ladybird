@@ -79,6 +79,7 @@ struct PermissionPromptCard: View {
         .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
         .padding(10)
         .onExitCommand { tab.answerPermissionPrompt(.dismissed, deviceIndex: -1) }
+        .accessibilityAction(.escape) { tab.answerPermissionPrompt(.dismissed, deviceIndex: -1) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Permission request")
         .accessibilityIdentifier("permission-prompt")
@@ -132,6 +133,7 @@ struct PasteRequestCard: View {
         .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
         .padding(10)
         .onExitCommand { tab.answerPaste(false) }
+        .accessibilityAction(.escape) { tab.answerPaste(false) }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Paste request")
         .accessibilityIdentifier("paste-request")
@@ -360,6 +362,7 @@ struct ExternalURLConfirmationCard: View {
         .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
         .padding(.top, 24)
         .onExitCommand { tab.answerExternalURLConfirmation(false) }
+        .accessibilityAction(.escape) { tab.answerExternalURLConfirmation(false) }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("external-url-confirmation")
     }
@@ -479,6 +482,7 @@ struct ScreenshotSelection: View {
                         width: selection.width / proxy.size.width, height: selection.height / proxy.size.height))
                 })
             .onExitCommand { tab.endScreenshot() }
+            .accessibilityAction(.escape) { tab.endScreenshot() }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("screenshot-selection")
