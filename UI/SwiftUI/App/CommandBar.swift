@@ -24,7 +24,11 @@ struct CommandBar: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @State private var text = ""
     // The text the app put in the field, rather than the user: no edit, so the omnibox isn't told of it.
-    @State private var textSetByApp = ""
+    // Text the bar itself has just put in the field, until the field reports it: that one change is not the user's.
+    // NB: Only until then. Kept longer, it swallowed every later edit that came to the same text: the field emptied
+    //     again after typing, a completion typed out in full, the draft the bar reopened with typed once more. The rows
+    //     then stayed those of the text before.
+    @State private var textSetByApp: String?
     // Watches the field's own text while it has the keyboard, for text set there without typing (see followEditor()).
     @State private var editorObserver: NSObjectProtocol?
     // What the user typed, which the rows are found by: not what the omnibox completed in the field.
@@ -128,7 +132,9 @@ struct CommandBar: View {
                         // NB: Not while an input method composes, as after a dead key: the text isn't the user's yet.
                         //     Text that arrives before the field has the keyboard, as from an assistive app, counts:
                         //     the rows follow whatever the field holds.
-                        guard newText != textSetByApp, !isComposing else { return }
+                        let setByApp = textSetByApp
+                        textSetByApp = nil
+                        guard newText != setByApp, !isComposing else { return }
                         query = newText
                         userChoseRow = false
                         chosenRow = nil
@@ -427,7 +433,8 @@ struct CommandBar: View {
     }
 
     private func setText(_ newText: String) {
-        textSetByApp = newText
+        // NB: Text the field already holds makes no change to wait for.
+        textSetByApp = newText == text ? nil : newText
         text = newText
     }
 
