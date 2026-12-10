@@ -319,8 +319,8 @@ expect "background-load-leaves-the-shown-tab" "url '$(read_ tab-url)'" test "$(r
 # ---------------------------------------------------------------------------------------------------------------------
 section "7. New tab from the sidebar (LAD-14)"
 
-y_clear="$(y_of clear-tabs-button)" y_new="$(y_of new-tab-button)" y_row="$(row "$(r 1)" frame | cut -d' ' -f2)"
-expect "new-tab-and-clear-sit-between-the-field-and-the-list" "field $ay… clear $y_clear, new tab $y_new, first row $y_row" \
+y_clear="$(y_of space-menu-button)" y_new="$(y_of new-tab-button)" y_row="$(row "$(r 1)" frame | cut -d' ' -f2)"
+expect "new-tab-and-the-space-menu-sit-between-the-field-and-the-list" "field $ay… space menu $y_clear, new tab $y_new, first row $y_row" \
     bash -c "[[ ${y_clear:-0} -gt 0 && $y_clear -lt ${y_new:-0} && $y_new -lt ${y_row:-0} ]]"
 "$D" "$P" press new-tab-button >/dev/null 2>&1
 sleep 0.4
@@ -367,8 +367,8 @@ if [[ "$(rows)" != $((4 + W)) ]]; then
     expect "closing-a-background-tab-keeps-the-shown-tab" "url '$(read_ tab-url)'" test "$(read_ tab-url)" == "$B/b.html"
 fi
 
-y_clear="$(y_of clear-tabs-button)"
-"$D" "$P" press clear-tabs-button >/dev/null 2>&1
+y_clear="$(y_of space-menu-button)"
+"$D" "$P" nth space-menu-button 1 act "Clear" >/dev/null 2>&1
 expect "clear-closes-every-tab" "rows: $(rows)" wait_cmd 3 0 rows
 sleep 1
 expect "cleared-tabs-stop-running" "ticks of one in 3 s after Clear: $(ticks_in one 3)" test "$(ticks_in one 3)" -eq 0

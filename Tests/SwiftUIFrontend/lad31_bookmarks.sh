@@ -258,7 +258,8 @@ expect "menu-has-show-all-bookmarks" "$(awk -F '\t' '$1 == "Bookmarks" && $2 ~ /
 expect "menu-lists-the-bookmarks" "Bookmarks menu: $(awk -F '\t' '$1 == "Bookmarks" { print $2 }' "$WORK/menus.txt" | paste -sd ';' -)" in_menu "Ladybird GitHub"
 expect "the-star-is-in-the-field" "no bookmark-star" has bookmark-star
 expect "the-star-offers-to-bookmark" "help '$(star_help)', value '$(star_value)'" bash -c "[[ \$0 == 'Bookmark This Page' ]]" "$(star_help)"
-expect "the-bookmarks-button-is-there" "no bookmarks-button" has bookmarks-button
+# LAD-66: the foot's bookmarks button became the Space menu's Bookmarks submenu, with an AX action for VoiceOver.
+expect "the-space-menu-offers-bookmarks" "actions: $("$D" "$P" nth space-menu-button 1 actions 2>/dev/null | paste -sd ';' -)" bash -c "'$D' $P nth space-menu-button 1 actions | grep -q 'Show All Bookmarks'"
 
 section "2. Adding, cancelling, editing, removing"
 

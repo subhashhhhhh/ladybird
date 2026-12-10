@@ -425,7 +425,7 @@ go_space Personal
 expect "a-new-tab-is-not-in-another-space" "rows: $(row_titles)" bash -c "! '$D' $P read-all tab-row | grep -q -x 'Page B'"
 p_rows="$(row_titles)"
 go_space Work
-"$D" "$P" press clear-tabs-button >/dev/null 2>&1
+"$D" "$P" nth space-menu-button 1 act "Clear" >/dev/null 2>&1
 expect "clear-closes-the-active-space-tabs" "rows: $(row_titles)" until_ 5 is 0 rows
 expect "clear-keeps-the-tiles" "tiles: $(tile_titles)" is "Ticker one" tile_titles
 expect "clear-keeps-the-space" "spaces: $(spaces)" is "Personal|Work" spaces

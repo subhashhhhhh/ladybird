@@ -335,7 +335,7 @@ relaunch || fail "app-restarts"
 until_ 15 has_folder Fun
 expect "folders-survive-a-relaunch" "folders: '$(folders)'" both has_folder Fun has_folder Inner
 expect "tabs-stay-in-their-folders-after-a-relaunch" "New tab opener x $(row_x 'New tab opener'), top $x_top" indented "New tab opener" 10
-"$D" "$P" press clear-tabs-button >/dev/null 2>&1; sleep 1
+"$D" "$P" nth space-menu-button 1 act "Clear" >/dev/null 2>&1; sleep 1
 expect "clear-spares-tabs-in-folders" "rows: $(row_titles)" both row_shown "New tab opener" row_shown "Page B"
 expect "clear-closes-tabs-outside-folders" "rows: $(row_titles)" row_hidden "Page A"
 rowact "Kilo page" "Pin Tab"
