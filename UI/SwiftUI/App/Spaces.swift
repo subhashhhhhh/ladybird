@@ -62,10 +62,11 @@ struct SpaceTheme: Codable, Equatable, Identifiable {
 
     // Our own presets: solid colours, then gradients.
     static let presets: [SpaceTheme] = [
-        SpaceTheme(name: "Forest", colors: [ThemeColor(0.16, 0.35, 0.27)]),
-        SpaceTheme(name: "Ocean", colors: [ThemeColor(0.13, 0.29, 0.45)]),
-        SpaceTheme(name: "Sunset", colors: [ThemeColor(0.55, 0.29, 0.16)]),
-        SpaceTheme(name: "Rose", colors: [ThemeColor(0.52, 0.2, 0.3)]),
+        // NB: The first four are the design's own Space colours (LAD-65): #1E6652, #2E43A3, #A8501F and #963049.
+        SpaceTheme(name: "Forest", colors: [ThemeColor(0.118, 0.4, 0.322)]),
+        SpaceTheme(name: "Ocean", colors: [ThemeColor(0.18, 0.263, 0.639)]),
+        SpaceTheme(name: "Sunset", colors: [ThemeColor(0.659, 0.314, 0.122)]),
+        SpaceTheme(name: "Rose", colors: [ThemeColor(0.588, 0.188, 0.286)]),
         SpaceTheme(name: "Slate", colors: [ThemeColor(0.24, 0.27, 0.31)]),
         SpaceTheme(name: "Sand", colors: [ThemeColor(0.47, 0.4, 0.27)]),
         SpaceTheme(name: "Lagoon", colors: [ThemeColor(0.08, 0.36, 0.42), ThemeColor(0.13, 0.22, 0.45)], angle: 160),
@@ -109,9 +110,12 @@ struct SpaceTheme: Codable, Equatable, Identifiable {
         let maximumLuminance = 0.183
         return stops.map { stop in
             var color = stop.mixed(with: neutral, by: 1 - min(max(intensity, 0), 1))
-            // NB: In Light, the Space's colour is a lighter value of itself, as in the design (LAD-69). In Dark it is deep:
-            //     mostly night, with the colour still telling the Spaces apart.
-            color = dark ? color.mixed(with: ThemeColor(0.05, 0.05, 0.08), by: 0.5) : color.mixed(with: ThemeColor(1, 1, 1), by: 0.24)
+            // NB: In Light, the Space's colour is itself, flat and full, as in the design (LAD-65): mixed with white it
+            //     went chalky under the white text. In Dark it is deep: mostly night, the colour still telling the Spaces
+            //     apart.
+            if dark {
+                color = color.mixed(with: ThemeColor(0.05, 0.05, 0.08), by: 0.5)
+            }
             // Darkening scales the luminance by about the square of the factor's gamma; a few steps get it under.
             var steps = 0
             while color.luminance > maximumLuminance, steps < 20 {
