@@ -147,9 +147,7 @@ final class WindowModel {
         didSet {
             if oldValue == nil, nsWindow != nil {
                 giveKeyboardToPageAtOpen()
-                DispatchQueue.main.async { [weak self] in
-                    MainActor.assumeIsolated { self?.stepAsideFromOtherWindows() }
-                }
+                stepAsideSoon()
             }
             applyPendingPlacement()
             applyPendingSessionGeometry()
@@ -159,21 +157,45 @@ final class WindowModel {
             }
         }
     }
-    // A new window opens exactly over the one in front, which then looks replaced: it stands a step down and to the
-    // right instead, while that keeps it on its screen.
+    // The window a new window was opened from, whose Spaces and size it starts with.
+    @ObservationIgnored weak var openedFrom: WindowModel? {
+        didSet { stepAsideSoon() }
+    }
+    @ObservationIgnored private var hasSteppedAside = false
+    // A window brought back where it was keeps that frame.
+    @ObservationIgnored private var keepsOwnFrame = false
+
+    private func stepAsideSoon() {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated { self?.stepAsideFromOtherWindows() }
+        }
+    }
+
+    // A new window is the size of the window it was opened from, a step down and to the right of it: SwiftUI opens it
+    // at a size of its own choosing, at times a small one, or exactly over the one in front, which then looks
+    // replaced. It stays where it is put if the step would take it off its screen.
     private func stepAsideFromOtherWindows() {
-        guard let nsWindow, !isPopup, pendingSessionGeometry == nil, !nsWindow.styleMask.contains(.fullScreen) else { return }
+        guard !hasSteppedAside, let nsWindow, !isPopup, !keepsOwnFrame, pendingSessionGeometry == nil, pendingPlacement == nil,
+            !nsWindow.styleMask.contains(.fullScreen) else { return }
         let others = BrowserController.shared.allWindows.compactMap { $0 === self ? nil : $0.nsWindow }.filter(\.isVisible)
         var frame = nsWindow.frame
-        var moved = false
+        if let source = openedFrom?.nsWindow, source !== nsWindow, source.isVisible, !source.styleMask.contains(.fullScreen), !source.isMiniaturized {
+            frame = source.frame
+        } else if openedFrom != nil || others.isEmpty {
+            return
+        }
+        hasSteppedAside = true
+        let visible = (NSScreen.screens.first { $0.frame.intersects(frame) } ?? nsWindow.screen ?? NSScreen.main)?.visibleFrame
         for _ in 0..<8 {
             guard others.contains(where: { abs($0.frame.minX - frame.minX) < 2 && abs($0.frame.maxY - frame.maxY) < 2 }) else { break }
-            frame.origin.x += 26
-            frame.origin.y -= 26
-            moved = true
+            let stepped = frame.offsetBy(dx: 26, dy: -26)
+            // NB: A window as large as its screen has nowhere to step to.
+            guard let visible, visible.contains(stepped) else { break }
+            frame = stepped
         }
-        guard moved, let visible = (nsWindow.screen ?? NSScreen.main)?.visibleFrame, visible.contains(frame) else { return }
-        nsWindow.setFrame(frame, display: true)
+        if frame != nsWindow.frame {
+            nsWindow.setFrame(frame, display: true)
+        }
     }
 
     // Where a popup asked for its window to go, until the window is on screen.
@@ -1173,6 +1195,7 @@ final class WindowModel {
     func startWithSpaces(of source: WindowModel) {
         guard !isPrivate, !isPopup, tabs.isEmpty, !source.isPrivate, !source.isPopup else { return }
         let shared = source.spaces.filter { $0.id != source.creatingSpaceID }
+        openedFrom = source
         guard !shared.isEmpty else { return }
         spaces = shared
         activeSpaceID = shared.contains { $0.id == source.activeSpaceID } ? source.activeSpaceID : shared[0].id
@@ -1638,6 +1661,7 @@ final class WindowModel {
     // The window comes back as the session store kept it: its ID, frame and tabs, with their history. The tab it showed
     // shows again.
     func restore(_ saved: LBSessionWindow) {
+        keepsOwnFrame = true
         sessionWindowID = saved.sessionWindowID
         pendingSessionGeometry = saved.geometry
         applyPendingSessionGeometry()
@@ -1686,6 +1710,7 @@ final class WindowModel {
     func reopen(_ unit: LBReopenedUnit, at startIndex: Int) {
         let windowID = recordedSessionWindowID()
         if unit.wasWindow, let geometry = unit.geometry {
+            keepsOwnFrame = true
             pendingSessionGeometry = geometry
             applyPendingSessionGeometry()
         }
