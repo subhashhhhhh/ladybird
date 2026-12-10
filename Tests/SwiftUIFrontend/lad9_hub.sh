@@ -365,7 +365,11 @@ stop_tree() { # app-pid: TERM the app, then KILL whatever of its tree is left (o
     for p in $left; do kill -9 "$p" 2>/dev/null; done
 }
 
-if [[ ! -d "$QT_APP" ]]; then
+if grep -q '^LADYBIRD_ENABLE_QT:BOOL=OFF' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null; then
+    # LAD-19: no Qt browser in this build, so there is nothing to run beside.
+    echo "  NOT RUN: this build has no Qt browser (LADYBIRD_ENABLE_QT is off)"
+    if [[ -e "$QT_APP/Contents/MacOS/ladybird" ]]; then fail "no-qt-browser-is-left-in-the-build" "$QT_APP/Contents/MacOS/ladybird is still there"; else pass "no-qt-browser-is-left-in-the-build"; fi
+elif [[ ! -d "$QT_APP" ]]; then
     fail "side-by-side-setup" "no Qt build at $QT_APP"
 elif existing_qt="$(pgrep -f "$QT_EXE_PATTERN" | head -1)" && [[ -n "$existing_qt" ]]; then
     echo "       a Qt Ladybird is already running (pid $existing_qt); using it, without signalling it"

@@ -281,6 +281,15 @@ fi # section
 section "2. Spinne's own pages follow the choice at launch"
 
 if want 2; then
+# The widest screen's width in points, from the window server.
+SCREEN_WIDTH="$(system_profiler SPDisplaysDataType -json 2>/dev/null | python3 -I -c '
+import json, re, sys
+w = 0
+for g in json.load(sys.stdin).get("SPDisplaysDataType", []):
+    for d in g.get("spdisplays_ndrvs", []):
+        m = re.match(r"(\d+) x (\d+)", d.get("_spdisplays_resolution", ""))
+        if m: w = max(w, int(m.group(1)))
+print(w)' 2>/dev/null)"
 # show_page <label> <dark|light> <-SpinneShow name> <window title> <launch arguments...>
 show_page() {
     local label="$1" mode="$2" show="$3" title="$4"; shift 4
@@ -290,7 +299,11 @@ show_page() {
         if until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' -v t='$title' '\$4 == t')\" ]]"; then
             sleep 1.5
             check_page "$label" "$mode" "$title"
-            if [[ " $* " == *" -SpinneWindowSize 1920x1080 "* ]]; then
+            if [[ " $* " == *" -SpinneWindowSize 1920x1080 "* && "${SCREEN_WIDTH:-0}" -lt 1920 ]]; then
+                # The user's 1920-wide display is not connected: the window is as wide as this screen, which is not
+                # the size this leg is for. The page is still judged at that size, above.
+                echo "  NOT JUDGED $label-window-is-1920-wide: the screen is $SCREEN_WIDTH wide"
+            elif [[ " $* " == *" -SpinneWindowSize 1920x1080 "* ]]; then
                 expect "$label-window-is-1920-wide" "window frames: $(wins | cut -f2,4 | tr '\t\n' ' ;')" bash -c "'$WL' $P | awk -F '\t' -v t='$title' '\$4 == t { split(\$2, f, \" \"); exit !(f[3] >= 1900) }'"
             fi
         else
@@ -462,6 +475,9 @@ else
                     continue
                 fi
                 expect "$name-is-$choice-in-$choice" "the page's ground has luminance $(site_luma) (dark < 75, light > 190)$(why_no_shot)" until_ 15 site_is "$choice"
+            elif [[ "$name" == google* ]] && titles | grep -q 'https://www.google.com/'; then
+                # The captcha page has no title, so the window shows the address and the wanted title never comes.
+                echo "  NOT JUDGED $name-$choice-loads and $name-is-$choice-in-$choice: Google served its captcha page (too many searches from this network today)"
             else
                 fail "$name-$choice-loads" "window titles after 45 s: $(titles) (no network?)"
             fi

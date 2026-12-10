@@ -196,11 +196,12 @@ before_requests="$(wc -l <"$WORK/requests.log")"
 submit "hello world"
 sleep 2
 # A fresh profile searches with Google (the fork's default since 2026-12-09), so words go there and not to the local
-# server. The search is a real request to Google: with no network this check fails.
+# server. The search is a real request to Google: with no network this check fails. Google may answer a network
+# that has searched a lot with its captcha page (/sorry/…continue=<the search>): the search was still made.
 expect "text-that-is-not-a-url-requests-nothing" "requests went from $before_requests to $(wc -l <"$WORK/requests.log")" \
     test "$(wc -l <"$WORK/requests.log")" -eq "$before_requests"
 expect "text-that-is-not-a-url-is-searched-for" "url $(read_ tab-url), wanted https://www.google.com/search?q=hello%20world..." \
-    bash -c "[[ \"$(read_ tab-url)\" == 'https://www.google.com/search?q=hello%20world'* || \"$(read_ tab-url)\" == 'https://www.google.com/search?q=hello+world'* ]]"
+    bash -c "[[ \"$(read_ tab-url)\" == 'https://www.google.com/search?q=hello%20world'* || \"$(read_ tab-url)\" == 'https://www.google.com/search?q=hello+world'* || \"$(read_ tab-url)\" == 'https://www.google.com/sorry/index?continue=https://www.google.com/search%3Fq%3Dhello'* ]]"
 expect "app-alive-after-text-that-is-not-a-url" "the app ended" kill -0 "$P"
 
 # The field follows the page's URL after every load, not only most of the time.

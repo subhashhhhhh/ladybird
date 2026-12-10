@@ -261,7 +261,7 @@ expect "navigating-away-removes-the-card" "card still up" until_ 3 no_card
 # A scheme no app has is only words: it is searched for with the profile's engine (Google on a fresh profile; a real
 # request, so this needs the network), and no card comes.
 submit "nosuchapp-lad42:thing" >/dev/null 2>&1
-expect "a-scheme-no-app-has-is-searched-for" "$(show)" until_ 10 bash -c "[[ \$('$D' $P read tab-url) == 'https://www.google.com/search?q=nosuchapp-lad42'* ]]"
+expect "a-scheme-no-app-has-is-searched-for" "$(show)" until_ 10 bash -c "u=\$('$D' $P read tab-url); [[ \$u == 'https://www.google.com/search?q=nosuchapp-lad42'* || \$u == 'https://www.google.com/sorry/'*'search%3Fq%3Dnosuchapp-lad42'* ]]"
 expect "and-shows-no-card" "card up: '$(read_ external-url-title)'" no_card
 load_ "$B/b.html" "Page B"
 

@@ -77,6 +77,20 @@ pass "bundle-exists"
 expect "bundle-is-not-Ladybird.app" "the SwiftUI bundle must not reuse the Qt bundle's path" \
     test "$(basename "$APP")" != "Ladybird.app"
 expect "qt-bundle-still-exists" "$QT_APP is missing" test -d "$QT_APP"
+# LAD-19: with LADYBIRD_ENABLE_QT off the Qt browser is not built. bin/Ladybird.app stays as the engine's folder (the
+# helpers, the resources), with no executable, Info.plist or signature of its own; the checks that compare with the Qt
+# browser are then not run, and its absence is checked instead.
+QT_BUILT=yes
+grep -q '^LADYBIRD_ENABLE_QT:BOOL=OFF' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null && QT_BUILT=no
+qt_expect() { if [[ $QT_BUILT == yes ]]; then expect "$@"; else echo "  NOT RUN (no Qt browser in this build): $1"; fi; }
+if [[ $QT_BUILT == no ]]; then
+    expect "the-qt-browser-is-not-built" "left in $QT_APP/Contents: $(cd "$QT_APP/Contents" 2>/dev/null && ls -d MacOS/ladybird Info.plist _CodeSignature Frameworks 2>/dev/null | tr '\n' ' ')" \
+        bash -c "cd '$QT_APP/Contents' && [[ -z \"\$(ls -d MacOS/ladybird Info.plist _CodeSignature Frameworks 2>/dev/null)\" ]]"
+    expect "the-build-has-no-qt-steps" "build.ninja: $(grep -c 'UI/Qt/CMakeFiles/ladybird' "$BUILD_DIR/build.ninja") lines for the Qt browser, $(grep -c 'Qt6' "$BUILD_DIR/build.ninja") mentions of Qt6" \
+        bash -c "! grep -q 'UI/Qt/CMakeFiles/ladybird\|Qt6' '$BUILD_DIR/build.ninja'"
+    expect "vcpkg-does-not-ask-for-qt-by-default" "vcpkg.json's default dependencies name qtbase" \
+        python3 -I -c "import json, sys; j = json.load(open('$SOURCE_DIR/vcpkg.json')); sys.exit(any((d if isinstance(d, str) else d.get('name')) == 'qtbase' for d in j.get('dependencies', [])))"
+fi
 expect "contents-is-a-real-directory" "Contents must not be a symlink" test ! -L "$APP/Contents"
 expect "macos-is-a-real-directory" "Contents/MacOS must not be a symlink" test ! -L "$APP/Contents/MacOS"
 expect "executable-is-regular-file" "$APP/Contents/MacOS/$EXE_NAME is missing or a symlink" \
@@ -97,7 +111,7 @@ expect "info-plist-executable-matches" "CFBundleExecutable is '$(plist "$INFO" C
 SWIFTUI_ID="$(plist "$INFO" CFBundleIdentifier)"
 QT_ID="$(plist "$QT_APP/Contents/Info.plist" CFBundleIdentifier)"
 expect "bundle-id-set" "CFBundleIdentifier is empty" test -n "$SWIFTUI_ID"
-expect "bundle-id-differs-from-qt" "both bundles use '$QT_ID'; they would share preferences and LaunchServices entries" \
+qt_expect "bundle-id-differs-from-qt" "both bundles use '$QT_ID'; they would share preferences and LaunchServices entries" \
     test "$SWIFTUI_ID" != "$QT_ID"
 # The browser's name is Spinne (the user's choice, 2026-12-09): its bundle, its names, and every string macOS shows.
 # The build is a separate app to macOS (its own settings, grants and passkeys); only the user's installed copy, made
@@ -109,13 +123,13 @@ expect "display-name-is-spinne" "CFBundleDisplayName is '$(plist "$INFO" CFBundl
 expect "executable-is-spinne" "CFBundleExecutable is '$(plist "$INFO" CFBundleExecutable)'" test "$(plist "$INFO" CFBundleExecutable)" = "Spinne"
 usage="$(plutil -convert json -o - "$INFO" 2>/dev/null | python3 -I -c 'import json, sys; j = json.load(sys.stdin); [print(k + ": " + v) for k, v in j.items() if k.endswith("UsageDescription")]')"
 expect "usage-strings-say-spinne" "usage strings: $(tr '\n' ';' <<<"$usage")" bash -c "[[ -n \$0 ]] && ! grep -q Ladybird <<<\"\$0\" && grep -q Spinne <<<\"\$0\"" "$usage"
-expect "bundle-name-differs-from-qt" "CFBundleName is '$(plist "$INFO" CFBundleName)'" \
+qt_expect "bundle-name-differs-from-qt" "CFBundleName is '$(plist "$INFO" CFBundleName)'" \
     test "$(plist "$INFO" CFBundleName)" != "$(plist "$QT_APP/Contents/Info.plist" CFBundleName)"
 expect "package-type-is-APPL" "CFBundlePackageType is '$(plist "$INFO" CFBundlePackageType)'" \
     test "$(plist "$INFO" CFBundlePackageType)" = "APPL"
 expect "minimum-system-version-set" "LSMinimumSystemVersion is '$(plist "$INFO" LSMinimumSystemVersion)'" \
     bash -c "[[ '$(plist "$INFO" LSMinimumSystemVersion)' =~ ^[0-9]+(\.[0-9]+)*$ ]]"
-expect "version-matches-qt" "CFBundleShortVersionString '$(plist "$INFO" CFBundleShortVersionString)' != Qt's" \
+qt_expect "version-matches-qt" "CFBundleShortVersionString '$(plist "$INFO" CFBundleShortVersionString)' != Qt's" \
     test "$(plist "$INFO" CFBundleShortVersionString)" = "$(plist "$QT_APP/Contents/Info.plist" CFBundleShortVersionString)"
 ICON="$(plist "$INFO" CFBundleIconFile)"
 expect "icon-file-present" "CFBundleIconFile '$ICON' is not in Contents/Resources" \
@@ -163,7 +177,9 @@ done
 
 # create_ladybird_bundle signs the whole bundle with LADYBIRD_ENTITLEMENTS_FILE. The Qt bundle passes a plain verify
 # (its Contents/lib link keeps --deep --strict from passing), so that is the bar for the SwiftUI bundle too.
-if codesign --verify "$QT_APP" >/dev/null 2>&1; then
+if [[ $QT_BUILT == no ]]; then
+    expect "bundle-signature-valid" "$(codesign --verify "$APP" 2>&1 | head -2 | tr '\n' ' ')" codesign --verify "$APP"
+elif codesign --verify "$QT_APP" >/dev/null 2>&1; then
     pass "control-qt-bundle-verifies"
     expect "bundle-signature-valid" "$(codesign --verify "$APP" 2>&1 | head -2 | tr '\n' ' ')" codesign --verify "$APP"
 else
@@ -173,8 +189,9 @@ expect "bundle-info-plist-bound" "Info.plist is not bound to the signature: the 
     bash -c "codesign -dv '$APP' 2>&1 | grep -q 'Info.plist entries='"
 main_ents="$(codesign -d --entitlements - --xml "$APP/Contents/MacOS/$EXE_NAME" 2>/dev/null | plutil -convert json -o - - 2>/dev/null)"
 qt_main_ents="$(codesign -d --entitlements - --xml "$QT_APP/Contents/MacOS/ladybird" 2>/dev/null | plutil -convert json -o - - 2>/dev/null)"
-expect "main-entitlements-match-qt" "got '${main_ents:-none}', Qt's ladybird has '$qt_main_ents'" \
+qt_expect "main-entitlements-match-qt" "got '${main_ents:-none}', Qt's ladybird has '$qt_main_ents'" \
     test -n "$qt_main_ents" -a "$main_ents" = "$qt_main_ents"
+expect "main-has-entitlements" "the app's executable carries none" test -n "$main_ents"
 
 # Contents/MacOS holds code only. Build leftovers there break signing and shipping.
 stray="$(find "$APP/Contents/MacOS" -mindepth 1 -maxdepth 1 ! -name "$EXE_NAME" $(printf -- "! -name %s " "${HELPERS[@]}") \
@@ -288,7 +305,7 @@ for file in $(git diff --name-only "$BASE" | grep -Ev "$FORK_DIRS"); do
     expect "upstream-file-change-is-marked-$file" "the added lines carry no FORK: marker" \
         bash -c "git diff '$BASE' -- '$file' | grep -q '^+.*FORK:'"
 done
-expect "qt-bundle-id-unchanged" "Qt CFBundleIdentifier is '$QT_ID'" test "$QT_ID" = "$QT_BUNDLE_ID_EXPECTED"
+qt_expect "qt-bundle-id-unchanged" "Qt CFBundleIdentifier is '$QT_ID'" test "$QT_ID" = "$QT_BUNDLE_ID_EXPECTED"
 for helper in "${HELPERS[@]}"; do
     p="$QT_APP/Contents/MacOS/$helper"
     expect "qt-helper-intact-$helper" "missing, symlinked or not executable" bash -c "test -f '$p' -a ! -L '$p' -a -x '$p'"
@@ -423,8 +440,12 @@ if [[ $LAUNCH == 1 ]]; then
         echo "  -- SwiftUI launch $run"
         launch_check "swiftui-run$run" "$APP" "bin/Spinne.app/Contents/MacOS/$EXE_NAME" "$SWIFTUI_ID" 640 400
     done
-    echo "  -- Qt launch"
-    launch_check "qt" "$QT_APP" "Ladybird.app/Contents/MacOS/ladybird\$" "$QT_ID" 300 200
+    if [[ $QT_BUILT == yes ]]; then
+        echo "  -- Qt launch"
+        launch_check "qt" "$QT_APP" "Ladybird.app/Contents/MacOS/ladybird\$" "$QT_ID" 300 200
+    else
+        echo "  NOT RUN (no Qt browser in this build): the Qt launch"
+    fi
 else
     echo "  (skipped: --no-launch)"
 fi

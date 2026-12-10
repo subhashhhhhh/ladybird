@@ -77,12 +77,12 @@ printf '<!doctype html><title>Page A</title><p>a' >"$WORK/pages/a.html"
 PAGE_URL="file://$WORK/pages/a.html"
 
 # Starts a background copy on $PROFILE with the given arguments; sets P. The appearance is fixed so colours compare,
-# and the size so a new window has room to open beside the first (the build keeps its last window's frame otherwise).
+# and the size (one that leaves room on a 1440×900 screen too) so a new window has room to open beside the first (the build keeps its last window's frame otherwise).
 launch() {
     P=""
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-    open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO -SpinneAppearance dark -SpinneWindowSize 1200x800 --profile-path "$PROFILE" "$@"
+    open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO -SpinneAppearance dark -SpinneWindowSize 1000x600 --profile-path "$PROFILE" "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
         [[ -n "$P" ]] && break

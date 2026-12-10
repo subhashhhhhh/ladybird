@@ -291,7 +291,8 @@ submit "$SITE/w/zebra.html?x=1" >/dev/null 2>&1
 expect "an-exact-address-goes-there" "$(show)" until_ 10 url_is "$B/w/zebra.html?x=1"
 submit "ladybird swiftui" >/dev/null 2>&1
 # A fresh profile searches Google (the user's choice, 2026-12-09).
-google_search() { [[ "$(read_ tab-url)" == https://www.google.com/search\?*q=ladybird* ]]; }
+# Google may answer with its captcha page (/sorry/…continue=<the search>); the search was still made.
+google_search() { [[ "$(read_ tab-url)" == https://www.google.com/search\?*q=ladybird* || "$(read_ tab-url)" == https://www.google.com/sorry/*search%3Fq%3Dladybird* ]]; }
 expect "words-search-google" "$(show)" until_ 10 google_search
 expect "visiting-settings-records-no-history" "$(history "SELECT url FROM History WHERE url LIKE 'about:%'" | paste -sd ' ' -)" \
     test -z "$(history "SELECT url FROM History WHERE url LIKE 'about:%'")"
