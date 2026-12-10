@@ -198,11 +198,13 @@ n0="$(rows)"
 settings_windows() { "$D" "$P" window-titles 2>/dev/null | grep -c -x 'Settings'; }
 m Spinne "Settings…"
 expect "settings-opens-the-settings-window" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 5 has settings-window
-expect "and-adds-no-tab" "rows $n0 then $(rows)" is_ "$n0" rows
 expect "it-has-eleven-panes" "panes: $("$D" "$P" dump 2>/dev/null | grep -o 'settings-pane-[A-Za-z]*' | sort -u | paste -sd ' ' -)" \
     bash -c "[[ \$('$D' $P dump | grep -o 'settings-pane-[A-Za-z]*' | sort -u | wc -l | tr -d ' ') -eq 11 ]]"
 m Spinne "Settings…"; sleep 1
 expect "settings-again-keeps-one-window" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" is_ 1 settings_windows
+AXDRIVER_WINDOW=Settings "$D" "$P" close-window >/dev/null 2>&1
+expect "closing-it-leaves-the-browser-window" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 3 bash -c "! '$D' $P window-titles | grep -q -x Settings"
+expect "and-settings-added-no-tab" "rows $n0 then $(rows)" is_ "$n0" rows
 "$D" "$P" press new-tab-button >/dev/null 2>&1; sleep 0.4
 "$D" "$P" submit command-bar-field "about:settings" >/dev/null 2>&1
 expect "about-settings-still-loads" "$(show)" until_ 10 bash -c "[[ \"\$('$D' $P read tab-url)\" == about:settings* ]]"

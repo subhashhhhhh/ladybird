@@ -408,6 +408,7 @@ pick_theme Slate
 "$D" "$P" press space-editor-cancel-button >/dev/null 2>&1
 editor_closed
 expect "cancel-keeps-the-name" "spaces: $(spaces)" until_ 3 is "Personal|Work" spaces
+expect "cancel-saves-no-theme" "Work's saved theme: $(saved_theme Work)" bash -c "[[ \$0 == *sunset* ]]" "$(saved_theme Work)"
 space_act Work "Edit Space"; editor_open
 expect "cancel-keeps-the-theme" "theme: '$(theme)'" is "Sunset" theme
 "$D" "$P" press space-editor-cancel-button >/dev/null 2>&1; editor_closed
