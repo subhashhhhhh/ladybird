@@ -945,6 +945,82 @@
                     padding: 20px;
                 }
             }
+
+            /* Spinne's design (LAD-72): the sections on a lilac sidebar, the current one an ink chip; a large title;
+               and each group of settings in a white card with a rule between rows. */
+            @media (min-width: 721px) {
+                .settings-sidebar {
+                    padding: 28px 14px;
+                    background-color: var(--tile);
+                    border-right: none;
+                }
+            }
+
+            .settings-sidebar .search-field {
+                height: 36px;
+                padding: 0 12px;
+                border-radius: 10px;
+                background-color: var(--surface);
+                box-shadow: inset 0 0 0 1px var(--separator);
+            }
+
+            .settings-sidebar .search-field:not(:focus-within):hover {
+                background-color: var(--surface);
+            }
+
+            .tab-button {
+                height: 38px;
+                padding: 0 14px;
+                border-radius: 10px;
+                font-size: 14px;
+                color: var(--text);
+            }
+
+            .tab-button.active {
+                background-color: var(--brand);
+                color: #ffffff;
+                font-weight: 600;
+            }
+
+            .tab-panel::before {
+                margin-bottom: 18px;
+                font-size: 30px;
+                font-weight: 700;
+                line-height: 36px;
+                letter-spacing: -0.01em;
+                color: var(--text);
+            }
+
+            .card-title {
+                margin: 24px 6px 8px;
+                font-size: 13px;
+                font-weight: 600;
+                color: var(--muted);
+            }
+
+            .tab-panel > .card-title:not(:first-child) {
+                margin-top: 28px;
+            }
+
+            .card,
+            .card.card-body {
+                overflow: hidden;
+                margin-bottom: 16px;
+                border-radius: 14px;
+                background-color: var(--surface);
+                box-shadow: inset 0 0 0 1px var(--separator);
+            }
+
+            .card-group,
+            .card.card-body.inline-container {
+                padding: 14px 20px;
+                border-bottom: none;
+            }
+
+            .card-group:not(.hidden) ~ .card-group:not(.hidden) {
+                padding-top: 14px;
+                border-top: 1px solid var(--separator);
+            }
         </style>
     </head>
     <body>
