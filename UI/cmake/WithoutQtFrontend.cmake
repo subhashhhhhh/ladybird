@@ -20,16 +20,16 @@ copy_resources_to_build("${ladybird_engine_contents_dir}/Resources" ladybird)
 set_target_properties(${ladybird_helper_processes} WebDriver PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${ladybird_engine_contents_dir}/MacOS")
 
-# The helpers find the engine's libraries through this link, as they did in the Qt bundle.
-set(ladybird_engine_lib_link_stamp "${CMAKE_CURRENT_BINARY_DIR}/ladybird_engine_lib_link.stamp")
+# The link to the engine's libraries that the Qt bundle had, for what looks for them next to the helpers.
+# NB: The link is the step's own output, so one that is deleted is made again.
+set(ladybird_engine_lib_link "${ladybird_engine_contents_dir}/lib")
 add_custom_command(
-    OUTPUT "${ladybird_engine_lib_link_stamp}"
+    OUTPUT "${ladybird_engine_lib_link}"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${ladybird_engine_contents_dir}"
-    COMMAND "${CMAKE_COMMAND}" -E create_symlink "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}" "${ladybird_engine_contents_dir}/lib"
-    COMMAND "${CMAKE_COMMAND}" -E touch "${ladybird_engine_lib_link_stamp}"
+    COMMAND "${CMAKE_COMMAND}" -E create_symlink "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}" "${ladybird_engine_lib_link}"
     VERBATIM
 )
-add_custom_target(ladybird_engine_lib_link ALL DEPENDS "${ladybird_engine_lib_link_stamp}")
+add_custom_target(ladybird_engine_lib_link ALL DEPENDS "${ladybird_engine_lib_link}")
 add_dependencies(ladybird_build_resource_files ladybird_engine_lib_link)
 
 # NB: Keep in sync with the end of UI/CMakeLists.txt.
