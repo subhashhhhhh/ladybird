@@ -545,6 +545,8 @@ final class TabModel: Identifiable {
     // ⌘F: opens the bar, or takes the keyboard to it. On opening, a text selection in the page is what it looks for, as
     // in the Qt frontend.
     func openFindBar() {
+        // NB: Spinne's own pages have their own search; Find would search the engine's page hidden under them.
+        guard nativePage == nil else { return }
         findFocusRequests += 1
         guard !isFindBarOpen else { return }
         isFindBarOpen = true

@@ -57,11 +57,14 @@ struct CreateSpaceForm: View {
             VStack(alignment: .leading, spacing: 6) {
                 label("Name")
                 HStack(spacing: 8) {
-                    SpaceIconView(icon: icon, fallback: trimmedName.isEmpty ? nil : String(trimmedName.prefix(1)).uppercased(), size: 13)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .frame(width: 16)
-                        .accessibilityHidden(true)
-                    TextField("Name", text: $name)
+                    // NB: No room kept for an icon while there is neither an icon nor a letter to show.
+                    if !icon.isEmpty || !trimmedName.isEmpty {
+                        SpaceIconView(icon: icon, fallback: trimmedName.isEmpty ? nil : String(trimmedName.prefix(1)).uppercased(), size: 13)
+                            .foregroundStyle(.white.opacity(0.85))
+                            .frame(width: 16)
+                            .accessibilityHidden(true)
+                    }
+                    TextField("Name", text: $name, prompt: Text("Name").foregroundStyle(.white.opacity(0.5)))
                         .textFieldStyle(.plain)
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(.white)

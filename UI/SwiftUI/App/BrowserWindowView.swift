@@ -349,6 +349,8 @@ private struct PageCard: View {
             PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius, onMouseDown: onMouseDown)
                 .opacity(tab == nil || tab?.nativePage != nil ? 0 : 1)
                 .allowsHitTesting(tab != nil && tab?.nativePage == nil)
+                // NB: Nor read by assistive apps, which would find two Settings.
+                .accessibilityHidden(tab?.nativePage != nil)
             if tab == nil {
                 EmptyPage()
             }
