@@ -1,5 +1,5 @@
-# The SwiftUI frontend for macOS. It builds next to the Qt frontend, into its own app bundle, so the Qt browser keeps
-# building and running unchanged.
+# The SwiftUI frontend for macOS: Spinne, the browser of this fork. It builds into its own app bundle, next to the Qt
+# frontend in a build that asks for that one (LADYBIRD_ENABLE_QT), which then builds and runs unchanged.
 
 # NB: With CMP0157 NEW, Ninja compiles Swift in its own edges and links in another. Under OLD, one edge both compiles and
 #     links, and reads the bridge library; swiftc leaves unchanged objects untouched, so that edge stayed dirty and the

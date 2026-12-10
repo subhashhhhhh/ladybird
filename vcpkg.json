@@ -143,27 +143,6 @@
     },
     {
       "name": "qtbase",
-      "platform": "osx",
-      "default-features": false,
-      "features": [
-        "dnslookup",
-        "doubleconversion",
-        "freetype",
-        "gui",
-        "harfbuzz",
-        "icu",
-        "jpeg",
-        "network",
-        "opengl",
-        "pcre2",
-        "png",
-        "thread",
-        "widgets",
-        "zstd"
-      ]
-    },
-    {
-      "name": "qtbase",
       "platform": "windows",
       "default-features": false,
       "features": [
@@ -298,6 +277,32 @@
           "name": "qtsvg",
           "platform": "linux",
           "default-features": false
+        }
+      ]
+    },
+    "qt-macos": {
+      "description": "Build Qt for the Qt frontend on macOS",
+      "dependencies": [
+        {
+          "name": "qtbase",
+          "platform": "osx",
+          "default-features": false,
+          "features": [
+            "dnslookup",
+            "doubleconversion",
+            "freetype",
+            "gui",
+            "harfbuzz",
+            "icu",
+            "jpeg",
+            "network",
+            "opengl",
+            "pcre2",
+            "png",
+            "thread",
+            "widgets",
+            "zstd"
+          ]
         }
       ]
     },

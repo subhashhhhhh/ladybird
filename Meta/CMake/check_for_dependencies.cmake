@@ -190,7 +190,8 @@ else()
     set(HAS_DIRECTX OFF CACHE BOOL "" FORCE)
 endif()
 
-if (ENABLE_GUI_TARGETS AND NOT ANDROID)
+# FORK: Qt is only looked for when the Qt frontend is built (LAD-19).
+if (ENABLE_GUI_TARGETS AND NOT ANDROID AND LADYBIRD_ENABLE_QT)
     set(LADYBIRD_QT_COMPONENTS Core Gui Widgets)
     if (NOT APPLE)
         list(APPEND LADYBIRD_QT_COMPONENTS Positioning)

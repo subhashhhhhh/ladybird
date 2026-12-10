@@ -11,6 +11,11 @@ if (NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin")
     return()
 endif()
 
+# FORK: These tests run the Qt browser, which is only built on request (LAD-19).
+if (NOT LADYBIRD_ENABLE_QT)
+    return()
+endif()
+
 set(LADYBIRD_A11Y_BRIDGE_MAC_ENV
     "LADYBIRD_BINARY=$<TARGET_FILE:ladybird>"
 )

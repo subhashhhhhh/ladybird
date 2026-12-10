@@ -232,6 +232,11 @@ function(ladybird_python_test test_src)
         TIMEOUT "${LADYBIRD_TEST_TIMEOUT}"
         ENVIRONMENT "${LADYBIRD_TEST_ENVIRONMENT}"
     )
+    # FORK: These tests start the Qt browser, by themselves or through WebDriver. Without the Qt frontend there is none
+    #       for them to start (LAD-19).
+    if (NOT LADYBIRD_ENABLE_QT AND "${LADYBIRD_TEST_ARGS}" MATCHES "TARGET_FILE:(ladybird|WebDriver)>")
+        set_tests_properties(${LADYBIRD_TEST_NAME} PROPERTIES DISABLED TRUE)
+    endif()
 endfunction()
 
 # Each library's sources are added directly to its test executable.

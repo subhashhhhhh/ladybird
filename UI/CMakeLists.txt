@@ -193,6 +193,13 @@ function(create_ladybird_bundle target_name)
     copy_resources_to_build(${resource_base_dir} ${target_name})
 endfunction()
 
+# FORK: Without the Qt frontend, cmake/WithoutQtFrontend.cmake does what the rest of this file does for the Qt browser,
+#       as far as the engine's helpers, the tests and Spinne need it (LAD-19).
+if (NOT LADYBIRD_ENABLE_QT)
+    include(cmake/WithoutQtFrontend.cmake)
+    return()
+endif()
+
 add_subdirectory("Qt")
 
 if (NOT TARGET ladybird)
@@ -287,6 +294,7 @@ if(NOT CMAKE_SKIP_INSTALL_RULES)
 endif()
 
 # FORK: The SwiftUI frontend builds next to Qt, into its own bundle (UI/SwiftUI).
+# NB: Keep in sync with cmake/WithoutQtFrontend.cmake, which adds it for a build without the Qt frontend.
 if (APPLE)
     option(LADYBIRD_ENABLE_SWIFTUI "Build the SwiftUI frontend next to the Qt one" ON)
     if (LADYBIRD_ENABLE_SWIFTUI)

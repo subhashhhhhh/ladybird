@@ -136,6 +136,10 @@ if (ENABLE_GUI_TARGETS)
 
     include(check_skia_confinement)
     set(processes_without_skia ${ladybird_helper_processes} ladybird WebDriver)
+    # FORK: Without the Qt frontend, ladybird is a stand-in that links nothing (UI/cmake/WithoutQtFrontend.cmake).
+    if (NOT LADYBIRD_ENABLE_QT)
+        list(REMOVE_ITEM processes_without_skia ladybird)
+    endif()
     list(REMOVE_ITEM processes_without_skia Compositor)
     ladybird_check_skia_confinement(${processes_without_skia})
 endif()
