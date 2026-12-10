@@ -586,6 +586,30 @@ final class WindowModel {
         }
     }
 
+    // The page is in use again, after one of Spinne's own pages was shown over it or the window had no tab: it has the
+    // keyboard again, so that keys typed don't go nowhere until it is clicked, unless something else has it or is about to.
+    // NB: Decided when it acts, a moment later, and from what the window knows as well as from who has the keyboard: a
+    //     field that was just given the keyboard, as the address field by ⌘L while a tab opens, is the window's first
+    //     responder only a turn after it is said to be focused, and the page took the keyboard from under it.
+    func givePageKeyboardIfUnclaimed() {
+        // NB: Not for the window's first tab, which is as it was before: giveKeyboardToPageAtOpen sees to a new window.
+        guard pageHasBeenInUse else {
+            pageHasBeenInUse = true
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, let nsWindow = self.nsWindow else { return }
+                guard !self.addressIsFocused, !self.isComposingNewTab, self.commandBarTarget == nil, !self.holdsSidebarOut else { return }
+                guard nsWindow.firstResponder == nil || nsWindow.firstResponder === nsWindow else { return }
+                guard let tab = self.selectedTab, tab.nativePage == nil else { return }
+                self.focusPage()
+            }
+        }
+    }
+
+    private var pageHasBeenInUse = false
+
     // Gives the keyboard to the page shown, as after the find bar closes.
     func focusPage() {
         guard let nsWindow, let contentView = nsWindow.contentView else { return }

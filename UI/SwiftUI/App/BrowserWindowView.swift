@@ -348,6 +348,10 @@ private struct PageCard: View {
             // NB: Under one of Spinne's own pages the engine's page of the same address is loaded but not shown.
             // NB: Nor does it take keys there, or with no tab: see LBPageView's inert.
             PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius, isInert: tab == nil || tab?.nativePage != nil, onMouseDown: onMouseDown)
+                // Back in use, the page has the keyboard again if nothing else wants it.
+                .onChange(of: tab == nil || tab?.nativePage != nil) { _, inert in
+                    if !inert { window.givePageKeyboardIfUnclaimed() }
+                }
                 .opacity(tab == nil || tab?.nativePage != nil ? 0 : 1)
                 .allowsHitTesting(tab != nil && tab?.nativePage == nil)
                 // NB: Nor read by assistive apps, which would find two Settings.
