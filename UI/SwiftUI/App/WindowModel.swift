@@ -66,7 +66,16 @@ final class WindowModel {
     }
 
     // The page is told once the window is full screen, so it lays out at the screen's size.
+    // Whether the window fills the screen, where it has no close, minimize and zoom buttons over the sidebar.
+    private(set) var isWindowFullScreen = false
+
+    // Whether the window's buttons are over the sidebar's top row now, which then leaves them room (LAD-66).
+    var windowButtonsOverSidebar: Bool {
+        !isWindowFullScreen && !SidebarLayout.shared.isOnRight && !(usesCompactSidebar && !isSidebarPeeking)
+    }
+
     func windowDidEnterFullScreen() {
+        isWindowFullScreen = true
         guard let id = fullscreenTabID, let tab = tabs.first(where: { $0.id == id }) else { return }
         tab.setIsFullscreen(true)
         accessNoticeCount += 1
@@ -89,6 +98,7 @@ final class WindowModel {
     }
 
     func windowDidExitFullScreen() {
+        isWindowFullScreen = false
         // NB: The page is let go of first above, so the window leaving full screen for it ends nothing a second time.
         if fullscreenTabID != nil {
             windowWasFullScreenBeforePage = true

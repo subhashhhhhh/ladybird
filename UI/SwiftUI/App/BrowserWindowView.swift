@@ -103,6 +103,8 @@ struct BrowserWindowView: View {
         .ignoresSafeArea()
         // The title bar is hidden, but the Window menu, Mission Control and the Dock still show the window's title.
         .navigationTitle(windowTitle)
+        // Spinne's own Light or Dark, or the system's (LAD-69).
+        .preferredColorScheme(AppearanceState.shared.choice.colorScheme)
         .focusedSceneValue(\.browserWindow, window)
         .background(WindowActivityObserver(window: window))
         // NB: A card too, not a sheet: AppKit won't quit while a window has a sheet, and ⌘Q must still quit.
@@ -677,18 +679,11 @@ private struct SidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            // Leaves room for the window's close, minimize and zoom buttons, which sit over the sidebar.
-            HStack {
-                Spacer()
-                if window.isPrivate {
-                    Label("Private", systemImage: "eyeglasses")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .background(.white.opacity(0.15), in: Capsule())
-                        .help("Private window: its cookies, storage and history are forgotten when it closes")
-                        .accessibilityIdentifier("private-window-badge")
+            // The sidebar's button at the left, after the window's close, minimize and zoom buttons when they're over the
+            // sidebar; the page's controls at the right, evenly apart, as in Zen and Ardia.
+            HStack(spacing: 4) {
+                if window.windowButtonsOverSidebar {
+                    Color.clear.frame(width: 64, height: 1).accessibilityHidden(true)
                 }
                 Button { SidebarLayout.shared.toggle() } label: {
                     Image(systemName: "sidebar.left")
@@ -700,7 +695,18 @@ private struct SidebarView: View {
                 .accessibilityLabel("Compact Mode")
                 .accessibilityValue(SidebarLayout.shared.isCompact ? "on" : "off")
                 .accessibilityIdentifier("compact-mode-button")
-                // The page's controls share the row, as in the design (LAD-66).
+                Spacer(minLength: 4)
+                if window.isPrivate {
+                    Label("Private", systemImage: "eyeglasses")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(.white.opacity(0.15), in: Capsule())
+                        .help("Private window: its cookies, storage and history are forgotten when it closes")
+                        .accessibilityIdentifier("private-window-badge")
+                }
+                // The page's controls, 30 pt from one to the next, the last at the address field's right edge.
                 Button { tab?.goBack() } label: { Image(systemName: "chevron.left").frame(width: 26, height: 26).contentShape(Rectangle()) }
                     .disabled(!(tab?.canGoBack ?? false))
                     .foregroundStyle(.white.opacity((tab?.canGoBack ?? false) ? 0.85 : 0.35))
@@ -1022,25 +1028,6 @@ private struct TabListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 7) {
-                if !window.isPrivate {
-                    SpaceIconView(icon: window.activeSpace.badgeSymbol.map { Space.symbolPrefix + $0 } ?? window.activeSpace.badge, size: 11)
-                        .foregroundStyle(.white.opacity(0.9))
-                        .accessibilityHidden(true)
-                    Text(window.activeSpace.name)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .accessibilityIdentifier("space-title")
-                }
-                Spacer(minLength: 0)
-                SpaceMenuButton(window: window)
-            }
-            .padding(.horizontal, 8)
-            .frame(height: 24)
-            .contentShape(Rectangle())
-            .contextMenu { SidebarMenu(window: window) }
-
             Button {
                 window.composeNewTab()
             } label: {
@@ -1542,6 +1529,11 @@ private struct SpaceButton: View {
             .accessibilityAction(.default) { window.switchToSpace(space.id) }
             .accessibilityAction(named: "Edit Space") { window.editingSpaceID = space.id }
             .accessibilityActions {
+                // NB: What the shown Space's menu offers is also an action of its bead, for assistive apps.
+                if isActive {
+                    Button("Clear") { window.closeUnpinnedTabs() }
+                    Button("Show All Bookmarks") { BookmarkMenus.open(URL(string: "about:bookmarks")!, inNewTab: true) }
+                }
                 if window.spaces.count > 1 {
                     Button("Delete Space") { window.requestDeleteSpace(space.id) }
                 }
@@ -1551,6 +1543,14 @@ private struct SpaceButton: View {
 
     private var menuItems: [RowMouseView.MenuItem] {
         var items: [RowMouseView.MenuItem] = [.init(title: "Edit Space…") { window.editingSpaceID = space.id }]
+        // The shown Space's bead has what the Space's header had (LAD-66): its theme, Clear and the bookmarks.
+        if isActive {
+            items.append(.init(title: "Edit Theme…") { window.startEditingTheme() })
+            items.append(.separator)
+            items.append(.init(title: "Clear Unpinned Tabs") { window.closeUnpinnedTabs() })
+            items.append(.init(title: "Show All Bookmarks") { BookmarkMenus.open(URL(string: "about:bookmarks")!, inNewTab: true) })
+            items.append(.separator)
+        }
         if window.spaces.count > 1 {
             items.append(.init(title: "Delete Space") { window.requestDeleteSpace(space.id) })
         }
@@ -2048,16 +2048,21 @@ private struct PinnedTilesView: View {
     let window: WindowModel
     @State private var isTargeted = false
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
+    // Wide tiles, as Zen's and Ardia's: as many across as there are pins, up to three.
+    private var columns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 6), count: min(max(window.pinnedTabs.count, 1), 3))
+    }
 
     var body: some View {
         Group {
             if window.pinnedTabs.isEmpty {
-                Text("Drag tabs here to pin them")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .frame(maxWidth: .infinity, minHeight: 36)
-                    .background(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(isTargeted ? 0.5 : 0.15), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                // NB: Nothing shows until there are pins, as in Zen and Ardia; a tab dragged here opens a place for it.
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: isTargeted ? 40 : 6)
+                    .background(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(isTargeted ? 0.5 : 0), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+                    .contentShape(Rectangle())
+                    .animation(.easeOut(duration: 0.15), value: isTargeted)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Drag tabs here to pin them")
             } else {
@@ -2101,7 +2106,7 @@ private struct PinnedTile: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 40)
+        .frame(height: 44)
         .background(.white.opacity(isSelected ? 0.26 : (isHovered ? 0.18 : 0.12)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
             if tab.hasLeftPinnedSite {
