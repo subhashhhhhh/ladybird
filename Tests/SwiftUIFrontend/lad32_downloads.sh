@@ -304,6 +304,14 @@ for kind in data blob; do
         load_ "about:downloads" "" >/dev/null 2>&1; sleep 1.5
         listed() { local all; all="$({ "$D" "$P" labels download-row; "$D" "$P" read-all download-row; } 2>/dev/null)"; grep -q -F "$TAG-$kind.txt" <<<"$all"; }
         expect "the-$kind-download-is-listed" "rows: $({ "$D" "$P" labels download-row; "$D" "$P" read-all download-row; } 2>/dev/null | paste -sd ';' - | cut -c1-300)" until_ 4 listed
+        # The row's second line says where the file came from: the page's host for a blob: address, nothing for data:.
+        idx="$("$D" "$P" labels download-row 2>/dev/null | grep -n -m1 -F "$TAG-$kind.txt" | cut -d: -f1)"
+        line="$("$D" "$P" nth download-row "${idx:-1}" attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" || $1 == "AXValueDescription" { print $2 }' | paste -sd ' ' -)"
+        if [[ $kind == blob ]]; then
+            expect "the-blob-row-says-the-pages-host" "row $idx second line: '$line'" bash -c "[[ \"\$0\" == *'from 127.0.0.1'* ]]" "$line"
+        else
+            expect "the-data-row-names-no-host" "row $idx second line: '$line'" bash -c "[[ -n \"\$0\" && \"\$0\" != *'from '* ]]" "$line"
+        fi
     else
         fail "the-app-lives-through-a-$kind-download" "pid $P ended after the download"
         sleep 4
