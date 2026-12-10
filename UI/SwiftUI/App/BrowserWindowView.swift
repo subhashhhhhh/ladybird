@@ -2120,6 +2120,14 @@ private struct PageStatusIcon: View {
                     .tint(isOnLight ? Spinne.ink : .white)
                     .accessibilityLabel("Loading")
                     .accessibilityIdentifier(isAddressFieldIcon ? "loading-indicator" : "tab-loading-indicator")
+            } else if isAddressFieldIcon, let scheme = tab?.url?.scheme, scheme == "https" || scheme == "http" {
+                // In the address field, as in the design (LAD-66): a lock for a secure page, an open one for a page that
+                // isn't. The site's settings open from it.
+                Image(systemName: scheme == "https" ? "lock.fill" : "lock.open")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.white.opacity(scheme == "https" ? 0.75 : 0.55))
+                    .accessibilityLabel(scheme == "https" ? "Secure" : "Not secure")
+                    .accessibilityIdentifier("address-lock")
             } else if let favicon = tab?.favicon {
                 Image(nsImage: favicon)
                     .resizable()
