@@ -434,14 +434,6 @@ final class WindowModel {
         }
     }
 
-    // A new window (⌘N) opens on the new tab page, with the keyboard in the address field, as in other browsers. What is
-    // typed then loads in that tab rather than in another.
-    func openStartPage() {
-        guard let tab = openNewTab(url: LBHub.newTabPageURL) else { return }
-        composeNewTab()
-        startTab = tab
-    }
-
     // Opens what was typed into the address field after ⌘T in a new tab, in front. False if it isn't a URL or search.
     func openNewTab(userInput: String) -> Bool {
         // A site whose rule names a Space of another window opens there, which comes forward.

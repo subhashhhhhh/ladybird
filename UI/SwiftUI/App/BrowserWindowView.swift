@@ -256,11 +256,8 @@ struct BrowserWindowView: View {
     private func openInitialTabs() {
         struct Once { @MainActor static var done = false }
         guard window.tabs.isEmpty else { return }
-        // Every later window starts with the new tab page.
-        guard !Once.done else {
-            window.openStartPage()
-            return
-        }
+        // Every later window (⌘N) opens with no tab, as the first does with nothing to bring back.
+        guard !Once.done else { return }
         Once.done = true
         // NB: --new-window --private makes the first window private.
         window.isPrivate = LBHub.initialWindowIsPrivate
