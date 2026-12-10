@@ -349,12 +349,17 @@ WINDOW_PROBE="$WORK/window-probe"
 xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/WindowProbe.swift" -o "$WINDOW_PROBE" >"$WORK/window-probe.log" 2>&1 ||
     WINDOW_PROBE=""
 
+# pids_of <pattern>: the processes whose program (not whose arguments) matches. pgrep -f alone also finds a shell whose
+# command line only mentions the path, as the tester's own did on 2026-12-10.
+pids_of() { local p; for p in $(pgrep -f "$1"); do ps -o comm= -p "$p" 2>/dev/null | grep -qE "$1" && echo "$p"; done; return 0; }
+running() { [[ -n "$(pids_of "$1")" ]]; }
+
 launch_check() { # label, app-path, process-pattern, bundle-id, min-width, min-height
     local label="$1" app="$2" pattern="$3" bundle_id="$4" min_w="$5" min_h="$6"
     local started crashes pid windows
     started="$(date +%s)"
-    if pgrep -f "$pattern" >/dev/null; then
-        fail "$label-launch" "already running; quit it and rerun"
+    if running "$pattern"; then
+        fail "$label-launch" "already running; quit it and rerun: $(ps -o pid=,lstart=,args= -p "$(pids_of "$pattern" | paste -sd, -)" 2>/dev/null | cut -c1-260 | paste -sd ';' -)"
         return
     fi
     # As Finder and the Dock do, but for two things: -n, so the user's own Spinne (same bundle id, in /Applications)
@@ -367,7 +372,7 @@ launch_check() { # label, app-path, process-pattern, bundle-id, min-width, min-h
     pid=""
     # Fresh binaries stall ~20 s in macOS validation on first launch.
     for _ in $(seq 1 45); do
-        pid="$(pgrep -f "$pattern" | head -1)"
+        pid="$(pids_of "$pattern" | head -1)"
         [[ -n "$pid" ]] && break
         sleep 1
     done
@@ -464,8 +469,8 @@ if ! grep -a -q "Spinne Development" "$APP/Contents/MacOS/$EXE_NAME"; then
     fail "build-has-its-own-default-profile" "no \"Spinne Development\" in $EXE_NAME: not launched without --profile-path"
 elif [[ $LAUNCH != 1 ]]; then
     echo "  (skipped: --no-launch)"
-elif pgrep -f "bin/Spinne.app/Contents/MacOS/$EXE_NAME" >/dev/null; then
-    fail "default-profile-launch" "a build is already running; quit it and rerun"
+elif running "bin/Spinne.app/Contents/MacOS/$EXE_NAME"; then
+    fail "default-profile-launch" "a build is already running; quit it and rerun: $(ps -o pid=,lstart=,args= -p "$(pids_of "bin/Spinne.app/Contents/MacOS/$EXE_NAME" | paste -sd, -)" 2>/dev/null | cut -c1-260 | paste -sd ';' -)"
 else
     pass "build-has-its-own-default-profile"
     dev_existed=0; [[ -e "$DEV_PROFILE" ]] && dev_existed=1
@@ -474,7 +479,7 @@ else
     snap() { find "$USER_PROFILE" -maxdepth 2 \( -iname '*lock*' -o -iname '*.pid' \) -print0 2>/dev/null | xargs -0 cat 2>/dev/null | shasum | cut -c1-16; }
     user_before="$(snap)"
     open -n -g "$APP" --args -LadybirdSkipWelcome YES 2>"$WORK/default-open.log"
-    pid=""; for _ in $(seq 1 45); do pid="$(pgrep -f "bin/Spinne.app/Contents/MacOS/$EXE_NAME" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
+    pid=""; for _ in $(seq 1 45); do pid="$(pids_of "bin/Spinne.app/Contents/MacOS/$EXE_NAME" | head -1)"; [[ -n "$pid" ]] && break; sleep 1; done
     expect "default-profile-launch" "no process: $(cat "$WORK/default-open.log")" test -n "$pid"
     if [[ -n "$pid" ]]; then
         expect "it-uses-spinne-development" "no $DEV_PROFILE after 30 s" bash -c "for _ in \$(seq 1 30); do [[ -d '$DEV_PROFILE' ]] && exit 0; sleep 1; done; exit 1"
