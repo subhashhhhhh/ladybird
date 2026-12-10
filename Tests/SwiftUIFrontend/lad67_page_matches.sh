@@ -247,6 +247,18 @@ close_bar; sleep 1
 "$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 5 has command-bar-field
 sleep 0.8
 draft="$(bar_field)"
+# The draft's rows are there with it, before anything more is typed (they were not: the field's focus cancelled the
+# query the bar had just made for the draft).
+if [[ "$draft" == taylor ]]; then pass "the-bar-comes-back-with-its-text"; else fail "the-bar-comes-back-with-its-text" "the field holds '$draft', wanted 'taylor'"; fi
+missing=0; first_missing=""
+for again in 1 2 3 4 5 6; do
+    if ! { until_ 3 typed_row taylor && bar_rows | grep -q -F '|Taylor Swift|'; }; then missing=$((missing + 1)); first_missing="${first_missing:-opening $again: field '$(bar_field)', rows 3 s after the bar opened: $(shown)}"; fi
+    [[ $again -eq 6 ]] && break
+    close_bar; sleep 1
+    "$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 5 has command-bar-field
+    sleep 0.8
+done
+if [[ $missing -eq 0 ]]; then pass "and-with-that-texts-rows (6 of 6 openings)"; else fail "and-with-that-texts-rows" "no rows for the text in $missing of 6 openings; $first_missing"; fi
 "$D" "$P" type command-bar-field "tay" >/dev/null 2>&1; until_ 3 typed_row tay
 "$D" "$P" type command-bar-field "taylor" >/dev/null 2>&1
 if until_ 3 typed_row taylor; then pass "the-same-text-typed-again-gets-its-rows"; else fail "the-same-text-typed-again-gets-its-rows" "the bar reopened holding '$draft'; field now '$(bar_field)', rows: $(shown)"; fi
