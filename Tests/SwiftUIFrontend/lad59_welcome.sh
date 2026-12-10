@@ -301,7 +301,7 @@ launch_w "$WORK/p-first" || fail "app-starts"
 expect "a-fresh-profile-shows-the-welcome" "no welcome; $(state)" until_ 20 shown
 expect "it-starts-at-welcome" "$(state)" is "welcome:0" wv
 expect "with-a-title-and-a-line" "$(state) line '$(wline)'" test -n "$(wtitle)" -a -n "$(wline)"
-expect "get-started" "$(state)" is "Get Started" primary
+expect "begin" "$(state)" is "Begin" primary
 expect "and-skip" "$(state)" is "Skip" quiet
 expect "back-is-off-on-the-first-beat" "$(state)" bash -c "[[ \$('$D' $P enabled welcome-back-button 2>/dev/null) != yes ]]"
 expect "nothing-written-yet" "Welcome.json: $(wjson)" test ! -e "$(wpath)"

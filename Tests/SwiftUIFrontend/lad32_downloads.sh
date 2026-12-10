@@ -234,7 +234,8 @@ section "1. A download"
 
 relaunch "$B/a.html" || fail "app-starts"
 wait_for 15 tab-title "Page A" || fail "first-page-loads" "$(show)"
-expect "no-downloads-button-before-a-download" "downloads-button is there: '$(bvalue)'" bash -c "! '$D' $P exists downloads-button"
+# LAD-66: the downloads button is always at the left of the Space switcher, even before a download.
+expect "the-downloads-button-is-always-there" "no downloads-button" has downloads-button
 unhandled_help="$("$D" "$P" help hub-unhandled-messages 2>/dev/null)"
 expect "web-ui-and-download-messages-are-handled" "unhandled: '$unhandled_help'" bash -c "! grep -q -E 'web_ui_|download_' <<<'$unhandled_help'"
 submit "$B/dl/$TAG-one.bin" >/dev/null 2>&1
@@ -260,12 +261,22 @@ expect "downloads-are-not-history" "$(find "$PROFILE" -name History.db -exec sql
 
 section "3. The button and the about: pages"
 
-"$D" "$P" press downloads-button >/dev/null 2>&1
-expect "the-button-opens-downloads" "$(show)" until_ 5 url_is "about:downloads"
-r0="$(rows)"
-load_ "$B/a.html" "Page A"
-"$D" "$P" press downloads-button >/dev/null 2>&1; sleep 1
-expect "the-button-shows-the-open-downloads-tab" "rows $r0 then $(rows); $(show)" bash -c "[[ \$('$D' $P count tab-row) -le $((r0 + 1)) ]] && [[ \$('$D' $P read tab-url) == about:downloads ]]"
+# LAD-70: the button opens a panel listing the downloads; "Show All" there opens about:downloads. A popover only shows
+# while the app is active, so the panel is checked with FOCUS_OK=1.
+if [[ "${FOCUS_OK:-}" == 1 ]]; then
+    X="$WORK/inputposter"
+    xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/InputPoster.swift" -o "$X" >/dev/null 2>&1 || fail "inputposter-compiles"
+    "$X" activate "$P" >/dev/null 2>&1; sleep 0.8
+    "$D" "$P" press downloads-button >/dev/null 2>&1
+    expect "the-button-opens-the-panel" "no downloads-panel" until_ 3 has downloads-panel
+    expect "the-panel-lists-the-downloads" "rows: $("$D" "$P" count download-row 2>/dev/null)" bash -c "[[ \$('$D' $P count download-row) -ge 1 ]]"
+    expect "a-finished-download-can-be-shown" "no download-show-button" has download-show-button
+    "$D" "$P" press downloads-show-all >/dev/null 2>&1
+    expect "show-all-opens-about-downloads" "$(show)" until_ 5 url_is "about:downloads"
+    "$X" key "$P" escape >/dev/null 2>&1
+else
+    echo "  NOT RUN (the downloads panel): a popover needs the app in front. Run with FOCUS_OK=1, with the user's OK."
+fi
 for page in history version downloads; do
     load_ "about:$page" "" >/dev/null 2>&1; sleep 1.5
     expect "about-$page-loads" "$(show)" bash -c "[[ \$('$D' $P read tab-url) == about:$page && \$('$D' $P read tab-state) == *idle* ]]"
@@ -278,12 +289,9 @@ section "4. A private window"
 
 "$D" "$P" menu File "New Private Window" >/dev/null 2>&1
 if until_ 5 bash -c "'$D' $P window-titles | grep -q '(Private)'"; then
-    expect "a-private-window-has-no-downloads-button-yet" "it has: '$(P_ read downloads-button)'" bash -c "! AXDRIVER_WINDOW='(Private)' '$D' $P exists downloads-button"
     P_ submit address-field "$B/dl/$TAG-private.bin" >/dev/null
     expect "a-private-download-lands" "size $(stat -f %z "$DL/$TAG-private.bin" 2>/dev/null)" until_ 15 file_ok "$TAG-private.bin"
     expect "the-private-window-gets-its-button" "no downloads-button" until_ 5 bash -c "AXDRIVER_WINDOW='(Private)' '$D' $P exists downloads-button"
-    P_ press downloads-button >/dev/null
-    expect "its-button-opens-downloads-in-the-private-window" "private url '$(P_ read tab-url)'" until_ 5 bash -c "[[ \$(AXDRIVER_WINDOW='(Private)' '$D' $P read tab-url) == about:downloads ]]"
 else
     fail "a-private-window-opens" "windows: $("$D" "$P" window-titles | paste -sd ';' -)"
 fi

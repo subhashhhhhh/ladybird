@@ -626,8 +626,9 @@ expect "it-is-652-wide" "width $bw" within "$bw" 652 1
 expect "the-field-is-56-tall" "field frame $fx $fy $fw $fh" within "$fh" 56 2
 read -r _ r1y _ r1h <<<"$("$D" "$P" nth command-bar-row 1 frame 2>/dev/null)"
 read -r _ r2y _ _ <<<"$("$D" "$P" nth command-bar-row 2 frame 2>/dev/null)"
-expect "rows-are-36-tall" "row 1 height $r1h" within "$r1h" 36 1
-expect "on-a-40-pitch" "rows at $r1y and $r2y" within "$((r2y - r1y))" 40 1
+# LAD-67: two-line rows, 44 pt tall, a little apart.
+expect "rows-are-44-tall" "row 1 height $r1h" within "$r1h" 44 1
+expect "on-a-46-pitch" "rows at $r1y and $r2y" within "$((r2y - r1y))" 46 2
 # Wide windows, if the screen has room.
 read -r _ _ sw _ <<<"$("$D" "$P" screens 2>/dev/null | head -1)"
 if [[ "${sw:-0}" -ge 1720 ]]; then

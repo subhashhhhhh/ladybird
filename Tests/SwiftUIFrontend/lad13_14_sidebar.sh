@@ -192,7 +192,8 @@ expect "window-extends-under-the-title-bar" "page top $((py - wy)) pt below the 
 expect "page-is-an-inset-card" "gaps: top $((py - wy)) right $((wx + ww - px - pw)) bottom $((wy + wh - py - ph))" \
     bash -c "[[ $((py - wy)) -ge 2 && $((wx + ww - px - pw)) -ge 2 && $((wy + wh - py - ph)) -ge 2 && $((wx + ww - px - pw)) -le 24 && $((wy + wh - py - ph)) -le 24 ]]"
 back_y="$(y_of tab-back)" fwd_y="$(y_of tab-forward)" reload_y="$(y_of tab-reload)"
-expect "navigation-buttons-are-below-the-window-buttons" "back $back_y, window buttons $cy" test "${back_y:-0}" -gt "${cy:-9999}"
+# LAD-66: one top row: the window buttons, then the sidebar toggle, back, forward and reload on the same line.
+expect "navigation-buttons-share-the-window-buttons-row" "back $back_y, window buttons $cy" bash -c "(( ${back_y:-0} - ${cy:-9999} <= 12 && ${cy:-9999} - ${back_y:-0} <= 12 ))"
 expect "navigation-buttons-are-above-the-address-field" "back $back_y forward $fwd_y reload $reload_y, field $ay" \
     bash -c "[[ ${back_y:-9999} -lt $ay && ${fwd_y:-9999} -lt $ay && ${reload_y:-9999} -lt $ay ]]"
 read -r bx _ _ _ <<<"$(frame tab-back)"
@@ -240,13 +241,12 @@ before="$(read_ tab-url)"
 n_before="$(wc -l <"$WORK/requests.log")"
 "$D" "$P" submit address-field "two words" >/dev/null 2>&1
 sleep 2
-# A fresh profile has no search engine (as upstream). Upstream's omnibox (LibWebView Autocomplete.cpp) offers "Choose a
-# search engine…" for words, which opens the settings' search section; nothing goes out to the network.
-expect "words-without-a-search-engine-open-search-settings" "url '$(read_ tab-url)'" test "$(read_ tab-url)" == "about:settings#search"
-expect "words-without-a-search-engine-request-nothing" "requests: $(tail -n +$((n_before + 1)) "$WORK/requests.log" | paste -sd ' ' -)" \
+# A fresh profile searches Google (the user's choice, 2026-12-09), so words go there; nothing goes to the local server.
+expect "words-are-searched-with-google" "url '$(read_ tab-url)'" bash -c "[[ \$0 == https://www.google.com/search\?*q=two* ]]" "$(read_ tab-url)"
+expect "words-request-nothing-locally" "requests: $(tail -n +$((n_before + 1)) "$WORK/requests.log" | paste -sd ' ' -)" \
     test "$(wc -l <"$WORK/requests.log")" -eq "$n_before"
 leave_field
-expect "leaving-the-field-shows-the-page-again" "field '$(read_ address-field)'" wait_for 3 address-field "about:settings#search"
+expect "leaving-the-field-shows-the-page-again" "field '$(read_ address-field)'" wait_for 5 address-field "google.com"
 expect "app-survives-words" "the app quit" kill -0 "$P"
 
 finish "$P"
