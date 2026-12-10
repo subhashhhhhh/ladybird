@@ -590,15 +590,24 @@ private struct WindowActivityObserver: NSViewRepresentable {
             // NB: The window's first layout comes after this, as does any AppKit makes later, for whatever reason: the
             //     buttons and their title bar say when their frames change, and are put back on the top row's middle.
             DispatchQueue.main.async { [weak self] in self?.model?.positionWindowButtons() }
-            var titlebarViews: [NSView] = [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].compactMap { window.standardWindowButton($0) }
-            if let titlebar = window.standardWindowButton(.closeButton)?.superview {
-                titlebarViews.append(titlebar)
-                if let container = titlebar.superview { titlebarViews.append(container) }
+            // Each button, and every view it's in up to the title bar's container: zoom's may not be close's.
+            var titlebarViews: [NSView] = []
+            for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+                var view: NSView? = window.standardWindowButton(kind)
+                for _ in 0..<3 {
+                    guard let shown = view, shown !== window.contentView else { break }
+                    if !titlebarViews.contains(where: { $0 === shown }) { titlebarViews.append(shown) }
+                    view = shown.superview
+                }
             }
             for view in titlebarViews {
                 view.postsFrameChangedNotifications = true
                 geometryObservers.append(NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: view, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.model?.positionWindowButtons() }
+                    MainActor.assumeIsolated {
+                        self?.model?.positionWindowButtons()
+                        // NB: AppKit may lay out the last of the buttons after the change it said, so once more a turn on.
+                        DispatchQueue.main.async { self?.model?.positionWindowButtons() }
+                    }
                 })
             }
             if let closeButton = window.standardWindowButton(.closeButton) {

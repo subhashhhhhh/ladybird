@@ -361,8 +361,10 @@ final class WindowModel {
             container.frame = NSRect(x: 0, y: nsWindow.frame.height - height, width: nsWindow.frame.width, height: height)
         }
         for (index, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
-            guard let button = nsWindow.standardWindowButton(kind) else { continue }
-            let origin = NSPoint(x: 14 + CGFloat(index) * 20, y: ((titlebar.frame.height - button.frame.height) / 2).rounded())
+            // NB: Each in the middle of its own superview, which for zoom may not be close's.
+            guard let button = nsWindow.standardWindowButton(kind), let superview = button.superview else { continue }
+            let middle = superview === titlebar ? titlebar.frame.height : min(superview.frame.height, height)
+            let origin = NSPoint(x: 14 + CGFloat(index) * 20, y: ((middle - button.frame.height) / 2).rounded())
             if button.frame.origin != origin {
                 button.setFrameOrigin(origin)
             }
