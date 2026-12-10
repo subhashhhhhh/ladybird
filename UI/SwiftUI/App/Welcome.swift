@@ -212,7 +212,7 @@ final class WelcomeModel {
 
     var primaryTitle: String {
         switch position.chapter {
-        case .welcome: "Get Started"
+        case .welcome: "Begin"
         case .bring: selectedSource.map { broughtIn.contains($0.id) } == true ? "Continue" : "Bring In"
         case .links: "Make Default"
         case .finish: "Start Browsing"
@@ -333,16 +333,22 @@ struct WelcomeOverlay: View {
     var body: some View {
         GeometryReader { geometry in
             ZStack {
-                // The ground, which hides the window until Finish.
-                ThemeBackground(theme: model.theme)
-                    .overlay(Color.black.opacity(0.35))
-                    .opacity(model.isFinishing ? 0 : 1)
-                    .accessibilityHidden(true)
+                // The ground (LAD-73): lilac paper with a web across it, which hides the window until Finish.
+                ZStack {
+                    Spinne.paper
+                    WelcomeWeb(center: model.position.chapter == .welcome
+                        ? CGPoint(x: geometry.size.width / 2, y: geometry.size.height * 0.34)
+                        : CGPoint(x: geometry.size.width * 0.7, y: geometry.size.height * 0.4))
+                }
+                .opacity(model.isFinishing ? 0 : 1)
+                .accessibilityHidden(true)
 
                 if model.position.chapter == .welcome {
-                    hero
+                    hero(in: geometry.size)
+                } else if model.isFinishing {
+                    finishingStage(in: geometry.size)
                 } else {
-                    stage(in: geometry.size)
+                    chapter(in: geometry.size)
                 }
 
                 frame
@@ -352,7 +358,8 @@ struct WelcomeOverlay: View {
         }
         .contentShape(Rectangle())
         .onTapGesture {}
-        .environment(\.colorScheme, .dark)
+        .environment(\.colorScheme, .light)
+        .foregroundStyle(Spinne.ink)
         .animation(reduceMotion ? nil : .smooth(duration: 0.34), value: model.position)
         .animation(reduceMotion ? nil : .smooth(duration: 0.6), value: model.isFinishing)
         .accessibilityElement(children: .contain)
@@ -402,195 +409,305 @@ struct WelcomeOverlay: View {
         keyMonitor = nil
     }
 
-    // MARK: Welcome
+    // MARK: Arrival
 
-    private var hero: some View {
-        VStack(spacing: 14) {
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 112, height: 112)
-                .shadow(color: .black.opacity(0.35), radius: 24, y: 10)
-                .scaleEffect(played ? 1 : 0.9)
-                .opacity(played ? 1 : 0)
-                .accessibilityHidden(true)
+    // The spider on its thread, the name large, one line, and Begin (LAD-73).
+    private func hero(in size: CGSize) -> some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                Rectangle()
+                    .fill(Spinne.ink)
+                    .frame(width: 2, height: size.height * 0.34 - 84)
+                    .offset(y: -(size.height * 0.34 - 84))
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 168, height: 168)
+                    .shadow(color: Spinne.ink.opacity(0.18), radius: 6, y: 3)
+            }
+            .offset(y: played ? 0 : -24)
+            .opacity(played ? 1 : 0)
+            .accessibilityHidden(true)
             Text("Spinne")
-                .font(.system(size: 44, weight: .semibold))
+                .font(.system(size: 96, weight: .heavy))
+                .tracking(-3)
+                .padding(.top, 34)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("welcome-chapter-title")
-            Text("A calm, quick browser that keeps your tabs in order.")
-                .font(.system(size: 16))
-                .foregroundStyle(.secondary)
+            Text("A browser that holds what you find,\nthe way a web holds the morning dew.")
+                .font(.system(size: 21))
+                .foregroundStyle(Spinne.ink2)
+                .multilineTextAlignment(.center)
+                .lineSpacing(4)
+                .padding(.top, 8)
                 .accessibilityIdentifier("welcome-chapter-line")
             PrimaryButton(title: model.primaryTitle) { model.primary() }
-                .padding(.top, 18)
+                .padding(.top, 28)
+            Text("About two minutes. Everything here can change later in Settings.")
+                .font(.system(size: 14))
+                .foregroundStyle(Spinne.ink2)
+                .padding(.top, 22)
         }
-        .foregroundStyle(.white)
+        .padding(.top, size.height * 0.34 - 84)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .bottom) {
+            HStack {
+                Text("Each step spins one thread of your web.")
+                Spacer()
+                Text("Esc skips the setup")
+            }
+            .font(.system(size: 14))
+            .foregroundStyle(Spinne.ink2)
+            .padding(.horizontal, 48)
+            .padding(.bottom, 30)
+            .accessibilityHidden(true)
+        }
     }
 
-    // MARK: The frame
+    // MARK: Chapters
 
     private var words: (title: String, line: String) {
         let source = model.selectedSource?.browser ?? "another browser"
         switch (model.position.chapter, model.position.beat) {
-        case (.everything, 0): return ("Everything you’re used to", "Your tabs live in the sidebar. Pin the sites you use most as tiles, and keep tabs in folders.")
-        case (.everything, 1): return ("Everything you’re used to", "Spaces keep work and home apart, each with its own tabs and colour.")
-        case (.everything, 2): return ("Everything you’re used to", "Two pages side by side: split view, from a tab’s menu or ⌥↩ in the command bar.")
-        case (.everything, _): return ("Everything you’re used to", "⌘T finds any tab, page or command, as you type.")
+        case (.everything, 0): return ("Everything\nin its place", "Your tabs live in the sidebar. Pin the sites you use most as tiles, and keep tabs in folders.")
+        case (.everything, 1): return ("Spin up\nyour Spaces", "Spaces keep work and life apart: each has its own tabs, colour and, if you like, its own sign-ins.")
+        case (.everything, 2): return ("Two pages,\nside by side", "Split view, from a tab’s menu or ⌥↩ in the command bar.")
+        case (.everything, _): return ("One bar for\neverything", "⌘T finds any tab, page or command, as you type.")
         case (.bring, _):
             // NB: A browser that was removed can leave its bookmarks and history behind, which can still come in.
             if let browser = model.selectedSource?.browser, BringCard.appURL(for: browser) == nil {
-                return ("Bring things over", "\(browser) is no longer on this Mac, but what it held still is. Bring it in, or start fresh.")
+                return ("Where are you\ncoming from?", "\(browser) is no longer on this Mac, but what it held still is. Bring it in, or start fresh.")
             }
-            return ("Bring things over", "Spinne found \(source) on this Mac. Bring in what it holds, or start fresh.")
-        case (.yours, _): return ("Make it yours", "Where your tabs go, how the page sits, and a colour. Change any of it later.")
-        case (.links, _): return ("Links from other apps", "Open the links you click in Mail, Messages and everywhere else in Spinne.")
-        case (.finish, _): return ("You’re all set", model.importStatus ?? "Spinne is ready when you are.")
+            return ("Where are you\ncoming from?", "Spinne found \(source) on this Mac. Nothing is read until you press Bring In.")
+        case (.yours, _): return ("Make it yours", "Where your tabs live, how the page sits, and a colour for your Space. Change any of it later.")
+        case (.links, _): return ("Catch links\nfrom everywhere", "Make Spinne your default browser, and links from Mail, Messages and every other app land here.")
+        case (.finish, _): return ("Your web\nis spun", model.importStatus ?? "Every thread is something you chose. It keeps growing as you browse: new Spaces and sites add threads.")
         case (.welcome, _): return ("Spinne", "")
         }
     }
 
+    private var chapterName: String {
+        switch model.position.chapter {
+        case .everything: "Tour"
+        case .bring: "Bring"
+        case .yours: "Shape"
+        case .links: "Links"
+        case .finish: "Spun"
+        case .welcome: ""
+        }
+    }
+
+    // The words and the chapter's own controls on the left; its picture on the right.
+    private func chapter(in size: CGSize) -> some View {
+        let columnWidth = min(512, size.width * 0.38)
+        let pictureWidth = size.width - columnWidth - 80 * 2 - 60
+        return HStack(alignment: .top, spacing: 60) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: words.title)
+                    .font(.system(size: 52, weight: .heavy))
+                    .tracking(-1.5)
+                    .lineSpacing(-6)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("welcome-chapter-title")
+                Text(verbatim: words.line)
+                    .font(.system(size: 19))
+                    .foregroundStyle(Spinne.ink2)
+                    .lineSpacing(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 16)
+                    .accessibilityIdentifier("welcome-chapter-line")
+                Group {
+                    switch model.position.chapter {
+                    case .bring: BringSources()
+                    case .yours: YoursTiles()
+                    default: EmptyView()
+                    }
+                }
+                .padding(.top, 28)
+            }
+            .frame(width: columnWidth, alignment: .leading)
+            picture(width: pictureWidth, height: size.height - 260)
+                .frame(width: pictureWidth, height: size.height - 260)
+        }
+        .padding(.horizontal, 80)
+        .padding(.top, 130)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    @ViewBuilder
+    private func picture(width: CGFloat, height: CGFloat) -> some View {
+        switch model.position.chapter {
+        case .bring:
+            BringCard()
+        case .links:
+            LinksPicture()
+        default:
+            // The window-to-be: Spinne's parts at their real size, scaled to fit, which grow into the window at Finish.
+            let full = CGSize(width: 1280, height: 800)
+            let scale = min(width / full.width, height / full.height, 0.7)
+            WindowToBe(size: full, gap: 22, beat: model.position, played: played, sidebarOnRight: model.sidebarOnRight,
+                pageStyle: model.pageStyle, theme: model.theme,
+                showsCommandBar: model.position.chapter == .everything && model.position.beat == 3 || model.position.chapter == .finish)
+                .frame(width: full.width, height: full.height)
+                .scaleEffect(scale)
+                .frame(width: full.width * scale, height: full.height * scale)
+                .shadow(color: Spinne.ink.opacity(0.18), radius: 4, y: 2)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .accessibilityHidden(true)
+        }
+    }
+
+    // Finish: the window-to-be grows to the window's own size, then the welcome goes.
+    private func finishingStage(in size: CGSize) -> some View {
+        WindowToBe(size: size, gap: 0, beat: model.position, played: played, sidebarOnRight: model.sidebarOnRight,
+            pageStyle: model.pageStyle, theme: model.theme, showsCommandBar: false)
+            .frame(width: size.width, height: size.height)
+            .accessibilityHidden(true)
+    }
+
+    // MARK: The frame
+
     private var frame: some View {
         VStack(spacing: 0) {
             if model.position.chapter != .welcome {
-                VStack(spacing: 8) {
-                    Text(verbatim: words.title)
-                        .font(.system(size: 28, weight: .semibold))
-                        .accessibilityAddTraits(.isHeader)
-                        .accessibilityIdentifier("welcome-chapter-title")
-                    Text(verbatim: words.line)
-                        .font(.system(size: 15))
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                        .frame(maxWidth: 560)
-                        .accessibilityIdentifier("welcome-chapter-line")
-                }
-                .frame(height: 96, alignment: .top)
-                .padding(.top, 48)
+                StepPill(name: chapterName)
+                    .padding(.top, 20)
             }
             Spacer(minLength: 0)
             HStack(alignment: .center, spacing: 12) {
                 if model.position.chapter != .welcome {
                     Button { model.back() } label: {
-                        Image(systemName: "chevron.left")
-                            .font(.system(size: 14, weight: .semibold))
-                            .frame(width: 34, height: 34)
-                            .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        HStack(spacing: 12) {
+                            Image(systemName: "chevron.left")
+                                .font(.system(size: 14, weight: .semibold))
+                                .frame(width: 44, height: 44)
+                                .background(.white, in: Circle())
+                                .overlay(Circle().strokeBorder(Spinne.rule))
+                            Text("Back").font(.system(size: 17))
+                        }
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(!model.canGoBack)
                     .opacity(model.canGoBack ? 1 : 0.35)
                     .accessibilityLabel("Back")
                     .accessibilityIdentifier("welcome-back-button")
-                    Dashes()
                 }
                 Spacer()
-                if let quiet = model.quietTitle {
-                    Button(quiet) { model.quiet() }
-                        .buttonStyle(.plain)
-                        .font(.system(size: 14))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .accessibilityIdentifier("welcome-quiet-button")
+                if let quiet = model.quietTitle, model.position.chapter != .welcome {
+                    Button(action: { model.quiet() }) {
+                        Text(verbatim: quiet)
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(Spinne.ink2)
+                            .padding(.horizontal, 22)
+                            .frame(height: 54)
+                            .background(.white.opacity(0.7), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Spinne.rule))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: quiet))
+                    .accessibilityIdentifier("welcome-quiet-button")
                 }
                 if model.position.chapter != .welcome {
-                    PrimaryButton(title: model.primaryTitle) { model.primary() }
+                    PrimaryButton(title: model.primaryTitle, isLarge: true) { model.primary() }
                 }
             }
-            .padding(20)
-        }
-        .foregroundStyle(.white)
-    }
-
-    // MARK: The stage
-
-    // The window-to-be: Spinne's parts at their real size, scaled to fit and pulled apart, which close up at Finish.
-    @ViewBuilder
-    private func stage(in size: CGSize) -> some View {
-        let finishing = model.isFinishing
-        let chapter = model.position.chapter
-        let scale: CGFloat = finishing ? 1 : (chapter == .yours ? 0.5 : 0.56)
-        let gap: CGFloat = finishing ? 0 : 22
-        let shift: CGFloat = finishing ? 0 : (chapter == .yours ? -size.width * 0.17 : 0)
-        ZStack {
-            WindowToBe(size: size, gap: gap, beat: model.position, played: played, sidebarOnRight: model.sidebarOnRight,
-                pageStyle: model.pageStyle, theme: model.theme, showsCommandBar: chapter == .everything && model.position.beat == 3 || chapter == .finish && !finishing)
-                .frame(width: size.width, height: size.height)
-                .scaleEffect(scale)
-                .offset(x: shift, y: finishing ? 0 : 20)
-                // NB: Bring things over shows the browser's own icon and what it holds instead, and Links from other
-                //     apps the apps' icons, each large on the ground, where nothing white is under them.
-                .opacity((chapter == .bring || chapter == .links) && !finishing ? 0 : 1)
-                .accessibilityHidden(true)
-            if chapter == .yours, !finishing {
-                YoursTiles()
-                    .frame(width: 300)
-                    .offset(x: size.width * 0.27, y: 20)
-            }
-            if chapter == .bring, !finishing {
-                BringCard()
-                    .frame(width: 420)
-                    .offset(y: 20)
-            }
-            if chapter == .links, !finishing {
-                LinksPicture()
-                    .offset(y: 20)
-            }
+            .padding(.horizontal, 60)
+            .padding(.bottom, 38)
         }
     }
 }
 
-// The one button: large, with ↩ on a plate beside its words.
+// The step, at the top: a little web that fills in as the steps go, its name, and how far (LAD-73).
+private struct StepPill: View {
+    let name: String
+    private var model: WelcomeModel { .shared }
+
+    var body: some View {
+        let steps = model.dashChapters + [.finish]
+        let index = (steps.firstIndex(of: model.position.chapter) ?? 0) + 1
+        HStack(spacing: 8) {
+            Canvas { context, size in
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                let spokes = 12
+                let shown = max(2, spokes * index / steps.count)
+                var path = Path()
+                for spoke in 0..<spokes {
+                    let angle = Double(spoke) / Double(spokes) * 2 * .pi - .pi / 2
+                    path.move(to: center)
+                    path.addLine(to: CGPoint(x: center.x + cos(angle) * size.width / 2, y: center.y + sin(angle) * size.height / 2))
+                    context.stroke(path, with: .color(Spinne.ink.opacity(spoke < shown ? 0.9 : 0.25)), lineWidth: 1.4)
+                    path = Path()
+                }
+                context.fill(Path(ellipseIn: CGRect(x: center.x - 2.5, y: center.y - 2.5, width: 5, height: 5)), with: .color(Spinne.ink))
+            }
+            .frame(width: 26, height: 26)
+            Text(verbatim: name).font(.system(size: 16, weight: .semibold))
+            + Text(verbatim: " · \(index) of \(steps.count)").font(.system(size: 16)).foregroundStyle(Spinne.ink2)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 44)
+        .background(.white.opacity(0.85), in: Capsule())
+        .overlay(Capsule().strokeBorder(Spinne.rule))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Progress")
+        .accessibilityValue("\(index) of \(steps.count)")
+        .accessibilityIdentifier("welcome-dashes")
+    }
+}
+
+// The ground's web: spokes from a point and rings between them, faint, across the whole window.
+private struct WelcomeWeb: View {
+    let center: CGPoint
+
+    var body: some View {
+        Canvas { context, size in
+            let reach = hypot(size.width, size.height)
+            let spokes = 16
+            var web = Path()
+            for spoke in 0..<spokes {
+                let angle = Double(spoke) / Double(spokes) * 2 * .pi + 0.13
+                web.move(to: center)
+                web.addLine(to: CGPoint(x: center.x + cos(angle) * reach, y: center.y + sin(angle) * reach))
+            }
+            for ring in 1...14 {
+                let radius = 90 * pow(1.28, Double(ring - 1))
+                for spoke in 0...spokes {
+                    let angle = Double(spoke % spokes) / Double(spokes) * 2 * .pi + 0.13
+                    let point = CGPoint(x: center.x + cos(angle) * radius, y: center.y + sin(angle) * radius)
+                    if spoke == 0 { web.move(to: point) } else { web.addLine(to: point) }
+                }
+            }
+            context.stroke(web, with: .color(Spinne.ink.opacity(0.07)), lineWidth: 1)
+        }
+        .allowsHitTesting(false)
+    }
+}
+
+// The one button: ink, with ↩ on a plate beside its words.
 private struct PrimaryButton: View {
     let title: String
+    var isLarge = false
     let action: () -> Void
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 8) {
+            HStack(spacing: 12) {
                 Text(verbatim: title)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: isLarge ? 19 : 18, weight: .semibold))
                 Text("↩")
-                    .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .frame(width: 18, height: 18)
-                    .background(.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 4))
+                    .font(.system(size: 13, weight: .medium, design: .rounded))
+                    .frame(width: 26, height: 26)
+                    .background(.white.opacity(0.2), in: RoundedRectangle(cornerRadius: 6))
             }
-            .padding(.horizontal, 16)
-            .frame(height: 34)
-            .background(.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(0.25), lineWidth: 0.5))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 22)
+            .frame(height: isLarge ? 54 : 52)
+            .background(Spinne.brand, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityIdentifier("welcome-primary-button")
-    }
-}
-
-// One dash for each chapter, beside Back: done ones lit, the current one longer and filled as far as its beats have
-// gone, the rest faint. Yab's numbers: 4 tall, 28 and 12 wide, 4 apart.
-private struct Dashes: View {
-    private var model: WelcomeModel { .shared }
-
-    var body: some View {
-        let chapters = model.dashChapters
-        let current = chapters.firstIndex(of: model.position.chapter)
-        HStack(spacing: 4) {
-            ForEach(Array(chapters.enumerated()), id: \.offset) { index, chapter in
-                let isCurrent = index == current
-                let isDone = current.map { index < $0 } ?? (model.position.chapter == .finish)
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.white.opacity(isDone ? 0.85 : 0.22))
-                    if isCurrent {
-                        Capsule().fill(.white.opacity(0.85))
-                            .frame(width: 28 * CGFloat(model.position.beat + 1) / CGFloat(chapter.beats))
-                    }
-                }
-                .frame(width: isCurrent ? 28 : 12, height: 4)
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Progress")
-        .accessibilityValue(current.map { "\($0 + 1) of \(chapters.count)" } ?? (model.position.chapter == .finish ? "done" : ""))
-        .accessibilityIdentifier("welcome-dashes")
     }
 }
 
@@ -774,30 +891,37 @@ private struct CommandBarPart: View {
 
 // MARK: - Chapters' own parts
 
-// Make it yours: picture tiles beside the window-to-be, which re-poses at once.
+// Make it yours (LAD-73): where the sidebar goes, how the page sits, and a colour; the window-to-be re-poses at once.
 private struct YoursTiles: View {
     @Bindable private var model = WelcomeModel.shared
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            group("Tabs") {
-                tile("Left", id: "welcome-sidebar-left", selected: !model.sidebarOnRight) { model.sidebarOnRight = false }
-                tile("Right", id: "welcome-sidebar-right", selected: model.sidebarOnRight) { model.sidebarOnRight = true }
+        VStack(alignment: .leading, spacing: 22) {
+            HStack(spacing: 12) {
+                tile("On the left", "Like Arc", id: "welcome-sidebar-left", selected: !model.sidebarOnRight, sidebarOnRight: false) { model.sidebarOnRight = false }
+                tile("On the right", "Out of the way", id: "welcome-sidebar-right", selected: model.sidebarOnRight, sidebarOnRight: true) { model.sidebarOnRight = true }
             }
-            group("Page") {
-                tile("Card", id: "welcome-page-card", selected: model.pageStyle == .card) { model.pageStyle = .card }
-                tile("Edge to Edge", id: "welcome-page-edge", selected: model.pageStyle == .edge) { model.pageStyle = .edge }
+            VStack(alignment: .leading, spacing: 10) {
+                Text("The page").font(.system(size: 19, weight: .semibold))
+                HStack(spacing: 0) {
+                    segment("In a card", id: "welcome-page-card", selected: model.pageStyle == .card) { model.pageStyle = .card }
+                    segment("Edge to edge", id: "welcome-page-edge", selected: model.pageStyle == .edge) { model.pageStyle = .edge }
+                }
+                .padding(4)
+                .background(.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Spinne.rule))
             }
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Colour").font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-                LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 10), count: 6), alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Colour").font(.system(size: 19, weight: .semibold))
+                HStack(spacing: 10) {
                     ForEach(SpaceTheme.presets) { preset in
                         let selected = model.theme.name == preset.name
                         Button { model.theme = preset } label: {
                             Circle()
                                 .fill(preset.color)
                                 .frame(width: 30, height: 30)
-                                .overlay(Circle().strokeBorder(.white, lineWidth: selected ? 2 : 0).padding(-3))
+                                .overlay(Circle().strokeBorder(Spinne.brand, lineWidth: selected ? 2 : 0).padding(-4))
+                                .frame(width: 38, height: 38)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text(verbatim: preset.name))
@@ -809,23 +933,47 @@ private struct YoursTiles: View {
                 }
             }
         }
-        .foregroundStyle(.white)
     }
 
-    private func group(_ title: String, @ViewBuilder _ tiles: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: title).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
-            HStack(spacing: 10) { tiles() }
+    private func tile(_ title: String, _ detail: String, id: String, selected: Bool, sidebarOnRight: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 10) {
+                // A little window: the sidebar in ink at its side.
+                HStack(spacing: 4) {
+                    if !sidebarOnRight { RoundedRectangle(cornerRadius: 3).fill(Spinne.brand).frame(width: 24) }
+                    RoundedRectangle(cornerRadius: 3).fill(.white)
+                    if sidebarOnRight { RoundedRectangle(cornerRadius: 3).fill(Spinne.brand).frame(width: 24) }
+                }
+                .padding(5)
+                .frame(height: 76)
+                .background(Spinne.mark.opacity(0.45), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(verbatim: title).font(.system(size: 16, weight: .semibold))
+                    Text(verbatim: detail).font(.system(size: 14)).foregroundStyle(Spinne.ink2)
+                }
+            }
+            .padding(14)
+            .frame(width: 176, alignment: .leading)
+            .background(selected ? Spinne.tint : Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? Spinne.brand : Spinne.rule, lineWidth: selected ? 1.5 : 1))
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: title))
+        .accessibilityValue(selected ? "selected" : "")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(id)
     }
 
-    private func tile(_ title: String, id: String, selected: Bool, action: @escaping () -> Void) -> some View {
+    private func segment(_ title: String, id: String, selected: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Text(verbatim: title)
-                .font(.system(size: 13, weight: .medium))
-                .frame(width: 130, height: 40)
-                .background(.white.opacity(selected ? 0.25 : 0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.white.opacity(selected ? 0.8 : 0.15), lineWidth: selected ? 1.5 : 0.5))
+                .font(.system(size: 16, weight: selected ? .semibold : .regular))
+                .foregroundStyle(selected ? Color.white : Spinne.ink2)
+                .frame(maxWidth: .infinity)
+                .frame(height: 42)
+                .background(selected ? Spinne.brand : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityLabel(Text(verbatim: title))
@@ -835,85 +983,130 @@ private struct YoursTiles: View {
     }
 }
 
-// Bring things over: the browser, what it holds counted on a card, and a choice of browser when there are more.
+// Bring things over (LAD-73): the browsers found, as cards to choose from, on the left.
+private struct BringSources: View {
+    private var model: WelcomeModel { .shared }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 10) {
+                ForEach(model.sources) { source in
+                    let selected = source.id == model.selectedSource?.id
+                    Button { WelcomeModel.shared.selectedSourceID = source.id } label: {
+                        HStack(spacing: 14) {
+                            BringCard.iconView(for: source.browser, size: 36)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(verbatim: source.browser).font(.system(size: 17, weight: .semibold))
+                                if source.name != source.browser {
+                                    Text(verbatim: source.name).font(.system(size: 14)).foregroundStyle(Spinne.ink2)
+                                }
+                            }
+                            Spacer()
+                            if selected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(width: 26, height: 26)
+                                    .background(Spinne.brand, in: Circle())
+                            }
+                        }
+                        .padding(.horizontal, 18)
+                        .frame(height: 70)
+                        .background(selected ? Spinne.tint : Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Spinne.brand : Spinne.rule, lineWidth: selected ? 1.5 : 1))
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(Text(verbatim: source.name))
+                    .accessibilityValue(selected ? "selected" : "")
+                    .accessibilityIdentifier("welcome-import-source-row")
+                }
+            }
+            .padding(1)
+        }
+        .frame(maxHeight: 330)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+// Bring things over: the browser and Spinne, with what comes over from it, on the right.
 private struct BringCard: View {
     private var model: WelcomeModel { .shared }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(alignment: .leading, spacing: 28) {
             if let source = model.selectedSource {
-                Group {
-                    if let icon = Self.icon(for: source.browser) {
-                        Image(nsImage: icon)
-                            .resizable()
-                    } else {
-                        // A browser that is gone has no icon to show: its initial, on a tile the size of one.
-                        Text(verbatim: String(source.browser.prefix(1)))
-                            .font(.system(size: 48, weight: .semibold, design: .rounded))
-                            .frame(width: 88, height: 88)
-                            .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(.white.opacity(0.2), lineWidth: 1))
+                HStack {
+                    VStack(spacing: 12) {
+                        Self.iconView(for: source.browser, size: 110)
+                        Text(verbatim: source.browser).font(.system(size: 16)).foregroundStyle(Spinne.ink2)
+                    }
+                    Spacer()
+                    Canvas { context, size in
+                        var path = Path()
+                        path.move(to: CGPoint(x: 0, y: size.height * 0.8))
+                        path.addQuadCurve(to: CGPoint(x: size.width, y: size.height * 0.8), control: CGPoint(x: size.width / 2, y: -size.height * 0.4))
+                        context.stroke(path, with: .color(Spinne.ink.opacity(0.5)), style: StrokeStyle(lineWidth: 1.5, dash: [2, 4]))
+                    }
+                    .frame(height: 60)
+                    Spacer()
+                    VStack(spacing: 12) {
+                        Image(nsImage: NSApp.applicationIconImage).resizable().frame(width: 124, height: 124)
+                        Text("Spinne").font(.system(size: 16)).foregroundStyle(Spinne.ink2)
                     }
                 }
-                .frame(width: 112, height: 112)
                 .accessibilityHidden(true)
                 let counts = model.counts[source.id]
-                VStack(spacing: 0) {
-                    countRow("Bookmarks", counts?.bookmarks, counted: counts != nil)
-                    countRow("History", counts?.history, counted: counts != nil, unit: "pages")
-                    countRow("Passwords", counts?.passwords, counted: counts != nil)
-                    countRow("Sign-ins", counts?.cookieSites, counted: counts != nil, unit: "sites")
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(verbatim: "What comes over from \(source.browser)")
+                        .font(.system(size: 19, weight: .semibold))
+                        .padding(.bottom, 10)
+                    countRow("bookmark.fill", "Bookmarks", counts?.bookmarks, counted: counts != nil)
+                    countRow("clock.arrow.circlepath", "History", counts?.history, counted: counts != nil, unit: "pages")
+                    countRow("key.fill", "Passwords", counts?.passwords, counted: counts != nil)
+                    countRow("person.crop.circle", "Sign-ins", counts?.cookieSites, counted: counts != nil, unit: "sites")
                 }
-                .background(Color(red: 0x2A / 255, green: 0x2A / 255, blue: 0x2A / 255).opacity(0.92), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
                 .accessibilityElement(children: .contain)
                 .accessibilityIdentifier("welcome-import-counts")
             }
-            if model.sources.count > 1 {
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(model.sources) { source in
-                            let selected = source.id == model.selectedSource?.id
-                            Button { WelcomeModel.shared.selectedSourceID = source.id } label: {
-                                HStack {
-                                    Text(verbatim: source.name)
-                                    Spacer()
-                                    if selected { Image(systemName: "checkmark") }
-                                }
-                                .font(.system(size: 13))
-                                .padding(.horizontal, 10)
-                                .frame(height: 28)
-                                .background(.white.opacity(selected ? 0.18 : 0.06), in: RoundedRectangle(cornerRadius: 6))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(Text(verbatim: source.name))
-                            .accessibilityValue(selected ? "selected" : "")
-                            .accessibilityIdentifier("welcome-import-source-row")
-                        }
-                    }
-                }
-                .frame(maxHeight: 128)
-            }
         }
-        .foregroundStyle(.white)
+        .frame(maxWidth: 640)
     }
 
-    private func countRow(_ title: String, _ count: Int?, counted: Bool, unit: String? = nil) -> some View {
-        HStack {
-            Text(verbatim: title)
-                .foregroundStyle(.white.opacity(0.9))
+    private func countRow(_ symbol: String, _ title: String, _ count: Int?, counted: Bool, unit: String? = nil) -> some View {
+        HStack(spacing: 14) {
+            Image(systemName: symbol)
+                .font(.system(size: 13))
+                .frame(width: 36, height: 36)
+                .background(Spinne.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            Text(verbatim: title).font(.system(size: 17, weight: .semibold))
             Spacer()
             Text(verbatim: !counted ? "…" : count.map { "\($0.formatted())\(unit.map { " \($0)" } ?? "")" } ?? "—")
-                .foregroundStyle(.secondary)
+                .font(.system(size: 16))
+                .foregroundStyle(Spinne.ink2)
                 .monospacedDigit()
         }
-        .font(.system(size: 14))
-        .padding(.horizontal, 14)
-        .frame(height: 36)
+        .frame(height: 58)
+        .overlay(alignment: .bottom) { Rectangle().fill(Spinne.rule).frame(height: 1) }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(Text(verbatim: title))
         .accessibilityValue(Text(verbatim: count.map { "\($0)" } ?? (counted ? "none" : "counting")))
         .accessibilityIdentifier("welcome-import-count")
+    }
+
+    // The browser's own icon, or, for one that is gone, its initial on a tile the size of one.
+    @ViewBuilder
+    static func iconView(for browser: String, size: CGFloat) -> some View {
+        if let icon = icon(for: browser) {
+            Image(nsImage: icon).resizable().frame(width: size, height: size)
+        } else {
+            Text(verbatim: String(browser.prefix(1)))
+                .font(.system(size: size * 0.45, weight: .semibold, design: .rounded))
+                .frame(width: size * 0.8, height: size * 0.8)
+                .background(.white, in: RoundedRectangle(cornerRadius: size * 0.18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: size * 0.18, style: .continuous).strokeBorder(Spinne.rule))
+                .frame(width: size, height: size)
+        }
     }
 
     private static let bundleIDs = [
@@ -934,21 +1127,53 @@ private struct BringCard: View {
     }
 }
 
-// Links from other apps: a link leaving a message, for the window-to-be.
-// Mail's and Messages' own icons, an arrow, and Spinne's, large on the ground rather than over the window-to-be.
+// Links from other apps (LAD-73): the apps' own icons down the left, each with a dotted thread to Spinne's.
 private struct LinksPicture: View {
+    private static let apps: [(String, String, String)] = [
+        ("Mail", "com.apple.mail", "envelope.fill"), ("Messages", "com.apple.MobileSMS", "message.fill"),
+        ("Calendar", "com.apple.iCal", "calendar"), ("Notes", "com.apple.Notes", "note.text"),
+    ]
+
     var body: some View {
-        HStack(spacing: 28) {
-            HStack(spacing: 16) {
-                appIcon("com.apple.mail", fallback: "envelope.fill")
-                appIcon("com.apple.MobileSMS", fallback: "message.fill")
+        GeometryReader { proxy in
+            let rowHeight: CGFloat = 120
+            let top = (proxy.size.height - rowHeight * CGFloat(Self.apps.count)) / 2
+            let target = CGPoint(x: proxy.size.width - 180, y: proxy.size.height / 2)
+            ZStack(alignment: .topLeading) {
+                Canvas { context, _ in
+                    for index in Self.apps.indices {
+                        var path = Path()
+                        let start = CGPoint(x: 230, y: top + rowHeight * (CGFloat(index) + 0.5))
+                        path.move(to: start)
+                        path.addQuadCurve(to: CGPoint(x: target.x - 70, y: target.y), control: CGPoint(x: (start.x + target.x) / 2, y: start.y))
+                        context.stroke(path, with: .color(Spinne.ink.opacity(0.55)), style: StrokeStyle(lineWidth: 1.5, dash: [2, 4]))
+                    }
+                }
+                ForEach(Array(Self.apps.enumerated()), id: \.offset) { index, app in
+                    HStack(spacing: 18) {
+                        Text(verbatim: app.0).font(.system(size: 17)).foregroundStyle(Spinne.ink2)
+                            .frame(width: 110, alignment: .trailing)
+                        appIcon(app.1, fallback: app.2)
+                    }
+                    .offset(y: top + rowHeight * CGFloat(index) + (rowHeight - 72) / 2)
+                }
+                VStack(spacing: 18) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 140, height: 140)
+                        .overlay(alignment: .bottomTrailing) {
+                            Text("Default")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .frame(height: 28)
+                                .background(Spinne.brand, in: Capsule())
+                                .offset(x: 18, y: -6)
+                        }
+                    Text("macOS asks you to confirm once.").font(.system(size: 16)).foregroundStyle(Spinne.ink2)
+                }
+                .position(x: target.x, y: target.y + 20)
             }
-            Image(systemName: "arrow.right")
-                .font(.system(size: 30, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.7))
-            Image(nsImage: NSApp.applicationIconImage)
-                .resizable()
-                .frame(width: 112, height: 112)
         }
         .accessibilityHidden(true)
     }
@@ -958,13 +1183,14 @@ private struct LinksPicture: View {
         if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) {
             Image(nsImage: NSWorkspace.shared.icon(forFile: url.path))
                 .resizable()
-                .frame(width: 88, height: 88)
+                .frame(width: 72, height: 72)
         } else {
             Image(systemName: fallback)
-                .font(.system(size: 40))
-                .foregroundStyle(.white)
-                .frame(width: 88, height: 88)
-                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .font(.system(size: 30))
+                .foregroundStyle(Spinne.ink)
+                .frame(width: 64, height: 64)
+                .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .frame(width: 72, height: 72)
         }
     }
 }
