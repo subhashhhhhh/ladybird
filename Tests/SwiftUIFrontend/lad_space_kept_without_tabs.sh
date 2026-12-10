@@ -12,6 +12,7 @@
 #      Space appears (it did: a new Personal beside the renamed one).
 #   4. Renamed with no tab, then launched with an address, as a link clicked in another app does.
 #   5. Renamed with no tab, then File > New Window, then quit: the renamed Space is still there at the next launch.
+#   6. The only window closed and its tab reopened: the renamed Space only, no new Personal beside it.
 #
 # Usage: Tests/SwiftUIFrontend/lad_space_kept_without_tabs.sh [build-dir]
 
@@ -210,6 +211,25 @@ if launch; then
     fi
 else
     fail "new-window-launches"
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "5. The only window closed, then Reopen Closed Tab"
+
+# The window that comes back is made for the tab: it has the Spaces the closed one had, and no new Personal beside.
+PROFILE="$WORK/profile-reopen"; mkdir -p "$PROFILE"
+if launch "$PAGE_URL"; then
+    until_ 15 bash -c "'$D' $P read-all tab-row | grep -qx 'Page A'"
+    rename_space "Work things" || fail "reopen-the-space-can-be-renamed" "the Edit Space form did not open or close"
+    sleep 1
+    "$D" "$P" close-window >/dev/null 2>&1
+    expect "reopen-the-window-closes" "titled windows: $("$WL" "$P" | awk -F '\t' '$4 != ""' | wc -l | tr -d ' ')" until_ 5 bash -c "[[ \$('$WL' $P | awk -F '\t' '\$4 != \"\"' | wc -l) -eq 0 ]]"
+    "$D" "$P" menu File "Reopen Closed Tab" >/dev/null 2>&1
+    expect "reopen-brings-the-tab-back" "tab rows: $("$D" "$P" read-all tab-row 2>/dev/null | paste -sd '|' -)" until_ 10 bash -c "'$D' $P read-all tab-row | grep -qx 'Page A'"
+    expect "reopen-with-the-renamed-space-only" "spaces: $(spaces), wanted 'Work things'" is "Work things" spaces
+    finish || fail "reopen-quits" "still running 10 s after Quit"
+else
+    fail "reopen-launches"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------
