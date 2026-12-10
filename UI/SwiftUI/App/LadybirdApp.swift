@@ -61,6 +61,7 @@ struct LadybirdApp: App {
             BrowserWindowView()
         }
         .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1280, height: 820)
         .commands {
             TabCommands()
             DebugCommands()

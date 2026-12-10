@@ -61,6 +61,30 @@ extension NSColor {
     }
 }
 
+// A button on the sidebar's colour: it lights up under the pointer, and more while pressed, as Zen's and Ardia's do.
+struct SidebarButtonStyle: ButtonStyle {
+    var cornerRadius: CGFloat = 7
+
+    func makeBody(configuration: Configuration) -> some View {
+        Face(configuration: configuration, cornerRadius: cornerRadius)
+    }
+
+    private struct Face: View {
+        let configuration: Configuration
+        let cornerRadius: CGFloat
+        @State private var isHovered = false
+        @Environment(\.isEnabled) private var isEnabled
+
+        var body: some View {
+            configuration.label
+                .background(.white.opacity(!isEnabled ? 0 : (configuration.isPressed ? 0.22 : (isHovered ? 0.12 : 0))),
+                    in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .onHover { isHovered = $0 }
+                .animation(.easeOut(duration: 0.12), value: isHovered)
+        }
+    }
+}
+
 // The thread a folder's tabs hang on, beside one row: it comes down from the row above, ties a knot at this row's middle,
 // and goes on down unless this is the folder's last tab.
 struct FolderThread: View {

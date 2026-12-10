@@ -1683,6 +1683,16 @@ final class SidebarLayout {
         }
     }
 
+    // How wide the sidebar is, which the user sets by dragging its edge, as in Zen and Ardia.
+    static let widthRange: ClosedRange<CGFloat> = 200...420
+    private static let widthKey = "SpinneSidebarWidth"
+    var width: CGFloat = {
+        let stored = UserDefaults.standard.double(forKey: SidebarLayout.widthKey)
+        return stored > 0 ? min(max(stored, SidebarLayout.widthRange.lowerBound), SidebarLayout.widthRange.upperBound) : 256
+    }()
+    // Kept once the drag ends, not at each step of it.
+    func keepWidth() { UserDefaults.standard.set(Double(width), forKey: Self.widthKey) }
+
     // The page fills the window beside the sidebar, without the margin and rounded corners of a card (LAD-59).
     var isPageEdgeToEdge = UserDefaults.standard.bool(forKey: SidebarLayout.edgeToEdgeKey) {
         didSet {

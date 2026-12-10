@@ -41,7 +41,9 @@ struct BrowserWindowView: View {
                     // is over the page instead (LAD-49).
                     if !window.isPageFullscreen, !window.usesCompactSidebar, !SidebarLayout.shared.isOnRight {
                         SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
-                            .frame(width: 240)
+                            .frame(width: SidebarLayout.shared.width)
+                            .overlay(alignment: .trailing) { SidebarResizeHandle(onRight: false) }
+                            .zIndex(1)
                     }
 
                     Group {
@@ -82,7 +84,9 @@ struct BrowserWindowView: View {
                     // Tabs on the right (LAD-52).
                     if !window.isPageFullscreen, !window.usesCompactSidebar, SidebarLayout.shared.isOnRight {
                         SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
-                            .frame(width: 240)
+                            .frame(width: SidebarLayout.shared.width)
+                            .overlay(alignment: .leading) { SidebarResizeHandle(onRight: true) }
+                            .zIndex(1)
                     }
                 }
                 .overlay(alignment: SidebarLayout.shared.isOnRight ? .topTrailing : .topLeading) {
@@ -677,20 +681,54 @@ private struct CompactSidebar: View {
                 .onHover { window.edgeIsHovered = $0 }
                 .accessibilityHidden(true)
             SidebarView(window: window, heartbeat: heartbeat, frameModel: frameModel)
-                .frame(width: 240)
+                .frame(width: SidebarLayout.shared.width)
                 .frame(maxHeight: .infinity)
                 .background { SwipingThemeBackground(window: window) }
                 .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .shadow(color: .black.opacity(0.3), radius: 12, x: onRight ? -2 : 2)
                 .padding(6)
                 .onHover { window.sidebarIsHovered = $0 }
-                .offset(x: window.isSidebarPeeking ? 0 : (onRight ? 270 : -270))
+                .offset(x: window.isSidebarPeeking ? 0 : (onRight ? 1 : -1) * (SidebarLayout.shared.width + 30))
                 .allowsHitTesting(window.isSidebarPeeking)
                 .accessibilityHidden(!window.isSidebarPeeking)
                 .accessibilityIdentifier("compact-sidebar")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: onRight ? .topTrailing : .topLeading)
         .animation(.easeOut(duration: 0.18), value: window.isSidebarPeeking)
+    }
+}
+
+// The sidebar's inner edge, which drags to make it wider or narrower: a thin strip in the sidebar's own margin.
+private struct SidebarResizeHandle: View {
+    let onRight: Bool
+    @State private var widthAtStart: CGFloat?
+    @State private var isHovered = false
+
+    var body: some View {
+        Capsule()
+            .fill(.white.opacity(isHovered || widthAtStart != nil ? 0.35 : 0))
+            .frame(width: 3)
+            .padding(.vertical, 60)
+            .frame(width: 8)
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
+            .onHover { hovering in
+                isHovered = hovering
+                if hovering { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+            }
+            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+                .onChanged { drag in
+                    let start = widthAtStart ?? SidebarLayout.shared.width
+                    widthAtStart = start
+                    let wanted = start + (onRight ? -1 : 1) * drag.translation.width
+                    SidebarLayout.shared.width = min(max(wanted, SidebarLayout.widthRange.lowerBound), SidebarLayout.widthRange.upperBound)
+                }
+                .onEnded { _ in
+                    widthAtStart = nil
+                    SidebarLayout.shared.keepWidth()
+                })
+            .animation(.easeOut(duration: 0.12), value: isHovered)
+            .accessibilityHidden(true)
     }
 }
 
@@ -772,7 +810,7 @@ private struct SidebarView: View {
                 .accessibilityIdentifier("tab-reload")
                 .disabled(tab == nil)
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(SidebarButtonStyle())
             // Thin, as Zen's (the user's choice).
             .font(.system(size: 14, weight: .regular))
             // NB: Room above and below, in full screen too: the window's buttons are on its middle (positionWindowButtons).
@@ -800,7 +838,7 @@ private struct SidebarView: View {
                 } else {
                     SiteSettingsButton(tab: tab)
                 }
-                TextField(window.isComposingNewTab ? "New tab: search or enter address" : "Search or enter address", text: $address)
+                TextField("Search or enter address", text: $address)
                     .textFieldStyle(.plain)
                     .foregroundStyle(.white)
                     .focused($addressIsFocused)
@@ -1068,18 +1106,27 @@ private struct TabListView: View {
     let window: WindowModel
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 2) {
             Button {
                 window.composeNewTab()
             } label: {
-                Label("New Tab", systemImage: "plus")
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
+                // NB: Its plus is where a tab's icon is, and its name where a tab's title is.
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 12, weight: .medium))
+                        .frame(width: 16, height: 16)
+                    Text("New Tab")
+                    Spacer(minLength: 0)
+                }
+                .font(.system(size: 13))
+                .padding(.leading, 14)
+                .padding(.trailing, 8)
+                .frame(height: SidebarTabList.rowHeight)
+                .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(SidebarButtonStyle(cornerRadius: 9))
             .foregroundStyle(.white.opacity(0.75))
-            .padding(.horizontal, 8)
-            .frame(height: 30)
+            .accessibilityLabel("New Tab")
             .accessibilityIdentifier("new-tab-button")
 
             SwipingTabList(window: window)
@@ -1512,6 +1559,7 @@ private struct SpaceSwitcher: View {
             Color.clear.frame(width: 26, height: 26).accessibilityHidden(true)
         }
         .frame(height: 30)
+        .padding(.bottom, 10)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Spaces")
         .accessibilityIdentifier("space-switcher")
@@ -2106,11 +2154,13 @@ private struct PinnedTilesView: View {
         Group {
             if window.pinnedTabs.isEmpty {
                 // NB: Nothing shows until there are pins, as in Zen and Ardia; a tab dragged here opens a place for it.
+                // NB: Until a tab is dragged over it, it lies in the gap between the field and the tabs and adds nothing to it.
                 Color.clear
                     .frame(maxWidth: .infinity)
-                    .frame(height: isTargeted ? 40 : 6)
+                    .frame(height: isTargeted ? 40 : 10)
                     .background(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(isTargeted ? 0.5 : 0), style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
                     .contentShape(Rectangle())
+                    .padding(.vertical, isTargeted ? 0 : -10)
                     .animation(.easeOut(duration: 0.15), value: isTargeted)
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Drag tabs here to pin them")
