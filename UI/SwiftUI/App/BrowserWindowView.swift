@@ -1541,7 +1541,7 @@ private struct SidebarRow: View {
     }
 
     private var renameField: some View {
-        TextField("Folder Name", text: $name)
+        TextField("Folder Name", text: $name, prompt: Text("Folder Name").foregroundStyle(.white.opacity(0.5)))
             .textFieldStyle(.plain)
             .focused($nameIsFocused)
             .onSubmit(finishRenaming)
@@ -1794,7 +1794,7 @@ private struct SpaceEditor: View {
                 .accessibilityIdentifier("space-site-rule")
             }
             HStack(spacing: 6) {
-                TextField("Add a site", text: $newSite)
+                TextField("Add a site", text: $newSite, prompt: Text("Add a site").foregroundStyle(.white.opacity(0.5)))
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .onSubmit(addSite)
@@ -1867,7 +1867,7 @@ private struct SpaceEditor: View {
                         .popover(isPresented: $showsIconPicker, arrowEdge: .trailing) {
                             IconPicker(icon: $icon) { showsIconPicker = false }
                         }
-                        TextField("Name", text: $name)
+                        TextField("Name", text: $name, prompt: Text("Name").foregroundStyle(.white.opacity(0.5)))
                             .textFieldStyle(.plain)
                             .font(.system(size: 14, weight: .medium))
                             .focused($nameIsFocused)
