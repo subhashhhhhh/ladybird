@@ -388,7 +388,14 @@ if launch -ApplePersistenceIgnoreState YES --temporary-profile "$B/ticker.html";
     expect "app-and-hub-stay-up-without-windows" "app alive: $(kill -0 "$P" 2>/dev/null && echo yes || echo no)" kill -0 "$P"
     "$D" "$P" reopen
     expect "reopen-gives-a-new-window" "windows: $("$D" "$P" windows)" bash -c "sleep 2; [[ \$('$D' $P windows) -ge 1 ]]"
-    expect "new-window-has-a-working-tab" "$(show)" bash -c "for i in \$(seq 1 50); do '$D' $P exists tab-state && exit 0; sleep 0.2; done; exit 1"
+    # A window opened this way has no tab (the user's wish of 2026-12-10); a page opened in it works.
+    expect "the-new-window-is-empty" "tab rows: $("$D" "$P" count tab-row 2>/dev/null); command bar: $("$D" "$P" exists command-bar-field 2>/dev/null && echo open || echo shut)" \
+        bash -c "[[ \$('$D' $P count tab-row) == 0 ]] && ! '$D' $P exists command-bar-field"
+    "$D" "$P" press new-tab-button >/dev/null 2>&1
+    for i in $(seq 1 15); do "$D" "$P" exists command-bar-field 2>/dev/null && break; sleep 0.2; done
+    "$D" "$P" submit command-bar-field "$B/c.html" >/dev/null 2>&1
+    for i in $(seq 1 50); do [[ "$(read_ tab-url)" == "$B/c.html" ]] && "$D" "$P" exists tab-state 2>/dev/null && break; sleep 0.2; done
+    expect "a-tab-opened-in-the-new-window-works" "$(show)" bash -c "[[ \"\$('$D' $P read tab-url)\" == '$B/c.html' ]] && '$D' $P exists tab-state"
     finish "$P"
 else
     fail "close-window-setup" "the app never started"

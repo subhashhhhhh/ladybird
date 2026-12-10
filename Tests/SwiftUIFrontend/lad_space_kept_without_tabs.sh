@@ -312,7 +312,8 @@ fi
 section "7. A Space deleted in one window is gone from the other"
 
 # two_with_second <label>: window 1 has Page A in the first Space and Page B in "Second"; then a New Window, which is
-# in front. Returns 1 if that could not be set up.
+# in front, with Page C in "Second". Returns 1 if that could not be set up.
+printf '<!doctype html><title>Page C</title><p>c' >"$WORK/pages/c.html"
 two_with_second() {
     PROFILE="$WORK/profile-$1"; mkdir -p "$PROFILE"
     launch "$PAGE_URL" || return 1
@@ -327,10 +328,14 @@ two_with_second() {
     "$D" "$P" menu File "New Window" >/dev/null 2>&1
     until_ 5 bash -c "[[ \"\$('$D' $P window-titles | head -1)\" != 'Page B' ]]" || return 1
     sleep 1
+    # A new window has no tab: give it one, which goes to the Space it shows ("Second", as the first window did).
+    AXDRIVER_WINDOW="$(front)" "$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 3 has command-bar-field || return 1
+    "$D" "$P" submit command-bar-field "file://$WORK/pages/c.html" >/dev/null 2>&1
+    until_ 15 is "Page C" front || return 1
+    sleep 1
     [[ "$(front_spaces)" == "Personal|Second" ]]
 }
-# The new window's own New Tab page is in "Second" too (the Space the first window was showing), so the question is
-# about two tabs, one in each window, and the new window is left with no tab.
+# Each window has a tab in "Second", so the question is about two tabs, and the new window is left with no tab.
 delete_second() { # in the window in front; answers the question if there is one. Prints what was asked.
     AXDRIVER_WINDOW="$(front)" "$D" "$P" nth space-button 2 act "Delete Space" >/dev/null 2>&1
     if until_ 4 has delete-space-confirm-button; then
@@ -353,6 +358,7 @@ if two_with_second delete-a; then
     expect "delete-and-from-the-file-after-a-later-save" "Sidebar.json windows: $(file_spaces)" no_second_in_file
     expect "delete-still-gone-in-front" "spaces: $(front_spaces)" is "Kept" front_spaces
     expect "delete-closed-its-tab-in-the-other-window" "titled windows: $(titled)" bash -c "! '$WL' $P | cut -f4 | grep -qx 'Page B'"
+    expect "delete-closed-its-tab-in-this-window" "titled windows: $(titled)" bash -c "! '$WL' $P | cut -f4 | grep -qx 'Page C'"
     finish || fail "delete-quits" "still running 10 s after Quit"
     if launch; then
         sleep 2
