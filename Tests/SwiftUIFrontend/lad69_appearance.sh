@@ -165,7 +165,15 @@ page_title() { wins | awk -F '\t' 'index($4, "scheme ") == 1 { print $4; exit }'
 scheme() { page_title | awk '{ print $2 }'; }
 changes() { page_title | awk '{ print $4 }'; }
 # shot <window id> <name>: captures that window alone into $WORK/<name>.png.
-shot() { [[ -n "$1" ]] && screencapture -x -o -l"$1" "$WORK/$2.png" 2>/dev/null && [[ -s "$WORK/$2.png" ]]; }
+# A capture that fails says why in $WORK/shot.err, which why_no_shot prints for a failure's detail.
+shot() {
+    : >"$WORK/shot.err"
+    [[ -n "$1" ]] || { echo "no such window" >"$WORK/shot.err"; return 1; }
+    screencapture -x -o -l"$1" "$WORK/$2.png" 2>"$WORK/shot.err" && [[ -s "$WORK/$2.png" ]] && return 0
+    echo "window $1: on screen $(wins | awk -F '\t' -v i="$1" '$1 == i { print $3 }'), frontmost app pid $(front_pid)" >>"$WORK/shot.err"
+    return 1
+}
+why_no_shot() { [[ -s "$WORK/shot.err" ]] && echo "; capture failed: $(tr '\n' ' ' <"$WORK/shot.err")"; }
 # luma <name> ["x y w h" in hundredths of the image]: the median luminance there, 0 to 255.
 luma() { IMAGEPROBE_REGION_PERCENT="${2:-}" "$IMG" "$WORK/$1.png" luma 2>/dev/null; }
 # common <name> [region]: "r g b percent" of the commonest colour there.
@@ -418,7 +426,7 @@ else
                 sleep 4
                 site_luma() { shot "$(wins | awk -F '\t' -v t="$title" 'index($4, t) { print $1; exit }')" "site-$name-$choice" && luma "site-$name-$choice" "$PAGE_REGION"; }
                 site_is() { is_mode "$1" "$(site_luma)"; }
-                expect "$name-is-$choice-in-$choice" "page luminance $(site_luma) (dark < 75, light > 190)" until_ 15 site_is "$choice"
+                expect "$name-is-$choice-in-$choice" "page luminance $(site_luma) (dark < 75, light > 190)$(why_no_shot)" until_ 15 site_is "$choice"
             else
                 fail "$name-$choice-loads" "window titles after 45 s: $(titles) (no network?)"
             fi
