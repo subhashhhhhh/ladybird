@@ -527,7 +527,7 @@ expect "no-stale-windows-after-a-relaunch" "not in the store: $(stale windows | 
 quit_
 # An older profile: Sidebar.json without Spaces. Everything goes in Personal.
 f="$(sidebar_file)"
-python3 -I -c 'import json, sys; j = json.load(open(sys.argv[1])); [j.pop(k, None) for k in ("windows", "tabSpaces", "closedTabs", "closedWindows", "closedWindowOrder")]; json.dump(j, open(sys.argv[1], "w"))' "$f"
+python3 -I -c 'import json, sys; j = json.load(open(sys.argv[1])); [j.pop(k, None) for k in ("windows", "tabSpaces", "closedTabs", "closedWindows", "closedWindowOrder", "lastSpaces")]; json.dump(j, open(sys.argv[1], "w"))' "$f"
 relaunch
 expect "an-older-profile-gets-one-personal-space" "spaces: $(spaces)" until_ 20 is "Personal" spaces
 expect "an-older-profile-keeps-all-tabs" "rows: $(row_titles)" until_ 10 bash -c "r=\$('$D' $P read-all tab-row); grep -q -x 'Page A' <<<\"\$r\" && grep -q -x 'Page B' <<<\"\$r\" && grep -q -x 'Ticker three' <<<\"\$r\""
