@@ -303,9 +303,8 @@ struct BrowserWindowView: View {
             window.openNewTab(url: url, activate: index == 0)
         }
         BrowserController.log("first window: has \(window.tabs.count) tabs, shows one \(window.selectedTab != nil), has an NSWindow \(window.nsWindow != nil)")
-        if urls.isEmpty {
-            window.composeNewTab()
-        }
+        // NB: A launch with no tab to bring back and no address opens the window as it is with no tab: no new tab, and
+        //     no command bar asking for one.
     }
 }
 
