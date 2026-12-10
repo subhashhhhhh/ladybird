@@ -1,0 +1,205 @@
+#!/usr/bin/env bash
+#
+# TESTER-OWNED regression suite for the user's report of 2026-12-10: "i changed the space name and theme. quit the
+# browser and reopened it just to find the old space name and theme again". A window's Spaces were saved only with a
+# window that had a tab, so a rename or a theme made in a window with no tab was gone at the next launch. The builder
+# must not edit this file. If a check is wrong, message the tester.
+#
+# Background copies (open -g), driven through accessibility, each launch with no address so the window has no tab:
+#   1. Rename the Space (Edit Space), quit, launch again: the new name is there.
+#   2. Pick another colour in the theme picker, quit, launch again: the sidebar has that colour, and the name still.
+#   3. The same two with a tab open at the quit and an address at the next launch: the name is kept and no second
+#      Space appears (it did: a new Personal beside the renamed one).
+#   4. Renamed with no tab, then launched with an address, as a link clicked in another app does.
+#
+# Usage: Tests/SwiftUIFrontend/lad_space_kept_without_tabs.sh [build-dir]
+
+set -uo pipefail
+
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BUILD_DIR="$(cd "${1:-$SOURCE_DIR/Build/release}" && pwd)"
+APP="$BUILD_DIR/bin/Spinne.app"
+APP_EXE_PATTERN="bin/Spinne.app/Contents/MacOS/Spinne"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad-space.XXXXXX")"
+crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
+CRASH_REPORTS_BEFORE="$(crash_reports)"
+DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
+defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
+
+PASSED=0
+FAILED=0
+FAILED_NAMES=()
+pass() { PASSED=$((PASSED + 1)); printf '  \033[32mPASS\033[0m %s\n' "$1"; }
+fail() {
+    FAILED=$((FAILED + 1))
+    FAILED_NAMES+=("$1")
+    printf '  \033[31mFAIL\033[0m %s\n' "$1"
+    [[ -n "${2:-}" ]] && printf '       %s\n' "$2"
+}
+expect() { local name="$1" detail="$2"; shift 2; if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name" "$detail"; fi; }
+section() { printf '\n== %s\n' "$1"; }
+
+STARTED_PIDS=""
+cleanup() {
+    for p in $STARTED_PIDS; do kill -0 "$p" 2>/dev/null && kill -TERM "$p" 2>/dev/null; done
+    [[ -s "$WORK/defaults.plist" ]] && defaults import "$DEFAULTS_DOMAIN" "$WORK/defaults.plist"
+    if [[ -n "${KEEP_WORK:-}" ]]; then echo "Kept $WORK"; else rm -rf "${WORK:?}"; fi
+}
+trap cleanup EXIT
+
+echo "A Space's name and theme are kept without tabs: regression suite"
+echo "  build: $BUILD_DIR"
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "0. Setup"
+
+D="$WORK/axdriver"; WL="$WORK/windowlist"; IMG="$WORK/imageprobe"
+if ! xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/AXDriver.swift" -o "$D" >"$WORK/compile.log" 2>&1 ||
+    ! xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/WindowList.swift" -o "$WL" >>"$WORK/compile.log" 2>&1 ||
+    ! xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/ImageProbe.swift" -o "$IMG" >>"$WORK/compile.log" 2>&1; then
+    fail "tools-compile" "$(grep -m3 error "$WORK/compile.log" | tr '\n' ' ')"
+    exit 1
+fi
+"$D" $$ windows >/dev/null 2>&1
+if [[ $? -eq 4 ]]; then
+    fail "accessibility-permission" "the terminal running this suite needs Accessibility permission"
+    exit 1
+fi
+pass "tools-compile"
+
+mkdir -p "$WORK/pages"
+printf '<!doctype html><title>Page A</title><p>a' >"$WORK/pages/a.html"
+PAGE_URL="file://$WORK/pages/a.html"
+
+# Starts a background copy on $PROFILE with the given arguments; sets P. The appearance is fixed so colours compare.
+launch() {
+    P=""
+    local before
+    before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
+    open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO -SpinneAppearance dark --profile-path "$PROFILE" "$@"
+    for _ in $(seq 1 80); do
+        for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
+        [[ -n "$P" ]] && break
+        sleep 0.25
+    done
+    [[ -z "$P" ]] && return 1
+    STARTED_PIDS+=" $P"
+    until_ 30 has space-button
+}
+# Quits as the Quit command does, and waits.
+finish() {
+    "$D" "$P" quit >/dev/null 2>&1 || kill -TERM "$P" 2>/dev/null
+    for _ in $(seq 1 40); do kill -0 "$P" 2>/dev/null || return 0; sleep 0.25; done
+    kill -9 "$P" 2>/dev/null
+    sleep 1
+    return 1
+}
+until_() { local deadline=$(($(date +%s) + $1)); shift; while :; do "$@" >/dev/null 2>&1 && return 0; [[ $(date +%s) -ge $deadline ]] && return 1; sleep 0.2; done; }
+has() { "$D" "$P" exists "$1" 2>/dev/null; }
+is() { [[ "$("${@:2}")" == "$1" ]]; }
+spaces() { "$D" "$P" read-all space-button 2>/dev/null | paste -sd '|' -; }
+rows() { "$D" "$P" count tab-row 2>/dev/null; }
+# The sidebar's colour: "r g b percent" of the commonest colour of its lower part, from a capture of the window alone.
+sidebar_colour() {
+    local id
+    id="$("$WL" "$P" 2>/dev/null | awk -F '\t' '$4 != "" { print $1; exit }')"
+    [[ -n "$id" ]] && screencapture -x -o -l"$id" "$WORK/side.png" 2>/dev/null && IMAGEPROBE_REGION_PERCENT="2 45 10 35" "$IMG" "$WORK/side.png" common 2>/dev/null
+}
+# bluer <r g b ...>: blue is the strongest of the three. The first Space's own colour is green.
+bluer() { [[ -n "${3:-}" && "$3" -gt "$2" && "$3" -gt "$1" ]]; }
+greener() { [[ -n "${3:-}" && "$2" -gt "$3" && "$2" -gt "$1" ]]; }
+rename_space() { # <new name>
+    "$D" "$P" nth space-button 1 act "Edit Space" >/dev/null 2>&1
+    until_ 5 has space-name-field || return 1
+    "$D" "$P" type space-name-field "$1" >/dev/null 2>&1
+    sleep 0.3
+    "$D" "$P" press space-editor-done-button >/dev/null 2>&1
+    until_ 5 bash -c "! '$D' $P exists space-name-field"
+}
+
+# both <label> <launch arguments...>: the rename and the colour, each followed by a quit and a launch with the same
+# arguments.
+both() {
+    local label="$1" c; shift
+    PROFILE="$WORK/profile-$label"; mkdir -p "$PROFILE"
+    if ! launch "$@"; then fail "$label-launches"; return; fi
+    expect "$label-starts-with-one-space" "spaces: $(spaces)" is "Personal" spaces
+    c="$(sidebar_colour)"
+    expect "$label-starts-green" "sidebar $c (r g b percent)" greener $c
+    if rename_space "Work things"; then pass "$label-the-space-can-be-renamed"; else fail "$label-the-space-can-be-renamed" "the Edit Space form did not open or close"; fi
+    expect "$label-the-new-name-shows" "spaces: $(spaces)" until_ 3 is "Work things" spaces
+    sleep 1.5
+    finish || fail "$label-quits" "still running 10 s after Quit"
+
+    if ! launch "$@"; then fail "$label-launches-again"; return; fi
+    expect "$label-the-name-is-kept" "spaces after the relaunch: $(spaces), wanted 'Work things'" until_ 5 is "Work things" spaces
+    finish || fail "$label-quits-again" "still running 10 s after Quit"
+
+    # The colour: the picker's eighth preset is a blue.
+    if ! launch -SpinneShow theme "$@"; then fail "$label-launches-with-the-picker"; return; fi
+    if until_ 10 has theme-picker; then
+        "$D" "$P" nth theme-preset 8 press >/dev/null 2>&1
+        expect "$label-a-preset-can-be-picked" "selected preset: '$("$D" "$P" selected theme-preset)'" until_ 3 is 8 "$D" "$P" selected theme-preset
+    else
+        fail "$label-the-picker-opens" "no theme-picker"
+    fi
+    sleep 1.5
+    finish || fail "$label-quits-with-the-picker" "still running 10 s after Quit"
+
+    if ! launch "$@"; then fail "$label-launches-a-third-time"; return; fi
+    sleep 1.5
+    c="$(sidebar_colour)"
+    expect "$label-the-colour-is-kept" "sidebar after the relaunch $c (r g b percent), wanted a blue" bluer $c
+    expect "$label-and-the-name-still" "spaces: $(spaces), wanted 'Work things'" is "Work things" spaces
+    expect "$label-with-one-space-only" "space buttons: $("$D" "$P" count space-button)" is 1 "$D" "$P" count space-button
+    finish || fail "$label-quits-a-third-time" "still running 10 s after Quit"
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "1. With no tab open (the user's case)"
+
+both no-tab
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "2. With a tab open"
+
+both with-a-tab "$PAGE_URL"
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "3. Renamed with no tab, then opened with an address (a link clicked in another app)"
+
+PROFILE="$WORK/profile-link"; mkdir -p "$PROFILE"
+if launch; then
+    rename_space "Work things" || fail "link-the-space-can-be-renamed" "the Edit Space form did not open or close"
+    sleep 1.5
+    finish || fail "link-quits" "still running 10 s after Quit"
+    if launch "$PAGE_URL"; then
+        expect "link-the-page-opens" "tab rows: $("$D" "$P" read-all tab-row | paste -sd '|' -)" until_ 15 bash -c "'$D' $P read-all tab-row | grep -qx 'Page A'"
+        expect "link-the-name-is-kept-and-no-space-is-added" "spaces: $(spaces), wanted 'Work things'" is "Work things" spaces
+        finish || fail "link-quits-again" "still running 10 s after Quit"
+        if launch; then
+            expect "link-and-at-the-launch-after" "spaces: $(spaces), wanted 'Work things'" is "Work things" spaces
+            finish || fail "link-quits-a-third-time" "still running 10 s after Quit"
+        else
+            fail "link-launches-a-third-time"
+        fi
+    else
+        fail "link-launches-with-the-address"
+    fi
+else
+    fail "link-launches"
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "Summary"
+
+sleep 3
+new_crashes="$(comm -13 <(echo "$CRASH_REPORTS_BEFORE") <(crash_reports) | tr '\n' ' ')"
+expect "nothing-crashed" "new crash reports in ~/Library/Logs/DiagnosticReports: $new_crashes" test -z "$new_crashes"
+echo
+echo "$PASSED passed, $FAILED failed"
+if [[ $FAILED -gt 0 ]]; then
+    echo "Failed:"
+    for n in "${FAILED_NAMES[@]}"; do echo "  $n"; done
+    exit 1
+fi
