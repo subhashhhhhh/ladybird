@@ -74,6 +74,8 @@ import http.server
 TITLES = {
     "/project/1f2e3d4c": "Google Flow – chiara",
     "/project/9a8b7c6d": "Google Flow - bia, chiara, kids, gaia",
+    "/project/5e6f7a8b": "Flow notes for chiara",
+    "/project/0c1d2e3f": "Chiara's flow chart",
     "/flow/ts": "Taylor Swift",
     "/kilo/lima": "Kilo page",
     "/end": "Something else",
@@ -138,20 +140,22 @@ STARTED_PIDS+=" $P"
 # One tab visits each page in turn and ends on another, so the pages are history and not open tabs.
 visited=0
 until_ 30 title_is "$CHIARA" && visited=1
-for path in /project/9a8b7c6d /flow/ts /kilo/lima /end; do
+for path in /project/9a8b7c6d /project/5e6f7a8b /project/0c1d2e3f /flow/ts /kilo/lima /end; do
     sleep 1.2
     # The list shows at most two pages of one site, so the page to be found by its address is on another host name.
     base="$B"; [[ "$path" == /flow/ts ]] && base="http://localhost:$PORT"
     "$D" "$P" submit address-field "$base$path" >/dev/null 2>&1
     case "$path" in
     /project/9a8b7c6d) want="Google Flow - bia, chiara, kids, gaia" ;;
+    /project/5e6f7a8b) want="Flow notes for chiara" ;;
+    /project/0c1d2e3f) want="Chiara's flow chart" ;;
     /flow/ts) want="Taylor Swift" ;;
     /kilo/lima) want="Kilo page" ;;
     *) want="Something else" ;;
     esac
     until_ 15 title_is "$want" && visited=$((visited + 1))
 done
-if [[ $visited -eq 5 ]]; then pass "five-pages-visited-in-one-tab"; else fail "five-pages-visited-in-one-tab" "only $visited loaded; window title '$("$D" "$P" window-title 2>/dev/null)'"; fi
+if [[ $visited -eq 7 ]]; then pass "seven-pages-visited-in-one-tab"; else fail "seven-pages-visited-in-one-tab" "only $visited loaded; window title '$("$D" "$P" window-title 2>/dev/null)'"; fi
 sleep 1.5
 "$D" "$P" press new-tab-button >/dev/null 2>&1
 if until_ 5 has command-bar-field; then pass "the-command-bar-opens"; else fail "the-command-bar-opens"; exit 1; fi
@@ -166,6 +170,10 @@ for q in "chiara flow" "flow chiara" "CHIARA google"; do
     if bar_rows | grep -q -F "|Google Flow - bia, chiara, kids, gaia|"; then pass "$n-lists-the-other-page-with-both-words"; else fail "$n-lists-the-other-page-with-both-words" "rows for '$q': $(shown)"; fi
     if bar_rows | grep -q -E '\|(Taylor Swift|Kilo page|Something else)\|'; then fail "$n-lists-no-page-without-the-words" "rows for '$q': $(shown)"; else pass "$n-lists-no-page-without-the-words"; fi
 done
+# Four pages of the one site have both words: all four are listed (it was two a site, which hid the rest).
+ask "chiara flow"
+site_pages="$(bar_rows | grep -c -F "127.0.0.1:$PORT/project/")"
+if [[ "$site_pages" -eq 4 ]]; then pass "several-words-list-four-pages-of-one-site"; else fail "several-words-list-four-pages-of-one-site" "$site_pages rows of 127.0.0.1:$PORT/project/; rows: $(shown)"; fi
 # A word no page has, with one they have: nothing from the history.
 ask "chiara zebra"
 if bar_rows | grep -q -F "chiara, kids" || bar_rows | grep -q -F "|$CHIARA|"; then fail "every-word-must-be-there" "rows for 'chiara zebra': $(shown)"; else pass "every-word-must-be-there"; fi
@@ -176,8 +184,9 @@ section "2. One word: the pages together, then the searches, no headings"
 ask "flow"
 k="$(kinds)"
 pages="$(bar_rows | grep -c -E '^(history|bookmark|address)\|')"
-visited_rows="$(bar_rows | grep -c -E '\|(Google Flow . chiara|Google Flow - bia, chiara, kids, gaia|Taylor Swift)\|')"
-if [[ "$visited_rows" -eq 3 ]]; then pass "flow-lists-the-three-pages"; else fail "flow-lists-the-three-pages" "$visited_rows of the three visited pages; rows: $(shown)"; fi
+# One word: at most two pages of a site, so the other site's page is not pushed out.
+site_pages="$(bar_rows | grep -c -F "127.0.0.1:$PORT/project/")"
+if [[ "$site_pages" -eq 2 ]] && bar_rows | grep -q -F '|Taylor Swift|'; then pass "flow-lists-two-pages-of-the-site-and-the-other-sites"; else fail "flow-lists-two-pages-of-the-site-and-the-other-sites" "$site_pages rows of 127.0.0.1:$PORT/project/; rows: $(shown)"; fi
 # After the rows at the top, pages come in one run before the first suggested search that follows a page; a page may
 # follow the searches only as the pages left over (more than four).
 if [[ "$k" =~ ^[sto]*p+s*p*$ ]] && { [[ ! "$k" =~ sp+$ ]] || [[ "$pages" -gt 4 ]]; }; then pass "pages-and-searches-do-not-take-turns"; else fail "pages-and-searches-do-not-take-turns" "kinds in order (p page, s search, t tab, o other): $k; rows: $(shown)"; fi
@@ -262,6 +271,22 @@ if [[ $missing -eq 0 ]]; then pass "and-with-that-texts-rows (6 of 6 openings)";
 "$D" "$P" type command-bar-field "tay" >/dev/null 2>&1; until_ 3 typed_row tay
 "$D" "$P" type command-bar-field "taylor" >/dev/null 2>&1
 if until_ 3 typed_row taylor; then pass "the-same-text-typed-again-gets-its-rows"; else fail "the-same-text-typed-again-gets-its-rows" "the bar reopened holding '$draft'; field now '$(bar_field)', rows: $(shown)"; fi
+
+# The same with a text that an open tab matches ("Something else" is the tab): the builder's case, where the bar came
+# back with the tab rows alone, no search row and no page.
+"$D" "$P" type command-bar-field "something" >/dev/null 2>&1
+until_ 3 typed_row something
+with_tab="$(bar_rows | grep -c '^tab|Something else|')"
+missing=0; first_missing=""
+for again in 1 2 3 4; do
+    close_bar; sleep 1
+    "$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 5 has command-bar-field
+    sleep 2
+    if ! typed_row something; then missing=$((missing + 1)); first_missing="${first_missing:-opening $again: field '$(bar_field)', rows 2 s after the bar opened: $(shown)}"; fi
+done
+if [[ "$with_tab" -ge 1 ]]; then pass "a-text-an-open-tab-matches-lists-the-tab"; else fail "a-text-an-open-tab-matches-lists-the-tab" "rows for 'something': $(shown)"; fi
+if [[ $missing -eq 0 ]]; then pass "the-bar-comes-back-with-that-texts-rows-too (4 of 4 openings)"; else fail "the-bar-comes-back-with-that-texts-rows-too" "the search row was missing in $missing of 4 openings; $first_missing"; fi
+"$D" "$P" type command-bar-field "" >/dev/null 2>&1; sleep 0.5
 
 "$D" "$P" quit >/dev/null 2>&1
 for _ in $(seq 1 40); do kill -0 "$P" 2>/dev/null || break; sleep 0.25; done
