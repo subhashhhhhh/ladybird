@@ -77,3 +77,49 @@ struct SidebarMenu: View {
         Toggle("Tabs on the Right", isOn: Binding(get: { SidebarLayout.shared.isOnRight }, set: { SidebarLayout.shared.isOnRight = $0 }))
     }
 }
+
+// The ··· at the end of the Space's header (LAD-66): Clear, the bookmarks, and the Space's own items, in one menu.
+struct SpaceMenuButton: View {
+    let window: WindowModel
+
+    var body: some View {
+        Button(action: showMenu) {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 12, weight: .semibold))
+                .frame(width: 24, height: 20)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless)
+        .foregroundStyle(.white.opacity(0.7))
+        .help("Clear, bookmarks and the Space")
+        .accessibilityLabel("More")
+        .accessibilityIdentifier("space-menu-button")
+        // NB: What the menu offers is also an action of the button, for assistive apps, which don't see the menu.
+        .accessibilityAction(named: "Clear") { window.closeUnpinnedTabs() }
+        .accessibilityAction(named: "Show All Bookmarks") { BookmarkMenus.open(URL(string: "about:bookmarks")!, inNewTab: true) }
+    }
+
+    private func showMenu() {
+        let menu = NSMenu()
+        let clear = BlockMenuItem(title: "Clear Unpinned Tabs") { window.closeUnpinnedTabs() }
+        clear.isEnabled = !window.listTabs.isEmpty
+        menu.autoenablesItems = false
+        menu.addItem(clear)
+        menu.addItem(.separator())
+        let bookmarks = NSMenuItem(title: "Bookmarks", action: nil, keyEquivalent: "")
+        let bookmarksMenu = NSMenu(title: "Bookmarks")
+        BookmarkMenus.appendItems(BookmarksModel.shared.rootItems, to: bookmarksMenu)
+        bookmarksMenu.addItem(.separator())
+        bookmarksMenu.addItem(BlockMenuItem(title: "Show All Bookmarks") {
+            BookmarkMenus.open(URL(string: "about:bookmarks")!, inNewTab: true)
+        })
+        bookmarks.submenu = bookmarksMenu
+        menu.addItem(bookmarks)
+        if !window.isPrivate {
+            menu.addItem(.separator())
+            menu.addItem(BlockMenuItem(title: "Edit Space…") { window.editingSpaceID = window.activeSpaceID })
+            menu.addItem(BlockMenuItem(title: "Edit Theme…") { window.startEditingTheme() })
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+    }
+}

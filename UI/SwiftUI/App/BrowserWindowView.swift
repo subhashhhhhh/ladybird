@@ -1031,15 +1031,7 @@ private struct TabListView: View {
                         .accessibilityIdentifier("space-title")
                 }
                 Spacer(minLength: 0)
-                if !window.listTabs.isEmpty {
-                    // NB: Clear stays a button of its own, for assistive apps and the keyboard, quiet beside the name.
-                    Button("Clear") { window.closeUnpinnedTabs() }
-                        .buttonStyle(.borderless)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.55))
-                        .help("Close all unpinned tabs")
-                        .accessibilityIdentifier("clear-tabs-button")
-                }
+                SpaceMenuButton(window: window)
             }
             .padding(.horizontal, 8)
             .frame(height: 24)
@@ -1294,7 +1286,7 @@ private struct SidebarRow: View {
                 .frame(width: isFolder ? 10 : 0)
                 .opacity(isFolder ? 1 : 0)
             ZStack {
-                PageStatusIcon(tab: tab, isAddressFieldIcon: false)
+                PageStatusIcon(tab: tab, isAddressFieldIcon: false, isOnLight: isSelected)
                     .opacity(isFolder ? 0 : 1)
                 Image(systemName: symbol)
                     .font(.system(size: 12))
@@ -1444,7 +1436,7 @@ private struct SpaceSwitcher: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            DownloadsButton(window: window)
+            DownloadsButton(window: window, showsWhenEmpty: true)
                 .frame(width: 26)
             Spacer(minLength: 0)
             // The thread: a bead for each Space, the one shown as a white bead with its icon.
@@ -1476,7 +1468,8 @@ private struct SpaceSwitcher: View {
                     .accessibilityHidden(true)
             }
             Spacer(minLength: 0)
-            BookmarksButton(window: window)
+            // NB: Balances Downloads, so that the thread is in the middle.
+            Color.clear.frame(width: 26, height: 26).accessibilityHidden(true)
         }
         .frame(height: 30)
         .accessibilityElement(children: .contain)
@@ -2101,13 +2094,15 @@ private struct SiteSettingsButton: View {
 private struct PageStatusIcon: View {
     let tab: TabModel?
     var isAddressFieldIcon = true
+    // On the selected tab's white chip (LAD-66), what would be white is ink.
+    var isOnLight = false
 
     var body: some View {
         Group {
             if tab?.isLoading ?? false {
                 ProgressView()
                     .controlSize(.small)
-                    .tint(.white)
+                    .tint(isOnLight ? Spinne.ink : .white)
                     .accessibilityLabel("Loading")
                     .accessibilityIdentifier(isAddressFieldIcon ? "loading-indicator" : "tab-loading-indicator")
             } else if let favicon = tab?.favicon {
@@ -2117,7 +2112,7 @@ private struct PageStatusIcon: View {
                     .accessibilityHidden(true)
             } else {
                 Image(systemName: "globe")
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(isOnLight ? Spinne.ink.opacity(0.6) : .white.opacity(0.6))
                     .accessibilityHidden(true)
             }
         }

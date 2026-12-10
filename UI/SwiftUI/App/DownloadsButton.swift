@@ -38,11 +38,13 @@ final class DownloadsModel {
 // progress of those in progress. It opens about:downloads (LAD-32).
 struct DownloadsButton: View {
     let window: WindowModel
+    // At the foot of the sidebar (LAD-66) it is always there, a ringed arrow, as in the design.
+    var showsWhenEmpty = false
     private let downloads = DownloadsModel.shared
 
     var body: some View {
         let summary = downloads.summary(isPrivate: window.isPrivate)
-        if summary.hasDownloads {
+        if summary.hasDownloads || showsWhenEmpty {
             Button {
                 if window.isPrivate {
                     window.openNewTab(url: URL(string: "about:downloads")!)
@@ -51,9 +53,9 @@ struct DownloadsButton: View {
                 }
             } label: {
                 ZStack {
-                    if summary.activeCount > 0 {
+                    if summary.activeCount > 0 || showsWhenEmpty {
                         Circle()
-                            .stroke(.white.opacity(0.25), lineWidth: 2)
+                            .stroke(.white.opacity(summary.activeCount > 0 ? 0.25 : 0.5), lineWidth: summary.activeCount > 0 ? 2 : 1.2)
                         if summary.progress >= 0 {
                             Circle()
                                 .trim(from: 0, to: summary.progress)
@@ -64,7 +66,7 @@ struct DownloadsButton: View {
                     Image(systemName: "arrow.down")
                         .font(.system(size: 10, weight: .bold))
                 }
-                .frame(width: 18, height: 18)
+                .frame(width: showsWhenEmpty ? 20 : 18, height: showsWhenEmpty ? 20 : 18)
                 // NB: The label goes on what the button shows, too: SwiftUI otherwise gave the button no AX description.
                 .accessibilityLabel("Downloads")
                 .frame(width: 26, height: 26)
