@@ -156,8 +156,9 @@ enum BrowserCommands {
 
     // MARK: App, History, Bookmarks and Window
 
-    static let settings = BrowserCommand("settings", "Settings…", keywords: ["preferences", "options"], shortcut: KeyboardShortcut(",")) { _ in
-        open("about:settings")
+    static let settings = BrowserCommand("settings", "Settings…", keywords: ["preferences", "options"], shortcut: KeyboardShortcut(",")) {
+        // Spinne's own Settings window (LAD-72); about:settings has every setting, from its Advanced.
+        $0.openWindow("settings")
     }
     // The tab goes to the start page, as Safari's and upstream's Qt browser's Home (LAD-57).
     static let home = BrowserCommand("home", "Home", keywords: ["start page", "new tab page"],

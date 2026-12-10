@@ -847,6 +847,42 @@ typedef NS_ENUM(NSInteger, LBSuggestionKind) {
 @property (nonatomic, readonly, copy, nullable) NSData* faviconPNG;
 @end
 
+// A list of filters the content blocker can use, for Settings' Ad Blocking (LAD-72).
+@interface LBBlockerList : NSObject
+@property (readonly, copy) NSString* identifier;
+@property (readonly, copy) NSString* name;
+@property (readonly, copy) NSString* detail;
+@property (readonly) BOOL enabled;
+@property (readonly) BOOL builtIn;
+@end
+
+// The engine's settings that Spinne's Settings window shows (LAD-72). Each change is saved by the engine, as
+// about:settings' are. Reading before the Hub connects gives the defaults.
+@interface LBSettings : NSObject
+@property (class) BOOL restoresPreviousSession;
+// 1 is 100%.
+@property (class) double defaultZoom;
+// 0: as the system (or Spinne's own choice), 1: light, 2: dark.
+@property (class) NSInteger websiteColorScheme;
+@property (class) BOOL globalPrivacyControl;
+// 0: allow sound and video, 1: block sound, 2: block sound and video.
+@property (class) NSInteger autoplayPolicy;
+// Camera, location, microphone and notifications: whether sites may ask (YES) or are blocked (NO).
++ (BOOL)sitesMayAskFor:(NSString*)permission;
++ (void)setSitesMayAsk:(BOOL)mayAsk for:(NSString*)permission;
+@property (class) BOOL contentBlockerEnabled;
+@property (class, readonly) NSArray<LBBlockerList*>* blockerLists;
++ (void)setBlockerList:(NSString*)identifier enabled:(BOOL)enabled;
+@property (class) BOOL filterListUpdatesEnabled;
+@property (class) BOOL backgroundNetworkingEnabled;
+// YES to ask before sending a crash report, NO never to send one.
+@property (class) BOOL asksToSendCrashReports;
+@property (class, readonly) NSArray<NSString*>* languages;
+@property (class) BOOL translationPrefersHigherQuality;
+// Minutes before a tab that isn't shown gives back its memory; 0 never.
+@property (class) NSInteger discardHiddenTabsAfterMinutes;
+@end
+
 // What the command bar asks of the history and the search engine (LAD-58).
 @interface LBCommandBarData : NSObject
 // The sites visited most of late, one page for each host, best first.

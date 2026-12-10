@@ -46,6 +46,7 @@ add_library(ladybird_swiftui_bridge STATIC
     Bridge/LBPageView.mm
     Bridge/LBSession.mm
     Bridge/LBOmnibox.mm
+    Bridge/LBSettings.mm
     Bridge/PageContextMenu.mm
     Bridge/PictureInPicture.mm
     Bridge/TaskManager.mm
@@ -126,6 +127,7 @@ add_executable(ladybird_swiftui
     App/ThemePicker.swift
     App/SpaceCreation.swift
     App/SpinneStyle.swift
+    App/SettingsWindow.swift
     App/TabFolders.swift
     App/SidebarMenu.swift
     App/SplitView.swift

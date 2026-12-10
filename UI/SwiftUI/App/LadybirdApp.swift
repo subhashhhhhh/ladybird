@@ -65,6 +65,12 @@ struct LadybirdApp: App {
             TabCommands()
             DebugCommands()
         }
+        // Spinne's own Settings (LAD-72).
+        Window("Settings", id: "settings") {
+            SettingsWindowView()
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1000, height: 700)
         Window("Passwords", id: "passwords") {
             PasswordsView()
         }

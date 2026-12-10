@@ -413,7 +413,7 @@ final class WelcomeModel {
     }
 
     // macOS asks the user, once for each scheme.
-    private static func makeDefaultBrowser() {
+    static func makeDefaultBrowser() {
         if UserDefaults.standard.bool(forKey: "LadybirdWelcomeNeverAskDefault") {
             FileHandle.standardError.write(Data("Welcome: would make Spinne the default browser\n".utf8))
             return
