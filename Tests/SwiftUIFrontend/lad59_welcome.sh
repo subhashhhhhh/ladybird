@@ -291,8 +291,11 @@ launch_w() {
 bar_open() { has command-bar; }
 open_new() { "$D" "$P" press new-tab-button >/dev/null 2>&1; until_ 3 bar_open; }
 bar_labels() { "$D" "$P" labels command-bar-row 2>/dev/null; }
-# through_everything: from welcome:0 to the first position after the everything chapter.
-through_everything() { go primary; local i; for i in 1 2 3 4; do go primary; done; }
+# through_everything: from welcome:0 to the next chapter (LAD-73 dropped the four-beat tour, so it's one step).
+through_everything() { go primary; }
+at_() { [[ "$(wv)" == "$1":* ]]; }
+# space_count: the Spaces saved in Sidebar.json, over all windows (0 before the file exists).
+space_count() { local f; f="$(find "$PROFILE" -name Sidebar.json 2>/dev/null | head -1)"; [[ -n "$f" ]] && python3 -I -c 'import json, sys; j = json.load(open(sys.argv[1])); print(sum(len(w.get("spaces", [])) for w in j.get("windows", {}).values()))' "$f" 2>/dev/null || echo 0; }
 
 # ---------------------------------------------------------------------------------------------------------------------
 section "1. A first launch, all the way through"
@@ -306,24 +309,11 @@ expect "and-skip" "$(state)" is "Skip" quiet
 expect "back-is-off-on-the-first-beat" "$(state)" bash -c "[[ \$('$D' $P enabled welcome-back-button 2>/dev/null) != yes ]]"
 expect "nothing-written-yet" "Welcome.json: $(wjson)" test ! -e "$(wpath)"
 go primary
-expect "get-started-goes-to-everything" "$(state)" is "everything:0" wv
-expect "continue" "$(state)" is "Continue" primary
-expect "skip-is-still-there" "$(state)" is "Skip" quiet
+expect "with-no-browser-to-bring-from-yours-comes-next" "$(state)" at_ yours
+expect "yours-buttons" "$(state)" bash -c "[[ \$0 == Continue && \$1 == Skip ]]" "$(primary)" "$(quiet)"
 expect "back-is-on" "$(state)" back_on
 d1="$(dashes)"; M="${d1##* of }"
-expect "the-dashes-start-at-one" "dashes '$d1'" bash -c "[[ \$0 =~ ^1\ of\ [0-9]+$ ]]" "$d1"
-for b in 1 2 3; do go primary; done
-expect "four-beats-of-everything" "$(state)" is "everything:3" wv
-# The dashes count chapters (the four beats of everything are one), and finish shows "done".
-expect "the-dashes-count-chapters-not-beats" "dashes '$(dashes)' (M $M)" is "1 of $M" dashes
-expect "each-beat-has-its-line" "line '$(wline)'" test -n "$(wline)"
-go back
-expect "back-goes-one-beat" "$(state)" is "everything:2" wv
-expect "and-the-dashes-stay" "dashes '$(dashes)'" is "1 of $M" dashes
-go primary; go primary
-expect "with-no-browser-to-bring-from-yours-comes-next" "$(state)" bash -c "[[ \$0 == yours:* ]]" "$(wv)"
-expect "yours-buttons" "$(state)" bash -c "[[ \$0 == Continue && \$1 == Skip ]]" "$(primary)" "$(quiet)"
-expect "yours-dashes" "dashes '$(dashes)'" is "2 of $M" dashes
+expect "the-dashes-count-steps" "dashes '$d1'" bash -c "[[ \$0 =~ ^[0-9]+\ of\ [0-9]+$ ]]" "$d1"
 expect "the-left-sidebar-is-picked-at-first" "left $(ax_value welcome-sidebar-left), right $(ax_value welcome-sidebar-right)" bash -c "[[ \$0 == selected && \$1 != selected ]]" "$(ax_value welcome-sidebar-left)" "$(ax_value welcome-sidebar-right)"
 choose_w welcome-sidebar-right
 expect "picking-the-right-sidebar" "left $(ax_value welcome-sidebar-left), right $(ax_value welcome-sidebar-right)" bash -c "[[ \$0 != selected && \$1 == selected ]]" "$(ax_value welcome-sidebar-left)" "$(ax_value welcome-sidebar-right)"
@@ -345,25 +335,59 @@ expect "one-colour-at-a-time" "also selected: $others" test -z "$others"
 expect "choices-are-held-not-written" "side '$(pref LadybirdSidebarOnRight)', edge '$(pref LadybirdPageEdgeToEdge)', Welcome.json '$(wjson)'" bash -c "[[ -z \$0 && -z \$1 && ! -e '$(wpath)' ]]" "$(pref LadybirdSidebarOnRight)" "$(pref LadybirdPageEdgeToEdge)"
 expect "the-spaces-colour-isnt-written-yet" "Sidebar.json has $LCOLOR" bash -c "! grep -q '\"$LCOLOR\"' <<<\"\$0\"" "$(themes)"
 go primary
-if [[ "$(wv)" == links:* ]]; then
-    expect "links-buttons" "$(state)" bash -c "[[ \$0 == 'Make Default' && \$1 == 'Not Now' ]]" "$(primary)" "$(quiet)"
+# LAD-73's chapters after Yours: Spaces, Pins (only with frequent sites), Search, Privacy, Links (unless Spinne is the
+# default browser already), then Finish and Keep.
+seen=""; NSPACES=1
+for _ in 1 2 3 4 5 6 7 8; do
+    ch="$(wv)"; ch="${ch%%:*}"
+    case "$ch" in
+    spaces)
+        r0="$("$D" "$P" count welcome-space-row 2>/dev/null)"
+        expect "spaces-lists-the-first-space" "rows ${r0:-0}" test "${r0:-0}" -ge 1
+        expect "spaces-offers-sign-ins" "no welcome-space-sign-ins" has welcome-space-sign-ins
+        "$D" "$P" press welcome-new-space >/dev/null 2>&1
+        expect "new-space-adds-a-row" "rows $r0 then $("$D" "$P" count welcome-space-row 2>/dev/null)" until_ 3 bash -c "[[ \$('$D' $P count welcome-space-row) -eq $((r0 + 1)) ]]"
+        NSPACES="$("$D" "$P" count welcome-space-row 2>/dev/null)"
+        expect "spaces-are-held-not-written" "saved spaces $(space_count)" bash -c "[[ \$0 -lt $NSPACES ]]" "$(space_count)" ;;
+    pins)
+        echo "  (pins was shown: this profile has frequent sites)" ;;
+    search)
+        expect "search-offers-the-engines" "no welcome-search-engine" has welcome-search-engine
+        expect "and-suggestions" "no welcome-search-suggestions" has welcome-search-suggestions ;;
+    privacy)
+        expect "privacy-offers-ad-blocking" "no welcome-block-ads" has welcome-block-ads
+        expect "and-the-first-spaces-sign-ins" "no welcome-first-space-sign-ins" has welcome-first-space-sign-ins ;;
+    links)
+        expect "links-buttons" "$(state)" bash -c "[[ \$0 == 'Make Default' && \$1 == 'Not Now' ]]" "$(primary)" "$(quiet)"
+        go primary
+        expect "make-default-never-asks-macos-in-a-test" "stderr: $(grep -i welcome "$STDERR_LOG" | head -2)" until_ 3 grep -q "Welcome: would make Spinne the default browser" "$STDERR_LOG"
+        expect "and-changes-no-handler" "LaunchServices handlers changed" is "$HANDLER_BEFORE" http_handler
+        seen+="links "; continue ;;
+    *) break ;;
+    esac
+    seen+="$ch "
     go primary
-    expect "make-default-never-asks-macos-in-a-test" "stderr: $(grep -i welcome "$STDERR_LOG" | head -2)" until_ 3 grep -q "Welcome: would make Spinne the default browser" "$STDERR_LOG"
-    expect "and-changes-no-handler" "LaunchServices handlers changed" is "$HANDLER_BEFORE" http_handler
-else
-    echo "  (links was skipped: this build is the http handler; $(state))"
-fi
-expect "finish-comes-last" "$(state)" is "finish:0" wv
-expect "start-browsing" "$(state)" is "Start Browsing" primary
-expect "finish-has-no-quiet-word" "quiet '$(quiet)'" bash -c "! '$D' $P exists welcome-quiet-button"
+done
+expect "the-chapters-come-in-order" "seen: $seen" bash -c "[[ \$0 =~ ^spaces\ (pins\ )?search\ privacy\ (links\ )?$ ]]" "$seen"
+expect "finish-comes-after-them" "$(state)" is "finish:0" wv
+expect "finish-says-continue" "$(state)" is "Continue" primary
+expect "finish-shows-the-web" "no welcome-web" has welcome-web
 expect "the-dashes-say-done" "dashes '$(dashes)'" is "done" dashes
-before_back="$(wv)"
 go back
-expect "back-from-finish-goes-to-a-beat-seen" "$(state)" bash -c "[[ \$0 == links:* || \$0 == yours:* ]]" "$(wv)"
-expect "choices-survive-going-back" "right $(ax_value welcome-sidebar-right)" bash -c "[[ \$0 != yours:* ]] || [[ \$1 == selected ]]" "$(wv)" "$(ax_value welcome-sidebar-right)"
+expect "back-from-finish-goes-to-a-step-seen" "$(state)" bash -c "[[ \$0 == privacy:* || \$0 == links:* ]]" "$(wv)"
 while [[ "$(wv)" != finish:0 ]]; do go primary || break; done
 go primary
+expect "keep-comes-last" "$(state)" at_ keep
+expect "keep-buttons" "$(state)" bash -c "[[ \$0 == 'Start Browsing' && \$1 == 'Not Now' ]]" "$(primary)" "$(quiet)"
+expect "keep-shows-the-card" "no welcome-card" has welcome-card
+# The card's Save, Copy, Share and Wallpaper are never pressed here: Copy writes the clipboard and Wallpaper sets the
+# real desktop picture.
+expect "the-card-offers-save-copy-share-wallpaper" "missing: $(for i in welcome-card-save welcome-card-copy welcome-card-share welcome-card-wallpaper; do has $i || echo $i; done | paste -sd ' ' -)" \
+    bash -c "for i in welcome-card-save welcome-card-copy welcome-card-share welcome-card-wallpaper; do '$D' $P exists \$i || exit 1; done"
+go primary
 expect "start-browsing-ends-it" "$(state)" gone_w 5
+space_at_least() { [[ "$(space_count)" -ge "$1" ]]; }
+expect "the-new-space-is-made" "saved spaces $(space_count), want $NSPACES" until_ 5 space_at_least "$NSPACES"
 expect "and-the-bar-opens" "no command-bar" until_ 5 bar_open
 expect "welcome-json-is-written" "Welcome.json: $(wjson)" finished
 expect "the-sidebar-side-is-written" "LadybirdSidebarOnRight '$(pref LadybirdSidebarOnRight)'" is 1 pref LadybirdSidebarOnRight
@@ -417,7 +441,7 @@ section "3. Bringing things over (a copy of Ardia's fixture home)"
 launch_w "$WORK/p-bring" -LadybirdImportHome "$HOME_COPY" "${SECRET[@]}"
 until_ 20 shown
 through_everything
-expect "with-a-browser-found-bring-comes-after-everything" "$(state)" bash -c "[[ \$0 == bring:* ]]" "$(wv)"
+expect "with-a-browser-found-bring-comes-after-the-welcome" "$(state)" bash -c "[[ \$0 == bring:* ]]" "$(wv)"
 expect "bring-in-and-start-fresh" "$(state)" bash -c "[[ \$0 == 'Bring In' && \$1 == 'Start Fresh' ]]" "$(primary)" "$(quiet)"
 ns="$("$D" "$P" count welcome-import-source-row 2>/dev/null)"
 if [[ "${ns:-0}" -gt 1 ]]; then
@@ -524,13 +548,14 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     until_ 20 shown
     "$X" activate "$P" >/dev/null 2>&1; for _ in $(seq 1 40); do [[ "$("$X" frontmost)" == "$P" ]] && break; "$X" activate "$P" >/dev/null 2>&1; sleep 0.25; done
     k return
-    expect "return-presses-the-primary" "$(state)" until_ 3 is "everything:0" wv
-    k return; k return
-    expect "again" "$(state)" until_ 3 is "everything:2" wv
+    expect "return-presses-the-primary" "$(state)" until_ 3 at_ yours
+    k return
+    expect "again" "$(state)" until_ 3 at_ spaces
     k escape
-    expect "escape-goes-back" "$(state)" until_ 3 is "everything:1" wv
+    expect "escape-goes-back" "$(state)" until_ 3 at_ yours
+    k return
     k "[" cmd
-    expect "command-bracket-goes-back" "$(state)" until_ 3 is "everything:0" wv
+    expect "command-bracket-goes-back" "$(state)" until_ 3 at_ yours
     k escape
     expect "back-to-welcome" "$(state)" until_ 3 is "welcome:0" wv
     k escape
