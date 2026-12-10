@@ -864,7 +864,11 @@ final class WindowModel {
 
     // The editor closes. An empty Space then has the keyboard in the address field, for its first tab.
     // The theme being edited, which the window shows while the editor is open (LAD-50).
-    var previewTheme: SpaceTheme?
+    var previewTheme: SpaceTheme? {
+        didSet {
+            if editingThemeSpaceID != nil, previewTheme != oldValue { keepPickedThemeSoon() }
+        }
+    }
 
     // What the window is coloured with: the private window's purple, or its Space's theme, or the one being edited.
     var shownTheme: SpaceTheme {
@@ -887,17 +891,47 @@ final class WindowModel {
         guard !isPrivate else { return }
         themePickerAnchor = atRightClick ? SecondaryClick.take(in: nsWindow) : nil
         previewTheme = activeSpace.theme
+        themeBeforeEditing = activeSpace.theme
         editingThemeSpaceID = activeSpaceID
+    }
+
+    // The Space's theme when the picker opened, which Escape goes back to.
+    private var themeBeforeEditing: SpaceTheme?
+    private var keepThemeWork: DispatchWorkItem?
+
+    // NB: The Space keeps what the picker shows a moment after each change, not only when the picker closes: a quit or
+    //     a crash with the picker open lost every change made in it.
+    private func keepPickedThemeSoon() {
+        keepThemeWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.keepPickedTheme() }
+        keepThemeWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+    }
+
+    private func keepPickedTheme() {
+        keepThemeWork?.cancel()
+        keepThemeWork = nil
+        guard let spaceID = editingThemeSpaceID, let theme = previewTheme,
+            let index = spaces.firstIndex(where: { $0.id == spaceID }), spaces[index].theme != theme else { return }
+        spaces[index].theme = theme
+        saveSidebar()
     }
 
     func finishEditingTheme(keeping keep: Bool = true) {
         guard let spaceID = editingThemeSpaceID else { return }
-        if keep, let theme = previewTheme, let index = spaces.firstIndex(where: { $0.id == spaceID }), spaces[index].theme != theme {
-            spaces[index].theme = theme
-            saveSidebar()
+        if keep {
+            keepPickedTheme()
+        } else {
+            keepThemeWork?.cancel()
+            keepThemeWork = nil
+            if let theme = themeBeforeEditing, let index = spaces.firstIndex(where: { $0.id == spaceID }), spaces[index].theme != theme {
+                spaces[index].theme = theme
+                saveSidebar()
+            }
         }
-        previewTheme = nil
+        themeBeforeEditing = nil
         editingThemeSpaceID = nil
+        previewTheme = nil
     }
 
     func finishEditingSpace() {

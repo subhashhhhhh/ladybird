@@ -241,6 +241,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
             LBSession.markCleanExit()
+            // A theme picker left open keeps its theme.
+            for window in BrowserController.shared.allWindows {
+                window.finishEditingTheme()
+            }
             SidebarStore.shared.saveNow()
         }
     }
