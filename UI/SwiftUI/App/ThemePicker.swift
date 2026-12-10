@@ -253,23 +253,37 @@ struct ThemePicker: View {
     private var dotCount: Int { dot.map { $0.isGrey ? 1 : $0.harmony.offsets.count + 1 } ?? 0 }
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             canvas
             presetRow
-            HStack(spacing: 12) {
-                WaveSlider(value: Binding(
-                    get: { (theme.intensity - 0.3) / 0.7 },
-                    set: { theme.intensity = 0.3 + 0.7 * min(max($0, 0), 1) }))
-                    .disabled(dot == nil)
-                    .accessibilityIdentifier("theme-strength")
-                TextureDial(kind: Binding(get: { theme.textureKind ?? (theme.texture > 0 ? .grain : .none) }, set: { theme.textureKind = $0 }),
-                    amount: $theme.texture)
-                    .accessibilityIdentifier("theme-texture")
+            HStack(alignment: .bottom, spacing: 16) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Strength")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Spinne.ink2)
+                    WaveSlider(value: Binding(
+                        get: { (theme.intensity - 0.3) / 0.7 },
+                        set: { theme.intensity = 0.3 + 0.7 * min(max($0, 0), 1) }))
+                        .disabled(dot == nil)
+                        .accessibilityIdentifier("theme-strength")
+                }
+                VStack(spacing: 2) {
+                    TextureDial(kind: Binding(get: { theme.textureKind ?? (theme.texture > 0 ? .grain : .none) }, set: { theme.textureKind = $0 }),
+                        amount: $theme.texture)
+                        .accessibilityIdentifier("theme-texture")
+                    Text((theme.textureKind ?? .none) == .none ? "Grain" : (theme.textureKind ?? .grain).title)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Spinne.ink2)
+                        .accessibilityHidden(true)
+                }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 2)
         }
-        .padding(10)
+        .padding(12)
         .frame(width: 364)
+        .background(.white)
+        .foregroundStyle(Spinne.ink)
+        .environment(\.colorScheme, .light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("theme-picker")
     }
@@ -282,16 +296,26 @@ struct ThemePicker: View {
             let radius = side / 2
             let center = CGPoint(x: radius, y: radius)
             ZStack {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.primary.opacity(0.04))
-                DotGrid()
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Spinne.paper2)
+                WebGrid(inset: 22)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 if dot == nil {
-                    Text("Click to add a color")
+                    Text("Click the web to pick a colour")
                         .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Spinne.ink2)
                 }
                 if let dot, !dot.isGrey {
+                    // The threads the smaller drops hang on.
+                    Path { path in
+                        let main = point(hue: dot.hue, distance: dot.distance, center: center, radius: radius)
+                        for offset in dot.harmony.offsets {
+                            path.move(to: main)
+                            path.addLine(to: point(hue: dot.hue + offset, distance: dot.distance, center: center, radius: radius))
+                        }
+                    }
+                    .stroke(Spinne.ink.opacity(0.45), lineWidth: 1)
+                    .accessibilityHidden(true)
                     ForEach(Array(dot.harmony.offsets.enumerated()), id: \.offset) { _, offset in
                         ColorDot(color: ThemeDot.color(hue: dot.hue + offset, distance: dot.distance), size: 16, border: 3)
                             .position(point(hue: dot.hue + offset, distance: dot.distance, center: center, radius: radius))
@@ -387,7 +411,9 @@ struct ThemePicker: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Spinne.ink.opacity(enabled ? 0.85 : 0.3))
                 .frame(width: 30, height: 30)
+                .background(.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -405,9 +431,10 @@ struct ThemePicker: View {
                     choice.apply()
                 } label: {
                     Image(systemName: choice.symbol)
-                        .font(.system(size: 12))
-                        .frame(width: 28, height: 28)
-                        .background(appearance == choice ? Color.primary.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 7))
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(appearance == choice ? Color.white : Spinne.ink.opacity(0.8))
+                        .frame(width: 32, height: 32)
+                        .background(appearance == choice ? Spinne.brand : Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
@@ -424,7 +451,7 @@ struct ThemePicker: View {
     private var presetRow: some View {
         HStack(spacing: 4) {
             pageButton("chevron.left", enabled: page > 0) { page -= 1 }
-            HStack(spacing: 4) {
+            HStack(spacing: 8) {
                 ForEach(Array(ThemePickerPresets.pages[page].enumerated()), id: \.offset) { index, preset in
                     PresetSwatch(dot: preset, isSelected: dot == preset) {
                         setDot(preset)
@@ -444,7 +471,8 @@ struct ThemePicker: View {
         Button(action: action) {
             Image(systemName: symbol)
                 .font(.system(size: 11, weight: .semibold))
-                .frame(width: 28, height: 28)
+                .foregroundStyle(Spinne.ink3.opacity(enabled ? 1 : 0.35))
+                .frame(width: 20, height: 34)
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -453,20 +481,32 @@ struct ThemePicker: View {
     }
 }
 
-// The canvas's dots: one point every six.
-private struct DotGrid: View {
+// The canvas's web (LAD-69): twelve spokes from the middle, and rings of thread between them.
+private struct WebGrid: View {
+    let inset: CGFloat
+
     var body: some View {
         Canvas { context, size in
-            let step: CGFloat = 6
-            var y = step / 2
-            while y < size.height {
-                var x = step / 2
-                while x < size.width {
-                    context.fill(Path(ellipseIn: CGRect(x: x - 0.5, y: y - 0.5, width: 1, height: 1)), with: .color(.primary.opacity(0.12)))
-                    x += step
-                }
-                y += step
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let reach = min(size.width, size.height) / 2 - inset
+            let spokes = 12, rings = 6
+            func at(_ index: Int, _ fraction: CGFloat) -> CGPoint {
+                let angle = Double(index) / Double(spokes) * 2 * .pi
+                return CGPoint(x: center.x + cos(angle) * reach * fraction, y: center.y + sin(angle) * reach * fraction)
             }
+            var web = Path()
+            for index in 0..<spokes {
+                web.move(to: center)
+                web.addLine(to: at(index, 1.08))
+            }
+            for ring in 1...rings {
+                let fraction = CGFloat(ring) / CGFloat(rings)
+                web.move(to: at(0, fraction))
+                for index in 1...spokes {
+                    web.addLine(to: at(index % spokes, fraction))
+                }
+            }
+            context.stroke(web, with: .color(Spinne.ink.opacity(0.13)), lineWidth: 1)
         }
         .accessibilityHidden(true)
     }
@@ -481,7 +521,7 @@ private struct ColorDot: View {
         Circle()
             .fill(color.color)
             .overlay(Circle().strokeBorder(.white, lineWidth: border))
-            .shadow(color: .black.opacity(0.25), radius: 3, y: 1)
+            .shadow(color: Spinne.ink.opacity(0.25), radius: 1.5, y: 1)
             .frame(width: size, height: size)
     }
 }
@@ -496,21 +536,21 @@ private struct PresetSwatch: View {
 
     var body: some View {
         let colors = dot.colors
-        Circle()
-            .fill(colors[0].color)
-            .overlay {
-                if colors.count > 1 {
-                    Circle().fill(RadialGradient(colors: [colors[1].color, colors[1].color.opacity(0)], center: .topLeading, startRadius: 0, endRadius: 22))
-                }
+        // A spool: its colours as flat slices, the first the larger (LAD-69).
+        ZStack {
+            Circle().fill(colors[0].color)
+            if colors.count > 1 {
+                Slice(from: colors.count > 2 ? 0.5 : 0.5, to: colors.count > 2 ? 0.75 : 1).fill(colors[1].color)
             }
-            .overlay {
-                if colors.count > 2 {
-                    Circle().fill(RadialGradient(colors: [colors[2].color, colors[2].color.opacity(0)], center: .topTrailing, startRadius: 0, endRadius: 22))
-                }
+            if colors.count > 2 {
+                Slice(from: 0.75, to: 1).fill(colors[2].color)
             }
-            .overlay(Circle().strokeBorder(Color.primary, lineWidth: isSelected ? 2 : 0))
-            .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
-            .frame(width: 26, height: 26)
+        }
+            .clipShape(Circle())
+            .overlay(Circle().strokeBorder(Spinne.ink.opacity(0.12), lineWidth: 1))
+            .padding(isSelected ? 3 : 0)
+            .overlay(Circle().strokeBorder(Spinne.brand, lineWidth: isSelected ? 2 : 0))
+            .frame(width: 34, height: 34)
             .scaleEffect(isPressed ? 0.95 : (isHovered ? 1.05 : 1))
             .animation(.easeOut(duration: 0.1), value: isPressed)
             .animation(.easeOut(duration: 0.1), value: isHovered)
@@ -524,7 +564,22 @@ private struct PresetSwatch: View {
     }
 }
 
-// How strongly the colour shows: a wave that grows taller as the thumb goes right (as Zen's opacity slider).
+// A slice of a circle, from one fraction of a turn to another, starting at the top.
+private struct Slice: Shape {
+    let from: Double
+    let to: Double
+
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY)
+        path.move(to: center)
+        path.addArc(center: center, radius: max(rect.width, rect.height), startAngle: .degrees(from * 360 - 90), endAngle: .degrees(to * 360 - 90), clockwise: false)
+        path.closeSubpath()
+        return path
+    }
+}
+
+// How strongly the colour shows: a thread, slack when weak and pulled taut as the ring goes right (LAD-69).
 struct WaveSlider: View {
     @Binding var value: Double
     @Environment(\.isEnabled) private var isEnabled
@@ -537,17 +592,17 @@ struct WaveSlider: View {
             let clamped = min(max(value, 0), 1)
             let thumbX = 8 + (width - 16) * clamped
             ZStack(alignment: .leading) {
-                wave(width: width, height: height, amplitude: clamped)
-                    .stroke(Color.primary.opacity(0.18), style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
-                wave(width: width, height: height, amplitude: clamped)
-                    .stroke(Color.primary.opacity(0.36), style: StrokeStyle(lineWidth: 8, lineCap: .round, lineJoin: .round))
+                thread(width: width, height: height, slack: 1 - clamped)
+                    .stroke(Spinne.mark.opacity(0.6), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                thread(width: width, height: height, slack: 1 - clamped)
+                    .stroke(Spinne.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     .mask(alignment: .leading) { Rectangle().frame(width: thumbX) }
-                Capsule()
-                    .fill(Color.primary)
-                    .overlay(Capsule().strokeBorder(Color(nsColor: .windowBackgroundColor), lineWidth: 2))
-                    .frame(width: 10 + 6 * clamped, height: 26 + 12 * clamped)
-                    .position(x: thumbX, y: height / 2)
-                    .shadow(color: .black.opacity(0.2), radius: 2, y: 1)
+                Circle()
+                    .fill(.white)
+                    .overlay(Circle().strokeBorder(Spinne.ink, lineWidth: 2))
+                    .frame(width: 18, height: 18)
+                    .position(x: thumbX, y: threadY(at: thumbX, width: width, height: height, slack: 1 - clamped))
+                    .shadow(color: Spinne.ink.opacity(0.2), radius: 1, y: 1)
             }
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(Rectangle())
@@ -561,12 +616,29 @@ struct WaveSlider: View {
                 }
             })
         }
-        .frame(height: 56)
+        .frame(height: 36)
         .accessibilityElement()
         .accessibilityLabel("Color Strength")
         .accessibilityValue("\(Int(min(max(value, 0), 1) * 100))%")
         .accessibilityAdjustableAction { direction in
             value = min(max(value + (direction == .increment ? 0.1 : -0.1), 0), 1)
+        }
+    }
+
+    // The thread sags in the middle by its slack, as a thread between two pins.
+    private func threadY(at x: CGFloat, width: CGFloat, height: CGFloat, slack: Double) -> CGFloat {
+        let t = Double((x - 4) / max(width - 8, 1))
+        return height / 2 - 6 + CGFloat(4 * t * (1 - t) * slack) * 12
+    }
+
+    private func thread(width: CGFloat, height: CGFloat, slack: Double) -> Path {
+        Path { path in
+            path.move(to: CGPoint(x: 4, y: threadY(at: 4, width: width, height: height, slack: slack)))
+            var x: CGFloat = 5
+            while x <= width - 4 {
+                path.addLine(to: CGPoint(x: x, y: threadY(at: x, width: width, height: height, slack: slack)))
+                x += 1
+            }
         }
     }
 
@@ -597,18 +669,18 @@ struct TextureDial: View {
     private let steps = 16
 
     var body: some View {
-        let size: CGFloat = 96
+        let size: CGFloat = 60
         let shown = kind == .none ? 0 : amount
         ZStack {
             ForEach(0..<steps, id: \.self) { index in
                 let angle = Double(index) / Double(steps) * 2 * .pi - .pi / 2
                 Circle()
-                    .fill(Color.primary.opacity(Double(index) / Double(steps) < shown ? 0.55 : 0.2))
-                    .frame(width: 4, height: 4)
-                    .offset(x: cos(angle) * (size / 2 - 6), y: sin(angle) * (size / 2 - 6))
+                    .fill(Spinne.ink.opacity(Double(index) / Double(steps) < shown ? 0.75 : 0.2))
+                    .frame(width: 3, height: 3)
+                    .offset(x: cos(angle) * (size / 2 - 3), y: sin(angle) * (size / 2 - 3))
             }
             Circle()
-                .fill(Color.primary.opacity(0.06))
+                .fill(.white)
                 .overlay {
                     if kind != .none {
                         Circle()
@@ -617,13 +689,12 @@ struct TextureDial: View {
                             .blendMode(.overlay)
                     }
                 }
-                .overlay(Circle().fill(LinearGradient(colors: [.white.opacity(0.18), .clear], startPoint: .topLeading, endPoint: .center)))
-                .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 1))
-                .frame(width: size * 0.6, height: size * 0.6)
+                .overlay(Circle().strokeBorder(Spinne.rule, lineWidth: 1))
+                .frame(width: size * 0.66, height: size * 0.66)
             Capsule()
-                .fill(Color.primary.opacity(0.6))
-                .frame(width: 6, height: isDragging ? 14 : 10)
-                .offset(y: -(size / 2 - 6))
+                .fill(Spinne.ink)
+                .frame(width: 2.5, height: isDragging ? 14 : 12)
+                .offset(y: -(size * 0.33 - 9))
                 .rotationEffect(.radians(shown * 2 * .pi))
                 .opacity(kind == .none ? 0.3 : 1)
         }
