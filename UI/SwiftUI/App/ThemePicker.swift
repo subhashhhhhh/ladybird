@@ -640,12 +640,18 @@ struct WaveSlider: View {
             })
         }
         .frame(height: 36)
-        .accessibilityElement()
-        .accessibilityLabel("Color Strength")
-        .accessibilityValue("\(Int(min(max(value, 0), 1) * 100))%")
-        .accessibilityAdjustableAction { direction in
-            value = min(max(value + (direction == .increment ? 0.1 : -0.1), 0), 1)
+        // To assistive apps this is a slider from 0 to 100, which it is: VoiceOver says so and takes its own keys.
+        .accessibilityRepresentation {
+            Slider(value: percent, in: 0...100, step: 1) {
+                Text("Color Strength")
+            }
+            .accessibilityValue("\(Int(percent.wrappedValue))%")
         }
+    }
+
+    // The strength in whole percent, for the slider that assistive apps see.
+    private var percent: Binding<Double> {
+        Binding(get: { (min(max(value, 0), 1) * 100).rounded() }, set: { value = min(max($0 / 100, 0), 1) })
     }
 
     // The thread sags in the middle by its slack, as a thread between two pins.
@@ -750,6 +756,7 @@ struct TextureDial: View {
         .help("Texture: \(kind.title). Click to change it; drag around to set how much.")
         .accessibilityElement()
         .accessibilityLabel("Texture")
+        // NB: A kind and an amount in one control, so it is no slider to assistive apps, as Color Strength is.
         .accessibilityValue(kind == .none ? "None" : "\(kind.title), \(Int(amount * 100))%")
         .accessibilityAction(named: "Change Texture") {
             kind = kind.next
