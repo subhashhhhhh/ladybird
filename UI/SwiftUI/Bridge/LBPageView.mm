@@ -1010,6 +1010,10 @@ static void log_windows(NSString* message)
         return;
     _inert = inert;
     [self giveUpKeyboardIfUnusable];
+    // NB: Back in use, it takes the keyboard again when nothing else has it: after Settings was shown over a page, or
+    //     the window had no tab, keys typed went nowhere until the page was clicked.
+    if (!_inert && self.window.firstResponder == self.window && self.acceptsFirstResponder)
+        [self.window makeFirstResponder:self];
 }
 
 // NB: A view that can't take keys must not keep the keyboard: a shortcut pressed then went through keyDown: up to the
