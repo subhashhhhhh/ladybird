@@ -293,6 +293,12 @@ struct CommandBar: View {
             start()
         }
         .onChange(of: window.commandBarRequests) { _, _ in start() }
+        // A click outside closes the bar at once, from Actions or a site too, and keeps what was typed for the next ⌘T,
+        // as Escape does.
+        .onChange(of: window.commandBarClicksOutside) { _, _ in
+            saveDraft()
+            window.closeCommandBar()
+        }
         .onChange(of: fieldIsFocused) { _, focused in
             window.addressIsFocused = focused
             if focused {

@@ -162,7 +162,7 @@ struct BrowserWindowView: View {
                         // NB: With no tab there is no page to dim, and the bar is alone on the window's colour, as Zen's.
                         Color.black.opacity(window.selectedTab == nil ? 0 : 0.22)
                             .contentShape(Rectangle())
-                            .onTapGesture { window.closeCommandBar() }
+                            .onTapGesture { window.clickedOutsideCommandBar() }
                             .accessibilityHidden(true)
                         // NB: In the middle of the page's place, not of the window: on a narrow window its end lay over the
                         //     sidebar and the selected tab's row. No wider than the room there.

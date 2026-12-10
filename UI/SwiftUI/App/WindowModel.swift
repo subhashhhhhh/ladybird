@@ -138,6 +138,8 @@ final class WindowModel {
     @ObservationIgnored var isRegistered = false
     // Counts the requests to open the bar, which starts it over even while it is open.
     private(set) var commandBarRequests = 0
+    // Counts the clicks outside the open bar, which the bar closes on, keeping what was typed as Escape does.
+    private(set) var commandBarClicksOutside = 0
     // What was typed into the bar for a new tab when it closed without going anywhere, which the next ⌘T brings
     // back for a while (LAD-58), as Zen's and Search's bars do.
     @ObservationIgnored var commandBarDraft: (text: String, savedAt: Date)?
@@ -320,6 +322,11 @@ final class WindowModel {
 
     // Closes the command bar, having done what was chosen or nothing, and gives the keyboard back to the page. A new
     // tab is still being composed if the keyboard went to the sidebar's address field instead.
+    // NB: The bar closes itself for this, as only it knows what was typed and whether that is a draft to keep.
+    func clickedOutsideCommandBar() {
+        commandBarClicksOutside += 1
+    }
+
     func closeCommandBar(focusingPage: Bool = true, keepsComposing: Bool = false) {
         guard commandBarTarget != nil else { return }
         commandBarTarget = nil
