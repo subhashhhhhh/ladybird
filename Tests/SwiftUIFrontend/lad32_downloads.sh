@@ -285,7 +285,32 @@ done
 unhandled_help="$("$D" "$P" help hub-unhandled-messages 2>/dev/null)"
 expect "the-about-pages-leave-nothing-unhandled" "unhandled: '$unhandled_help'" bash -c "! grep -q -E 'web_ui_|download_' <<<'$unhandled_help'"
 
-section "4. A private window"
+section "4. A file the page makes itself"
+
+# The crash of 2026-12-11 04:38: a page's own file comes from a data: or blob: address, which has no host, and the
+# app ended as it listed the download. The file must land, the app must live, and the list must have the row.
+made_ok() { [[ -f "$DL/$1" && "$(cat "$DL/$1" 2>/dev/null)" == "made by the page" ]]; }
+for kind in data blob; do
+    rows0="$("$D" "$P" count download-row 2>/dev/null)"
+    submit "$B/made-$kind/$TAG-$kind.txt" >/dev/null 2>&1
+    expect "a-$kind-page-asks-for-its-download" "$(show)" wait_for 10 tab-title "Made $kind asked"
+    expect "a-$kind-file-lands" "in ~/Downloads: $(ls "$DL" | grep "$TAG" | paste -sd ' ' -)" until_ 10 made_ok "$TAG-$kind.txt"
+    sleep 1.5
+    if kill -0 "$P" 2>/dev/null; then
+        pass "the-app-lives-through-a-$kind-download"
+        # Spinne's Downloads page lists it (the button's panel shows only while the app is in front).
+        load_ "about:downloads" "" >/dev/null 2>&1; sleep 1.5
+        listed() { { "$D" "$P" labels download-row; "$D" "$P" read-all download-row; } 2>/dev/null | grep -q -F "$TAG-$kind.txt"; }
+        expect "the-$kind-download-is-listed" "rows: $({ "$D" "$P" labels download-row; "$D" "$P" read-all download-row; } 2>/dev/null | paste -sd ';' - | cut -c1-300)" until_ 4 listed
+    else
+        fail "the-app-lives-through-a-$kind-download" "pid $P ended after the download"
+        sleep 4
+        relaunch "$B/a.html" || fail "app-starts-again-after-the-$kind-download"
+        wait_for 15 tab-title "Page A"
+    fi
+done
+
+section "5. A private window"
 
 "$D" "$P" menu File "New Private Window" >/dev/null 2>&1
 if until_ 5 bash -c "'$D' $P window-titles | grep -q '(Private)'"; then

@@ -521,6 +521,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # /w/<name>.html: a page titled "<Name> page", for history and suggestions.
             name = path[len("/w/"):-len(".html")]
             return self.send(200, page(f"{name.capitalize()} page", f"<p>{name}</p>"))
+        if path.startswith("/made-data/") or path.startswith("/made-blob/"):
+            # /made-data/<name>, /made-blob/<name>: a page that makes a file itself and downloads it as <name>, from a
+            # data: address or from a blob: one, half a second after loading. The file's text is "made by the page".
+            kind, name = path[1:].split("/", 1)
+            if kind == "made-data":
+                script = "a.href = 'data:text/plain,made by the page';"
+            else:
+                script = "a.href = URL.createObjectURL(new Blob(['made by the page'], { type: 'text/plain' }));"
+            return self.send(200, page("Made " + kind[5:], "<p><a id=a download>the file</a></p>",
+                f"<script>addEventListener('load', () => setTimeout(() => {{ const a = document.getElementById('a'); a.download = {name!r}; {script} a.click(); document.title += ' asked'; }}, 500))</script>"))
         if path.startswith("/dl/") or path.startswith("/dl-slow/"):
             # /dl/<name>: 200,000 bytes to download. /dl-slow/<name>: the same, sent over about 4 seconds.
             body = bytes(i % 251 for i in range(200_000))
