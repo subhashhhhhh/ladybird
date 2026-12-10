@@ -11,6 +11,7 @@
 #   3. The same two with a tab open at the quit and an address at the next launch: the name is kept and no second
 #      Space appears (it did: a new Personal beside the renamed one).
 #   4. Renamed with no tab, then launched with an address, as a link clicked in another app does.
+#   5. Renamed with no tab, then File > New Window, then quit: the renamed Space is still there at the next launch.
 #
 # Usage: Tests/SwiftUIFrontend/lad_space_kept_without_tabs.sh [build-dir]
 
@@ -188,6 +189,27 @@ if launch; then
     fi
 else
     fail "link-launches"
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "4. Renamed with no tab, then a New Window, then quit"
+
+# The new window is the one that comes back. The user's Space must not be gone with the window that had no tab.
+PROFILE="$WORK/profile-new-window"; mkdir -p "$PROFILE"
+if launch; then
+    rename_space "Work things" || fail "new-window-the-space-can-be-renamed" "the Edit Space form did not open or close"
+    "$D" "$P" menu File "New Window" >/dev/null 2>&1
+    expect "new-window-opens" "titled windows: $("$WL" "$P" | awk -F '\t' '$4 != ""' | wc -l | tr -d ' ')" until_ 5 bash -c "[[ \$('$WL' $P | awk -F '\t' '\$4 != \"\"' | wc -l) -ge 2 ]]"
+    sleep 1.5
+    finish || fail "new-window-quits" "still running 10 s after Quit"
+    if launch; then
+        expect "new-window-the-renamed-space-is-still-there" "spaces after the relaunch: $(spaces), wanted 'Work things' among them; Sidebar.json names: $(grep -o '"name" *: *"[^"]*"' "$(find "$PROFILE" -name Sidebar.json | head -1)" | sort -u | paste -sd ' ' -)" bash -c "'$D' $P read-all space-button | grep -qx 'Work things'"
+        finish || fail "new-window-quits-again" "still running 10 s after Quit"
+    else
+        fail "new-window-launches-again"
+    fi
+else
+    fail "new-window-launches"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------
