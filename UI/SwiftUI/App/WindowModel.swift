@@ -874,8 +874,13 @@ final class WindowModel {
     // changes, and the Space keeps it when the picker closes.
     private(set) var editingThemeSpaceID: String? { didSet { holdsSidebarOutDidChange() } }
 
-    func startEditingTheme() {
+    // Where the picker opens from: the right click whose menu asked for it, in the window's content from its top left,
+    // or nil for the sidebar's top row.
+    private(set) var themePickerAnchor: CGPoint?
+
+    func startEditingTheme(atRightClick: Bool = false) {
         guard !isPrivate else { return }
+        themePickerAnchor = atRightClick ? SecondaryClick.take(in: nsWindow) : nil
         previewTheme = activeSpace.theme
         editingThemeSpaceID = activeSpaceID
     }
@@ -1763,6 +1768,7 @@ final class BrowserController: NSObject, LBTabOpener {
     private var windowCloseObserver: NSObjectProtocol?
     private var escapeMonitor: Any?
     private var screenshotPressMonitor: Any?
+    private var secondaryClickMonitor: Any?
     private var screenshotDrag: (tab: TabModel, pageView: NSView, start: NSPoint)?
 
     // The strip at the top of the page where the screenshot's buttons are, which a drag doesn't start in.
@@ -1823,6 +1829,15 @@ final class BrowserController: NSObject, LBTabOpener {
         // NB: While a screenshot's area is chosen, the window's hosting view takes the presses over the page for itself,
         //     and neither the overlay's drag nor the page view gets them; so the drag is followed here, over the page
         //     but below the strip of buttons at its top, and the overlay shows it.
+        // NB: The sidebar's rows have a monitor of their own for right clicks, which notes them too: whichever of the
+        //     two AppKit calls first may keep the click from the other.
+        secondaryClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDown, .leftMouseDown]) { event in
+            if event.type == .rightMouseDown || event.modifierFlags.contains(.control) {
+                nonisolated(unsafe) let event = event
+                MainActor.assumeIsolated { SecondaryClick.note(event) }
+            }
+            return event
+        }
         screenshotPressMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { event in
             guard let window = event.window else { return event }
             nonisolated(unsafe) let event = event
@@ -2349,5 +2364,28 @@ final class ColorPanelSession: NSObject {
         panel.setAction(nil)
         tab?.updateColorPicker(panel.color, closed: true)
         tab = nil
+    }
+}
+
+// Where the last right click was, in its window's content from the top left. A menu's Edit Theme opens the theme picker
+// from there, as Zen's does, rather than from one place in the sidebar.
+@MainActor
+enum SecondaryClick {
+    private static var last: (windowNumber: Int, point: CGPoint)?
+
+    static func note(_ event: NSEvent) {
+        guard let window = event.window, let content = window.contentView else { return }
+        var point = content.convert(event.locationInWindow, from: nil)
+        if !content.isFlipped {
+            point.y = content.bounds.height - point.y
+        }
+        last = (window.windowNumber, point)
+    }
+
+    // The click, once: what asks for the picker another way afterwards gets none.
+    static func take(in window: NSWindow?) -> CGPoint? {
+        defer { last = nil }
+        guard let last, let window, last.windowNumber == window.windowNumber else { return nil }
+        return last.point
     }
 }

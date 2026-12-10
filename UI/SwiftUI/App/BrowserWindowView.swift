@@ -80,6 +80,16 @@ struct BrowserWindowView: View {
                         }
                     }
                     .padding(pageCardInsets)
+                    // With no tab, the page's place is the window's colour to the window's edges, a little lighter than
+                    // the sidebar beside it, as in Zen (LAD-65).
+                    .background {
+                        if window.selectedTab == nil, window.shownSplit == nil, !window.isPageFullscreen {
+                            Color.white.opacity(0.1)
+                                .ignoresSafeArea()
+                                .allowsHitTesting(false)
+                                .accessibilityHidden(true)
+                        }
+                    }
 
                     // Tabs on the right (LAD-52).
                     if !window.isPageFullscreen, !window.usesCompactSidebar, SidebarLayout.shared.isOnRight {
@@ -148,7 +158,8 @@ struct BrowserWindowView: View {
                 GeometryReader { geometry in
                     ZStack(alignment: .top) {
                         // The window dims a little behind the bar, as in the design (LAD-67); a click outside the bar closes it.
-                        Color.black.opacity(0.22)
+                        // NB: With no tab there is no page to dim, and the bar is alone on the window's colour, as Zen's.
+                        Color.black.opacity(window.selectedTab == nil ? 0 : 0.22)
                             .contentShape(Rectangle())
                             .onTapGesture { window.closeCommandBar() }
                             .accessibilityHidden(true)
@@ -333,7 +344,7 @@ private struct PageCard: View {
                 .opacity(tab == nil ? 0 : 1)
                 .allowsHitTesting(tab != nil)
             if tab == nil {
-                EmptyPage(window: window)
+                EmptyPage()
             }
             // What the page asks of the user shows over it, and only while its tab is shown.
             if let tab, tab.showsCrashScreen {
@@ -422,58 +433,25 @@ private struct PageCard: View {
         // NB: The page view clips itself to its rounded corners. The shadow goes on a shape behind it, as a shadow of
         //     the page view would be clipped with it.
         .background {
-            RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(tab == nil ? Spinne.paper2 : Color(nsColor: .windowBackgroundColor))
-                .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+            // NB: No card without a tab: the window's colour is in the page's place (LAD-65).
+            if tab != nil {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .fill(Color(nsColor: .windowBackgroundColor))
+                    .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+            }
         }
     }
 }
 
-// What the page's place shows while the window has no tab: a web, faint, and where to start.
+// What the page's place shows while the window has no tab: nothing, as in Zen. The window's colour is there, a little
+// lighter than the sidebar's (see BrowserWindowView), and assistive apps are told how to start.
 private struct EmptyPage: View {
-    let window: WindowModel
-
     var body: some View {
-        ZStack {
-            WebDrawing(spokes: 12, nodes: false)
-                .frame(width: 560, height: 560)
-                .opacity(0.16)
-                .accessibilityHidden(true)
-            VStack(spacing: 14) {
-                Button { window.composeNewTab() } label: {
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 14, weight: .medium))
-                        Text("Search or enter address")
-                        Spacer(minLength: 12)
-                        ForEach(["⌘", "T"], id: \.self) { key in
-                            Text(verbatim: key)
-                                .font(.system(size: 11, weight: .medium))
-                                .frame(width: 20, height: 20)
-                                .background(Spinne.paper2, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Spinne.rule))
-                        }
-                    }
-                    .font(.system(size: 15))
-                    .foregroundStyle(Spinne.ink3)
-                    .padding(.horizontal, 16)
-                    .frame(width: 420, height: 46)
-                    .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Spinne.rule))
-                    .shadow(color: .black.opacity(0.07), radius: 10, y: 4)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Search or enter address")
-                .accessibilityIdentifier("empty-page-search")
-                Text("Press ⌘T to open a new tab")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Spinne.ink3)
-                    .accessibilityIdentifier("no-tab-hint")
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
+        Color.clear
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement()
+            .accessibilityLabel("Press ⌘T to open a new tab")
+            .accessibilityIdentifier("no-tab-hint")
     }
 }
 
@@ -878,9 +856,22 @@ private struct SidebarView: View {
             .accessibilityIdentifier("sidebar-top-row")
             // The sidebar's Edit Theme: the same theme picker as a new Space's, beside the sidebar. The window shows the
             // theme as it changes; a click outside keeps it, and Escape puts the old one back.
-            .popover(isPresented: Binding(get: { window.editingThemeSpaceID != nil }, set: { if !$0 { window.finishEditingTheme() } }),
-                arrowEdge: SidebarLayout.shared.isOnRight ? .leading : .trailing) {
-                ThemePicker(theme: Binding(get: { window.previewTheme ?? window.activeSpace.theme }, set: { window.previewTheme = $0 }))
+            // NB: It opens from where the right click was whose menu asked for it, as Zen's does, and from this row's end
+            //     when it was asked for another way. A point of the window, so its anchor is a view put there.
+            .overlay {
+                GeometryReader { geometry in
+                    let frame = geometry.frame(in: .global)
+                    let onRight = SidebarLayout.shared.isOnRight
+                    let point = window.themePickerAnchor.map { CGPoint(x: $0.x - frame.minX, y: $0.y - frame.minY) }
+                        ?? CGPoint(x: onRight ? 1 : frame.width - 1, y: frame.height / 2)
+                    Color.clear
+                        .frame(width: 2, height: 2)
+                        .position(point)
+                        .popover(isPresented: Binding(get: { window.editingThemeSpaceID != nil }, set: { if !$0 { window.finishEditingTheme() } }),
+                            arrowEdge: onRight ? .leading : .trailing) {
+                            ThemePicker(theme: Binding(get: { window.previewTheme ?? window.activeSpace.theme }, set: { window.previewTheme = $0 }))
+                        }
+                }
             }
 
             HStack(spacing: 6) {
@@ -1181,7 +1172,9 @@ private struct TabListView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(SidebarButtonStyle(cornerRadius: 9))
-            .foregroundStyle(.white.opacity(0.75))
+            .foregroundStyle(.white.opacity(window.isComposingNewTab ? 1 : 0.75))
+            // NB: Lit while a new tab is being typed, in the field or in the command bar, as Zen's is.
+            .background(.white.opacity(window.isComposingNewTab ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .accessibilityLabel("New Tab")
             .accessibilityIdentifier("new-tab-button")
 
@@ -1690,7 +1683,7 @@ private struct SpaceButton: View {
         var items: [RowMouseView.MenuItem] = [.init(title: "Edit Space…") { window.editingSpaceID = space.id }]
         // The shown Space's bead has what the Space's header had (LAD-66): its theme, Clear and the bookmarks.
         if isActive {
-            items.append(.init(title: "Edit Theme…") { window.startEditingTheme() })
+            items.append(.init(title: "Edit Theme…") { window.startEditingTheme(atRightClick: true) })
             items.append(.separator)
             items.append(.init(title: "Clear Unpinned Tabs") { window.closeUnpinnedTabs() })
             items.append(.init(title: "Show All Bookmarks") { AppWindows.open("bookmarks") })
@@ -2460,6 +2453,7 @@ private struct RowMouseView: NSViewRepresentable {
                 // NB: AppKit calls local monitors on the main thread.
                 nonisolated(unsafe) let event = event
                 let handled = MainActor.assumeIsolated {
+                    SecondaryClick.note(event)
                     guard let view = view(under: event) else { return false }
                     view.showMenu(for: event)
                     return true

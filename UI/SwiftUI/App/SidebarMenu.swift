@@ -76,7 +76,7 @@ struct SidebarMenu: View {
         Divider()
         Button("Edit Space…") { window.editingSpaceID = window.activeSpaceID }
             .disabled(window.isPrivate)
-        Button("Edit Theme…") { window.startEditingTheme() }
+        Button("Edit Theme…") { window.startEditingTheme(atRightClick: true) }
             .disabled(window.isPrivate)
         Toggle("Compact Mode", isOn: Binding(get: { SidebarLayout.shared.isCompact }, set: { SidebarLayout.shared.isCompact = $0 }))
         Toggle("Tabs on the Right", isOn: Binding(get: { SidebarLayout.shared.isOnRight }, set: { SidebarLayout.shared.isOnRight = $0 }))
