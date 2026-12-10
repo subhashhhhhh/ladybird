@@ -223,6 +223,92 @@
                 clip: rect(0, 0, 0, 0);
                 border: 0;
             }
+
+            /* Spinne's design (LAD-71): a large title, the search below it, and each day's visits in a white card. */
+            body {
+                max-width: 1000px;
+                padding: 30px 36px;
+            }
+
+            .history-header h1 {
+                font-size: 30px;
+                font-weight: 700;
+                letter-spacing: -0.01em;
+            }
+
+            /* The search is a white field across the page, below the title (LAD-71). */
+            header,
+            .history-header {
+                flex-wrap: wrap;
+                row-gap: 16px;
+            }
+
+            .search-container,
+            .search-field {
+                order: 10;
+                flex: 1 0 100%;
+                width: auto;
+                height: 38px;
+                padding: 0 14px;
+                box-sizing: border-box;
+                border-radius: 10px;
+                background-color: var(--surface);
+                box-shadow: inset 0 0 0 1px var(--separator);
+            }
+
+            .search-container:not(:focus-within):hover,
+            .search-field:not(:focus-within):hover {
+                background-color: var(--surface);
+            }
+
+            .history-group-title {
+                padding: 20px 0 8px;
+                font-size: 14px;
+                color: var(--text);
+            }
+
+            .history-entry-list {
+                overflow: hidden;
+                border-radius: 12px;
+                background-color: var(--surface);
+                box-shadow: inset 0 0 0 1px var(--separator);
+            }
+
+            .history-entry {
+                height: 44px;
+                padding: 0 10px 0 14px;
+                border-radius: 0;
+                font-size: 14px;
+            }
+
+            .history-entry + .history-entry {
+                box-shadow: inset 0 1px 0 var(--separator);
+            }
+
+            .history-entry:hover,
+            .history-entry:focus-within {
+                background-color: var(--choice-fill);
+            }
+
+            .entry-title::after {
+                border-radius: 0;
+            }
+
+            .entry-time,
+            .entry-domain {
+                font-size: 13px;
+                color: var(--body);
+            }
+
+            .entry-favicon {
+                width: 18px;
+                height: 18px;
+                background-color: transparent;
+            }
+
+            #clear-history {
+                color: var(--error);
+            }
         </style>
     </head>
     <body>
