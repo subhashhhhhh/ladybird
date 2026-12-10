@@ -213,6 +213,30 @@ expect "page-gets-no-keys-while-the-field-has-focus" "$(events | grep '^key' | t
 expect "page-loses-focus-to-the-field" "$(last_state)" bash -c "grep -q 'focus=false' <<<\"\$0\"" "$(last_state)"
 "$X" key "$P" escape
 
+# ⌘⌫ in a page's text field deletes to the line's start. ⇧⌘⌫ is the browser's (Clear Browsing Data…): from a text field
+# too it opens that, edits nothing, and the page hears no Backspace. (It did nothing at all while a page had the
+# keyboard until 2026-12-11: AppKit binds it to the same edit as ⌘⌫ and the page swallowed it.)
+click 70 50
+"$X" key "$P" a cmd; "$X" type "$P" "one two"
+sleep 0.5
+"$X" key "$P" delete cmd
+sleep 0.6
+expect "command-delete-deletes-to-the-line-start" "value: '$(last_value)'" test "$(last_value)" == ""
+"$X" type "$P" "kept"
+sleep 0.5
+clear_log
+tabs0="$("$D" "$P" count tab-row 2>/dev/null)"
+"$X" key "$P" delete cmd,shift
+clear_ok=0
+for _ in $(seq 1 25); do [[ "$("$D" "$P" read tab-url 2>/dev/null)" == "about:settings#clearBrowsingData" ]] && { clear_ok=1; break; }; sleep 0.2; done
+expect "shift-command-delete-in-a-text-field-opens-clear-browsing-data" "tab rows $tabs0 then $("$D" "$P" count tab-row 2>/dev/null); url '$("$D" "$P" read tab-url 2>/dev/null)'" test "$clear_ok" -eq 1
+expect "and-the-page-hears-no-backspace-and-loses-no-text" "$(events | grep -E '^(keydown key=Backspace|input )' | tr '\n' ';')" bash -c "! grep -q -E '^(keydown key=Backspace|input )' <<<\"\$0\"" "$(events)"
+if [[ $clear_ok -eq 1 ]]; then
+    "$X" key "$P" w cmd
+    sleep 0.8
+    expect "command-w-closes-it-and-shows-the-page-again" "tab rows $("$D" "$P" count tab-row 2>/dev/null), wanted $tabs0; url '$("$D" "$P" read tab-url 2>/dev/null)'" bash -c "[[ \$('$D' $P count tab-row) == $tabs0 && \$('$D' $P read tab-url) == '$B/input.html'* ]]"
+fi
+
 # ---------------------------------------------------------------------------------------------------------------------
 section "3. The mouse"
 
