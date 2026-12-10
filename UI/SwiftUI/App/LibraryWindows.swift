@@ -132,6 +132,13 @@ enum LaunchPreview {
     static func showOnce(in window: WindowModel) {
         guard !didShow else { return }
         didShow = true
+        // -SpinneWindowSize 1920x1080: the first window at that size from its screen's top left corner, without coming
+        // forward, since most browser windows are as large as the screen and a check in a small one misses what they show.
+        if let size = UserDefaults.standard.string(forKey: "SpinneWindowSize")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2,
+            let nsWindow = window.nsWindow, let screen = nsWindow.screen ?? NSScreen.main {
+            let frame = NSRect(x: screen.frame.minX, y: screen.frame.maxY - size[1], width: size[0], height: size[1])
+            nsWindow.setFrame(frame, display: true)
+        }
         // -SpinneSwitch dark,light,auto: each choice of appearance in turn, as the picker's buttons make it, the first six
         // seconds after the first window shows and then four seconds apart.
         if let choices = UserDefaults.standard.string(forKey: "SpinneSwitch") {
