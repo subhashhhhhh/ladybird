@@ -448,6 +448,15 @@ struct CommandBar: View {
         text = newText
     }
 
+    // An address as two rows for one page would have it: without the part after #, and without a slash at its end.
+    private static func addressForComparing(_ address: String) -> String {
+        var address = address.split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false).first.map(String.init) ?? address
+        while address.hasSuffix("/") {
+            address.removeLast()
+        }
+        return address
+    }
+
     // The new tab page's own URL never shows, as in Chrome and Safari: it is empty, to type in.
     private var editableURL: String {
         guard let tab = window.selectedTab, tab.url?.absoluteString != LBHub.newTabPageURL.absoluteString else { return "" }
@@ -566,6 +575,19 @@ struct CommandBar: View {
             ? suggestions.rows.enumerated().filter { !(window.isPrivate && $0.element.kind == .history) }
                 .map { BarRow(id: "omnibox:\($0.offset):\($0.element.text)", kind: .suggestion($0.offset, $0.element)) }
             : []
+
+        // A page that is listed as an open tab doesn't show again as a page from the history or the bookmarks. The row
+        // the omnibox completed stays, as Return goes to it.
+        let listedTabAddresses = Set(tabs.compactMap { row -> String? in
+            guard case .tab(let tab, _) = row.0.kind else { return nil }
+            return tab.url.map { Self.addressForComparing($0.absoluteString) }
+        })
+        omnibox.removeAll { row in
+            guard let suggestion = row.suggestion, suggestion.kind == .history || suggestion.kind == .bookmark,
+                row.omniboxIndex != suggestions.selectedRow
+            else { return false }
+            return listedTabAddresses.contains(Self.addressForComparing(suggestion.text))
+        }
 
         if let exact = commands.first, exact.1 >= CommandBarRanking.exact {
             rows.append(BarRow(command: exact.0))
