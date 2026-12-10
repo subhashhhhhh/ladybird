@@ -290,6 +290,9 @@ show_page() {
         if until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' -v t='$title' '\$4 == t')\" ]]"; then
             sleep 1.5
             check_page "$label" "$mode" "$title"
+            if [[ " $* " == *" -SpinneWindowSize 1920x1080 "* ]]; then
+                expect "$label-window-is-1920-wide" "window frames: $(wins | cut -f2,4 | tr '\t\n' ' ;')" bash -c "'$WL' $P | awk -F '\t' -v t='$title' '\$4 == t { split(\$2, f, \" \"); exit !(f[3] >= 1900) }'"
+            fi
         else
             fail "$label-is-shown" "window titles after 30 s: $(titles)"
         fi
@@ -323,6 +326,15 @@ for choice in light dark; do
     else
         fail "launch-$choice-empty-launches"
     fi
+done
+# At the size of the screen, as a browser is mostly used (-SpinneWindowSize, from b4f6ee2dff), with the sidebar shown
+# and in compact mode: the pages are on the same paper there.
+for choice in light dark; do
+    against=Dark; [[ "$choice" == dark ]] && against=Light
+    for page in "settings:appearance|Settings" "history|History"; do
+        show_page "screen-size-$choice-${page%%[:|]*}" "$choice" "${page%%|*}" "${page##*|}" $(mac "$against") -SpinneAppearance "$choice" -SpinneWindowSize 1920x1080
+        show_page "screen-size-compact-$choice-${page%%[:|]*}" "$choice" "${page%%|*}" "${page##*|}" $(mac "$against") -SpinneAppearance "$choice" -SpinneWindowSize 1920x1080 -LadybirdCompactMode YES
+    done
 done
 for system in Light Dark; do
     mode="$(lower "$system")"

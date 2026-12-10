@@ -621,7 +621,8 @@ read -r fx fy fw fh <<<"$(frame command-bar-field)"
 rel=$((by - wy))
 t1=$(awk -v h="$wh" 'BEGIN { printf "%d", h * 0.22 + 0.5 }'); t2=$(awk -v h="$wh" 'BEGIN { printf "%d", 28 + (h - 28) * 0.22 + 0.5 }')
 expect "the-bar-sits-at-22-percent" "top $rel below the window's top (window ${ww}x$wh; want $t1, or $t2 under a title bar)" bash -c "within() { awk -v a=\"\$1\" -v b=\"\$2\" -v t=\"\$3\" 'BEGIN { exit !(a - b <= t && b - a <= t) }'; }; within $rel $t1 2 || within $rel $t2 2"
-expect "it-is-centred" "bar x $bx w $bw, window x $wx w $ww" within "$((bx - wx))" "$((wx + ww - bx - bw))" 2
+# Centred on the page's area, not the window: the sidebar (256 pt, on the left by default) is not covered (2026-12-10).
+expect "it-is-centred-on-the-page-area" "bar x $bx w $bw, window x $wx w $ww, sidebar 256" within "$((bx - wx - 256))" "$((wx + ww - bx - bw))" 2
 expect "it-is-652-wide" "width $bw" within "$bw" 652 1
 expect "the-field-is-56-tall" "field frame $fx $fy $fw $fh" within "$fh" 56 2
 read -r _ r1y _ r1h <<<"$("$D" "$P" nth command-bar-row 1 frame 2>/dev/null)"
@@ -632,9 +633,12 @@ expect "on-a-46-pitch" "rows at $r1y and $r2y" within "$((r2y - r1y))" 46 2
 # Wide windows, if the screen has room.
 read -r _ _ sw _ <<<"$("$D" "$P" screens 2>/dev/null | head -1)"
 if [[ "${sw:-0}" -ge 1720 ]]; then
+    # The window starts part-way across the screen: move it to the left edge first, or it can't be made that wide.
+    "$D" "$P" move 0 60 >/dev/null 2>&1
     "$D" "$P" resize 1710 800 >/dev/null 2>&1
     expect "774-wide-at-1700-or-more" "width $(frame command-bar | awk '{print $3}'), window $(frame_)" until_ 3 bash -c "[[ \$('$D' $P frame command-bar | awk '{print \$3}') -ge 773 && \$('$D' $P frame command-bar | awk '{print \$3}') -le 775 ]]"
-    "$D" "$P" resize 1200 800 >/dev/null 2>&1; sleep 1
+    "$D" "$P" resize 1200 800 >/dev/null 2>&1
+    "$D" "$P" move "$wx" "$wy" >/dev/null 2>&1; sleep 1
 else
     echo "  (skipped 774-wide-at-1700-or-more: the screen is ${sw:-?} wide)"
 fi
