@@ -27,6 +27,39 @@ enum AppWindows {
     }
 }
 
+// For checks by eye of a copy nobody drives: -SpinneShow settings:appearance,bookmarks,history,command-bar,theme,new-space,
+// edit-space at launch opens each of those a moment after the first window shows, as the user's own command would.
+@MainActor
+enum LaunchPreview {
+    private static var didShow = false
+
+    static func showOnce(in window: WindowModel) {
+        guard !didShow, let names = UserDefaults.standard.string(forKey: "SpinneShow") else { return }
+        didShow = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
+            for name in names.split(separator: ",").map(String.init) {
+                switch name {
+                case "bookmarks", "history", "settings":
+                    AppWindows.open(name)
+                case "command-bar":
+                    window.composeNewTab()
+                case "theme":
+                    window.startEditingTheme()
+                case "new-space":
+                    window.addSpace()
+                case "edit-space":
+                    window.editingSpaceID = window.activeSpaceID
+                default:
+                    if name.hasPrefix("settings:"), let pane = SettingsPane(rawValue: String(name.dropFirst("settings:".count))) {
+                        SettingsWindowModel.shared.pane = pane
+                        AppWindows.open("settings")
+                    }
+                }
+            }
+        }
+    }
+}
+
 // A page opened from either window: in the window used last, which comes forward.
 @MainActor
 private func openInBrowser(_ url: URL, inNewTab: Bool = true) {

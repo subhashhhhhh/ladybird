@@ -108,7 +108,10 @@ struct BrowserWindowView: View {
         // The title bar is hidden, but the Window menu, Mission Control and the Dock still show the window's title.
         .navigationTitle(windowTitle)
         // NB: Code outside SwiftUI, as AppKit menus, opens the app's own windows through this.
-        .onAppear { AppWindows.opener = openWindow }
+        .onAppear {
+            AppWindows.opener = openWindow
+            LaunchPreview.showOnce(in: window)
+        }
         .focusedSceneValue(\.browserWindow, window)
         .background(WindowActivityObserver(window: window))
         // NB: A card too, not a sheet: AppKit won't quit while a window has a sheet, and ⌘Q must still quit.
