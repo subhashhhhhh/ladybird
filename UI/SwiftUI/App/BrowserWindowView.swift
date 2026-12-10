@@ -292,6 +292,10 @@ struct BrowserWindowView: View {
         }
         if !window.isPrivate {
             window.unexpectedlyClosedUnitIDs = LBSession.unexpectedlyClosedUnitIDs().map(\.int64Value)
+            // NB: No window comes back, as after a quit with no tab open: the user's Spaces do all the same.
+            if plan.isEmpty {
+                window.startWithSpacesOfLastRun()
+            }
         }
 
         BrowserController.log("first window: opening \(urls.count) launch tabs, private \(window.isPrivate)")

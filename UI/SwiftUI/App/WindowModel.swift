@@ -1141,6 +1141,16 @@ final class WindowModel {
         saveSidebar()
     }
 
+    // A launch with no window to restore: the first window has the Spaces of the window used last, in place of the one
+    // every window opens with. Only while it has no tab, which would be in a Space that goes.
+    func startWithSpacesOfLastRun() {
+        guard !isPrivate, tabs.isEmpty, let record = SidebarStore.shared.lastSpaces, !record.spaces.isEmpty else { return }
+        spaces = record.spaces.map { Space(record: $0) }
+        activeSpaceID = spaces.contains { $0.id == record.activeSpace } ? record.activeSpace : spaces[0].id
+        BrowserController.log("first window: starts with the \(spaces.count) Spaces of the last run")
+        saveSidebar()
+    }
+
     // Takes the Spaces a stored window had: a Space this window has by name already takes its tabs. Returns each stored
     // Space's ID in this window. The stored window's active Space becomes the active one.
     private func adoptSpaces(of record: SidebarStore.WindowRecord?) -> [String: String] {
@@ -1199,7 +1209,14 @@ final class WindowModel {
     func saveSidebar() {
         // NB: Called after every change to the list, so a split never keeps a tab that left it.
         pruneSplits()
-        guard sessionWindowID != 0, !isPrivate else { return }
+        guard !isPrivate else { return }
+        // NB: The Spaces are kept for the next launch even while the window has no tab, and so no ID to be kept by: a
+        //     Space renamed and themed in a window with no tab was gone after a quit.
+        var lastSpaces = SidebarStore.WindowRecord()
+        lastSpaces.spaces = spaces.map(\.record)
+        lastSpaces.activeSpace = activeSpaceID
+        SidebarStore.shared.setLastSpaces(lastSpaces)
+        guard sessionWindowID != 0 else { return }
         var record = SidebarStore.WindowRecord()
         record.spaces = spaces.map(\.record)
         record.activeSpace = activeSpaceID

@@ -81,6 +81,9 @@ final class SidebarStore {
         var closedWindows: [String: WindowRecord] = [:]
         var closedWindowOrder: [String] = []
         var closedTabs: [ClosedTabRecord] = []
+        // The Spaces of the window used last, whether or not it had a tab: a window is only kept by its ID in the
+        // session store, which it has from its first tab on, and a launch with no window to restore starts from these.
+        var lastSpaces: WindowRecord?
 
         init() {}
 
@@ -92,6 +95,7 @@ final class SidebarStore {
             closedWindowOrder = try container.decodeIfPresent([String].self, forKey: .closedWindowOrder) ?? []
             closedTabs = try container.decodeIfPresent([ClosedTabRecord].self, forKey: .closedTabs) ?? []
             siteRules = try container.decodeIfPresent([SiteRuleRecord].self, forKey: .siteRules) ?? []
+            lastSpaces = try container.decodeIfPresent(WindowRecord.self, forKey: .lastSpaces)
         }
     }
 
@@ -108,11 +112,18 @@ final class SidebarStore {
     }
 
     private func loadIfNeeded() {
-        guard !isLoaded else { return }
+        // NB: Not before the profile's folder is known: the store would count as read with nothing in it, and the next
+        //     save would write that over the file.
+        guard !isLoaded, let fileURL else { return }
         isLoaded = true
-        guard let fileURL, let data = try? Data(contentsOf: fileURL) else { return }
+        guard let data = try? Data(contentsOf: fileURL) else { return }
         contents = (try? JSONDecoder().decode(Contents.self, from: data)) ?? Contents()
+        spacesOfLastRun = contents.lastSpaces
     }
+
+    // What the file had for lastSpaces when this run read it: a window of this run may keep its own before the first
+    // window asks what the last run left.
+    private var spacesOfLastRun: WindowRecord?
 
     // NB: Changes that come together (a tab moved, then shown) are written once, a moment later.
     private func scheduleSave() {
@@ -181,6 +192,32 @@ final class SidebarStore {
     }
 
     // MARK: Spaces
+
+    // The Spaces a launch with no window to restore starts from: those of the window used last.
+    // NB: A file written before these were kept has none. Then they are those of the window closed last that had more
+    //     than the Space every window opens with, so Spaces lost to that are found again.
+    var lastSpaces: WindowRecord? {
+        loadIfNeeded()
+        if let kept = spacesOfLastRun {
+            return kept
+        }
+        for key in contents.closedWindowOrder.reversed() {
+            guard let record = contents.closedWindows[key] else { continue }
+            let isUntouched = record.spaces.count == 1 && record.spaces[0].name == "Personal" && record.spaces[0].theme == "forest"
+                && record.spaces[0].container == nil
+            if !record.spaces.isEmpty, !isUntouched {
+                return record
+            }
+        }
+        return nil
+    }
+
+    func setLastSpaces(_ record: WindowRecord) {
+        loadIfNeeded()
+        guard contents.lastSpaces != record else { return }
+        contents.lastSpaces = record
+        scheduleSave()
+    }
 
     func window(_ windowID: Int64) -> WindowRecord? {
         guard windowID != 0 else { return nil }
