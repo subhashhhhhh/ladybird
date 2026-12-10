@@ -298,11 +298,6 @@ struct CommandBar: View {
             if focused {
                 hasHadFocus = true
                 suggestions.beginEditing(text, isPrivate: window.isPrivate, window: window.nsWindow)
-                // NB: Starting again drops what was asked for before it. A bar that opens on text, as on the draft it
-                //     was closed with, has asked for that text's rows by now, and would show none until the next key.
-                if !query.isEmpty, siteChip == nil, !isInActions {
-                    suggestions.textEdited(query, cursorAtEnd: true)
-                }
                 DispatchQueue.main.async { followEditor() }
             } else if hasHadFocus {
                 stopFollowingEditor()
@@ -418,9 +413,6 @@ struct CommandBar: View {
                 editor?.selectAll(nil)
                 if !query.isEmpty {
                     suggestions.textEdited(query, cursorAtEnd: true)
-                }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                    Self.log("a second on: text \(text.count), query \(query.count), rows \(rows.count), held \(heldRows?.count ?? -1), of the omnibox \(suggestions.rows.count), showing \(suggestions.isVisible)")
                 }
                 // What was typed while the field was getting the keyboard goes in as typed, over the selection.
                 let typed = earlyKeys
