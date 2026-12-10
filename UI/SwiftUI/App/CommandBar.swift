@@ -286,6 +286,11 @@ struct CommandBar: View {
             if focused {
                 hasHadFocus = true
                 suggestions.beginEditing(text, isPrivate: window.isPrivate, window: window.nsWindow)
+                // NB: Starting again drops what was asked for before it. A bar that opens on text, as on the draft it
+                //     was closed with, has asked for that text's rows by now, and would show none until the next key.
+                if !query.isEmpty, siteChip == nil, !isInActions {
+                    suggestions.textEdited(query, cursorAtEnd: true)
+                }
                 DispatchQueue.main.async { followEditor() }
             } else if hasHadFocus {
                 stopFollowingEditor()
