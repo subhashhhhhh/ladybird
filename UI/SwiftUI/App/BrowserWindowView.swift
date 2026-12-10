@@ -701,14 +701,43 @@ private struct SidebarView: View {
                 }
                 Button { SidebarLayout.shared.toggle() } label: {
                     Image(systemName: "sidebar.left")
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
                 }
-                .buttonStyle(.borderless)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(.white.opacity(0.75))
                 .help(SidebarLayout.shared.isCompact ? "Keep the Sidebar Open (⌘S)" : "Hide the Sidebar (⌘S)")
                 .accessibilityLabel("Compact Mode")
                 .accessibilityValue(SidebarLayout.shared.isCompact ? "on" : "off")
                 .accessibilityIdentifier("compact-mode-button")
+                // The page's controls share the row, as in the design (LAD-66).
+                Button { tab?.goBack() } label: { Image(systemName: "chevron.left").frame(width: 26, height: 26).contentShape(Rectangle()) }
+                    .disabled(!(tab?.canGoBack ?? false))
+                    .foregroundStyle(.white.opacity((tab?.canGoBack ?? false) ? 0.85 : 0.35))
+                    .accessibilityLabel("Back")
+                    .help("Back")
+                    .accessibilityIdentifier("tab-back")
+                Button { tab?.goForward() } label: { Image(systemName: "chevron.right").frame(width: 26, height: 26).contentShape(Rectangle()) }
+                    .disabled(!(tab?.canGoForward ?? false))
+                    .foregroundStyle(.white.opacity((tab?.canGoForward ?? false) ? 0.85 : 0.35))
+                    .accessibilityLabel("Forward")
+                    .help("Forward")
+                    .accessibilityIdentifier("tab-forward")
+                Button {
+                    if tab?.isLoading ?? false { tab?.stopLoading() } else { tab?.reload() }
+                } label: {
+                    Image(systemName: (tab?.isLoading ?? false) ? "xmark" : "arrow.clockwise")
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .foregroundStyle(.white.opacity(0.85))
+                // NB: Without a label, VoiceOver reads the symbol's name ("Close" for the stop symbol).
+                .accessibilityLabel((tab?.isLoading ?? false) ? "Stop" : "Reload")
+                .help((tab?.isLoading ?? false) ? "Stop" : "Reload")
+                .accessibilityIdentifier("tab-reload")
+                .disabled(tab == nil)
             }
+            .buttonStyle(.borderless)
+            .font(.system(size: 13, weight: .medium))
             .frame(height: 28)
             .contentShape(Rectangle())
             .contextMenu { SidebarMenu(window: window) }
@@ -723,32 +752,6 @@ private struct SidebarView: View {
                 arrowEdge: SidebarLayout.shared.isOnRight ? .leading : .trailing) {
                 ThemePicker(theme: Binding(get: { window.previewTheme ?? window.activeSpace.theme }, set: { window.previewTheme = $0 }))
             }
-
-            HStack(spacing: 4) {
-                Button { tab?.goBack() } label: { Image(systemName: "chevron.left") }
-                    .disabled(!(tab?.canGoBack ?? false))
-                    .accessibilityLabel("Back")
-                    .help("Back")
-                    .accessibilityIdentifier("tab-back")
-                Button { tab?.goForward() } label: { Image(systemName: "chevron.right") }
-                    .disabled(!(tab?.canGoForward ?? false))
-                    .accessibilityLabel("Forward")
-                    .help("Forward")
-                    .accessibilityIdentifier("tab-forward")
-                Spacer()
-                Button {
-                    if tab?.isLoading ?? false { tab?.stopLoading() } else { tab?.reload() }
-                } label: {
-                    Image(systemName: (tab?.isLoading ?? false) ? "xmark" : "arrow.clockwise")
-                }
-                // NB: Without a label, VoiceOver reads the symbol's name ("Close" for the stop symbol).
-                .accessibilityLabel((tab?.isLoading ?? false) ? "Stop" : "Reload")
-                .help((tab?.isLoading ?? false) ? "Stop" : "Reload")
-                .accessibilityIdentifier("tab-reload")
-                .disabled(tab == nil)
-            }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.white.opacity(0.85))
 
             HStack(spacing: 6) {
                 if window.isComposingNewTab {
@@ -799,14 +802,14 @@ private struct SidebarView: View {
                     BookmarkStar(window: window, tab: tab)
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background(.white.opacity(window.isComposingNewTab ? 0.2 : 0.12), in: RoundedRectangle(cornerRadius: 8))
+            .padding(.horizontal, 12)
+            .frame(height: 34)
+            .background(.white.opacity(window.isComposingNewTab ? 0.2 : 0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             // The suggestions show over what is under the field.
             .overlay(alignment: .topLeading) {
                 if suggestions.isVisible, addressIsFocused {
                     AddressSuggestionList(suggestions: suggestions)
-                        .offset(y: 36)
+                        .offset(y: 38)
                 }
             }
             .zIndex(1)
@@ -1016,27 +1019,32 @@ private struct TabListView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            HStack {
+            HStack(spacing: 7) {
                 if !window.isPrivate {
+                    SpaceIconView(icon: window.activeSpace.badgeSymbol.map { Space.symbolPrefix + $0 } ?? window.activeSpace.badge, size: 11)
+                        .foregroundStyle(.white.opacity(0.9))
+                        .accessibilityHidden(true)
                     Text(window.activeSpace.name)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white)
                         .lineLimit(1)
                         .accessibilityIdentifier("space-title")
                 }
-                Rectangle()
-                    .fill(.white.opacity(0.15))
-                    .frame(height: 1)
+                Spacer(minLength: 0)
                 if !window.listTabs.isEmpty {
+                    // NB: Clear stays a button of its own, for assistive apps and the keyboard, quiet beside the name.
                     Button("Clear") { window.closeUnpinnedTabs() }
                         .buttonStyle(.borderless)
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(.white.opacity(0.55))
                         .help("Close all unpinned tabs")
                         .accessibilityIdentifier("clear-tabs-button")
                 }
             }
-            .frame(height: 18)
+            .padding(.horizontal, 8)
+            .frame(height: 24)
+            .contentShape(Rectangle())
+            .contextMenu { SidebarMenu(window: window) }
 
             Button {
                 window.composeNewTab()
@@ -1068,6 +1076,7 @@ private struct SidebarTabList: View {
     @State private var dropIndex: Int?
 
     static let rowHeight: CGFloat = 32
+    static let indent: CGFloat = 16
 
     var body: some View {
         let items = window.sidebarItems(space: spaceID)
@@ -1079,8 +1088,15 @@ private struct SidebarTabList: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                         SidebarRow(window: window, item: item)
                             .accessibilitySortPriority(Double(items.count - index))
-                            .padding(.leading, CGFloat(item.depth) * 14)
+                            .padding(.leading, CGFloat(item.depth) * Self.indent)
                             .frame(height: Self.rowHeight)
+                            .background(alignment: .leading) {
+                                if item.depth > 0 {
+                                    FolderThread(isLast: index + 1 >= items.count || items[index + 1].depth < item.depth)
+                                        .frame(width: 8)
+                                        .padding(.leading, CGFloat(item.depth) * Self.indent - 11)
+                                }
+                            }
                             .onDrag { item.tab.map { TabDragItem.itemProvider(for: $0) } ?? NSItemProvider() }
                             .id(item.id)
                     }
@@ -1288,7 +1304,7 @@ private struct SidebarRow: View {
             Text(title)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .foregroundStyle(.white.opacity(isSelected || isFolder ? 0.9 : 0.8))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.ink) : AnyShapeStyle(.white.opacity(isFolder ? 1 : 0.88)))
                 .opacity(isRenaming ? 0 : 1)
             Spacer(minLength: 0)
             if let tab, !isFolder {
@@ -1310,13 +1326,13 @@ private struct SidebarRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(.white.opacity(tab.isMuted ? 0.55 : 0.8))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.ink.opacity(tab.isMuted ? 0.5 : 0.75)) : AnyShapeStyle(.white.opacity(tab.isMuted ? 0.55 : 0.8)))
                     .help(tab.isMuted ? "Unmute Tab" : "Mute Tab")
                     .accessibilityLabel(tab.isMuted ? "Unmute Tab" : "Mute Tab")
                     .accessibilityIdentifier("tab-audio-button")
                 }
             }
-            if isHovered && !isFolder {
+            if (isHovered || isSelected) && !isFolder {
                 Button(action: close) {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .semibold))
@@ -1324,14 +1340,14 @@ private struct SidebarRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.ink.opacity(0.55)) : AnyShapeStyle(.white.opacity(0.7)))
                 .help("Close Tab")
                 .accessibilityLabel("Close Tab")
                 .accessibilityIdentifier("tab-close-button")
             }
         }
-        .font(.system(size: 13, weight: isFolder ? .medium : .regular))
-        .foregroundStyle(.white.opacity(0.85))
+        .font(.system(size: 13, weight: isFolder ? .semibold : (isSelected ? .medium : .regular)))
+        .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.ink) : AnyShapeStyle(.white.opacity(0.85)))
         .padding(.horizontal, 8)
         .frame(height: 32)
         .overlay(alignment: .leading) {
@@ -1341,7 +1357,11 @@ private struct SidebarRow: View {
                     .padding(.trailing, 8)
             }
         }
-        .background(isSelected ? .white.opacity(0.18) : (isHovered ? .white.opacity(0.08) : .clear), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background {
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(isHovered ? 0.08 : 0)))
+                .shadow(color: .black.opacity(isSelected ? 0.12 : 0), radius: 1.5, y: 1)
+        }
         // The tabs of a split view: a bar at their left, which joins them.
         .overlay(alignment: .leading) {
             Capsule()
@@ -1424,25 +1444,39 @@ private struct SpaceSwitcher: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            ForEach(window.spaces) { space in
-                SpaceButton(window: window, space: space)
+            DownloadsButton(window: window)
+                .frame(width: 26)
+            Spacer(minLength: 0)
+            // The thread: a bead for each Space, the one shown as a white bead with its icon.
+            HStack(spacing: 6) {
+                ForEach(window.spaces) { space in
+                    SpaceButton(window: window, space: space)
+                }
+                Button {
+                    window.addSpace()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 8, weight: .bold))
+                        .frame(width: 16, height: 16)
+                        .overlay(Circle().strokeBorder(.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.white.opacity(0.8))
+                .help("New Space")
+                .accessibilityLabel("New Space")
+                .accessibilityIdentifier("new-space-button")
             }
-            Button {
-                window.addSpace()
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 11, weight: .semibold))
-                    .frame(width: 26, height: 26)
-                    .contentShape(Rectangle())
+            .padding(.horizontal, 8)
+            .background {
+                Rectangle()
+                    .fill(.white.opacity(0.4))
+                    .frame(height: 1)
+                    .accessibilityHidden(true)
             }
-            .buttonStyle(.borderless)
-            .foregroundStyle(.white.opacity(0.7))
-            .help("New Space")
-            .accessibilityLabel("New Space")
-            .accessibilityIdentifier("new-space-button")
             Spacer(minLength: 0)
             BookmarksButton(window: window)
-            DownloadsButton(window: window)
         }
         .frame(height: 30)
         .accessibilityElement(children: .contain)
@@ -1464,12 +1498,22 @@ private struct SpaceButton: View {
     }
 
     var body: some View {
-        SpaceIconView(icon: space.badgeSymbol.map { Space.symbolPrefix + $0 } ?? space.badge, size: 12)
-            .font(.system(size: 12, weight: .semibold))
-            .foregroundStyle(.white.opacity(isActive ? 1 : 0.7))
+        ZStack {
+            if isActive {
+                Circle().fill(.white)
+                SpaceIconView(icon: space.badgeSymbol.map { Space.symbolPrefix + $0 } ?? space.badge, size: 11)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Spinne.ink)
+            } else {
+                // NB: A bead in the Space's colour, ringed in white so that it shows on any sidebar.
+                Circle()
+                    .fill(space.theme.color)
+                    .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 2))
+                    .frame(width: isHovered || isTargeted ? 15 : 12, height: isHovered || isTargeted ? 15 : 12)
+            }
+        }
             .frame(width: 26, height: 26)
-            .background(Circle().fill(.white.opacity(isActive ? 0.28 : (isHovered || isTargeted ? 0.16 : 0.08))))
-            .overlay(Circle().strokeBorder(space.theme.color.opacity(0.9), lineWidth: isActive ? 0 : 2))
+            .animation(.easeOut(duration: 0.15), value: isHovered || isTargeted)
             // A Space that keeps its sites separate says so: its sign-ins aren't the other Spaces'.
             .overlay(alignment: .bottomTrailing) {
                 if space.keepsSitesApart {
@@ -1931,7 +1975,7 @@ private struct PinnedTilesView: View {
     let window: WindowModel
     @State private var isTargeted = false
 
-    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 3)
+    private let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 4)
 
     var body: some View {
         Group {
@@ -1976,7 +2020,7 @@ private struct PinnedTile: View {
                 Image(nsImage: favicon)
                     .resizable()
                     .interpolation(.high)
-                    .frame(width: 22, height: 22)
+                    .frame(width: 18, height: 18)
             } else {
                 Text(String(tab.displayTitle.prefix(1)).uppercased())
                     .font(.system(size: 15, weight: .semibold))
@@ -1984,11 +2028,17 @@ private struct PinnedTile: View {
             }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: 48)
-        .background(.white.opacity(isSelected ? 0.3 : (isHovered ? 0.16 : 0.1)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .frame(height: 40)
+        .background(.white.opacity(isSelected ? 0.26 : (isHovered ? 0.18 : 0.12)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(alignment: .bottomTrailing) {
             if tab.hasLeftPinnedSite {
                 Circle().fill(.white.opacity(0.8)).frame(width: 5, height: 5).padding(5)
+            }
+        }
+        // A pinned site that plays sound has a dot under its icon.
+        .overlay(alignment: .bottom) {
+            if tab.isPlayingAudio && !tab.isMuted {
+                Circle().fill(.white).frame(width: 4, height: 4).padding(.bottom, 4).accessibilityHidden(true)
             }
         }
         .contentShape(Rectangle())

@@ -124,6 +124,7 @@ add_executable(ladybird_swiftui
     App/Spaces.swift
     App/ThemePicker.swift
     App/SpaceCreation.swift
+    App/SpinneStyle.swift
     App/TabFolders.swift
     App/SidebarMenu.swift
     App/SplitView.swift
