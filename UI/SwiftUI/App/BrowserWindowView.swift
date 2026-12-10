@@ -24,10 +24,10 @@ struct BrowserWindowView: View {
         if window.isPageFullscreen { return EdgeInsets() }
         let onRight = SidebarLayout.shared.isOnRight
         if SidebarLayout.shared.isPageEdgeToEdge {
-            return EdgeInsets(top: onRight ? 30 : 0, leading: 0, bottom: 0, trailing: 0)
+            return EdgeInsets(top: onRight ? WindowModel.topRowHeight : 0, leading: 0, bottom: 0, trailing: 0)
         }
         let compact = window.usesCompactSidebar
-        return EdgeInsets(top: onRight ? 30 : 8, leading: onRight || compact ? 8 : 0, bottom: 8, trailing: !onRight || compact ? 8 : 0)
+        return EdgeInsets(top: onRight ? WindowModel.topRowHeight : 8, leading: onRight || compact ? 8 : 0, bottom: 8, trailing: !onRight || compact ? 8 : 0)
     }
 
     var body: some View {
@@ -608,7 +608,21 @@ private struct WindowActivityObserver: NSViewRepresentable {
             // The session store keeps where the window is, for the next launch.
             geometryObservers = [NSWindow.didMoveNotification, NSWindow.didResizeNotification].map { name in
                 NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.model?.recordGeometry() }
+                    MainActor.assumeIsolated {
+                        self?.model?.recordGeometry()
+                        self?.model?.positionWindowButtons()
+                    }
+                }
+            }
+            // AppKit lays the title bar out again on these too, putting the window's buttons back at its top.
+            geometryObservers += [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didExitFullScreenNotification,
+                NSWindow.didEndLiveResizeNotification, NSWindow.didDeminiaturizeNotification].map { name in
+                NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated {
+                        self?.model?.positionWindowButtons()
+                        // NB: And once more after AppKit's own layout of the change, which can come a turn later.
+                        DispatchQueue.main.async { self?.model?.positionWindowButtons() }
+                    }
                 }
             }
         }
@@ -635,7 +649,7 @@ private struct CompactSidebar: View {
                 .onHover { window.edgeIsHovered = $0 }
                 .accessibilityHidden(true)
             Color.clear
-                .frame(width: 90, height: 8)
+                .frame(width: 100, height: 8)
                 .contentShape(Rectangle())
                 .onHover { window.edgeIsHovered = $0 }
                 .accessibilityHidden(true)
@@ -685,7 +699,7 @@ private struct SidebarView: View {
             // sidebar; the page's controls at the right, evenly apart, as in Zen and Ardia.
             HStack(spacing: 4) {
                 if window.windowButtonsOverSidebar {
-                    Color.clear.frame(width: 64, height: 1).accessibilityHidden(true)
+                    Color.clear.frame(width: 66, height: 1).accessibilityHidden(true)
                 }
                 Button { SidebarLayout.shared.toggle() } label: {
                     Image(systemName: "sidebar.left")
@@ -737,7 +751,8 @@ private struct SidebarView: View {
             }
             .buttonStyle(.borderless)
             .font(.system(size: 13, weight: .medium))
-            .frame(height: 28)
+            // NB: Room above and below, in full screen too: the window's buttons are on its middle (positionWindowButtons).
+            .frame(height: WindowModel.topRowHeight)
             .contentShape(Rectangle())
             .contextMenu { SidebarMenu(window: window) }
             // NB: The context menu's Edit Theme, for VoiceOver and other assistive apps, which don't see SwiftUI's context

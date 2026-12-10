@@ -343,6 +343,30 @@ final class WindowModel {
         for kind in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
             nsWindow.standardWindowButton(kind)?.isHidden = hidden
         }
+        positionWindowButtons()
+    }
+
+    // The height of the sidebar's top row, whose middle the window's buttons are on, as in Zen and Arc, rather than
+    // tight against the window's top edge where AppKit puts them.
+    static let topRowHeight: CGFloat = 40
+
+    // Puts the window's buttons in the middle of the top row, a little in from the edge. AppKit lays the title bar out
+    // again as the window resizes or changes state, so this follows each of those.
+    func positionWindowButtons() {
+        guard let nsWindow, !isPopup, !nsWindow.styleMask.contains(.fullScreen),
+            let close = nsWindow.standardWindowButton(.closeButton), let titlebar = close.superview,
+            let container = titlebar.superview else { return }
+        let height = Self.topRowHeight
+        if container.frame.height != height {
+            container.frame = NSRect(x: 0, y: nsWindow.frame.height - height, width: nsWindow.frame.width, height: height)
+        }
+        for (index, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
+            guard let button = nsWindow.standardWindowButton(kind) else { continue }
+            let origin = NSPoint(x: 16 + CGFloat(index) * 20, y: ((titlebar.frame.height - button.frame.height) / 2).rounded())
+            if button.frame.origin != origin {
+                button.setFrameOrigin(origin)
+            }
+        }
     }
 
     // A new window (⌘N) opens on the new tab page, with the keyboard in the address field, as in other browsers. What is
