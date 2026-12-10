@@ -875,8 +875,10 @@ private struct SidebarView: View {
             }
 
             HStack(spacing: 6) {
-                if composesHere {
-                    Image(systemName: "plus")
+                if composesHere || tab == nil {
+                    // NB: With no tab the field is where a search starts, as Zen's: a glass, and no page's star.
+                    Image(systemName: composesHere ? "plus" : "magnifyingglass")
+                        .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(.white.opacity(0.6))
                         .frame(width: 16, height: 16)
                         .accessibilityHidden(true)
@@ -920,7 +922,9 @@ private struct SidebarView: View {
                     if let tab, tab.translationOffered {
                         TranslateButton(tab: tab)
                     }
-                    BookmarkStar(window: window, tab: tab)
+                    if tab != nil {
+                        BookmarkStar(window: window, tab: tab)
+                    }
                 }
             }
             .padding(.horizontal, 12)
