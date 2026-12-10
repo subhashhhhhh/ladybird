@@ -220,6 +220,21 @@ if ! [[ -d "$APP" ]]; then
 fi
 pass "app-is-built"
 
+# Settings, Bookmarks, History and Downloads show in a tab of the browser window (LAD-76), which takes the page's title.
+# -SpinneShow opens one at launch; the tab it opens is the one shown.
+# check_page <label> <dark|light> <window title>: the page's place in the browser window is on the palette's grounds
+# for that mode, with nothing of the other mode's left.
+check_page() {
+    local label="$1" mode="$2" title="$3" c l
+    if ! shot "$(win_id "$title")" "$label"; then
+        fail "$label-is-shown" "window titles: $(titles)"
+        return
+    fi
+    c="$(common "$label" "$PAGE_REGION")"; l="$(luma "$label" "$PAGE_REGION")"
+    expect "$label-is-on-$mode-paper" "commonest colour $c (r g b percent), wanted one of $(grounds "$mode") within $TOL" near_one_of "$c" "$TOL" $(grounds "$mode")
+    expect "$label-is-$mode-overall" "median luminance $l (dark < 75, light > 190)" is_mode "$mode" "$l"
+}
+
 # ---------------------------------------------------------------------------------------------------------------------
 section "1. The choice at launch, under each of the Mac's appearances"
 
@@ -266,20 +281,6 @@ fi # section
 section "2. Spinne's own pages follow the choice at launch"
 
 if want 2; then
-# Settings, Bookmarks, History and Downloads show in a tab of the browser window (LAD-76), which takes the page's title.
-# -SpinneShow opens one at launch; the tab it opens is the one shown.
-# check_page <label> <dark|light> <window title>: the page's place in the browser window is on the palette's grounds
-# for that mode, with nothing of the other mode's left.
-check_page() {
-    local label="$1" mode="$2" title="$3" c l
-    if ! shot "$(win_id "$title")" "$label"; then
-        fail "$label-is-shown" "window titles: $(titles)"
-        return
-    fi
-    c="$(common "$label" "$PAGE_REGION")"; l="$(luma "$label" "$PAGE_REGION")"
-    expect "$label-is-on-$mode-paper" "commonest colour $c (r g b percent), wanted one of $(grounds "$mode") within $TOL" near_one_of "$c" "$TOL" $(grounds "$mode")
-    expect "$label-is-$mode-overall" "median luminance $l (dark < 75, light > 190)" is_mode "$mode" "$l"
-}
 # show_page <label> <dark|light> <-SpinneShow name> <window title> <launch arguments...>
 show_page() {
     local label="$1" mode="$2" show="$3" title="$4"; shift 4
@@ -481,7 +482,6 @@ if want 5; then
 if [[ $AX_OK -eq 0 ]]; then
     fail "accessibility-permission" "the terminal running this suite needs Accessibility permission (System Settings > Privacy & Security): the theme picker's buttons and Settings' segments were not pressed"
 else
-    # NB: Written while the terminal had no Accessibility permission, so this section has not run yet. Expect to fix it.
     ax() { "$D" "$P" "$@" 2>/dev/null; }
     has() { "$D" "$P" exists "$1" 2>/dev/null; }
     sel() { [[ -n "$("$D" "$P" selected "$1" 2>/dev/null)" ]]; }
@@ -510,18 +510,27 @@ else
     fi
     defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
     n="buttons-settings"
+    # Settings' segments share one identifier; they are told apart by their order and their titles.
+    seg_titles() { "$D" "$P" read-all settings-appearance 2>/dev/null | paste -sd '|' -; }
+    seg_chosen() { case "$("$D" "$P" selected settings-appearance 2>/dev/null)" in 1) echo auto ;; 2) echo light ;; 3) echo dark ;; *) echo "none-or-several" ;; esac; }
+    seg_press() { "$D" "$P" nth settings-appearance "$1" press >/dev/null 2>&1; }
     fresh
     if launch $(mac Light) -SpinneShow settings:appearance --profile-path "$PROFILE"; then
-        expect "settings-has-its-three-segments" "missing: $(for i in auto light dark; do has settings-appearance-$i || echo $i; done | paste -sd ' ' -)" \
-            until_ 30 bash -c "for i in auto light dark; do '$D' $P exists settings-appearance-\$i || exit 1; done"
-        expect "settings-starts-on-the-macs" "selected: $(chosen settings-appearance)" is auto chosen settings-appearance
-        ax press settings-appearance-dark >/dev/null
-        expect "settings-dark-is-selected" "selected: $(chosen settings-appearance)" until_ 2 is dark chosen settings-appearance
+        expect "settings-has-its-three-segments" "segments: '$(seg_titles)', wanted 'With my Mac|Light|Dark'" until_ 30 is "With my Mac|Light|Dark" seg_titles
+        expect "settings-starts-on-the-macs" "selected: $(seg_chosen)" is auto seg_chosen
+        seg_press 3
+        expect "settings-dark-is-selected" "selected: $(seg_chosen)" until_ 2 is dark seg_chosen
         expect "settings-dark-is-saved" "SpinneAppearance is '$(saved_choice)'" until_ 2 is dark saved_choice
         sleep 1
         check_page "settings-dark-pressed" dark Settings
-        ax press settings-appearance-auto >/dev/null
-        expect "settings-with-my-mac-is-selected" "selected: $(chosen settings-appearance)" until_ 2 is auto chosen settings-appearance
+        seg_press 2
+        expect "settings-light-is-selected" "selected: $(seg_chosen)" until_ 2 is light seg_chosen
+        expect "settings-light-is-saved" "SpinneAppearance is '$(saved_choice)'" until_ 2 is light saved_choice
+        sleep 1
+        check_page "settings-light-pressed" light Settings
+        seg_press 3; sleep 1
+        seg_press 1
+        expect "settings-with-my-mac-is-selected" "selected: $(seg_chosen)" until_ 2 is auto seg_chosen
         sleep 1
         check_page "settings-with-my-mac-pressed" light Settings
         finish "$P" || fail "buttons-settings-quits" "still running 10 s after Quit"
