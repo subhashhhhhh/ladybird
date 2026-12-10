@@ -298,6 +298,13 @@ struct CommandBar: View {
             if focused {
                 hasHadFocus = true
                 suggestions.beginEditing(text, isPrivate: window.isPrivate, window: window.nsWindow)
+                // NB: This can run after focusField has asked for the rows of the text the bar opened on, as its draft:
+                //     SwiftUI tells of the focus when it likes. Beginning drops that ask, and the bar then showed the
+                //     matching tabs alone, about one opening in two. So the rows are asked for again here; when this
+                //     runs first, focusField's ask is the second one.
+                if !query.isEmpty, siteChip == nil, !isInActions {
+                    suggestions.textEdited(query, cursorAtEnd: true)
+                }
                 DispatchQueue.main.async { followEditor() }
             } else if hasHadFocus {
                 stopFollowingEditor()
