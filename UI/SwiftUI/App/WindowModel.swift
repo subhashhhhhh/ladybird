@@ -186,12 +186,28 @@ final class WindowModel {
         }
         hasSteppedAside = true
         let visible = (NSScreen.screens.first { $0.frame.intersects(frame) } ?? nsWindow.screen ?? NSScreen.main)?.visibleFrame
-        for _ in 0..<8 {
-            guard others.contains(where: { abs($0.frame.minX - frame.minX) < 2 && abs($0.frame.maxY - frame.maxY) < 2 }) else { break }
-            let stepped = frame.offsetBy(dx: 26, dy: -26)
-            // NB: A window as large as its screen has nowhere to step to.
-            guard let visible, visible.contains(stepped) else { break }
-            frame = stepped
+        func isTaken(_ frame: NSRect) -> Bool {
+            others.contains { abs($0.frame.minX - frame.minX) < 2 && abs($0.frame.maxY - frame.maxY) < 2 }
+        }
+        // Down and to the right, or up and to the left where the screen's edge is in the way.
+        // NB: A window as large as its screen has nowhere to step to, and stays over the other.
+        if isTaken(frame), let visible {
+            for step in [CGVector(dx: 26, dy: -26), CGVector(dx: -26, dy: 26)] {
+                var stepped = frame
+                var found = false
+                for _ in 0..<12 {
+                    stepped = stepped.offsetBy(dx: step.dx, dy: step.dy)
+                    guard visible.contains(stepped) else { break }
+                    if !isTaken(stepped) {
+                        found = true
+                        break
+                    }
+                }
+                if found {
+                    frame = stepped
+                    break
+                }
+            }
         }
         if frame != nsWindow.frame {
             nsWindow.setFrame(frame, display: true)

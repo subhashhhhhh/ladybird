@@ -134,10 +134,18 @@ enum LaunchPreview {
         didShow = true
         // -SpinneWindowSize 1920x1080: the first window at that size from its screen's top left corner, without coming
         // forward, since most browser windows are as large as the screen and a check in a small one misses what they show.
-        if let size = UserDefaults.standard.string(forKey: "SpinneWindowSize")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2,
-            let nsWindow = window.nsWindow, let screen = nsWindow.screen ?? NSScreen.main {
-            let frame = NSRect(x: screen.frame.minX, y: screen.frame.maxY - size[1], width: size[0], height: size[1])
-            nsWindow.setFrame(frame, display: true)
+        if let size = UserDefaults.standard.string(forKey: "SpinneWindowSize")?.split(separator: "x").compactMap({ Double($0) }), size.count == 2 {
+            // NB: More than once, since the window may not be there yet as its view appears, and SwiftUI may still
+            //     give it the frame it kept from the last run.
+            for delay in [0, 0.2, 0.6] {
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak window] in
+                    guard let nsWindow = window?.nsWindow, let screen = nsWindow.screen ?? NSScreen.main else { return }
+                    let frame = NSRect(x: screen.frame.minX, y: screen.frame.maxY - size[1], width: size[0], height: size[1])
+                    if nsWindow.frame.size != frame.size || nsWindow.frame.origin.x != frame.origin.x {
+                        nsWindow.setFrame(frame, display: true)
+                    }
+                }
+            }
         }
         // -SpinneSwitch dark,light,auto: each choice of appearance in turn, as the picker's buttons make it, the first six
         // seconds after the first window shows and then four seconds apart.
