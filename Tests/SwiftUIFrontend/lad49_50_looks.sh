@@ -3,9 +3,9 @@
 # TESTER-OWNED acceptance suite for LAD-49 (compact mode) and LAD-50 (themes). Compact mode: View > Compact Mode (⌘S)
 # and the sidebar's button turn it on for every window and keep it across launches; the page then fills the window but
 # for a margin, the sidebar and the window's buttons are out of sight (and out of AX), and turning it off brings them
-# back; focused, ⌘L brings the sidebar out with the keyboard in the field, and it hides again after. Themes: the ten
-# presets; one to three colors; the angle only with two or more; any change makes the theme Custom; Cancel keeps the
-# old theme, Done saves it (to Sidebar.json) and it survives a relaunch. The builder must not edit this file. If a check
+# back; focused, ⌘L brings the sidebar out with the keyboard in the field, and it hides again after. Themes: the picker's
+# parts; one to three colours and the buttons that add, remove and rematch them; nine presets a page; a change leaves
+# the preset. The builder must not edit this file. If a check
 # is wrong, message the tester.
 #
 # Background except section 3 (FOCUS_OK=1). The suite restores the build's defaults at the end.
@@ -281,40 +281,84 @@ else
     wait_for 15 tab-title "Page A"
 fi
 
-section "2. Themes (accessibility)"
+section "2. The theme picker (accessibility)"
 
-space_act Personal "Edit Space"; editor_open
-expect "ten-presets" "themes: $("$D" "$P" read-all space-theme-button | paste -sd '|' -)" is "Forest|Ocean|Sunset|Rose|Slate|Sand|Lagoon|Ember|Moss|Dusk" bash -c "'$D' $P read-all space-theme-button | paste -sd '|' -"
-was="$(theme)"
-pick_theme Moss
-expect "a-gradient-preset-can-be-picked" "theme '$(theme)'" until_ 2 is "Moss" theme
-expect "a-gradient-has-colors" "colors: $(colors)" bash -c "[[ \$('$D' $P count space-theme-color) -ge 2 ]]"
-pick_theme Forest
-expect "a-plain-preset-has-one-color" "colors: $(colors)" until_ 2 is 1 colors
-expect "one-color-has-no-angle" "angle enabled: $("$D" "$P" enabled space-theme-angle)" bash -c "! [[ \$('$D' $P enabled space-theme-angle) == yes ]]"
-expect "one-color-cannot-be-removed" "remove enabled: $("$D" "$P" enabled space-theme-remove-color-button)" bash -c "! [[ \$('$D' $P enabled space-theme-remove-color-button) == yes ]]"
-"$D" "$P" press space-theme-add-color-button >/dev/null 2>&1
-expect "adding-a-color-makes-two" "colors: $(colors)" until_ 2 is 2 colors
-expect "two-colors-have-an-angle" "angle enabled: $("$D" "$P" enabled space-theme-angle)" until_ 2 on_ space-theme-angle
-expect "a-change-makes-it-custom" "selected theme '$(theme)'" bash -c "[[ \$0 != Forest ]]" "$(theme)"
-"$D" "$P" press space-theme-add-color-button >/dev/null 2>&1
-expect "three-colors-at-most" "colors: $(colors); add enabled: $("$D" "$P" enabled space-theme-add-color-button)" bash -c "[[ \$('$D' $P count space-theme-color) == 3 ]] && ! [[ \$('$D' $P enabled space-theme-add-color-button) == yes ]]"
-"$D" "$P" press space-theme-remove-color-button >/dev/null 2>&1
-expect "removing-a-color-makes-two" "colors: $(colors)" until_ 2 is 2 colors
-"$D" "$P" nth space-theme-intensity 1 act AXIncrement >/dev/null 2>&1
-"$D" "$P" press space-editor-cancel-button >/dev/null 2>&1; editor_closed
-space_act Personal "Edit Space"; editor_open
-expect "cancel-keeps-the-old-theme" "theme '$(theme)', was '$was'" is "$was" theme
-pick_theme Forest; "$D" "$P" press space-theme-add-color-button >/dev/null 2>&1; sleep 0.3
-"$D" "$P" press space-editor-done-button >/dev/null 2>&1; editor_closed
-expect "done-saves-a-custom-theme" "theme in Sidebar.json: $(sj "[x['theme'] for w in j['windows'].values() for x in w['spaces']]")" \
-    until_ 5 bash -c "[[ \$(python3 -I -c 'import json,sys; j=json.load(open(sys.argv[1])); print([x[\"theme\"] for w in j[\"windows\"].values() for x in w[\"spaces\"]][0])' \"\$(find '$PROFILE' -name Sidebar.json | head -1)\") == *'{'* ]]"
+# The picker of 2026-12 (a web to pick a colour on, up to three matching colours, nine presets a page, strength,
+# texture) replaced Edit Space's theme editor. -SpinneShow theme opens it at launch.
+quit_
+rm -rf "$PROFILE"; mkdir -p "$PROFILE"
+relaunch -SpinneShow theme "$B/a.html" || fail "app-starts-with-the-picker"
+wait_for 15 tab-title "Page A"
+on3() { echo "$("$D" "$P" enabled theme-add-color 2>/dev/null) $("$D" "$P" enabled theme-remove-color 2>/dev/null) $("$D" "$P" enabled theme-cycle-harmony 2>/dev/null)"; }
+preset() { "$D" "$P" selected theme-preset 2>/dev/null; }
+tp() { "$D" "$P" press "$1" >/dev/null 2>&1; sleep 0.4; }
+expect "the-picker-opens" "no theme-picker" until_ 10 has theme-picker
+expect "it-has-its-parts" "missing: $(for i in theme-canvas theme-strength theme-texture theme-add-color theme-remove-color theme-cycle-harmony theme-appearance-auto theme-appearance-light theme-appearance-dark; do has $i || printf '%s ' $i; done)" \
+    bash -c "for i in theme-canvas theme-strength theme-texture theme-add-color theme-remove-color theme-cycle-harmony theme-appearance-auto theme-appearance-light theme-appearance-dark; do '$D' $P exists \$i || exit 1; done"
+expect "nine-presets-a-page" "presets: $("$D" "$P" count theme-preset)" is 9 "$D" "$P" count theme-preset
+expect "one-colour-at-first" "add remove cycle: $(on3)" is "yes no no" on3
+tp theme-add-color
+expect "a-second-colour-can-be-removed-and-matched-another-way" "add remove cycle: $(on3)" until_ 2 is "yes yes yes" on3
+tp theme-add-color
+expect "three-colours-at-most" "add remove cycle: $(on3)" until_ 2 is "no yes yes" on3
+tp theme-cycle-harmony; tp theme-cycle-harmony; tp theme-cycle-harmony; tp theme-cycle-harmony
+expect "matching-another-way-keeps-three" "add remove cycle: $(on3)" is "no yes yes" on3
+tp theme-remove-color
+expect "removing-one-makes-two" "add remove cycle: $(on3)" until_ 2 is "yes yes yes" on3
+tp theme-remove-color
+expect "removing-another-makes-one" "add remove cycle: $(on3)" until_ 2 is "yes no no" on3
+"$D" "$P" nth theme-preset 8 press >/dev/null 2>&1
+expect "a-preset-can-be-picked" "selected preset: '$(preset)'" until_ 2 is 8 preset
+expect "a-preset-is-one-colour" "add remove cycle: $(on3)" is "yes no no" on3
+"$D" "$P" nth theme-canvas 1 act AXIncrement >/dev/null 2>&1
+expect "a-change-on-the-web-leaves-the-preset" "selected preset: '$(preset)'" until_ 2 is "" preset
+"$D" "$P" nth theme-preset 3 press >/dev/null 2>&1; until_ 2 is 3 preset
+tp theme-add-color
+expect "a-second-colour-leaves-the-preset" "selected preset: '$(preset)'" until_ 2 is "" preset
+# What is kept: the Space takes the picker's theme as it changes (a5837496ab), so it is in Sidebar.json while the
+# picker is still open, after a quit with the picker open, and at the next launch.
+# A theme other than the first is kept in Sidebar.json as a string of JSON. theme_py <python expression on t>: exits 0
+# if it is true of the first Space's theme (t is a dict, or None when the theme is a plain name).
+theme_py() {
+    python3 -I -c 'import json, sys
+j = json.load(open(sys.argv[1])); t = [x["theme"] for w in j["windows"].values() for x in w["spaces"]][0]
+t = json.loads(t) if isinstance(t, str) and t.startswith("{") else (t if isinstance(t, dict) else None)
+sys.exit(0 if eval(sys.argv[2]) else 1)' "$(sidebar_file)" "$1" 2>/dev/null
+}
+theme_json() {
+    python3 -I -c 'import json, sys
+j = json.load(open(sys.argv[1])); t = [x["theme"] for w in j["windows"].values() for x in w["spaces"]][0]
+t = json.loads(t) if isinstance(t, str) and t.startswith("{") else t
+print(json.dumps(t, sort_keys=True))' "$(sidebar_file)" 2>/dev/null
+}
+theme_is_custom_with() { theme_py "t and t.get('name') == 'Custom' and len(t.get('colors', [])) == $1 and bool(t.get('dot'))"; }
+expect "a-custom-theme-is-saved-while-the-picker-is-open" "theme in Sidebar.json: $(theme_json | cut -c1-300)" until_ 6 theme_is_custom_with 2
+strength() { "$D" "$P" nth theme-strength 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValueDescription" { print $2 }' | tr -d '%'; }
+s0="$(strength)"
+expect "strength-says-where-it-stands" "value '$s0', wanted a number of percent" bash -c "[[ '$s0' =~ ^[0-9]+$ ]]"
+"$D" "$P" nth theme-strength 1 act AXDecrement >/dev/null 2>&1; sleep 0.5
+s1="$(strength)"
+expect "strength-can-be-turned-down" "from $s0% to $s1%" bash -c "[[ '$s1' =~ ^[0-9]+$ && ${s1:-100} -lt ${s0:-0} ]]"
+expect "the-strength-is-saved" "theme in Sidebar.json: $(theme_json | cut -c1-300)" until_ 6 theme_py "t and 0.3 < t.get('intensity', 1) < 0.99"
+expect "the-app-lives-through-the-picker" "the app ended" kill -0 "$P"
+# Quit with the picker still open, then the next launch.
+kept="$(theme_json)"
+quit_
+after="$(theme_json)"
+expect "a-quit-with-the-picker-open-keeps-the-theme" "what differs (before, after): $(python3 -I -c 'import json, sys
+a, b = json.loads(sys.argv[1] or "null"), json.loads(sys.argv[2] or "null")
+print({k: (a.get(k), b.get(k)) for k in set(a) | set(b) if a.get(k) != b.get(k)} if isinstance(a, dict) and isinstance(b, dict) else (a, b))' "$kept" "$after" 2>&1 | cut -c1-400)" bash -c "[[ -n \$0 && \$0 == \"\$1\" ]]" "$kept" "$after"
+relaunch -SpinneShow theme "$B/a.html" || fail "app-restarts-with-the-picker"
+wait_for 15 tab-title "Page A"
+until_ 10 has theme-picker
+expect "the-theme-comes-back-with-its-two-colours" "add remove cycle: $(on3); theme in Sidebar.json: $(theme_json | cut -c1-200)" until_ 3 is "yes yes yes" on3
+expect "and-its-strength" "strength $(strength)%, was $s1%" is "$s1" strength
+# A preset is kept as its colour: a custom theme of one colour.
+"$D" "$P" nth theme-preset 8 press >/dev/null 2>&1; until_ 2 is 8 preset
+expect "a-preset-is-saved-as-one-colour" "theme in Sidebar.json: $(theme_json | cut -c1-200)" until_ 6 theme_is_custom_with 1
 quit_
 relaunch "$B/a.html" || fail "app-restarts-again"
 wait_for 15 tab-title "Page A"
-space_act Personal "Edit Space"; editor_open
-expect "a-custom-theme-survives-a-relaunch" "colors $(colors), theme '$(theme)'; Sidebar.json themes: $(sj "[x['theme'] for w in j['windows'].values() for x in w['spaces']]" | cut -c1-200)" bash -c "[[ \$('$D' $P count space-theme-color) == 2 ]]"
-"$D" "$P" press space-editor-cancel-button >/dev/null 2>&1; editor_closed
 
 section "3. Compact mode from the keyboard (focused)"
 

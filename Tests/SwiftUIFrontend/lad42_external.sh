@@ -247,6 +247,8 @@ expect "the-card-shows-the-link" "link '$(read_ external-url-link)'" bash -c "[[
 expect "open-names-the-app" "open '$("$D" "$P" nth external-url-open-button 1 attrs | awk -F '\t' '$1 ~ /Description|Title/ {sub(/\{.*/, "", $2); print $2; exit}')'" \
     bash -c "'$D' $P nth external-url-open-button 1 attrs | grep -q 'Open FaceTime'"
 expect "the-page-stays" "$(show)" bash -c "[[ \$('$D' $P read tab-title) == 'Page A' ]]"
+# Nothing is loaded for it, least of all a search for what was typed (it was sent to Google once, 2026-12-10).
+expect "the-address-is-not-searched-for" "$(show)" bash -c "[[ \$('$D' $P read tab-url) == '$B/a.html' ]]"
 "$D" "$P" press external-url-cancel-button >/dev/null 2>&1
 expect "cancel-closes-the-card" "card still up" until_ 3 no_card
 sleep 2
@@ -255,6 +257,13 @@ submit "facetime:someone@example.invalid" >/dev/null 2>&1
 until_ 5 card
 load_ "$B/b.html" "Page B"
 expect "navigating-away-removes-the-card" "card still up" until_ 3 no_card
+
+# A scheme no app has is only words: it is searched for with the profile's engine (Google on a fresh profile; a real
+# request, so this needs the network), and no card comes.
+submit "nosuchapp-lad42:thing" >/dev/null 2>&1
+expect "a-scheme-no-app-has-is-searched-for" "$(show)" until_ 10 bash -c "[[ \$('$D' $P read tab-url) == 'https://www.google.com/search?q=nosuchapp-lad42'* ]]"
+expect "and-shows-no-card" "card up: '$(read_ external-url-title)'" no_card
+load_ "$B/b.html" "Page B"
 
 section "3. A page can't send itself to another app without a click"
 
