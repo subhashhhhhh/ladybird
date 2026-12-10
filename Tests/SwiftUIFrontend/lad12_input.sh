@@ -388,7 +388,10 @@ expect "close-button-closes-that-tab" "rows: $(row_titles)" wait_rows $((n1 - 1)
 expect "close-button-keeps-the-shown-tab" "title '$(title_)'" test "$(title_)" == "Input"
 "$X" move "$P" $(at 600 400)
 sleep 0.4
-expect "close-button-goes-when-the-mouse-leaves" "still there" bash -c "! '$D' $P nth tab-row 1 exists tab-close-button && ! '$D' $P exists tab-close-button"
+# The shown tab's row keeps its close button (the app's design: hovered or selected). No other row has one once the
+# pointer is over the page.
+others=""; for i in $(seq 1 "$(rows)"); do "$D" "$P" nth tab-row "$i" exists tab-close-button 2>/dev/null && ! "$D" "$P" selected tab-row 2>/dev/null | grep -q -x "$i" && others+="$i "; done
+expect "close-button-stays-only-on-the-shown-tab-when-the-mouse-leaves" "rows $(rows); unselected rows with a close button: $others; selected: $("$D" "$P" selected tab-row 2>/dev/null | tr '\n' ' ')" test -z "$others"
 
 # ⌘-clicking a link opens it in a new tab behind, without leaving the page or the app. The scrolling checks left the
 # page scrolled: back to the top first, so the link is where the page put it.

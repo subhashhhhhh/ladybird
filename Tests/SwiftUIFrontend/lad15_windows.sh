@@ -155,9 +155,14 @@ first_rows="$(row_titles)"
 expect "command-n-opens-a-window" "windows: $(titles)" until_ 5 is 2 wins
 sleep 0.5
 new_title="$("$D" "$P" window-titles | grep -v -x "Ticker m" | head -1)"
-expect "new-window-has-one-tab" "rows in '$new_title': $(In="$new_title" row_titles)" is 1 env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P count tab-row"
-# LAD-55: a new window opens the command bar on its new tab page.
-expect "new-window-opens-the-command-bar" "focused: $(In="$new_title" ax focused command-bar-field 2>&1)" until_ 3 is yes env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P focused command-bar-field"
+# A new window opens with no tab (the user's wish, 2026-12-10), and with no command bar over it.
+expect "new-window-has-no-tab" "rows in '$new_title': $(In="$new_title" row_titles)" is 0 env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P count tab-row"
+expect "new-window-shows-no-command-bar" "command bars in '$new_title': $(AXDRIVER_WINDOW="$new_title" "$D" "$P" count command-bar 2>&1)" is 0 env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P count command-bar"
+# ⌘T in the empty window opens the command bar with the keyboard in its field.
+"$X" key "$P" t cmd
+expect "command-t-in-the-empty-window-opens-the-command-bar" "focused: $(AXDRIVER_WINDOW="$new_title" "$D" "$P" focused command-bar-field 2>&1)" until_ 3 is yes env In="$new_title" bash -c "AXDRIVER_WINDOW=\"\$In\" '$D' $P focused command-bar-field"
+"$X" key "$P" escape
+expect "escape-closes-it-and-leaves-the-window-empty" "command bars: $(AXDRIVER_WINDOW="$new_title" "$D" "$P" count command-bar 2>&1), rows: $(In="$new_title" row_titles)" until_ 3 bash -c "[[ \$(AXDRIVER_WINDOW='$new_title' '$D' $P count command-bar) == 0 && \$(AXDRIVER_WINDOW='$new_title' '$D' $P count tab-row) == 0 ]]"
 # The new tab page's own address stays out of the field: ⌘L there leaves it empty, and what's typed replaces it.
 "$X" key "$P" escape
 "$X" key "$P" l cmd
