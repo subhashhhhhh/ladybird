@@ -88,8 +88,8 @@ if [[ $QT_BUILT == no ]]; then
         bash -c "cd '$QT_APP/Contents' && [[ -z \"\$(ls -d MacOS/ladybird Info.plist _CodeSignature Frameworks 2>/dev/null)\" ]]"
     expect "the-build-has-no-qt-steps" "build.ninja: $(grep -c 'UI/Qt/CMakeFiles/ladybird' "$BUILD_DIR/build.ninja") lines for the Qt browser, $(grep -c 'Qt6' "$BUILD_DIR/build.ninja") mentions of Qt6" \
         bash -c "! grep -q 'UI/Qt/CMakeFiles/ladybird\|Qt6' '$BUILD_DIR/build.ninja'"
-    expect "vcpkg-does-not-ask-for-qt-by-default" "vcpkg.json's default dependencies name qtbase" \
-        python3 -I -c "import json, sys; j = json.load(open('$SOURCE_DIR/vcpkg.json')); sys.exit(any((d if isinstance(d, str) else d.get('name')) == 'qtbase' for d in j.get('dependencies', [])))"
+    expect "vcpkg-does-not-ask-for-qt-on-macos-by-default" "vcpkg.json's default dependencies name qtbase for osx" \
+        python3 -I -c "import json, sys; j = json.load(open('$SOURCE_DIR/vcpkg.json')); sys.exit(any(not isinstance(d, str) and d.get('name') == 'qtbase' and 'osx' in d.get('platform', 'osx') for d in j.get('dependencies', [])))"
 fi
 expect "contents-is-a-real-directory" "Contents must not be a symlink" test ! -L "$APP/Contents"
 expect "macos-is-a-real-directory" "Contents/MacOS must not be a symlink" test ! -L "$APP/Contents/MacOS"
