@@ -796,6 +796,10 @@ private struct SidebarView: View {
     @State private var addressFocusFollowsEdit = false
 
     private var tab: TabModel? { window.selectedTab }
+    @State private var fieldIsHovered = false
+    // A new tab is being typed in this field. While the command bar has it instead, the field goes on showing the page
+    // behind the bar: its lock and its site, not a plus beside them.
+    private var composesHere: Bool { window.isComposingNewTab && window.commandBarTarget == nil }
 
     private var isCreatingSpace: Bool { window.creatingSpaceID != nil && window.creatingSpaceID == window.activeSpaceID || editedSpace != nil }
     // The Space being edited, in the sidebar in place of its tabs (LAD-68), as New Space's setup is.
@@ -880,7 +884,7 @@ private struct SidebarView: View {
             }
 
             HStack(spacing: 6) {
-                if window.isComposingNewTab {
+                if composesHere {
                     Image(systemName: "plus")
                         .foregroundStyle(.white.opacity(0.6))
                         .frame(width: 16, height: 16)
@@ -918,7 +922,7 @@ private struct SidebarView: View {
                         }
                         suggestions.textEdited(text, cursorAtEnd: addressCursorIsAtEnd)
                     }
-                if !window.isComposingNewTab, !addressIsFocused {
+                if !composesHere, !addressIsFocused {
                     if let tab, tab.contentBlockingState != .unavailable {
                         ContentBlockingButton(tab: tab)
                     }
@@ -930,7 +934,9 @@ private struct SidebarView: View {
             }
             .padding(.horizontal, 12)
             .frame(height: 34)
-            .background(.white.opacity(window.isComposingNewTab ? 0.2 : 0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .background(.white.opacity(composesHere || addressIsFocused ? 0.2 : (fieldIsHovered ? 0.16 : 0.12)), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .onHover { fieldIsHovered = $0 }
+            .animation(.easeOut(duration: 0.12), value: fieldIsHovered)
             // The suggestions show over what is under the field.
             .overlay(alignment: .topLeading) {
                 if suggestions.isVisible, addressIsFocused {
