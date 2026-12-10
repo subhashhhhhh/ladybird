@@ -582,6 +582,10 @@ Vector<AutocompleteSuggestion> mux_autocomplete_suggestions(
     Vector<AutocompleteSuggestion> result;
     auto result_limit = is_short_host_query ? min(limit, 5uz) : limit;
     auto origin_limit = is_short_host_query ? 1uz : 2uz;
+    // FORK: (LAD-67) Several words narrow the pages down to those wanted, which are often all on one site (the
+    //       projects of one web app, say), so two of a site would hide the rest.
+    if (query.trim_whitespace().contains(' '))
+        origin_limit = 4uz;
     result.ensure_capacity(min(result_limit, candidates.size()));
     HashMap<String, size_t> origin_counts;
     Vector<size_t> deferred_source_indices;
