@@ -275,7 +275,6 @@ until_ 15 bash -c "! '$D' $P read-all tab-row | grep -q -x 'about:blank'"
 expect "switcher-is-there" "no space-switcher" has space-switcher
 expect "one-space-called-personal" "spaces: $(spaces)" is "Personal" spaces
 expect "personal-is-active" "active: '$(active)'" is "Personal" active
-expect "space-title-names-it" "space-title: '$(read_ space-title)'" is "Personal" read_ space-title
 expect "new-space-button-is-there" "no new-space-button" has new-space-button
 read -r _ ly _ lh <<<"$("$D" "$P" frame tab-list)"
 read -r _ sy _ _ <<<"$("$D" "$P" frame space-switcher)"
@@ -311,7 +310,6 @@ create_space "Space 2"
 expect "create-makes-the-space" "spaces: $(spaces)" until_ 5 is "Personal|Space 2" spaces
 expect "new-space-becomes-active" "active: '$(active)'" until_ 5 is "Space 2" active
 expect "new-space-has-no-tabs" "rows: $(row_titles)" until_ 5 is 0 rows
-expect "space-title-follows" "space-title: '$(read_ space-title)'" is "Space 2" read_ space-title
 expect "panel-follows" "space-state: '$(space_line)'" until_ 5 is "space 2 of 2: Space 2 · 0 tabs" space_line
 # LAD-55: composing a new tab opens the command bar (a submit to the sidebar's field still opens the new tab).
 expect "an-empty-space-composes-a-new-tab" "command bar field focused: $("$D" "$P" focused command-bar-field 2>&1)" until_ 5 is yes "$D" "$P" focused command-bar-field
@@ -397,7 +395,6 @@ expect "picking-a-theme-selects-it" "theme: '$(theme)'" until_ 3 is "Sunset" the
 "$D" "$P" press space-editor-done-button >/dev/null 2>&1
 expect "done-closes-the-editor" "editor still open" editor_closed
 expect "done-renames-the-space" "spaces: $(spaces)" until_ 5 is "Personal|Work" spaces
-expect "space-title-shows-the-new-name" "space-title: '$(read_ space-title)'" until_ 5 is "Work" read_ space-title
 expect "sidebar-file-keeps-name-icon-theme" "spaces in Sidebar.json: $(sj "[x for w in j['windows'].values() for x in w['spaces']]")" \
     until_ 5 is True sj "[(bool(x.get('icon')), x['theme'].lower() if isinstance(x['theme'], str) else str(x['theme']).lower().find('sunset') >= 0 and 'sunset') for w in j['windows'].values() for x in w['spaces'] if x['name'] == 'Work'] == [(True, 'sunset')]"
 echo "       the icon picked: '$icon_pick'"
@@ -425,7 +422,7 @@ go_space Personal
 expect "a-new-tab-is-not-in-another-space" "rows: $(row_titles)" bash -c "! '$D' $P read-all tab-row | grep -q -x 'Page B'"
 p_rows="$(row_titles)"
 go_space Work
-"$D" "$P" nth space-menu-button 1 act "Clear" >/dev/null 2>&1
+"$D" "$P" nth space-button "$("$D" "$P" selected space-button 2>/dev/null | awk '{print $1}')" act "Clear" >/dev/null 2>&1
 expect "clear-closes-the-active-space-tabs" "rows: $(row_titles)" until_ 5 is 0 rows
 expect "clear-keeps-the-tiles" "tiles: $(tile_titles)" is "Ticker one" tile_titles
 expect "clear-keeps-the-space" "spaces: $(spaces)" is "Personal|Work" spaces

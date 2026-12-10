@@ -259,7 +259,7 @@ expect "menu-lists-the-bookmarks" "Bookmarks menu: $(awk -F '\t' '$1 == "Bookmar
 expect "the-star-is-in-the-field" "no bookmark-star" has bookmark-star
 expect "the-star-offers-to-bookmark" "help '$(star_help)', value '$(star_value)'" bash -c "[[ \$0 == 'Bookmark This Page' ]]" "$(star_help)"
 # LAD-66: the foot's bookmarks button became the Space menu's Bookmarks submenu, with an AX action for VoiceOver.
-expect "the-space-menu-offers-bookmarks" "actions: $("$D" "$P" nth space-menu-button 1 actions 2>/dev/null | paste -sd ';' -)" bash -c "'$D' $P nth space-menu-button 1 actions | grep -q 'Show All Bookmarks'"
+expect "the-space-menu-offers-bookmarks" "actions: $("$D" "$P" nth space-button "$("$D" "$P" selected space-button 2>/dev/null | awk '{print $1}')" actions 2>/dev/null | paste -sd ';' -)" bash -c "'$D' $P nth space-button \$('$D' $P selected space-button | awk '{print \$1}') actions | grep -q 'Show All Bookmarks'"
 
 section "2. Adding, cancelling, editing, removing"
 
@@ -353,7 +353,11 @@ else
     "$X" click "$P" $((wx + 30)) $((wy + wh - 30)); sleep 0.5
     expect "a-click-outside-closes-the-editor" "bookmark-editor still up" until_ 3 editor_gone
     k b cmd,opt
-    expect "option-command-b-shows-all-bookmarks" "$(show)" until_ 5 url_is "about:bookmarks"
+    # LAD-71: ⌥⌘B opens Spinne's Bookmarks window, which lists the bookmarks.
+    expect "option-command-b-shows-all-bookmarks" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 5 has bookmarks-window
+    expect "the-window-lists-them" "rows: $("$D" "$P" labels bookmarks-row 2>/dev/null | paste -sd '|' -)" until_ 3 bash -c "'$D' $P labels bookmarks-row | grep -q -x 'Ladybird GitHub'"
+    expect "it-says-how-many" "subtitle '$("$D" "$P" read bookmarks-subtitle 2>/dev/null)'" bash -c "[[ \$('$D' $P read bookmarks-subtitle) =~ [0-9]+\ bookmarks? ]]"
+    k w cmd; sleep 0.5
 fi
 
 section "5. Relaunch, and quitting with the editor open"

@@ -319,9 +319,12 @@ expect "background-load-leaves-the-shown-tab" "url '$(read_ tab-url)'" test "$(r
 # ---------------------------------------------------------------------------------------------------------------------
 section "7. New tab from the sidebar (LAD-14)"
 
-y_clear="$(y_of space-menu-button)" y_new="$(y_of new-tab-button)" y_row="$(row "$(r 1)" frame | cut -d' ' -f2)"
-expect "new-tab-and-the-space-menu-sit-between-the-field-and-the-list" "field $ay… space menu $y_clear, new tab $y_new, first row $y_row" \
-    bash -c "[[ ${y_clear:-0} -gt 0 && $y_clear -lt ${y_new:-0} && $y_new -lt ${y_row:-0} ]]"
+# The Space header is gone (the user's request): the new tab row sits between the field and the list.
+y_new="$(y_of new-tab-button)" y_row="$(row "$(r 1)" frame | cut -d' ' -f2)"
+expect "new-tab-sits-between-the-field-and-the-list" "field $ay…, new tab $y_new, first row $y_row" \
+    bash -c "[[ ${y_new:-0} -gt ${ay:-0} && $y_new -lt ${y_row:-0} ]]"
+expect "no-space-header" "space-title is there" bash -c "! '$D' $P exists space-title && ! '$D' $P exists space-menu-button"
+expect "no-pin-hint-without-pins" "pinned-tiles $("$D" "$P" frame pinned-tiles 2>/dev/null)" bash -c "h=\$('$D' $P frame pinned-tiles 2>/dev/null | cut -d' ' -f4); [[ -z \$h || \$h -le 8 ]]"
 "$D" "$P" press new-tab-button >/dev/null 2>&1
 sleep 0.4
 # LAD-55: the new tab button opens the command bar, its field empty and with the keyboard.
@@ -369,8 +372,7 @@ if [[ "$(rows)" != $((4 + W)) ]]; then
     expect "closing-a-background-tab-keeps-the-shown-tab" "url '$(read_ tab-url)'" test "$(read_ tab-url)" == "$B/b.html"
 fi
 
-y_clear="$(y_of space-menu-button)"
-"$D" "$P" nth space-menu-button 1 act "Clear" >/dev/null 2>&1
+"$D" "$P" nth space-button "$("$D" "$P" selected space-button 2>/dev/null | awk '{print $1}')" act "Clear" >/dev/null 2>&1
 expect "clear-closes-every-tab" "rows: $(rows)" wait_cmd 3 0 rows
 sleep 1
 expect "cleared-tabs-stop-running" "ticks of one in 3 s after Clear: $(ticks_in one 3)" test "$(ticks_in one 3)" -eq 0

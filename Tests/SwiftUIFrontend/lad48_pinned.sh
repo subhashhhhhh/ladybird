@@ -312,7 +312,7 @@ expect "a-closed-tile-keeps-its-page-loaded" "ticks in 3 s: $(($(ticks_of one) -
 # ---------------------------------------------------------------------------------------------------------------------
 section "6. Clear keeps tiles"
 
-"$D" "$P" nth space-menu-button 1 act "Clear" >/dev/null 2>&1
+"$D" "$P" nth space-button "$("$D" "$P" selected space-button 2>/dev/null | awk '{print $1}')" act "Clear" >/dev/null 2>&1
 expect "clear-closes-the-tabs" "rows: $(row_titles)" until_ 5 is 0 rows
 expect "clear-keeps-the-tiles" "tiles: $(tile_titles)" is "Ticker one|Page C" tile_titles
 a="$(ticks_of one)"; sleep 3 # NB: The engine throttles timers in hidden pages to about one a second.

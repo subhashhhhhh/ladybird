@@ -290,13 +290,18 @@ else
 
     # Settings, History, Clear Browsing Data, Downloads.
     r0="$(rows)"
+    # LAD-72: ⌘, opens Spinne's Settings window (one only), not an about:settings tab.
+    settings_windows() { "$D" "$P" window-titles 2>/dev/null | grep -c -x 'Settings'; }
     k , cmd
-    expect "command-comma-opens-settings" "$(show)" until_ 5 url_is "about:settings"
-    r1="$(rows)"
-    k 1 cmd; sleep 0.5; k , cmd
-    expect "command-comma-again-shows-the-same-settings-tab" "rows $r1 then $(rows); $(show)" bash -c "sleep 1; [[ \$('$D' $P count tab-row) -eq $r1 && \$('$D' $P read tab-url) == about:settings ]]"
+    expect "command-comma-opens-settings" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 5 has settings-window
+    expect "and-adds-no-tab" "rows $r0 then $(rows)" is "$r0" rows
+    k , cmd; sleep 1
+    expect "command-comma-again-keeps-one-settings-window" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" is 1 settings_windows
+    k w cmd; sleep 0.5
     k y cmd
-    expect "command-y-shows-history" "$(show)" until_ 5 url_is "about:history"
+    # LAD-71: ⌘Y opens Spinne's History window.
+    expect "command-y-shows-history" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 5 has history-window
+    k w cmd; sleep 0.5
     k delete cmd,shift
     expect "shift-command-delete-opens-clear-browsing-data" "$(show)" until_ 5 url_is "about:settings#clearBrowsingData"
     k l cmd,opt
