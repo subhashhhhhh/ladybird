@@ -5,7 +5,7 @@
 # the tester.
 #
 # LAD-38: View > Zoom In, Zoom Out and Actual Size change the page's zoom (the tab state's "zoom N%" and the page's own
-# devicePixelRatio), per tab; run from the command bar, as the menu is off with no key window. LAD-41: Settings… opens about:settings, once; about:version loads; a page sees the app's
+# devicePixelRatio), per tab; run from the command bar, as the menu is off with no key window. LAD-41/76: Settings… opens Spinne's Settings in a tab, once; about:version loads; a page sees the app's
 # light or dark appearance through prefers-color-scheme. LAD-46: the app carries no Sparkle and no Ladybird appcast.
 #
 # It works through accessibility in the background, on its own profile.
@@ -194,20 +194,33 @@ expect "actual-size-is-there-and-works" "zoom $(zoom)%" until_ 3 is_ 100 zoom
 section "2. LAD-41: settings, internal pages and appearance"
 
 n0="$(rows)"
-# LAD-72: Settings… opens Spinne's Settings window, once; about:settings stays reachable by address.
-settings_windows() { "$D" "$P" window-titles 2>/dev/null | grep -c -x 'Settings'; }
+# LAD-76: Settings… shows Spinne's Settings in a tab of the browser window, once; about:settings, typed, is the same
+# page and not the engine's.
+settings_rows() { "$D" "$P" read-all tab-row 2>/dev/null | grep -c -x 'Settings'; }
+windows_() { "$D" "$P" window-titles 2>/dev/null | paste -sd '|' -; }
 m Spinne "Settings…"
-expect "settings-opens-the-settings-window" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 5 has settings-window
+expect "settings-opens-in-a-tab" "rows $n0 then $(rows); windows: $(windows_)" until_ 5 bash -c "'$D' $P exists native-page-settings && [[ \$('$D' $P count tab-row) -eq $((n0 + 1)) ]]"
+expect "in-the-browser-window-not-its-own" "windows: $(windows_)" is_ 1 "$D" "$P" windows
+expect "the-window-takes-its-title" "window title '$("$D" "$P" window-title)'" is_ Settings "$D" "$P" window-title
+expect "the-address-is-about-settings" "field '$(read_ address-field)'" is_ about:settings read_ address-field
 expect "it-has-eleven-panes" "panes: $("$D" "$P" dump 2>/dev/null | grep -o 'settings-pane-[A-Za-z]*' | sort -u | paste -sd ' ' -)" \
     bash -c "[[ \$('$D' $P dump | grep -o 'settings-pane-[A-Za-z]*' | sort -u | wc -l | tr -d ' ') -eq 11 ]]"
+expect "the-engines-page-is-not-reachable-under-it" "page-view is in the tree" bash -c "! '$D' $P exists page-view"
 m Spinne "Settings…"; sleep 1
-expect "settings-again-keeps-one-window" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" is_ 1 settings_windows
-AXDRIVER_WINDOW=Settings "$D" "$P" close-window >/dev/null 2>&1
-expect "closing-it-leaves-the-browser-window" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 3 bash -c "! '$D' $P window-titles | grep -q -x Settings"
-expect "and-settings-added-no-tab" "rows $n0 then $(rows)" is_ "$n0" rows
+expect "settings-again-keeps-one-tab" "tabs titled Settings: $(settings_rows); rows $(rows)" bash -c "[[ \$('$D' $P read-all tab-row | grep -c -x Settings) -eq 1 && \$('$D' $P count tab-row) -eq $((n0 + 1)) ]]"
+# Another tab, then Settings… again: it goes back to the Settings tab it has.
+"$D" "$P" nth tab-row 1 press >/dev/null 2>&1; sleep 0.5
+expect "another-tab-hides-settings" "native-page-settings is still there" bash -c "! '$D' $P exists native-page-settings"
+m Spinne "Settings…"
+expect "settings-goes-back-to-its-tab" "tabs titled Settings: $(settings_rows); rows $(rows)" until_ 5 bash -c "'$D' $P exists native-page-settings && [[ \$('$D' $P count tab-row) -eq $((n0 + 1)) ]]"
+# Only the shown tab has a close button.
+"$D" "$P" press tab-close-button >/dev/null 2>&1
+expect "closing-the-tab-closes-settings" "rows $(rows), wanted $n0; windows: $(windows_)" until_ 3 bash -c "! '$D' $P exists native-page-settings && [[ \$('$D' $P count tab-row) -eq $n0 ]]"
+expect "and-leaves-the-browser-window" "windows: $(windows_)" is_ 1 "$D" "$P" windows
 "$D" "$P" press new-tab-button >/dev/null 2>&1; sleep 0.4
 "$D" "$P" submit command-bar-field "about:settings" >/dev/null 2>&1
-expect "about-settings-still-loads" "$(show)" until_ 10 bash -c "[[ \"\$('$D' $P read tab-url)\" == about:settings* ]]"
+expect "about-settings-typed-shows-spinnes-settings" "field '$(read_ address-field)'; native-page-settings: $("$D" "$P" exists native-page-settings && echo there || echo missing)" \
+    until_ 10 bash -c "'$D' $P exists native-page-settings && [[ \"\$('$D' $P read address-field)\" == about:settings ]]"
 
 "$D" "$P" press new-tab-button >/dev/null 2>&1; sleep 0.4
 "$D" "$P" submit command-bar-field "about:version" >/dev/null 2>&1

@@ -353,9 +353,9 @@ else
     "$X" click "$P" $((wx + 30)) $((wy + wh - 30)); sleep 0.5
     expect "a-click-outside-closes-the-editor" "bookmark-editor still up" until_ 3 editor_gone
     k b cmd,opt
-    # LAD-71: ⌥⌘B opens Spinne's Bookmarks window, which lists the bookmarks.
-    expect "option-command-b-shows-all-bookmarks" "windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 5 has bookmarks-window
-    expect "the-window-lists-them" "rows: $("$D" "$P" labels bookmarks-row 2>/dev/null | paste -sd '|' -)" until_ 3 bash -c "'$D' $P labels bookmarks-row | grep -q -x 'Ladybird GitHub'"
+    # LAD-76: ⌥⌘B shows Spinne's Bookmarks in a tab of the browser window, which lists the bookmarks.
+    expect "option-command-b-shows-all-bookmarks" "window '$("$D" "$P" window-title)'; windows: $("$D" "$P" window-titles | paste -sd '|' -)" until_ 5 has native-page-bookmarks
+    expect "the-page-lists-them" "rows: $("$D" "$P" labels bookmarks-row 2>/dev/null | paste -sd '|' -)" until_ 3 bash -c "'$D' $P labels bookmarks-row | grep -q -x 'Ladybird GitHub'"
     expect "it-says-how-many" "subtitle '$("$D" "$P" read bookmarks-subtitle 2>/dev/null)'" bash -c "[[ \$('$D' $P read bookmarks-subtitle) =~ [0-9]+\ bookmarks? ]]"
     k w cmd; sleep 0.5
 fi
