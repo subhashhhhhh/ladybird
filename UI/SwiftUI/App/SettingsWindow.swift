@@ -269,6 +269,9 @@ private struct Segments<Value: Hashable>: View {
         }
         .padding(3)
         .background(Spinne.tint, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        // NB: A group of its own, so an id given to the whole control names the group: without this it replaced each
+        //     segment's own id, and three buttons shared "settings-appearance".
+        .accessibilityElement(children: .contain)
     }
 }
 
@@ -423,7 +426,8 @@ private struct SettingsPaneView: View {
                 }
                 SettingsRow(title: "Sidebar") {
                     Segments(options: [(false, "Left"), (true, "Right")],
-                        selection: Binding(get: { layout.isOnRight }, set: { layout.isOnRight = $0 }))
+                        selection: Binding(get: { layout.isOnRight }, set: { layout.isOnRight = $0 }),
+                        segmentID: { "settings-sidebar-side-\($0 ? "right" : "left")" })
                         .accessibilityIdentifier("settings-sidebar-side")
                 }
                 SettingsRow(title: "Compact mode", detail: "Hide the sidebar until the pointer reaches the window’s edge. ⌘S switches.") {
@@ -432,13 +436,15 @@ private struct SettingsPaneView: View {
                 }
                 SettingsRow(title: "The page", detail: "A card leaves a thin frame of your Space’s colour around every page.") {
                     Segments(options: [(false, "In a card"), (true, "Edge to edge")],
-                        selection: Binding(get: { layout.isPageEdgeToEdge }, set: { layout.isPageEdgeToEdge = $0 }))
+                        selection: Binding(get: { layout.isPageEdgeToEdge }, set: { layout.isPageEdgeToEdge = $0 }),
+                        segmentID: { "settings-page-style-\($0 ? "edge" : "card")" })
                         .accessibilityIdentifier("settings-page-style")
                 }
             }
             SettingsGroup(title: "Websites") {
                 SettingsRow(title: "Websites look", detail: "For sites that offer both a light and a dark look.") {
-                    Segments(options: [(0, "As Spinne"), (1, "Light"), (2, "Dark")], selection: $websiteScheme)
+                    Segments(options: [(0, "As Spinne"), (1, "Light"), (2, "Dark")], selection: $websiteScheme,
+                        segmentID: { "settings-website-scheme-\(["spinne", "light", "dark"][$0])" })
                         .onChange(of: websiteScheme) { _, value in LBSettings.websiteColorScheme = value }
                         .accessibilityIdentifier("settings-website-scheme")
                 }
