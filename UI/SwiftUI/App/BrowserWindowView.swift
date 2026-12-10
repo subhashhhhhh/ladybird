@@ -841,7 +841,7 @@ private struct SidebarView: View {
                 } else {
                     SiteSettingsButton(tab: tab)
                 }
-                TextField("Search or enter address", text: $address)
+                TextField("Search or enter address", text: $address, prompt: Text("Search or enter address").foregroundStyle(.white.opacity(0.55)))
                     .textFieldStyle(.plain)
                     .foregroundStyle(.white)
                     .focused($addressIsFocused)
