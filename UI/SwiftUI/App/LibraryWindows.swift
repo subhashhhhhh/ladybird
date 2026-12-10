@@ -16,13 +16,72 @@ import SwiftUI
 enum AppWindows {
     static var opener: OpenWindowAction?
 
+    // NB: Settings, Bookmarks, History and Downloads are pages of the browser window; the rest are windows.
+    @MainActor
     static func open(_ id: String) {
-        if let opener {
-            opener(id: id)
-        } else if id == "bookmarks" {
-            BrowserController.shared.activateOrOpenTab(with: URL(string: "about:bookmarks")!)
-        } else if id == "history" {
-            BrowserController.shared.activateOrOpenTab(with: URL(string: "about:history")!)
+        if let page = NativePage(rawValue: id) {
+            NativePage.open(page)
+        } else {
+            opener?(id: id)
+        }
+    }
+}
+
+// Spinne's own pages: Settings, Bookmarks, History and Downloads open in a tab of the browser window, as Zen's do,
+// not in windows of their own. The tab is at the engine's about: address of the same name, so it has a name and an
+// icon, is found again rather than opened twice, and comes back with the session; the page's place shows Spinne's
+// view instead of the engine's page.
+enum NativePage: String, CaseIterable {
+    case settings, bookmarks, history, downloads
+
+    var url: URL { URL(string: "about:\(rawValue)")! }
+
+    // NB: Not an address with a fragment, as about:settings#clearBrowsingData: that is one of the engine page's own
+    //     dialogs.
+    init?(url: URL?) {
+        guard let url, url.scheme == "about", url.fragment == nil, url.query == nil else { return nil }
+        self.init(rawValue: String(url.absoluteString.dropFirst("about:".count)))
+    }
+
+    // Shows the page in the window, or in the one used last: its tab if it has one, a new tab if not.
+    // NB: Nothing here brings a window or the app forward: the window asked from is already where the user is.
+    @MainActor
+    static func open(_ page: NativePage, in window: WindowModel? = nil) {
+        guard let window = window ?? BrowserController.shared.frontWindow else {
+            BrowserController.shared.activateOrOpenTab(with: page.url)
+            return
+        }
+        if let tab = window.tabs.first(where: { $0.nativePage == page }) {
+            window.select(tab)
+        } else {
+            _ = window.openNewTab(url: page.url)
+        }
+    }
+}
+
+// One of Spinne's own pages, in the page's place.
+struct NativePageView: View {
+    let page: NativePage
+    let window: WindowModel
+
+    var body: some View {
+        Group {
+            switch page {
+            case .settings: SettingsWindowView()
+            case .bookmarks: BookmarksWindowView()
+            case .history: HistoryWindowView()
+            case .downloads: DownloadsPageView(window: window)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Spinne.paper2)
+        // NB: The engine's page under this one would otherwise go on taking what is typed.
+        .onAppear {
+            DispatchQueue.main.async {
+                if let nsWindow = window.nsWindow, !(nsWindow.firstResponder is NSTextView) {
+                    nsWindow.makeFirstResponder(nil)
+                }
+            }
         }
     }
 }
@@ -48,8 +107,8 @@ enum LaunchPreview {
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
             for name in names.split(separator: ",").map(String.init) {
                 switch name {
-                case "bookmarks", "history", "settings":
-                    AppWindows.open(name)
+                case "bookmarks", "history", "settings", "downloads":
+                    if let page = NativePage(rawValue: name) { NativePage.open(page, in: window) }
                 case "command-bar":
                     window.composeNewTab()
                 case "theme":
@@ -61,7 +120,7 @@ enum LaunchPreview {
                 default:
                     if name.hasPrefix("settings:"), let pane = SettingsPane(rawValue: String(name.dropFirst("settings:".count))) {
                         SettingsWindowModel.shared.pane = pane
-                        AppWindows.open("settings")
+                        NativePage.open(.settings, in: window)
                     }
                 }
             }
@@ -69,12 +128,11 @@ enum LaunchPreview {
     }
 }
 
-// A page opened from either window: in the window used last, which comes forward.
+// A page opened from Bookmarks or History: in a new tab of the window they are in.
 @MainActor
 private func openInBrowser(_ url: URL, inNewTab: Bool = true) {
-    if let window = BrowserController.shared.frontWindow, !window.isPrivate {
+    if let window = BrowserController.shared.frontWindow {
         _ = window.openNewTab(url: url)
-        window.nsWindow?.makeKeyAndOrderFront(nil)
     } else {
         BrowserController.shared.activateOrOpenTab(with: url)
     }
@@ -90,8 +148,8 @@ private struct LibrarySidebar<Content: View>: View {
             Spacer()
         }
         .padding(.horizontal, 14)
-        .padding(.top, 44)
-        .frame(width: 250)
+        .padding(.top, 22)
+        .frame(width: 230)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Spinne.paper)
     }
@@ -231,12 +289,14 @@ struct BookmarksWindowView: View {
             LibrarySidebar {
                 LibraryListRow(symbol: "bookmark.fill", title: "All Bookmarks", count: all, isSelected: folderID == nil) { folderID = nil }
                     .accessibilityIdentifier("bookmarks-all")
-                Text("Folders")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Spinne.ink3)
-                    .padding(.leading, 10)
-                    .padding(.top, 14)
-                    .padding(.bottom, 4)
+                if !bookmarks.folders.isEmpty {
+                    Text("Folders")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Spinne.ink3)
+                        .padding(.leading, 10)
+                        .padding(.top, 14)
+                        .padding(.bottom, 4)
+                }
                 ScrollView {
                     VStack(spacing: 2) {
                         ForEach(bookmarks.folders, id: \.item.identifier) { folder in
@@ -263,7 +323,6 @@ struct BookmarksWindowView: View {
                     HeaderButton(symbol: "square.and.arrow.down", title: "Import…") {
                         guard let window = BrowserController.shared.frontWindow else { return }
                         window.isShowingImporter = true
-                        window.nsWindow?.makeKeyAndOrderFront(nil)
                     }
                     .accessibilityIdentifier("bookmarks-import")
                 }
@@ -297,8 +356,6 @@ struct BookmarksWindowView: View {
             .background(Spinne.paper2)
         }
         .foregroundStyle(Spinne.ink)
-        .frame(minWidth: 860, minHeight: 540)
-        .ignoresSafeArea()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bookmarks-window")
     }
@@ -386,15 +443,11 @@ struct HistoryWindowView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            LibrarySidebar {
-                LibraryListRow(symbol: "clock.arrow.circlepath", title: "All History", isSelected: true) {}
-                    .accessibilityIdentifier("history-all")
-            }
             VStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("History").font(.system(size: 28, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-                        Text(entries.isEmpty ? "Nothing yet" : "\(entries.count)\(entries.count == limit ? "+" : "") pages")
+                        Text(entries.isEmpty ? "Nothing yet" : "\(entries.count)\(entries.count == limit ? "+" : "") \(entries.count == 1 ? "page" : "pages")")
                             .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
                     }
                     Spacer()
@@ -436,8 +489,6 @@ struct HistoryWindowView: View {
             .background(Spinne.paper2)
         }
         .foregroundStyle(Spinne.ink)
-        .frame(minWidth: 860, minHeight: 540)
-        .ignoresSafeArea()
         .onAppear(perform: reload)
         .onChange(of: search) { _, _ in limit = 300; reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in reload() }

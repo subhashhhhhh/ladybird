@@ -163,8 +163,13 @@ struct BrowserWindowView: View {
                             .contentShape(Rectangle())
                             .onTapGesture { window.closeCommandBar() }
                             .accessibilityHidden(true)
-                        CommandBar(window: window, width: geometry.size.width >= 1700 ? 774 : 652)
+                        // NB: In the middle of the page's place, not of the window: on a narrow window its end lay over the
+                        //     sidebar and the selected tab's row. No wider than the room there.
+                        let sidebar: CGFloat = window.isPageFullscreen || window.usesCompactSidebar ? 0 : SidebarLayout.shared.width
+                        let room = geometry.size.width - sidebar - 32
+                        CommandBar(window: window, width: min(geometry.size.width >= 1700 ? 774 : 652, max(room, 360)))
                             .padding(.top, (geometry.size.height * 0.22).rounded())
+                            .padding(SidebarLayout.shared.isOnRight ? .trailing : .leading, sidebar)
                     }
                 }
                 // NB: Measured from the window's top, title bar and all.
@@ -340,11 +345,18 @@ private struct PageCard: View {
 
     var body: some View {
         ZStack {
+            // NB: Under one of Spinne's own pages the engine's page of the same address is loaded but not shown.
             PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius, onMouseDown: onMouseDown)
-                .opacity(tab == nil ? 0 : 1)
-                .allowsHitTesting(tab != nil)
+                .opacity(tab == nil || tab?.nativePage != nil ? 0 : 1)
+                .allowsHitTesting(tab != nil && tab?.nativePage == nil)
             if tab == nil {
                 EmptyPage()
+            }
+            if let tab, let page = tab.nativePage, !tab.showsCrashScreen {
+                NativePageView(page: page, window: window)
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("native-page-\(page.rawValue)")
             }
             // What the page asks of the user shows over it, and only while its tab is shown.
             if let tab, tab.showsCrashScreen {
@@ -1674,7 +1686,7 @@ private struct SpaceButton: View {
                 // NB: What the shown Space's menu offers is also an action of its bead, for assistive apps.
                 if isActive {
                     Button("Clear") { window.closeUnpinnedTabs() }
-                    Button("Show All Bookmarks") { AppWindows.open("bookmarks") }
+                    Button("Show All Bookmarks") { NativePage.open(.bookmarks, in: window) }
                 }
                 if window.spaces.count > 1 {
                     Button("Delete Space") { window.requestDeleteSpace(space.id) }
@@ -1690,7 +1702,7 @@ private struct SpaceButton: View {
             items.append(.init(title: "Edit Theme…") { window.startEditingTheme(atRightClick: true) })
             items.append(.separator)
             items.append(.init(title: "Clear Unpinned Tabs") { window.closeUnpinnedTabs() })
-            items.append(.init(title: "Show All Bookmarks") { AppWindows.open("bookmarks") })
+            items.append(.init(title: "Show All Bookmarks") { NativePage.open(.bookmarks, in: window) })
             items.append(.separator)
         }
         if window.spaces.count > 1 {
@@ -1780,7 +1792,7 @@ private struct SpaceEditor: View {
                 .accessibilityIdentifier("space-site-rule")
             }
             HStack(spacing: 6) {
-                TextField("Add a site, as example.com", text: $newSite)
+                TextField("Add a site", text: $newSite)
                     .textFieldStyle(.plain)
                     .font(.system(size: 13))
                     .onSubmit(addSite)

@@ -489,8 +489,14 @@ final class TabModel: Identifiable {
         tab.updateColorPicker(color, closed: closed)
     }
 
+    // Spinne's own page for the tab's address (Settings, Bookmarks, History, Downloads), shown in the page's place.
+    var nativePage: NativePage? { showsEnginePage ? nil : NativePage(url: url) }
+    // Asked for from Settings' "Every setting": the engine's page at that address, not Spinne's.
+    var showsEnginePage = false
+
     // The name the tab goes by in the sidebar and the window's title.
     var displayTitle: String {
+        if let nativePage, title.isEmpty { return nativePage.rawValue.capitalized }
         if !title.isEmpty { return title }
         if !siteForDisplay.isEmpty { return siteForDisplay }
         return "New Tab"

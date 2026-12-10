@@ -157,27 +157,27 @@ enum BrowserCommands {
     // MARK: App, History, Bookmarks and Window
 
     static let settings = BrowserCommand("settings", "Settings…", keywords: ["preferences", "options"], shortcut: KeyboardShortcut(",")) {
-        // Spinne's own Settings window (LAD-72); about:settings has every setting, from its Advanced.
-        $0.openWindow("settings")
+        // Spinne's own Settings, in a tab of the window (LAD-72); about:settings has every setting, from its Advanced.
+        NativePage.open(.settings, in: $0.window)
     }
     // The tab goes to the start page, as Safari's and upstream's Qt browser's Home (LAD-57).
     static let home = BrowserCommand("home", "Home", keywords: ["start page", "new tab page"],
         shortcut: KeyboardShortcut("h", modifiers: [.command, .shift]), isAvailable: hasTab) { $0.window?.selectedTab?.load(LBHub.newTabPageURL) }
-    static let history = BrowserCommand("history", "Show All History", shortcut: KeyboardShortcut("y")) { $0.openWindow("history") }
+    static let history = BrowserCommand("history", "Show All History", shortcut: KeyboardShortcut("y")) { NativePage.open(.history, in: $0.window) }
     static let clearBrowsingData = BrowserCommand("clear-browsing-data", "Clear Browsing Data…", keywords: ["cookies", "cache", "delete history"],
         shortcut: KeyboardShortcut(.delete, modifiers: [.command, .shift])) { _ in open("about:settings#clearBrowsingData") }
     static let bookmark = BrowserCommand("bookmark", title: { window in
         window.flatMap { w in w.selectedTab?.url.map { BookmarksModel.shared.isBookmarked($0) } } == true ? "Edit Bookmark…" : "Bookmark This Page…"
     }, keywords: ["favorite", "save"], shortcut: KeyboardShortcut("d"), isAvailable: { $0?.selectedTab?.url != nil }) { $0.window?.toggleBookmarkEditor() }
     static let showBookmarks = BrowserCommand("show-bookmarks", "Show All Bookmarks", shortcut: KeyboardShortcut("b", modifiers: [.command, .option])) {
-        $0.openWindow("bookmarks")
+        NativePage.open(.bookmarks, in: $0.window)
     }
     // NB: Not from a private window, which keeps nothing.
     static let importFromBrowser = BrowserCommand("import", "Import from Another Browser…",
         keywords: ["bookmarks", "history", "chrome", "safari", "firefox", "arc", "edge", "brave"],
         isAvailable: { $0.map { !$0.isPrivate } ?? false }) { $0.window?.isShowingImporter = true }
-    static let downloads = BrowserCommand("downloads", "Downloads", shortcut: KeyboardShortcut("l", modifiers: [.command, .option])) { _ in
-        open("about:downloads")
+    static let downloads = BrowserCommand("downloads", "Downloads", shortcut: KeyboardShortcut("l", modifiers: [.command, .option])) {
+        NativePage.open(.downloads, in: $0.window)
     }
     static let passwords = BrowserCommand("passwords", "Passwords…", keywords: ["passwords", "sign-ins", "logins", "keychain"],
         shortcut: KeyboardShortcut("p", modifiers: [.command, .option])) { $0.openWindow("passwords") }

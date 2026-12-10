@@ -136,11 +136,7 @@ struct DownloadsPanel: View {
             HStack {
                 Button("Show All Downloads") {
                     onClose()
-                    if window.isPrivate {
-                        window.openNewTab(url: URL(string: "about:downloads")!)
-                    } else {
-                        BrowserController.shared.activateOrOpenTab(with: URL(string: "about:downloads")!)
-                    }
+                    NativePage.open(.downloads, in: window)
                 }
                 .accessibilityIdentifier("downloads-show-all")
                 Spacer()
@@ -162,6 +158,75 @@ struct DownloadsPanel: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Downloads")
         .accessibilityIdentifier("downloads-panel")
+    }
+}
+
+// Every download, as a page of the browser window: what the panel's Show All Downloads opens.
+struct DownloadsPageView: View {
+    let window: WindowModel
+    private let downloads = DownloadsModel.shared
+    @State private var search = ""
+
+    var body: some View {
+        let all = downloads.items(isPrivate: window.isPrivate)
+        let query = search.trimmingCharacters(in: .whitespaces).lowercased()
+        let items = query.isEmpty ? all : all.filter { "\($0.fileName) \($0.host)".lowercased().contains(query) }
+        let active = all.filter { $0.status == .inProgress || $0.status == .paused }.count
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Downloads").font(.system(size: 28, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
+                        Text(all.isEmpty ? "Nothing yet" : (active > 0 ? "\(active) in progress" : "\(all.count) \(all.count == 1 ? "file" : "files")"))
+                            .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
+                    }
+                    Spacer()
+                    Button("Clear List") { LBHub.clearInactiveDownloads(forPrivate: window.isPrivate) }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Spinne.brandInk)
+                        .disabled(all.allSatisfy { $0.status == .inProgress || $0.status == .paused })
+                        .accessibilityIdentifier("downloads-page-clear")
+                }
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(Spinne.ink3)
+                    TextField("Search downloads", text: $search)
+                        .textFieldStyle(.plain)
+                        .accessibilityIdentifier("downloads-page-search")
+                }
+                .font(.system(size: 14))
+                .padding(.horizontal, 12)
+                .frame(height: 36)
+                .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Spinne.rule))
+                if items.isEmpty {
+                    Text(all.isEmpty ? "Files you download show here." : "No downloads match.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Spinne.ink2)
+                        .frame(maxWidth: .infinity, minHeight: 120)
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(Array(items.enumerated()), id: \.element.identifier) { index, item in
+                            DownloadRow(item: item)
+                                .overlay(alignment: .top) {
+                                    if index > 0 { Rectangle().fill(Spinne.rule).frame(height: 1) }
+                                }
+                        }
+                    }
+                    .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Spinne.rule))
+                }
+            }
+            .padding(.horizontal, 32)
+            .padding(.top, 36)
+            .padding(.bottom, 32)
+            .frame(maxWidth: 760, alignment: .leading)
+            .frame(maxWidth: .infinity, alignment: .center)
+        }
+        .foregroundStyle(Spinne.ink)
+        .background(Spinne.paper2)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("downloads-page")
     }
 }
 

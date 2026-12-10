@@ -66,23 +66,7 @@ struct LadybirdApp: App {
             TabCommands()
             DebugCommands()
         }
-        // Spinne's own Settings (LAD-72).
-        Window("Settings", id: "settings") {
-            SettingsWindowView()
-        }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1000, height: 700)
-        // Spinne's own Bookmarks and History (LAD-71).
-        Window("Bookmarks", id: "bookmarks") {
-            BookmarksWindowView()
-        }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1100, height: 720)
-        Window("History", id: "history") {
-            HistoryWindowView()
-        }
-        .windowStyle(.hiddenTitleBar)
-        .defaultSize(width: 1100, height: 720)
+        // NB: Settings, Bookmarks, History and Downloads are pages of the browser window (NativePage), not windows.
         Window("Passwords", id: "passwords") {
             PasswordsView()
         }

@@ -125,8 +125,8 @@ struct SettingsWindowView: View {
                 Spacer()
             }
             .padding(.horizontal, 14)
-            .padding(.top, 44)
-            .frame(width: 250)
+            .padding(.top, 22)
+            .frame(width: 230)
             .frame(maxHeight: .infinity, alignment: .top)
             .background(Spinne.paper)
 
@@ -151,8 +151,6 @@ struct SettingsWindowView: View {
         }
         .foregroundStyle(Spinne.ink)
         .tint(Spinne.brand)
-        .frame(minWidth: 820, minHeight: 560)
-        .ignoresSafeArea()
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings-window")
         .onChange(of: search) { _, _ in
@@ -346,9 +344,14 @@ private struct SettingsPaneView: View {
         }
     }
 
+    // The engine's own page of that address, in a new tab: for about:settings, the page itself rather than this one.
     private func openPage(_ address: String) {
-        BrowserController.shared.activateOrOpenTab(with: URL(string: address)!)
-        BrowserController.shared.frontWindow?.nsWindow?.makeKeyAndOrderFront(nil)
+        guard let url = URL(string: address) else { return }
+        if let window = BrowserController.shared.frontWindow {
+            window.openNewTab(url: url)?.showsEnginePage = true
+        } else {
+            BrowserController.shared.activateOrOpenTab(with: url)
+        }
     }
 
     // MARK: General
@@ -392,7 +395,6 @@ private struct SettingsPaneView: View {
                     SettingsButton(title: "Import…") {
                         guard let window = BrowserController.shared.frontWindow else { return }
                         window.isShowingImporter = true
-                        window.nsWindow?.makeKeyAndOrderFront(nil)
                     }
                     .accessibilityIdentifier("settings-import")
                 }
@@ -461,13 +463,12 @@ private struct SettingsPaneView: View {
                                 .background(space.theme.color, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(space.name).font(.system(size: 14))
-                                Text("\(window.tabs(inSpace: space.id).count) tabs\(space.keepsSitesApart ? " · its own sign-ins" : "")")
+                                Text("\(window.tabs(inSpace: space.id).count) \(window.tabs(inSpace: space.id).count == 1 ? "tab" : "tabs")\(space.keepsSitesApart ? " · its own sign-ins" : "")")
                                     .font(.system(size: 12)).foregroundStyle(Spinne.ink2)
                             }
                             Spacer()
                             SettingsButton(title: "Edit…") {
                                 window.editingSpaceID = space.id
-                                window.nsWindow?.makeKeyAndOrderFront(nil)
                             }
                             .accessibilityIdentifier("settings-edit-space")
                         }

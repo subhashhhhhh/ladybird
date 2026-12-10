@@ -224,7 +224,7 @@ struct BookmarkEditor: View {
 
 extension BrowserController {
     // The window the user used last.
-    var frontWindow: WindowModel? { allWindows.last }
+    var frontWindow: WindowModel? { allWindows.first { $0.nsWindow?.isKeyWindow == true } ?? allWindows.last }
 
     func openWindow(with url: URL, isPrivate: Bool) {
         guard let tab = TabModel(isPrivate: isPrivate) else { return }
