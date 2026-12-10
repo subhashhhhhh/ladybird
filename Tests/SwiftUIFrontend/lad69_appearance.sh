@@ -13,7 +13,10 @@
 #   3. The switch while running (-SpinneSwitch, the same code as the buttons): pages hear of each change once and at
 #      once, every open window follows, going back to the Mac's appearance leaves no window behind, and the choice is
 #      kept for the next launch.
-#   4. Real sites (github.com, youtube.com) are dark in Dark and light in Light. REAL_SITES=0 skips this section.
+#   4. Real sites (github.com, youtube.com, google.com and a page of its results) are dark in Dark and light in Light,
+#      and github.com follows a switch while it is open. REAL_SITES=0 skips this section.
+#   6. What servers are told: navigations carry Sec-CH-Prefers-Color-Scheme with the scheme the page will be shown in,
+#      a navigation after a switch carries the new one, and requests from within a page don't carry it.
 # Section 5 presses the real buttons (the theme picker's and Settings > Appearance), so it needs Accessibility.
 #
 # Usage: Tests/SwiftUIFrontend/lad69_appearance.sh [build-dir]
@@ -341,7 +344,8 @@ if [[ "${REAL_SITES:-1}" == 0 ]]; then
     echo "  NOT RUN: REAL_SITES=0"
 else
     # Sites that take their colours from prefers-color-scheme for a visitor who isn't signed in.
-    for site in "github|https://github.com/LadybirdBrowser/ladybird|GitHub" "youtube|https://www.youtube.com/|YouTube"; do
+    for site in "github|https://github.com/LadybirdBrowser/ladybird|GitHub" "youtube|https://www.youtube.com/|YouTube" \
+        "google|https://www.google.com/|Google" "google-results|https://www.google.com/search?q=spider+web|Google Search"; do
         IFS='|' read -r name url title <<<"$site"
         for choice in light dark; do
             fresh
@@ -354,13 +358,36 @@ else
                 pass "$name-$choice-loads"
                 sleep 4
                 site_luma() { shot "$(wins | awk -F '\t' -v t="$title" 'index($4, t) { print $1; exit }')" "site-$name-$choice" && luma "site-$name-$choice" "$PAGE_REGION"; }
-                expect "$name-is-$choice-in-$choice" "page luminance $(site_luma) (dark < 75, light > 190)" until_ 15 bash -c "$(declare -f site_luma shot wins luma is_mode lt gt); WL='$WL' IMG='$IMG' WORK='$WORK' P=$P title='$title' name='$name' choice='$choice' PAGE_REGION='$PAGE_REGION'; is_mode $choice \"\$(site_luma)\""
+                site_is() { is_mode "$1" "$(site_luma)"; }
+                expect "$name-is-$choice-in-$choice" "page luminance $(site_luma) (dark < 75, light > 190)" until_ 15 site_is "$choice"
             else
                 fail "$name-$choice-loads" "window titles after 45 s: $(titles) (no network?)"
             fi
             finish "$P" || fail "$name-$choice-quits" "still running 10 s after it was told to quit"
         done
     done
+
+    # A site that styles itself by the media query follows a switch while it is open, with no reload. The first three
+    # switches change nothing, so the page has 18 s to load before Dark comes.
+    fresh
+    if launch $(mac Light) -SpinneAppearance light -SpinneSwitch light,light,light,dark --profile-path "$PROFILE" "https://github.com/LadybirdBrowser/ladybird"; then
+        t0=$(date +%s)
+        gh_luma() { shot "$(wins | awk -F '\t' 'index($4, "GitHub") { print $1; exit }')" "site-github-live" && luma "site-github-live" "$PAGE_REGION"; }
+        gh_is() { is_mode "$1" "$(gh_luma)"; }
+        if until_ 14 bash -c "'$WL' $P | cut -f4 | grep -q GitHub"; then
+            sleep 2
+            l0="$(gh_luma)"
+            expect "github-is-light-before-the-switch" "page luminance $l0, $(($(date +%s) - t0)) s after launch" is_mode light "$l0"
+            while [[ $(($(date +%s) - t0)) -lt 21 ]]; do sleep 0.5; done
+            expect "github-follows-the-switch-to-dark" "page luminance $(gh_luma) (dark < 75), $(($(date +%s) - t0)) s after launch" until_ 8 gh_is dark
+        else
+            fail "github-loads-for-the-switch" "window titles after 14 s: $(titles) (no network?)"
+        fi
+        finish "$P" || fail "github-switch-quits" "still running 10 s after it was told to quit"
+    else
+        fail "github-switch-launches"
+    fi
+    defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -400,6 +427,97 @@ else
         fail "buttons-launch"
     fi
 fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "6. What servers are told"
+
+# A server that puts the hint it was sent in the page's title, and logs "<path> <hint> <has Sec-CH-UA>" for each request.
+# The page loads itself again every 2 s (so a navigation follows every switch), and asks for a stylesheet and a fetch.
+cat >"$WORK/hint_server.py" <<'PY'
+import http.server
+import sys
+
+
+class Handler(http.server.BaseHTTPRequestHandler):
+    loads = 0
+
+    def do_GET(self):
+        hint = self.headers.get("Sec-CH-Prefers-Color-Scheme", "none")
+        hints = "yes" if self.headers.get("Sec-CH-UA") else "no"
+        with open(sys.argv[2], "a") as log:
+            log.write(f"{self.path.split('?')[0]}\t{hint}\t{hints}\n")
+        if self.path.startswith("/page"):
+            Handler.loads += 1
+            n = Handler.loads
+            body = (
+                f"<!doctype html><title>hint {hint} load {n}</title><meta http-equiv=refresh content=2>"
+                f"<link rel=stylesheet href=/sub.css?{n}><script>fetch('/sub-fetch?{n}')</script><p>hint {hint}</p>"
+            ).encode()
+            kind = "text/html"
+        else:
+            body = b"/* nothing */"
+            kind = "text/css"
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *args):
+        pass
+
+
+server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+with open(sys.argv[1], "w") as port:
+    port.write(str(server.server_address[1]))
+server.serve_forever()
+PY
+python3 -I "$WORK/hint_server.py" "$WORK/hint-port" "$WORK/hint.log" >"$WORK/hint-server.log" 2>&1 &
+HINT_SERVER=$!
+STARTED_PIDS+=" $HINT_SERVER"
+for _ in $(seq 1 20); do [[ -s "$WORK/hint-port" ]] && break; sleep 0.25; done
+HINT_URL="http://127.0.0.1:$(cat "$WORK/hint-port" 2>/dev/null)/page"
+hint_title() { wins | awk -F '\t' 'index($4, "hint ") == 1 { print $4; exit }'; }
+hint() { hint_title | awk '{ print $2 }'; }
+# hints_of <page|other>: the hints the server was sent with the page's navigations, or with every other request.
+hints_of() {
+    if [[ "$1" == page ]]; then awk -F '\t' '$1 == "/page" { print $2 }' "$WORK/hint.log"; else awk -F '\t' '$1 != "/page" { print $2 }' "$WORK/hint.log"; fi
+}
+tally() { sort | uniq -c | awk '{ printf "%s%s x%s", (NR > 1 ? ", " : ""), $2, $1 }'; }
+# all_are <want> <page|other>: at least two such requests were made, and every one carried that hint.
+all_are() { local n bad; n="$(hints_of "$2" | wc -l | tr -d ' ')"; bad="$(hints_of "$2" | grep -c -v -x -- "$1")"; [[ $n -ge 2 && $bad -eq 0 ]]; }
+if [[ ! -s "$WORK/hint-port" ]]; then
+    fail "hint-server-starts" "$(head -3 "$WORK/hint-server.log")"
+else
+    for choice in light dark; do
+        fresh
+        against=Dark; [[ "$choice" == dark ]] && against=Light
+        : >"$WORK/hint.log"
+        if launch $(mac "$against") -SpinneAppearance "$choice" --profile-path "$PROFILE" "$HINT_URL"; then
+            expect "a-$choice-navigation-says-$choice" "title: '$(hint_title)'; windows: $(titles)" until_ 30 is "$choice" hint
+            sleep 5 # A few more loads.
+            expect "every-$choice-navigation-says-$choice" "hints sent with the page's navigations: $(hints_of page | tally)" all_are "$choice" page
+            expect "requests-from-a-$choice-page-do-not-say" "hints sent with the page's own requests: $(hints_of other | tally)" all_are none other
+            finish "$P" || fail "hint-$choice-quits" "still running 10 s after it was told to quit"
+        else
+            fail "hint-$choice-launches"
+        fi
+    done
+    # The next navigation after a switch says the new scheme, and after the switch back, the old one again.
+    fresh
+    : >"$WORK/hint.log"
+    if launch $(mac Light) -SpinneSwitch dark,auto --profile-path "$PROFILE" "$HINT_URL"; then
+        expect "navigations-start-light" "title: '$(hint_title)'" until_ 30 is light hint
+        expect "a-navigation-after-the-switch-says-dark" "title: '$(hint_title)'" until_ 12 is dark hint
+        expect "a-navigation-after-the-switch-back-says-light" "title: '$(hint_title)'" until_ 9 is light hint
+        finish "$P" || fail "hint-switch-quits" "still running 10 s after it was told to quit"
+    else
+        fail "hint-switch-launches"
+    fi
+    defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
+fi
+kill "$HINT_SERVER" 2>/dev/null
 
 # ---------------------------------------------------------------------------------------------------------------------
 section "Summary"

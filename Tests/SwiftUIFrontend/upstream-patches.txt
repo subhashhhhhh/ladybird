@@ -47,3 +47,5 @@ Base/res/ladybird/ladybird.css	f657d51f88: FORK: (LAD-71) Spinne's palette for i
 Base/res/ladybird/about-pages/bookmarks.html	f657d51f88: FORK: (LAD-71) Spinne's design for Bookmarks, an appended <style>
 Base/res/ladybird/about-pages/history.html	f657d51f88: FORK: (LAD-71) Spinne's design for History, an appended <style>
 Base/res/ladybird/about-pages/settings.html	f657d51f88: FORK: (LAD-72) Spinne's design for Settings, an appended <style>
+Libraries/LibFetch/Fetch/Fetching/Fetching.cpp	31daeb843d: FORK: (LAD-69) navigations send Sec-CH-Prefers-Color-Scheme
+Libraries/LibWebCommon/Loader/LoaderConfigSnapshot.h	31daeb843d: FORK: (LAD-69) the loader config says whether pages are shown dark
