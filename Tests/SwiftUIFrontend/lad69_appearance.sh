@@ -20,7 +20,7 @@
 #      a navigation after a switch carries the new one, and requests from within a page don't carry it.
 # Section 5 presses the real buttons (the theme picker's and Settings > Appearance), so it needs Accessibility.
 #
-# Usage: Tests/SwiftUIFrontend/lad69_appearance.sh [build-dir]
+# Usage: [SECTIONS="4 6"] Tests/SwiftUIFrontend/lad69_appearance.sh [build-dir]
 
 set -uo pipefail
 
@@ -55,6 +55,8 @@ fail() {
 }
 expect() { local name="$1" detail="$2"; shift 2; if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name" "$detail"; fi; }
 section() { printf '\n== %s\n' "$1"; }
+# SECTIONS="4 6" runs only those sections, for working on one; the verdict on a build is a run of them all.
+want() { [[ -z "${SECTIONS:-}" || " $SECTIONS " == *" $1 "* ]] && return 0; echo "  NOT RUN: SECTIONS=$SECTIONS"; return 1; }
 
 STARTED_PIDS=""
 cleanup() {
@@ -206,6 +208,9 @@ tenth_lighter() {
         (( a[i] - want <= 8 && want - a[i] <= 8 )) || return 1
     done
 }
+# ground_luma <name> [region]: the luminance of the commonest colour there. A site's page is judged by this, its ground,
+# not by the median: a light page of search results can be half pictures.
+ground_luma() { local c; c=($(common "$1" "${2:-}")); [[ ${#c[@]} -ge 3 ]] && echo $(((c[0] * 2126 + c[1] * 7152 + c[2] * 722) / 10000)); }
 # is_mode <dark|light> <luminance>: a dark surface is under 75, a light one over 190.
 is_mode() { if [[ "$1" == dark ]]; then lt "$2" 75; else gt "$2" 190; fi; }
 
@@ -218,6 +223,7 @@ pass "app-is-built"
 # ---------------------------------------------------------------------------------------------------------------------
 section "1. The choice at launch, under each of the Mac's appearances"
 
+if want 1; then
 SIDE_light=""; SIDE_dark=""
 for system in Light Dark; do
     for choice in auto light dark; do
@@ -254,9 +260,12 @@ expect "the-sidebar-is-the-same-however-dark-was-reached" "sidebar luminance in 
 expect "the-sidebar-is-the-same-however-light-was-reached" "sidebar luminance in Light:$SIDE_light" \
     bash -c "[[ $(($(max_of "$SIDE_light") - $(min_of "$SIDE_light"))) -le 3 ]]"
 
+fi # section
+
 # ---------------------------------------------------------------------------------------------------------------------
 section "2. Spinne's own pages follow the choice at launch"
 
+if want 2; then
 # Settings, Bookmarks, History and Downloads show in a tab of the browser window (LAD-76), which takes the page's title.
 # -SpinneShow opens one at launch; the tab it opens is the one shown.
 # check_page <label> <dark|light> <window title>: the page's place in the browser window is on the palette's grounds
@@ -319,9 +328,12 @@ for system in Light Dark; do
     show_page "auto-on-a-$mode-mac-settings" "$mode" settings:appearance Settings $(mac "$system") -SpinneAppearance auto
 done
 
+fi # section
+
 # ---------------------------------------------------------------------------------------------------------------------
 section "3. The switch while running"
 
+if want 3; then
 # -SpinneSwitch "dark,light,auto" applies each choice in turn, 4 s apart, starting 6 s after the first window shows,
 # through the same code as the theme picker's buttons and Settings' segments.
 # The Mac is Light for this copy, so going back to the Mac's appearance is a change the page hears.
@@ -404,9 +416,12 @@ else
 fi
 defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
 
+fi # section
+
 # ---------------------------------------------------------------------------------------------------------------------
 section "4. Real sites"
 
+if want 4; then
 if [[ "${REAL_SITES:-1}" == 0 ]]; then
     echo "  NOT RUN: REAL_SITES=0"
 else
@@ -424,9 +439,9 @@ else
             if until_ 45 bash -c "'$WL' $P | cut -f4 | grep -q '$title'"; then
                 pass "$name-$choice-loads"
                 sleep 4
-                site_luma() { shot "$(wins | awk -F '\t' -v t="$title" 'index($4, t) { print $1; exit }')" "site-$name-$choice" && luma "site-$name-$choice" "$PAGE_REGION"; }
+                site_luma() { shot "$(wins | awk -F '\t' -v t="$title" 'index($4, t) { print $1; exit }')" "site-$name-$choice" && ground_luma "site-$name-$choice" "$PAGE_REGION"; }
                 site_is() { is_mode "$1" "$(site_luma)"; }
-                expect "$name-is-$choice-in-$choice" "page luminance $(site_luma) (dark < 75, light > 190)$(why_no_shot)" until_ 15 site_is "$choice"
+                expect "$name-is-$choice-in-$choice" "the page's ground has luminance $(site_luma) (dark < 75, light > 190)$(why_no_shot)" until_ 15 site_is "$choice"
             else
                 fail "$name-$choice-loads" "window titles after 45 s: $(titles) (no network?)"
             fi
@@ -439,7 +454,7 @@ else
     fresh
     if launch $(mac Light) -SpinneAppearance light -SpinneSwitch light,light,light,dark --profile-path "$PROFILE" "https://github.com/LadybirdBrowser/ladybird"; then
         t0=$(date +%s)
-        gh_luma() { shot "$(wins | awk -F '\t' 'index($4, "GitHub") { print $1; exit }')" "site-github-live" && luma "site-github-live" "$PAGE_REGION"; }
+        gh_luma() { shot "$(wins | awk -F '\t' 'index($4, "GitHub") { print $1; exit }')" "site-github-live" && ground_luma "site-github-live" "$PAGE_REGION"; }
         gh_is() { is_mode "$1" "$(gh_luma)"; }
         if until_ 14 bash -c "'$WL' $P | cut -f4 | grep -q GitHub"; then
             sleep 2
@@ -457,9 +472,12 @@ else
     defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
 fi
 
+fi # section
+
 # ---------------------------------------------------------------------------------------------------------------------
 section "5. The buttons themselves"
 
+if want 5; then
 if [[ $AX_OK -eq 0 ]]; then
     fail "accessibility-permission" "the terminal running this suite needs Accessibility permission (System Settings > Privacy & Security): the theme picker's buttons and Settings' segments were not pressed"
 else
@@ -513,9 +531,12 @@ else
     defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
 fi
 
+fi # section
+
 # ---------------------------------------------------------------------------------------------------------------------
 section "6. What servers are told"
 
+if want 6; then
 # A server that puts the hint it was sent in the page's title, and logs "<path> <hint> <has Sec-CH-UA>" for each request.
 # The page loads itself again every 2 s (so a navigation follows every switch), and asks for a stylesheet and a fetch.
 cat >"$WORK/hint_server.py" <<'PY'
@@ -603,6 +624,8 @@ else
     defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
 fi
 kill "$HINT_SERVER" 2>/dev/null
+
+fi # section
 
 # ---------------------------------------------------------------------------------------------------------------------
 section "Summary"
