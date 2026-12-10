@@ -202,14 +202,15 @@ private struct SettingsRow<Control: View>: View {
     @ViewBuilder let control: Control
 
     var body: some View {
-        HStack(spacing: 16) {
+        // NB: One gap between the words and the control, so the words run as far as they can before they wrap.
+        HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true)
                 if let detail {
                     Text(detail).font(.system(size: 12)).foregroundStyle(Spinne.ink2).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 16)
             // NB: The control keeps its width and the words beside it wrap: in a narrow page its segments were cut
             //     ("Edge to e…").
             control

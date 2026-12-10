@@ -329,7 +329,8 @@ struct BookmarksWindowView: View {
                 }
                 LibrarySearchField(prompt: "Search", text: $search).accessibilityIdentifier("bookmarks-search")
                 HStack(spacing: 0) {
-                    Text("Name").frame(maxWidth: .infinity, alignment: .leading)
+                    // NB: Over the names, which start after their icons.
+                    Text("Name").padding(.leading, 26).frame(maxWidth: .infinity, alignment: .leading)
                     Text("Address").frame(maxWidth: .infinity, alignment: .leading)
                     Text("Folder").frame(width: 130, alignment: .leading)
                 }
@@ -375,6 +376,7 @@ struct BookmarksWindowView: View {
                 .frame(width: 16, height: 16)
                 Text(row.item.displayTitle).font(.system(size: 14)).lineLimit(1)
             }
+            .padding(.trailing, 14)
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(row.item.url.map { $0.absoluteString.replacingOccurrences(of: "https://", with: "") } ?? "")
                 .font(.system(size: 13)).foregroundStyle(Spinne.ink2).lineLimit(1).truncationMode(.middle)

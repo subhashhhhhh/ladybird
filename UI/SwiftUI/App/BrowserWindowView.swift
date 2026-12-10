@@ -936,7 +936,8 @@ private struct SidebarView: View {
                     if let tab, tab.translationOffered {
                         TranslateButton(tab: tab)
                     }
-                    if tab != nil {
+                    // NB: Not on one of Spinne's own pages, which aren't for bookmarking.
+                    if let tab, tab.nativePage == nil {
                         BookmarkStar(window: window, tab: tab)
                     }
                 }
@@ -1898,7 +1899,7 @@ private struct SpaceEditor: View {
                             let isOn = option.name == theme.name
                             Circle()
                                 .fill(option.color)
-                                .overlay(Circle().strokeBorder(.white.opacity(isOn ? 1 : 0.45), lineWidth: isOn ? 2.5 : 1))
+                                .overlay(Circle().strokeBorder(.white.opacity(isOn ? 1 : 0.7), lineWidth: isOn ? 2.5 : 1.5))
                                 .frame(width: 24, height: 24)
                                 .contentShape(Circle())
                                 .onTapGesture { theme = option }
@@ -2563,14 +2564,50 @@ private struct RowMouseView: NSViewRepresentable {
             addTrackingArea(area)
             trackingArea = area
             // NB: A row that scrolls or appears under a still pointer gets no enter event, so it asks where the pointer is.
-            if let window {
-                let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-                setInside(visibleRect.contains(point))
+            setInside(isUnderPointer)
+            // NB: And one that is then laid out elsewhere gets no exit event: eight tabs opened at once each appeared
+            //     under the pointer and all stayed lit. So it asks again once the list has settled.
+            if isInside {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.checkStillInside() }
             }
         }
 
+        // Whether the user sees the pointer over this row.
+        // NB: Not when another window covers this one there: the pointer's place in a window says nothing of what is
+        //     above it, and a background window's rows lit under a pointer that was over another app.
+        private var isPointerOverWindow: Bool {
+            guard let window, window.isVisible else { return false }
+            return NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0) == window.windowNumber
+        }
+
+        private var isUnderPointer: Bool {
+            guard let window, isPointerOverWindow else { return false }
+            return visibleRect.contains(convert(window.mouseLocationOutsideOfEventStream, from: nil))
+        }
+
+        private func checkStillInside() {
+            if isInside, !isUnderPointer {
+                setInside(false)
+            }
+        }
+
+        // NB: A row is first given more room than it ends with, and no exit event comes when it shrinks.
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            checkStillInside()
+        }
+
+        override func setFrameOrigin(_ newOrigin: NSPoint) {
+            super.setFrameOrigin(newOrigin)
+            checkStillInside()
+        }
+
         override func mouseEntered(with event: NSEvent) {
-            setInside(true)
+            setInside(isPointerOverWindow)
+            // Only one row is under the pointer: any other that still believes it is asks again.
+            for other in Self.views where other.view !== self {
+                other.view?.checkStillInside()
+            }
         }
 
         override func mouseExited(with event: NSEvent) {

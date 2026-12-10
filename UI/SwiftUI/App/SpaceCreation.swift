@@ -124,7 +124,7 @@ struct CreateSpaceForm: View {
                         Button { theme = SpaceTheme(name: SpaceTheme.custom, colors: [color]) } label: {
                             Circle()
                                 .fill(color.color)
-                                .overlay(Circle().strokeBorder(.white.opacity(isOn ? 1 : 0.45), lineWidth: isOn ? 2.5 : 1))
+                                .overlay(Circle().strokeBorder(.white.opacity(isOn ? 1 : 0.7), lineWidth: isOn ? 2.5 : 1.5))
                                 .frame(width: 24, height: 24)
                                 .contentShape(Circle())
                         }
