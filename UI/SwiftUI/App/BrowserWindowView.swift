@@ -926,7 +926,7 @@ private struct SidebarView: View {
                 VStack(spacing: 10) {
                     if let editedSpace {
                         SpaceEditor(window: window, space: editedSpace)
-                            .id(editedSpace.id)
+                            .id("\(editedSpace.id)-\(window.spaceEditorSession)")
                     } else {
                         CreateSpaceForm(window: window)
                             .id(window.creatingSpaceID)
@@ -1820,8 +1820,16 @@ private struct SpaceEditor: View {
         }
         .scrollIndicators(.never)
         .tint(.white)
-        // The window shows the theme as it's edited.
-        .onAppear { window.previewTheme = theme }
+        // The window shows the theme as it's edited. NB: The draft is the Space as saved each time the editor opens: the
+        //     name, icon, theme, sign-ins and sites change only on Done, and Cancel leaves them all as they were.
+        .onAppear {
+            name = space.name
+            icon = space.icon
+            theme = space.theme
+            keepsSitesApart = space.keepsSitesApart
+            sites = SiteRules.shared.rules(for: space).map(\.site)
+            window.previewTheme = space.theme
+        }
         .onChange(of: theme) { _, new in window.previewTheme = new }
         .onExitCommand { window.finishEditingSpace() }
         .accessibilityElement(children: .contain)

@@ -194,12 +194,16 @@ final class WindowModel {
     // NB: The editor is in the sidebar, as New Space's setup is (LAD-68), so the window shows the Space being edited.
     var editingSpaceID: String? {
         didSet {
+            if editingSpaceID != nil, editingSpaceID != oldValue { spaceEditorSession += 1 }
             if let editingSpaceID, editingSpaceID != activeSpaceID, spaces.contains(where: { $0.id == editingSpaceID }) {
                 switchToSpace(editingSpaceID, composingIfEmpty: false)
             }
             holdsSidebarOutDidChange()
         }
     }
+    // Each opening of the Space editor, which starts its draft afresh from the Space as saved: what was picked before a
+    // Cancel is never shown again.
+    private(set) var spaceEditorSession = 0
     // The folders of the Spaces' lists (LAD-51), and the one whose name is being edited.
     var folders: [TabFolder] = []
     var renamingFolderID: String?
