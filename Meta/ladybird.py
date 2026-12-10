@@ -190,8 +190,10 @@ def main():
             )
         if args.no_build:
             build_dir, _ = configure_build_env(platform, args.preset, args.jobs)
+            args.target = browser_target(platform.host_system, build_dir, args.target)
         else:
             build_dir = configure_main(platform, args.preset, args.cc, args.cxx, args.jobs)
+            args.target = browser_target(platform.host_system, build_dir, args.target)
             build_main(build_dir, args.jobs, args.target)
         run_main(platform.host_system, build_dir, args.target, args.args)
     elif args.command == "debug":
@@ -477,7 +479,22 @@ HELPER_EXECUTABLE_NAMES = {
 }
 
 
+# FORK: The browser of a build without the Qt frontend is Spinne, the SwiftUI frontend (LADYBIRD_ENABLE_QT, LAD-19).
+SWIFTUI_BROWSER_TARGET = "ladybird_swiftui"
+
+
+def browser_target(host_system: HostSystem, build_dir: Path, target: str) -> str:
+    if target != "ladybird" or host_system != HostSystem.macOS:
+        return target
+    cache_path = build_dir / "CMakeCache.txt"
+    cache = cache_path.read_text() if cache_path.exists() else ""
+    builds_qt = re.search(r"^LADYBIRD_ENABLE_QT:[A-Z]+=(ON|1|YES|TRUE|Y)$", cache, re.MULTILINE | re.IGNORECASE)
+    return target if builds_qt else SWIFTUI_BROWSER_TARGET
+
+
 def executable_path(host_system: HostSystem, build_dir: Path, target: str) -> Path:
+    if host_system == HostSystem.macOS and target == SWIFTUI_BROWSER_TARGET:
+        return build_dir.joinpath("bin", "Spinne.app", "Contents", "MacOS", "Spinne")
     name = HELPER_EXECUTABLE_NAMES.get(target, target)
     if host_system == HostSystem.macOS and (target == "ladybird" or target in HELPER_EXECUTABLE_NAMES):
         return build_dir.joinpath("bin", "Ladybird.app", "Contents", "MacOS", name)
