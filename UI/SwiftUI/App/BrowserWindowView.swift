@@ -1078,17 +1078,19 @@ private struct SidebarTabList: View {
                     // NB: SwiftUI gives assistive apps a row added after the list first appeared ahead of the others,
                     //     so each row says where it goes: first the highest.
                     ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-                        SidebarRow(window: window, item: item)
-                            .accessibilitySortPriority(Double(items.count - index))
-                            .padding(.leading, CGFloat(item.depth) * Self.indent)
-                            .frame(height: Self.rowHeight)
-                            .background(alignment: .leading) {
-                                if item.depth > 0 {
-                                    FolderThread(isLast: index + 1 >= items.count || items[index + 1].depth < item.depth)
-                                        .frame(width: 8)
-                                        .padding(.leading, CGFloat(item.depth) * Self.indent - 11)
-                                }
+                        // NB: The thread is the row's sibling, not its background, so that the row's frame, which assistive
+                        //     apps and VoiceOver's highlight use, starts where its content does.
+                        ZStack(alignment: .leading) {
+                            if item.depth > 0 {
+                                FolderThread(isLast: index + 1 >= items.count || items[index + 1].depth < item.depth)
+                                    .frame(width: 8, height: Self.rowHeight)
+                                    .padding(.leading, CGFloat(item.depth) * Self.indent - 11)
                             }
+                            SidebarRow(window: window, item: item)
+                                .accessibilitySortPriority(Double(items.count - index))
+                                .padding(.leading, CGFloat(item.depth) * Self.indent)
+                        }
+                            .frame(height: Self.rowHeight)
                             .onDrag { item.tab.map { TabDragItem.itemProvider(for: $0) } ?? NSItemProvider() }
                             .id(item.id)
                     }
