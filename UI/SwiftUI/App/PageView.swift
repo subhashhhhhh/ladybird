@@ -25,6 +25,8 @@ struct PageView: NSViewRepresentable {
     let tab: TabModel?
     let frameModel: PageFrameModel
     var cornerRadius: CGFloat = 10
+    // Whether nothing of the tab's is shown here: there is no tab, or one of Spinne's own pages is over it.
+    var isInert = false
     // A click in the page, as in a pane of a split view that isn't the current one.
     var onMouseDown: (() -> Void)?
 
@@ -40,6 +42,7 @@ struct PageView: NSViewRepresentable {
             }
         }
         view.tab = tab?.bridgeTab
+        view.inert = isInert
         view.onMouseDown = onMouseDown
         return view
     }
@@ -50,6 +53,7 @@ struct PageView: NSViewRepresentable {
         if view.tab !== tab?.bridgeTab {
             view.tab = tab?.bridgeTab
         }
+        view.inert = isInert
     }
 
     static func dismantleNSView(_ view: LBPageView, coordinator: ()) {

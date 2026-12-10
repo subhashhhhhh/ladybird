@@ -346,7 +346,8 @@ private struct PageCard: View {
     var body: some View {
         ZStack {
             // NB: Under one of Spinne's own pages the engine's page of the same address is loaded but not shown.
-            PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius, onMouseDown: onMouseDown)
+            // NB: Nor does it take keys there, or with no tab: see LBPageView's inert.
+            PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius, isInert: tab == nil || tab?.nativePage != nil, onMouseDown: onMouseDown)
                 .opacity(tab == nil || tab?.nativePage != nil ? 0 : 1)
                 .allowsHitTesting(tab != nil && tab?.nativePage == nil)
                 // NB: Nor read by assistive apps, which would find two Settings.

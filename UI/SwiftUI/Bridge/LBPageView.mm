@@ -241,6 +241,7 @@ static void log_windows(NSString* message)
     id _commandKeyUpMonitor;
     BOOL _cursorHidden;
     BOOL _hasSystemFocus;
+    BOOL _inert;
 
     u64 _resizeToken;
     BOOL _pageLagsBehindResize;
@@ -618,6 +619,7 @@ static void log_windows(NSString* message)
 
     auto* view = tab.engineView;
     if (!view) {
+        [self giveUpKeyboardIfUnusable];
         [self updateHostLayer];
         [self notifyFrameChange];
         return;
@@ -679,6 +681,7 @@ static void log_windows(NSString* message)
     [self detachFromTab];
     _tab = nil;
     _hasPresentedFrame = NO;
+    [self giveUpKeyboardIfUnusable];
     [self updateHostLayer];
     [self notifyFrameChange];
 }
@@ -993,7 +996,28 @@ static void log_windows(NSString* message)
 
 - (BOOL)acceptsFirstResponder
 {
-    return _tab.engineView != nullptr;
+    return !_inert && _tab.engineView != nullptr;
+}
+
+- (BOOL)inert
+{
+    return _inert;
+}
+
+- (void)setInert:(BOOL)inert
+{
+    if (inert == _inert)
+        return;
+    _inert = inert;
+    [self giveUpKeyboardIfUnusable];
+}
+
+// NB: A view that can't take keys must not keep the keyboard: a shortcut pressed then went through keyDown: up to the
+//     window from inside the window's own pass over its views, and AppKit aborted the app (⌘, in a window with no tab).
+- (void)giveUpKeyboardIfUnusable
+{
+    if ((_inert || !_tab.engineView) && self.window.firstResponder == self)
+        [self.window makeFirstResponder:nil];
 }
 
 - (BOOL)acceptsFirstMouse:(NSEvent*)event
@@ -1058,6 +1082,10 @@ static void log_windows(NSString* message)
     // the browser's own; and those it does not use go back to the menus (see redispatchUnhandledKeyEvent:).
     if (event.window != self.window || self.window.firstResponder != self || event == _eventBeingRedispatched)
         return NO;
+    // NB: Without a page to give it to, the shortcut is the menus'. keyDown: would pass it up to the window, which
+    //     starts this same pass over the window's views again from inside it; AppKit aborts the app for that.
+    if (_inert || !_tab.engineView)
+        return NO;
     if (Ladybird::is_browser_reserved_key_equivalent(event))
         return NO;
     [self keyDown:event];
@@ -1070,7 +1098,7 @@ static void log_windows(NSString* message)
     if (event == _eventBeingRedispatched)
         return;
     auto* view = _tab.engineView;
-    if (!view) {
+    if (!view || _inert) {
         [super keyDown:event];
         return;
     }

@@ -770,6 +770,9 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 // The tab whose page this shows, or nil to show nothing.
 @property (nonatomic, nullable) LBTab* tab;
 @property (nonatomic) CGFloat cornerRadius;
+// Whether the view is out of use: nothing is shown in it, or one of Spinne's own pages is shown over it. It then takes
+// no keys and can't have the keyboard, and gives it up if it has it.
+@property (nonatomic) BOOL inert;
 
 // Whether a frame of the engine's has been shown in the view since the tab was set. Only says pixels arrived: the first
 // frame of a page can come before the page finished loading, and be blank.
