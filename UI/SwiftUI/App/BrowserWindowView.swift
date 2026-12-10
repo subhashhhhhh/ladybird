@@ -105,20 +105,6 @@ struct BrowserWindowView: View {
         .navigationTitle(windowTitle)
         .focusedSceneValue(\.browserWindow, window)
         .background(WindowActivityObserver(window: window))
-        // NB: A card in the window rather than a sheet, which is a window of its own that assistive apps don't reach
-        //     while the app is in the background.
-        .overlay {
-            if let spaceID = window.editingSpaceID, let space = window.spaces.first(where: { $0.id == spaceID }) {
-                ZStack {
-                    Color.black.opacity(0.3)
-                        .onTapGesture { window.finishEditingSpace() }
-                    SpaceEditor(window: window, space: space)
-                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
-                        .shadow(radius: 20)
-                }
-                .id(spaceID)
-            }
-        }
         // NB: A card too, not a sheet: AppKit won't quit while a window has a sheet, and ⌘Q must still quit.
         .overlay {
             if let request = window.bookmarkEditor {
@@ -682,7 +668,12 @@ private struct SidebarView: View {
 
     private var tab: TabModel? { window.selectedTab }
 
-    private var isCreatingSpace: Bool { window.creatingSpaceID != nil && window.creatingSpaceID == window.activeSpaceID }
+    private var isCreatingSpace: Bool { window.creatingSpaceID != nil && window.creatingSpaceID == window.activeSpaceID || editedSpace != nil }
+    // The Space being edited, in the sidebar in place of its tabs (LAD-68), as New Space's setup is.
+    private var editedSpace: Space? {
+        guard let id = window.editingSpaceID, id == window.activeSpaceID else { return nil }
+        return window.spaces.first { $0.id == id }
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -925,8 +916,13 @@ private struct SidebarView: View {
                 // Only the form, below the window's buttons, with the Space thread at the foot, where the new Space is the
                 // white bead (LAD-68): the pins, the address field and the tabs belong to Spaces that exist.
                 VStack(spacing: 10) {
-                    CreateSpaceForm(window: window)
-                        .id(window.creatingSpaceID)
+                    if let editedSpace {
+                        SpaceEditor(window: window, space: editedSpace)
+                            .id(editedSpace.id)
+                    } else {
+                        CreateSpaceForm(window: window)
+                            .id(window.creatingSpaceID)
+                    }
                     SpaceSwitcher(window: window)
                 }
                 .padding(.top, 38)
@@ -1454,8 +1450,8 @@ private struct SpaceSwitcher: View {
             DownloadsButton(window: window, showsWhenEmpty: true)
                 .frame(width: 26)
             Spacer(minLength: 0)
-            // The thread: a bead for each Space, the one shown as a white bead with its icon.
-            HStack(spacing: 6) {
+            // The thread: a bead for each Space, the one shown as a white bead with its icon, evenly apart.
+            HStack(spacing: 10) {
                 ForEach(window.spaces) { space in
                     SpaceButton(window: window, space: space)
                 }
@@ -1464,7 +1460,8 @@ private struct SpaceSwitcher: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 8, weight: .bold))
-                        .frame(width: 16, height: 16)
+                        .frame(width: 18, height: 18)
+                        .background(Circle().fill(.white.opacity(0.12)))
                         .overlay(Circle().strokeBorder(.white.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
                         .frame(width: 26, height: 26)
                         .contentShape(Rectangle())
@@ -1508,27 +1505,27 @@ private struct SpaceButton: View {
     var body: some View {
         ZStack {
             if isActive {
-                Circle().fill(.white)
-                SpaceIconView(icon: space.badgeSymbol.map { Space.symbolPrefix + $0 } ?? space.badge, size: 11)
-                    .font(.system(size: 11, weight: .semibold))
+                Circle().fill(.white).frame(width: 22, height: 22)
+                SpaceIconView(icon: space.badgeSymbol.map { Space.symbolPrefix + $0 } ?? space.badge, size: 10)
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(Spinne.ink)
             } else {
                 // NB: A bead in the Space's colour, ringed in white so that it shows on any sidebar.
                 Circle()
                     .fill(space.theme.color)
                     .overlay(Circle().strokeBorder(.white.opacity(0.85), lineWidth: 2))
-                    .frame(width: isHovered || isTargeted ? 15 : 12, height: isHovered || isTargeted ? 15 : 12)
+                    .frame(width: isHovered || isTargeted ? 14 : 12, height: isHovered || isTargeted ? 14 : 12)
+            }
+            // A Space that keeps its sites separate has a second, finer ring: its sign-ins aren't the other Spaces'.
+            if space.keepsSitesApart {
+                Circle()
+                    .strokeBorder(.white.opacity(0.6), lineWidth: 1)
+                    .frame(width: isActive ? 26 : 18, height: isActive ? 26 : 18)
+                    .accessibilityHidden(true)
             }
         }
             .frame(width: 26, height: 26)
             .animation(.easeOut(duration: 0.15), value: isHovered || isTargeted)
-            // A Space that keeps its sites separate says so: its sign-ins aren't the other Spaces'.
-            .overlay(alignment: .bottomTrailing) {
-                if space.keepsSitesApart {
-                    SeparateSitesMark(size: 11)
-                        .offset(x: 3, y: 3)
-                }
-            }
             .contentShape(Circle())
             .onTapGesture { window.switchToSpace(space.id) }
             .onDrop(of: [.plainText], isTargeted: $isTargeted) { providers in
@@ -1605,41 +1602,62 @@ private struct SpaceEditor: View {
     // NB: A tab's pages can't change containers, so a Space only changes while it has none.
     private var canChangeKeepsSitesApart: Bool { window.tabs(inSpace: space.id).isEmpty }
 
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.white.opacity(0.8))
+    }
+
     // The sites that always open here, from another app or typed into a new tab (LAD-27).
     private var siteRulesSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Sites that always open here").font(.subheadline.weight(.semibold))
+            label("Sites that always open here")
             ForEach(sites, id: \.self) { site in
                 HStack {
                     Text(verbatim: site)
+                        .font(.system(size: 13))
                         .lineLimit(1)
                         .truncationMode(.middle)
                     Spacer()
                     Button {
                         sites.removeAll { $0 == site }
                     } label: {
-                        Image(systemName: "minus.circle")
+                        Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)).frame(width: 18, height: 18)
                     }
                     .buttonStyle(.borderless)
+                    .foregroundStyle(.white.opacity(0.7))
                     .accessibilityLabel("Remove \(site)")
                     .accessibilityIdentifier("space-site-rule-remove-button")
                 }
+                .padding(.horizontal, 10)
+                .frame(height: 30)
+                .background(.white.opacity(0.1), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 // NB: A group, so that its Remove button is its own element, and the site is read once.
                 .accessibilityElement(children: .contain)
                 .accessibilityLabel(Text(verbatim: site))
                 .accessibilityIdentifier("space-site-rule")
             }
-            HStack {
+            HStack(spacing: 6) {
                 TextField("Add a site, as example.com", text: $newSite)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 13))
                     .onSubmit(addSite)
+                    .padding(.horizontal, 10)
+                    .frame(height: 30)
+                    .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .accessibilityIdentifier("space-site-rule-field")
-                Button("Add", action: addSite)
-                    .disabled(siteToAdd == nil)
-                    .accessibilityIdentifier("space-site-rule-add-button")
+                Button(action: addSite) {
+                    Text("Add").font(.system(size: 12, weight: .semibold)).padding(.horizontal, 10).frame(height: 30)
+                        .background(.white.opacity(siteToAdd == nil ? 0.08 : 0.2), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                .buttonStyle(.borderless)
+                .disabled(siteToAdd == nil)
+                .accessibilityLabel("Add")
+                .accessibilityIdentifier("space-site-rule-add-button")
             }
             Text("Links to these sites from other apps, and addresses typed into a new tab, open in this Space.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+                .font(.system(size: 11))
+                .foregroundStyle(.white.opacity(0.65))
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -1665,111 +1683,158 @@ private struct SpaceEditor: View {
         }
     }
 
+    // In the sidebar, in the design of New Space's setup (LAD-68): the name with its icon, the colours, the sign-ins and
+    // the sites that open here, then Done in white and Cancel.
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 6) {
-                Text("Edit Space").font(.headline)
-                if keepsSitesApart {
-                    SeparateSitesMark(size: 14)
-                        .accessibilityIdentifier("space-editor-separate-mark")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 8) {
+                    Text("Edit Space").font(.system(size: 19, weight: .bold))
+                    if keepsSitesApart {
+                        SeparateSitesMark(size: 16)
+                            .accessibilityIdentifier("space-editor-separate-mark")
+                    }
                 }
-            }
-            TextField("Name", text: $name)
-                .focused($nameIsFocused)
-                .onAppear {
-                    // NB: The page view or the address field may have the keyboard, and keep it from SwiftUI's focus
-                    //     unless AppKit lets go of it first. Then the whole name is selected, so typing replaces it.
-                    DispatchQueue.main.async {
-                        window.nsWindow?.makeFirstResponder(nil)
-                        nameIsFocused = true
-                        DispatchQueue.main.async {
-                            (window.nsWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+                VStack(alignment: .leading, spacing: 6) {
+                    label("Name")
+                    HStack(spacing: 8) {
+                        Button { showsIconPicker.toggle() } label: {
+                            SpaceIconView(icon: icon, fallback: String(name.prefix(1)).uppercased(), size: 13)
+                                .frame(width: 24, height: 24)
+                                .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Choose an Icon")
+                        .accessibilityLabel("Icon")
+                        .accessibilityIdentifier("space-icon-field")
+                        .popover(isPresented: $showsIconPicker, arrowEdge: .trailing) {
+                            IconPicker(icon: $icon) { showsIconPicker = false }
+                        }
+                        TextField("Name", text: $name)
+                            .textFieldStyle(.plain)
+                            .font(.system(size: 14, weight: .medium))
+                            .focused($nameIsFocused)
+                            .onSubmit(done)
+                            .onAppear {
+                                // NB: The page view or the address field may have the keyboard, and keep it from SwiftUI's
+                                //     focus unless AppKit lets go of it first. Then the whole name is selected, so typing
+                                //     replaces it.
+                                DispatchQueue.main.async {
+                                    window.nsWindow?.makeFirstResponder(nil)
+                                    nameIsFocused = true
+                                    DispatchQueue.main.async {
+                                        (window.nsWindow?.firstResponder as? NSTextView)?.selectAll(nil)
+                                    }
+                                }
+                            }
+                            .accessibilityIdentifier("space-name-field")
+                    }
+                    .padding(.horizontal, 8)
+                    .frame(height: 38)
+                    .background(.white.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                VStack(alignment: .leading, spacing: 6) {
+                    label("Colour")
+                    LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 7), count: 7), alignment: .leading, spacing: 7) {
+                        ForEach(SpaceTheme.presets) { option in
+                            let isOn = option.name == theme.name
+                            Circle()
+                                .fill(option.color)
+                                .overlay(Circle().strokeBorder(.white.opacity(isOn ? 1 : 0.45), lineWidth: isOn ? 2.5 : 1))
+                                .frame(width: 24, height: 24)
+                                .contentShape(Circle())
+                                .onTapGesture { theme = option }
+                                .help(option.name)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel(option.name)
+                                .accessibilityAddTraits(isOn ? [.isSelected, .isButton] : .isButton)
+                                .accessibilityAction(.default) { theme = option }
+                                .accessibilityIdentifier("space-theme-button")
+                        }
+                        Button { showsThemePicker.toggle() } label: {
+                            Image(systemName: "ellipsis")
+                                .font(.system(size: 10, weight: .bold))
+                                .frame(width: 24, height: 24)
+                                .overlay(Circle().strokeBorder(.white.opacity(0.5), style: StrokeStyle(lineWidth: 1, dash: [2, 2])))
+                                .contentShape(Circle())
+                        }
+                        .buttonStyle(.borderless)
+                        .help("More colours")
+                        .accessibilityLabel("Theme")
+                        .accessibilityIdentifier("space-theme-picker-button")
+                        .popover(isPresented: $showsThemePicker, arrowEdge: .trailing) {
+                            ThemePicker(theme: $theme)
                         }
                     }
                 }
-                .accessibilityIdentifier("space-name-field")
-            HStack(spacing: 10) {
-                Button { showsIconPicker.toggle() } label: {
-                    SpaceIconView(icon: icon, fallback: String(name.prefix(1)).uppercased(), size: 16)
-                        .frame(width: 30, height: 30)
-                        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.borderless)
-                .help("Choose an Icon")
-                .accessibilityLabel("Icon")
-                .accessibilityIdentifier("space-icon-field")
-                .popover(isPresented: $showsIconPicker, arrowEdge: .bottom) {
-                    IconPicker(icon: $icon) { showsIconPicker = false }
-                }
-                Button { showsThemePicker.toggle() } label: {
-                    HStack(spacing: 8) {
-                        ThemeBackground(theme: theme)
-                            .clipShape(Circle())
-                            .frame(width: 18, height: 18)
-                        Text("Theme…")
+                if !window.isPrivate {
+                    VStack(alignment: .leading, spacing: 6) {
+                        label("Sign-ins")
+                        Toggle("Keep this Space’s sites separate", isOn: $keepsSitesApart)
+                            .toggleStyle(.switch)
+                            .font(.system(size: 13))
+                            .disabled(!canChangeKeepsSitesApart)
+                            .accessibilityIdentifier("space-keeps-sites-apart-toggle")
+                        Text(keepsSitesApartExplanation)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    siteRulesSection
                 }
-                .accessibilityIdentifier("space-theme-picker-button")
-                .popover(isPresented: $showsThemePicker, arrowEdge: .trailing) {
-                    ThemePicker(theme: $theme)
+                VStack(spacing: 8) {
+                    Button(action: done) {
+                        Text("Done")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(Spinne.ink.opacity(canFinish ? 1 : 0.45))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 38)
+                            .background(.white.opacity(canFinish ? 1 : 0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(!canFinish)
+                    .accessibilityLabel("Done")
+                    .accessibilityIdentifier("space-editor-done-button")
+                    Button { window.finishEditingSpace() } label: {
+                        Text("Cancel")
+                            .font(.system(size: 13))
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 30)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.borderless)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityLabel("Cancel")
+                    .accessibilityIdentifier("space-editor-cancel-button")
                 }
             }
-            // The presets the editor always had, for one click.
-            LazyVGrid(columns: Array(repeating: GridItem(.fixed(24), spacing: 8), count: 10), alignment: .leading, spacing: 8) {
-                ForEach(SpaceTheme.presets) { option in
-                    ThemeBackground(theme: option)
-                        .clipShape(Circle())
-                        .frame(width: 24, height: 24)
-                        .overlay(Circle().strokeBorder(.primary, lineWidth: option.name == theme.name ? 2 : 0))
-                        .contentShape(Circle())
-                        .onTapGesture { theme = option }
-                        .help(option.name)
-                        .accessibilityElement(children: .ignore)
-                        .accessibilityLabel(option.name)
-                        .accessibilityAddTraits(option.name == theme.name ? [.isSelected, .isButton] : .isButton)
-                        .accessibilityAction(.default) { theme = option }
-                        .accessibilityIdentifier("space-theme-button")
-                }
-            }
-            if !window.isPrivate {
-                VStack(alignment: .leading, spacing: 4) {
-                    Toggle("Keep this Space’s sites separate", isOn: $keepsSitesApart)
-                        .disabled(!canChangeKeepsSitesApart)
-                        .accessibilityIdentifier("space-keeps-sites-apart-toggle")
-                    Text(keepsSitesApartExplanation)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                siteRulesSection
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") {
-                    window.finishEditingSpace()
-                }
-                .keyboardShortcut(.cancelAction)
-                .accessibilityIdentifier("space-editor-cancel-button")
-                Button("Done") {
-                    let before = SiteRules.shared.rules(for: space).map(\.site)
-                    window.updateSpace(space.id, name: name, icon: icon, theme: theme)
-                    window.setKeepsSitesApart(keepsSitesApart, forSpace: space.id)
-                    saveSiteRules(before: before)
-                    window.finishEditingSpace()
-                }
-                .keyboardShortcut(.defaultAction)
-                .disabled(!window.isSpaceNameAvailable(name, for: space.id))
-                .accessibilityIdentifier("space-editor-done-button")
-            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
         }
-        .padding(20)
-        .frame(width: 340)
+        .scrollIndicators(.never)
+        .tint(.white)
         // The window shows the theme as it's edited.
         .onAppear { window.previewTheme = theme }
         .onChange(of: theme) { _, new in window.previewTheme = new }
+        .onExitCommand { window.finishEditingSpace() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("space-editor")
+    }
+
+    private var canFinish: Bool { window.isSpaceNameAvailable(name, for: space.id) }
+
+    private func done() {
+        guard canFinish else { return }
+        let before = SiteRules.shared.rules(for: space).map(\.site)
+        window.updateSpace(space.id, name: name, icon: icon, theme: theme)
+        window.setKeepsSitesApart(keepsSitesApart, forSpace: space.id)
+        saveSiteRules(before: before)
+        window.finishEditingSpace()
     }
 
     private var keepsSitesApartExplanation: String {

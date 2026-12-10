@@ -181,7 +181,15 @@ final class WindowModel {
     // The tab each Space showed last, which shows again when the user comes back to it.
     private var lastShownInSpace: [String: UInt64] = [:]
     // The Space whose editor is open, and the Space the user asked to delete, until they confirm.
-    var editingSpaceID: String?
+    // NB: The editor is in the sidebar, as New Space's setup is (LAD-68), so the window shows the Space being edited.
+    var editingSpaceID: String? {
+        didSet {
+            if let editingSpaceID, editingSpaceID != activeSpaceID, spaces.contains(where: { $0.id == editingSpaceID }) {
+                switchToSpace(editingSpaceID, composingIfEmpty: false)
+            }
+            holdsSidebarOutDidChange()
+        }
+    }
     // The folders of the Spaces' lists (LAD-51), and the one whose name is being edited.
     var folders: [TabFolder] = []
     var renamingFolderID: String?
@@ -300,7 +308,7 @@ final class WindowModel {
 
     // A Space being set up in the sidebar, or a theme being picked beside it, keeps the sidebar out, even with the pointer
     // over the theme picker, which is outside it. It may go once they close.
-    var holdsSidebarOut: Bool { creatingSpaceID != nil || editingThemeSpaceID != nil }
+    var holdsSidebarOut: Bool { creatingSpaceID != nil || editingThemeSpaceID != nil || editingSpaceID != nil }
 
     private func holdsSidebarOutDidChange() {
         if holdsSidebarOut { peekSidebar() } else { sidebarMayHide() }
@@ -760,6 +768,17 @@ final class WindowModel {
         //     once the Space is made.
         switchToSpace(space.id, composingIfEmpty: false)
         creatingSpaceID = space.id
+    }
+
+    // A Space made all at once, as the welcome makes those the user added there (LAD-73); the window stays where it is.
+    func addSpace(named name: String, icon: String, theme: SpaceTheme, keepsSitesApart: Bool) {
+        guard !isPrivate, isSpaceNameAvailable(name, for: nil) else { return }
+        let space = Space(name: name, icon: icon, theme: theme)
+        spaces.append(space)
+        saveSidebar()
+        if keepsSitesApart {
+            setKeepsSitesApart(true, forSpace: space.id)
+        }
     }
 
     // The Space being set up in the sidebar, which is only kept if the user makes it, and the one shown before it.
