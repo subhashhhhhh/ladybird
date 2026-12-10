@@ -149,6 +149,20 @@ static NSString* lb_string(StringView view)
     return [[NSString alloc] initWithBytes:view.characters_without_null_termination() length:view.length() encoding:NSUTF8StringEncoding] ?: @"";
 }
 
+// The site a download came from, to show beside it; empty where there is none to name.
+// NB: A file a page makes itself comes from an address with no host (blob: or data:), and asking such an address for
+//     its host stops the app. A blob: address holds its page's address, whose host this is then.
+static NSString* host_of_download(URL::URL const& url)
+{
+    if (url.host().has_value())
+        return lb_string(url.serialized_host());
+    if (url.scheme() == "blob"sv) {
+        if (auto page_url = URL::Parser::basic_parse(url.serialize_path()); page_url.has_value() && page_url->host().has_value())
+            return lb_string(page_url->serialized_host());
+    }
+    return @"";
+}
+
 @implementation LBDownloadItem
 
 - (instancetype)initWithDownload:(Ladybird::SwiftUIDownloads::Download const&)download
@@ -159,7 +173,7 @@ static NSString* lb_string(StringView view)
     _identifier = download.id;
     _fileName = lb_string(download.destination.basename());
     _path = lb_string(download.destination.string().view());
-    _host = lb_string(download.url.serialized_host());
+    _host = host_of_download(download.url);
     switch (download.status) {
     case Status::InProgress: _status = LBDownloadStatusInProgress; break;
     case Status::Paused: _status = LBDownloadStatusPaused; break;
