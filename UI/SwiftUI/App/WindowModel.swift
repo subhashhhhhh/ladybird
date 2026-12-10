@@ -362,7 +362,7 @@ final class WindowModel {
         }
         for (index, kind) in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton].enumerated() {
             guard let button = nsWindow.standardWindowButton(kind) else { continue }
-            let origin = NSPoint(x: 16 + CGFloat(index) * 20, y: ((titlebar.frame.height - button.frame.height) / 2).rounded())
+            let origin = NSPoint(x: 14 + CGFloat(index) * 20, y: ((titlebar.frame.height - button.frame.height) / 2).rounded())
             if button.frame.origin != origin {
                 button.setFrameOrigin(origin)
             }

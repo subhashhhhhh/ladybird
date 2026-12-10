@@ -699,7 +699,7 @@ private struct SidebarView: View {
             // sidebar; the page's controls at the right, evenly apart, as in Zen and Ardia.
             HStack(spacing: 4) {
                 if window.windowButtonsOverSidebar {
-                    Color.clear.frame(width: 66, height: 1).accessibilityHidden(true)
+                    Color.clear.frame(width: 60, height: 1).accessibilityHidden(true)
                 }
                 Button { SidebarLayout.shared.toggle() } label: {
                     Image(systemName: "sidebar.left")
@@ -723,13 +723,13 @@ private struct SidebarView: View {
                         .accessibilityIdentifier("private-window-badge")
                 }
                 // The page's controls, 30 pt from one to the next, the last at the address field's right edge.
-                Button { tab?.goBack() } label: { Image(systemName: "chevron.left").frame(width: 26, height: 26).contentShape(Rectangle()) }
+                Button { tab?.goBack() } label: { Image(systemName: "arrow.left").frame(width: 26, height: 26).contentShape(Rectangle()) }
                     .disabled(!(tab?.canGoBack ?? false))
                     .foregroundStyle(.white.opacity((tab?.canGoBack ?? false) ? 0.85 : 0.35))
                     .accessibilityLabel("Back")
                     .help("Back")
                     .accessibilityIdentifier("tab-back")
-                Button { tab?.goForward() } label: { Image(systemName: "chevron.right").frame(width: 26, height: 26).contentShape(Rectangle()) }
+                Button { tab?.goForward() } label: { Image(systemName: "arrow.right").frame(width: 26, height: 26).contentShape(Rectangle()) }
                     .disabled(!(tab?.canGoForward ?? false))
                     .foregroundStyle(.white.opacity((tab?.canGoForward ?? false) ? 0.85 : 0.35))
                     .accessibilityLabel("Forward")
@@ -750,7 +750,8 @@ private struct SidebarView: View {
                 .disabled(tab == nil)
             }
             .buttonStyle(.borderless)
-            .font(.system(size: 13, weight: .medium))
+            // Thin, as Zen's (the user's choice).
+            .font(.system(size: 14, weight: .regular))
             // NB: Room above and below, in full screen too: the window's buttons are on its middle (positionWindowButtons).
             .frame(height: WindowModel.topRowHeight)
             .contentShape(Rectangle())
