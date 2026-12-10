@@ -1545,6 +1545,12 @@ final class WindowModel {
         pendingSessionGeometry = saved.geometry
         applyPendingSessionGeometry()
         let record = SidebarStore.shared.window(saved.sessionWindowID) ?? SidebarStore.shared.takeClosedWindow(saved.sessionWindowID)
+        // NB: The window has only the Space it opened with so far, which the stored Spaces replace. Matched to it by
+        //     name alone, a Space the user had renamed came back beside a second, empty Personal, for good.
+        if !isPrivate, tabs.isEmpty, let record, !record.spaces.isEmpty {
+            spaces = record.spaces.map { Space(record: $0) }
+            activeSpaceID = spaces.contains { $0.id == record.activeSpace } ? record.activeSpace : spaces[0].id
+        }
         let spaceIDs = adoptSpaces(of: record)
         let folderIDs = adoptFolders(of: record, spaceIDs: spaceIDs)
         var shown: TabModel?
