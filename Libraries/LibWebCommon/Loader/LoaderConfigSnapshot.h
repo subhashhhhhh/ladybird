@@ -33,6 +33,9 @@ struct LoaderConfig {
     NonnullRefPtr<SharedSiteCompatibilityData const> site_compatibility;
     Vector<String> preferred_languages;
     bool enable_global_privacy_control { false };
+    // FORK: (LAD-69) Whether pages are shown dark, where the process that fetches navigations knows it. Sites such as
+    //       google.com choose their dark page by the Sec-CH-Prefers-Color-Scheme request header, not by a media query.
+    Optional<bool> pages_prefer_dark;
 
     String user_agent_for(URL::Origin const& top_level_origin, URL::Origin const& origin) const { return site_compatibility->data.user_agent_for(top_level_origin, origin, user_agent); }
     bool exposes_experimental_interface(URL::Origin const& top_level_origin, URL::Origin const& origin, StringView name) const { return site_compatibility->data.exposes_experimental_interface(top_level_origin, origin, name); }

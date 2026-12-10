@@ -19,6 +19,7 @@
 #include <LibCore/EventLoop.h>
 #include <LibCore/StandardPaths.h>
 #include <LibCore/Timer.h>
+#include <LibFetch/Loader/LoaderConfig.h> // FORK: LAD-69
 #include <LibFileSystem/FileSystem.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibGfx/SharedImageBuffer.h>
@@ -2170,10 +2171,20 @@ Web::CSS::PreferredColorScheme ViewImplementation::preferred_color_scheme_for_pa
     return m_preferred_color_scheme;
 }
 
+// FORK: (LAD-69) Navigations are fetched in this process, and say in Sec-CH-Prefers-Color-Scheme which color scheme
+//       their page will be shown in. Every view is given the same one, so the last one told stands for all.
+static void tell_navigations_whether_pages_prefer_dark(bool dark)
+{
+    if (Web::current_loader_config()->config.pages_prefer_dark == dark)
+        return;
+    Web::update_loader_config([&](auto& config) { config.pages_prefer_dark = dark; });
+}
+
 void ViewImplementation::set_preferred_color_scheme(Web::CSS::PreferredColorScheme color_scheme)
 {
     m_preferred_color_scheme = color_scheme;
     set_page_background_color(preferred_canvas_background_color());
+    tell_navigations_whether_pages_prefer_dark(preferred_canvas_background_color() == Web::CSS::SystemColor::canvas(Web::CSS::PreferredColorScheme::Dark)); // FORK: LAD-69
 
     traversable().for_each_hosting_page([&](WebContentPage& page) {
         page.async_set_preferred_color_scheme(preferred_color_scheme_for_page(page));
@@ -4059,6 +4070,7 @@ void ViewImplementation::set_page_background_color_to_system_canvas(bool dark)
     auto color_scheme = dark ? Web::CSS::PreferredColorScheme::Dark : Web::CSS::PreferredColorScheme::Light;
     m_system_canvas_background_color = Web::CSS::SystemColor::canvas(color_scheme);
     set_page_background_color(preferred_canvas_background_color());
+    tell_navigations_whether_pages_prefer_dark(preferred_canvas_background_color() == Web::CSS::SystemColor::canvas(Web::CSS::PreferredColorScheme::Dark)); // FORK: LAD-69
 }
 
 void ViewImplementation::set_page_background_color(Gfx::Color color)

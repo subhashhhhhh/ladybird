@@ -2055,6 +2055,19 @@ NonnullRefPtr<PendingResponse> http_network_or_cache_fetch(Infrastructure::Fetch
 
         append_user_agent_client_hints_for_request(*http_request);
 
+        // FORK: (LAD-69) A navigation says which color scheme its page will be shown in, as Chromium-based browsers do
+        //       for a site that asked with Accept-CH. A server that takes the user agent for one of them picks its
+        //       light or dark document by this header: without it google.com is light whatever the page prefers.
+        // NB: Those browsers send it only to a site that asked; this sends it with every navigation that carries the
+        //     other client hints, as no Accept-CH is kept between visits. It tells a site nothing its page couldn't
+        //     read from the prefers-color-scheme media query once loaded.
+        // https://wicg.github.io/user-preference-media-features-headers/#sec-ch-prefers-color-scheme
+        if (auto dark = fetch_params.loader_config().pages_prefer_dark; dark.has_value()
+            && http_request->is_navigation_request()
+            && http_request->header_list()->contains("Sec-CH-UA"sv)
+            && !http_request->header_list()->contains("Sec-CH-Prefers-Color-Scheme"sv))
+            http_request->header_list()->append({ "Sec-CH-Prefers-Color-Scheme"sv, *dark ? "dark"sv : "light"sv });
+
         // 21. If includeCredentials is true, then:
         if (include_credentials == HTTP::Cookie::IncludeCredentials::Yes) {
             // 1. If the user agent is not configured to block cookies for httpRequest (see section 7 of [COOKIES]),
