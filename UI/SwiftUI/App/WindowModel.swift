@@ -2178,6 +2178,9 @@ final class BrowserController: NSObject, LBTabOpener {
             } else {
                 window.startWithSpaces(kept: SidebarStore.shared.keptSpaces)
             }
+        } else if window.isPrivate, !window.isPopup, let source {
+            // A private window takes no Spaces, but opens at the size of the window it was opened from, a step aside.
+            window.openedFrom = source
         }
         pending.setUp?(window)
         for (index, tab) in pending.tabs.enumerated() {
