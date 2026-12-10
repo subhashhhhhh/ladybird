@@ -134,6 +134,7 @@ struct CommandBar: View {
                         //     the rows follow whatever the field holds.
                         let setByApp = textSetByApp
                         textSetByApp = nil
+                        Self.log("text changed: \(newText.count), set by the app \(setByApp?.count ?? -1), query \(query.count)")
                         guard newText != setByApp, !isComposing else { return }
                         query = newText
                         userChoseRow = false
@@ -336,6 +337,7 @@ struct CommandBar: View {
             initial = draft.text
         }
         window.commandBarDraft = nil
+        Self.log("start: for a new tab \(opensForNewTab), text \(text.count), begins with \(initial.count)")
         query = opensForNewTab ? initial : ""
         setText(initial)
         let startedAt = Date()
@@ -405,6 +407,9 @@ struct CommandBar: View {
                 editor?.selectAll(nil)
                 if !query.isEmpty {
                     suggestions.textEdited(query, cursorAtEnd: true)
+                }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    Self.log("a second on: text \(text.count), query \(query.count), rows \(rows.count), of the omnibox \(suggestions.rows.count), showing \(suggestions.isVisible)")
                 }
                 // What was typed while the field was getting the keyboard goes in as typed, over the selection.
                 let typed = earlyKeys
