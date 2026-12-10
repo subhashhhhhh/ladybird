@@ -574,12 +574,30 @@ final class WindowModel {
     // A window opens with the keyboard in its page, unless it opens to type a new tab's address.
     // NB: AppKit gives a new window's keyboard to the first control that takes it, which is the address field now that
     //     the tab list is no table, and the field then kept the site it first showed, as while the user edits it.
+    // NB: A field with the keyboard is AppKit's doing only straight after the window is there. A moment later somebody
+    //     may have put it there: the second pass took the keyboard from the address field 0.3 s after every window
+    //     opened, so ⌘L, a click or an assistive app's focus in that time was undone, and what was then typed was lost.
+    //     The second pass takes it from a field only in the key window and when no key or button went down since the
+    //     window opened.
     private func giveKeyboardToPageAtOpen() {
+        let opened = Date()
         for delay in [0.0, 0.3] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 MainActor.assumeIsolated {
                     guard let self, let nsWindow = self.nsWindow, !self.isComposingNewTab else { return }
-                    guard nsWindow.firstResponder == nil || nsWindow.firstResponder === nsWindow || nsWindow.firstResponder is NSText else { return }
+                    if nsWindow.firstResponder is NSText {
+                        if delay > 0 {
+                            let sinceOpened = Date().timeIntervalSince(opened)
+                            let sinceInput = min(
+                                CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .keyDown),
+                                CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown))
+                            guard nsWindow.isKeyWindow, sinceInput > sinceOpened else { return }
+                        }
+                        // AppKit's choice goes, whether or not there is a page yet to have the keyboard instead.
+                        nsWindow.makeFirstResponder(nil)
+                    } else {
+                        guard nsWindow.firstResponder == nil || nsWindow.firstResponder === nsWindow else { return }
+                    }
                     self.focusPage()
                 }
             }
@@ -592,11 +610,6 @@ final class WindowModel {
     //     field that was just given the keyboard, as the address field by ⌘L while a tab opens, is the window's first
     //     responder only a turn after it is said to be focused, and the page took the keyboard from under it.
     func givePageKeyboardIfUnclaimed() {
-        // NB: Not for the window's first tab, which is as it was before: giveKeyboardToPageAtOpen sees to a new window.
-        guard pageHasBeenInUse else {
-            pageHasBeenInUse = true
-            return
-        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
             MainActor.assumeIsolated {
                 guard let self, let nsWindow = self.nsWindow else { return }
@@ -607,8 +620,6 @@ final class WindowModel {
             }
         }
     }
-
-    private var pageHasBeenInUse = false
 
     // Gives the keyboard to the page shown, as after the find bar closes.
     func focusPage() {
