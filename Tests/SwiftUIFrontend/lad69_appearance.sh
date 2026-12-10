@@ -9,10 +9,11 @@
 #   1. -SpinneAppearance at launch, under each of the Mac's appearances (given to this copy alone by launch arguments:
 #      the Mac's own setting is read, never changed): pages are told the right scheme once, the sidebar and the empty
 #      page follow, and the argument is not written to the settings.
-#   2. Every window follows: Settings, Bookmarks and History are on the palette's paper, Light or Dark.
+#   2. Spinne's own pages follow: Settings, Bookmarks, History and Downloads, each in a tab of the browser window
+#      (LAD-76), are on the palette's paper, Light or Dark; with no tab the page's place is the window's colour.
 #   3. The switch while running (-SpinneSwitch, the same code as the buttons): pages hear of each change once and at
-#      once, every open window follows, going back to the Mac's appearance leaves no window behind, and the choice is
-#      kept for the next launch.
+#      once, an open Settings page and the sidebar follow each one, going back to the Mac's appearance leaves nothing
+#      behind, and the choice is kept for the next launch.
 #   4. Real sites (github.com, youtube.com, google.com and a page of its results) are dark in Dark and light in Light,
 #      and github.com follows a switch while it is open. REAL_SITES=0 skips this section.
 #   6. What servers are told: navigations carry Sec-CH-Prefers-Color-Scheme with the scheme the page will be shown in,
@@ -246,33 +247,52 @@ expect "the-sidebar-is-the-same-however-light-was-reached" "sidebar luminance in
     bash -c "[[ $(($(max_of "$SIDE_light") - $(min_of "$SIDE_light"))) -le 3 ]]"
 
 # ---------------------------------------------------------------------------------------------------------------------
-section "2. Every window follows the choice at launch"
+section "2. Spinne's own pages follow the choice at launch"
 
-# check_windows <label> <dark|light>: Settings, Bookmarks, History and the empty browser window are on the palette's
-# grounds for that mode, with nothing of the other mode's left.
-check_windows() {
-    local label="$1" mode="$2" w id c l
-    for w in Settings Bookmarks History; do
-        id="$(win_id "$w")"
-        if ! shot "$id" "$label-$w"; then
-            fail "$label-$(lower "$w")-window-is-open" "window titles: $(titles)"
-            continue
+# Settings, Bookmarks, History and Downloads show in a tab of the browser window (LAD-76), which takes the page's title.
+# -SpinneShow opens one at launch; the tab it opens is the one shown.
+# check_page <label> <dark|light> <window title>: the page's place in the browser window is on the palette's grounds
+# for that mode, with nothing of the other mode's left.
+check_page() {
+    local label="$1" mode="$2" title="$3" c l
+    if ! shot "$(win_id "$title")" "$label"; then
+        fail "$label-is-shown" "window titles: $(titles)"
+        return
+    fi
+    c="$(common "$label" "$PAGE_REGION")"; l="$(luma "$label" "$PAGE_REGION")"
+    expect "$label-is-on-$mode-paper" "commonest colour $c (r g b percent), wanted one of $(grounds "$mode") within $TOL" near_one_of "$c" "$TOL" $(grounds "$mode")
+    expect "$label-is-$mode-overall" "median luminance $l (dark < 75, light > 190)" is_mode "$mode" "$l"
+}
+# show_page <label> <dark|light> <-SpinneShow name> <window title> <launch arguments...>
+show_page() {
+    local label="$1" mode="$2" show="$3" title="$4"; shift 4
+    n="$label"
+    fresh
+    if launch "$@" -SpinneShow "$show" --profile-path "$PROFILE"; then
+        if until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' -v t='$title' '\$4 == t')\" ]]"; then
+            sleep 1.5
+            check_page "$label" "$mode" "$title"
+        else
+            fail "$label-is-shown" "window titles after 30 s: $(titles)"
         fi
-        c="$(common "$label-$w")"; l="$(luma "$label-$w")"
-        expect "$label-$(lower "$w")-is-on-$mode-paper" "commonest colour $c (r g b percent), wanted one of $(grounds "$mode") within $TOL" near_one_of "$c" "$TOL" $(grounds "$mode")
-        expect "$label-$(lower "$w")-is-$mode-overall" "median luminance $l (dark < 75, light > 190)" is_mode "$mode" "$l"
-    done
+        finish "$P" || fail "$label-quits" "still running 10 s after it was told to quit"
+    else
+        fail "$label-launches"
+    fi
 }
 for choice in light dark; do
-    fresh
-    # The Mac's appearance is set against the choice, so a window that follows the Mac and not Spinne is caught.
+    # The Mac's appearance is set against the choice, so a page that follows the Mac and not Spinne is caught.
     against=Dark; [[ "$choice" == dark ]] && against=Light
-    if launch $(mac "$against") -SpinneAppearance "$choice" -SpinneShow settings:appearance,bookmarks,history --profile-path "$PROFILE"; then
-        until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' '\$4 == \"History\"')\" ]]"
+    for page in "settings:appearance|Settings" "bookmarks|Bookmarks" "history|History" "downloads|Downloads"; do
+        show_page "launch-$choice-${page%%[:|]*}" "$choice" "${page%%|*}" "${page##*|}" $(mac "$against") -SpinneAppearance "$choice"
+    done
+    # The browser window with no tab, as Zen's: the page's place is the window's colour, a tenth lighter than the
+    # sidebar, with nothing on it.
+    n="launch-$choice-empty"
+    fresh
+    if launch $(mac "$against") -SpinneAppearance "$choice" --profile-path "$PROFILE"; then
+        until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' '\$4 == \"Spinne\"')\" ]]"
         sleep 1.5
-        check_windows "launch-$choice" "$choice"
-        # The browser window with no tab, as Zen's: the page's place is the window's colour, a tenth lighter than the
-        # sidebar, with nothing on it.
         if shot "$(win_id Spinne)" "launch-$choice-browser"; then
             c="$(common "launch-$choice-browser" "$PAGE_REGION")"; sc="$(common "launch-$choice-browser" "$SIDE_REGION")"
             expect "launch-$choice-empty-page-is-the-windows-colour-a-tenth-lighter" "page $c, sidebar $sc (r g b percent); wanted the sidebar's colour mixed with a tenth of white, within 8" \
@@ -281,22 +301,14 @@ for choice in light dark; do
         else
             fail "launch-$choice-browser-window-can-be-captured" "window titles: $(titles)"
         fi
-        finish "$P" || fail "launch-$choice-quits" "still running 10 s after it was told to quit"
+        finish "$P" || fail "launch-$choice-empty-quits" "still running 10 s after it was told to quit"
     else
-        fail "launch-$choice-launches"
+        fail "launch-$choice-empty-launches"
     fi
 done
 for system in Light Dark; do
-    fresh
     mode="$(lower "$system")"
-    if launch $(mac "$system") -SpinneAppearance auto -SpinneShow settings:appearance,bookmarks,history --profile-path "$PROFILE"; then
-        until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' '\$4 == \"History\"')\" ]]"
-        sleep 1.5
-        check_windows "auto-on-a-$mode-mac" "$mode"
-        finish "$P" || fail "auto-on-a-$mode-mac-quits" "still running 10 s after it was told to quit"
-    else
-        fail "auto-on-a-$mode-mac-launches"
-    fi
+    show_page "auto-on-a-$mode-mac-settings" "$mode" settings:appearance Settings $(mac "$system") -SpinneAppearance auto
 done
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -305,9 +317,9 @@ section "3. The switch while running"
 # -SpinneSwitch "dark,light,auto" applies each choice in turn, 4 s apart, starting 6 s after the first window shows,
 # through the same code as the theme picker's buttons and Settings' segments.
 # The Mac is Light for this copy, so going back to the Mac's appearance is a change the page hears.
+n="switch-page"
 fresh
-SWITCH_PROFILE="$PROFILE"
-if launch $(mac Light) -SpinneShow settings:appearance,bookmarks,history -SpinneSwitch dark,light,dark,auto --profile-path "$PROFILE" "$PAGE_URL"; then
+if launch $(mac Light) -SpinneSwitch dark,light,dark,auto --profile-path "$PROFILE" "$PAGE_URL"; then
     expect "switch-starts-light" "title: '$(page_title)'; windows: $(titles)" until_ 30 is "scheme light changes 0" page_title
     step=0
     for want in dark light dark light; do
@@ -318,10 +330,12 @@ if launch $(mac Light) -SpinneShow settings:appearance,bookmarks,history -Spinne
         t0=$(date +%s)
         sleep 1
         expect "$n-page-hears-it-once" "title: '$(page_title)'" is "scheme $want changes $step" page_title
-        check_windows "$n" "$want"
         if shot "$(win_like 'scheme ')" "$n-browser"; then
-            pl="$(luma "$n-browser" "$PAGE_REGION")"
+            pl="$(luma "$n-browser" "$PAGE_REGION")"; sl="$(luma "$n-browser" "$SIDE_REGION")"
             expect "$n-page-is-painted-$want" "page luminance $pl (dark < 75, light > 190)" is_mode "$want" "$pl"
+            # The sidebar is as it is at a launch in that mode (section 1).
+            if [[ "$want" == dark ]]; then side_want="$(min_of "$SIDE_dark")"; else side_want="$(min_of "$SIDE_light")"; fi
+            expect "$n-sidebar-is-as-at-a-$want-launch" "sidebar luminance $sl, at a $want launch $side_want" bash -c "[[ -n '$sl' && -n '$side_want' && $((sl - side_want)) -le 3 && $((side_want - sl)) -le 3 ]]"
         else
             fail "$n-browser-window-can-be-captured" "window titles: $(titles)"
         fi
@@ -339,6 +353,30 @@ if launch $(mac Light) -SpinneShow settings:appearance,bookmarks,history -Spinne
 else
     fail "switch-launches"
 fi
+defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
+
+# The same switches with Spinne's Settings shown: its page repaints at each one, with no reload and no new tab. Each
+# switch flips the mode, so each wait ends only when the new one has come.
+n="switch-settings"
+fresh
+if launch $(mac Light) -SpinneShow settings:appearance -SpinneSwitch dark,light,dark,auto --profile-path "$PROFILE"; then
+    settings_luma() { shot "$(win_id Settings)" "switch-settings" && luma "switch-settings" "$PAGE_REGION"; }
+    settings_is() { is_mode "$1" "$(settings_luma)"; }
+    settings_on() { shot "$(win_id Settings)" "switch-settings" && near_one_of "$(common "switch-settings" "$PAGE_REGION")" "$TOL" $(grounds "$1"); }
+    expect "settings-starts-light" "page luminance $(settings_luma); windows: $(titles)" until_ 30 settings_is light
+    step=0
+    for want in dark light dark light; do
+        step=$((step + 1))
+        choice="$want"; [[ $step -eq 4 ]] && choice=auto
+        n="switch-$step-to-$choice-settings"
+        expect "$n-repaints" "page luminance $(settings_luma), wanted $want (dark < 75, light > 190)" until_ 12 settings_is "$want"
+        expect "$n-is-on-$want-paper" "commonest colour $(common "switch-settings" "$PAGE_REGION"), wanted one of $(grounds "$want") within $TOL" until_ 2 settings_on "$want"
+    done
+    finish "$P" || fail "switch-settings-quits" "still running 10 s after it was told to quit"
+else
+    fail "switch-settings-launches"
+fi
+defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
 
 # A choice made while running is there at the next launch, with no argument, on the same profile.
 defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
@@ -417,36 +455,54 @@ section "5. The buttons themselves"
 if [[ $AX_OK -eq 0 ]]; then
     fail "accessibility-permission" "the terminal running this suite needs Accessibility permission (System Settings > Privacy & Security): the theme picker's buttons and Settings' segments were not pressed"
 else
+    # NB: Written while the terminal had no Accessibility permission, so this section has not run yet. Expect to fix it.
     ax() { "$D" "$P" "$@" 2>/dev/null; }
     has() { "$D" "$P" exists "$1" 2>/dev/null; }
     sel() { [[ -n "$("$D" "$P" selected "$1" 2>/dev/null)" ]]; }
+    chosen() { for i in auto light dark; do sel "$1-$i" && echo "$i"; done | paste -sd ' ' -; }
+    n="buttons-picker"
     fresh
-    if launch $(mac Light) -SpinneShow settings:appearance,theme --profile-path "$PROFILE" "$PAGE_URL"; then
+    if launch $(mac Light) -SpinneShow theme --profile-path "$PROFILE" "$PAGE_URL"; then
         expect "buttons-start-light" "title: '$(page_title)'" until_ 30 is "scheme light changes 0" page_title
         expect "the-picker-has-its-three-buttons" "missing: $(for i in auto light dark; do has theme-appearance-$i || echo $i; done | paste -sd ' ' -)" \
             until_ 10 bash -c "for i in auto light dark; do '$D' $P exists theme-appearance-\$i || exit 1; done"
-        expect "the-picker-starts-on-the-macs" "selected: $(for i in auto light dark; do sel theme-appearance-$i && echo $i; done | paste -sd ' ' -)" sel theme-appearance-auto
+        expect "the-picker-starts-on-the-macs" "selected: $(chosen theme-appearance)" is auto chosen theme-appearance
         ax press theme-appearance-dark >/dev/null
         expect "the-pickers-dark-reaches-the-page" "title: '$(page_title)'" until_ 3 is "scheme dark changes 1" page_title
-        expect "the-pickers-dark-is-selected" "selected: $(for i in auto light dark; do sel theme-appearance-$i && echo $i; done | paste -sd ' ' -)" \
-            until_ 2 bash -c "[[ -n \"\$('$D' $P selected theme-appearance-dark)\" && -z \"\$('$D' $P selected theme-appearance-auto)\" ]]"
-        expect "settings-shows-dark-too" "Settings' Dark segment is not selected" until_ 2 sel settings-appearance-dark
-        sleep 0.5
-        check_windows "pressed-dark" dark 2>/dev/null | grep -v -i -E 'bookmarks|history'
-        AXDRIVER_WINDOW=Settings "$D" "$P" press settings-appearance-light >/dev/null 2>&1
-        expect "settings-light-reaches-the-page" "title: '$(page_title)'" until_ 3 is "scheme light changes 2" page_title
-        expect "the-picker-shows-light-too" "selected: $(for i in auto light dark; do sel theme-appearance-$i && echo $i; done | paste -sd ' ' -)" until_ 2 sel theme-appearance-light
-        expect "settings-light-is-saved" "SpinneAppearance is '$(saved_choice)'" until_ 2 is light saved_choice
+        expect "the-pickers-dark-is-selected" "selected: $(chosen theme-appearance)" until_ 2 is dark chosen theme-appearance
+        expect "the-pickers-dark-is-saved" "SpinneAppearance is '$(saved_choice)'" until_ 2 is dark saved_choice
+        ax press theme-appearance-light >/dev/null
+        expect "the-pickers-light-reaches-the-page" "title: '$(page_title)'" until_ 3 is "scheme light changes 2" page_title
         ax press theme-appearance-dark >/dev/null; until_ 3 is "scheme dark changes 3" page_title
-        AXDRIVER_WINDOW=Settings "$D" "$P" press settings-appearance-auto >/dev/null 2>&1
-        expect "settings-with-my-mac-reaches-the-page" "title: '$(page_title)'" until_ 3 is "scheme light changes 4" page_title
-        expect "the-picker-shows-the-macs-too" "selected: $(for i in auto light dark; do sel theme-appearance-$i && echo $i; done | paste -sd ' ' -)" until_ 2 sel theme-appearance-auto
+        ax press theme-appearance-auto >/dev/null
+        expect "the-pickers-auto-reaches-the-page" "title: '$(page_title)'" until_ 3 is "scheme light changes 4" page_title
         ax press theme-appearance-auto >/dev/null; sleep 1
         expect "pressing-the-chosen-one-changes-nothing" "title: '$(page_title)'" is "scheme light changes 4" page_title
-        finish "$P" || fail "buttons-quit" "still running 10 s after Quit"
+        finish "$P" || fail "buttons-picker-quits" "still running 10 s after Quit"
     else
-        fail "buttons-launch"
+        fail "buttons-picker-launches"
     fi
+    defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
+    n="buttons-settings"
+    fresh
+    if launch $(mac Light) -SpinneShow settings:appearance --profile-path "$PROFILE"; then
+        expect "settings-has-its-three-segments" "missing: $(for i in auto light dark; do has settings-appearance-$i || echo $i; done | paste -sd ' ' -)" \
+            until_ 30 bash -c "for i in auto light dark; do '$D' $P exists settings-appearance-\$i || exit 1; done"
+        expect "settings-starts-on-the-macs" "selected: $(chosen settings-appearance)" is auto chosen settings-appearance
+        ax press settings-appearance-dark >/dev/null
+        expect "settings-dark-is-selected" "selected: $(chosen settings-appearance)" until_ 2 is dark chosen settings-appearance
+        expect "settings-dark-is-saved" "SpinneAppearance is '$(saved_choice)'" until_ 2 is dark saved_choice
+        sleep 1
+        check_page "settings-dark-pressed" dark Settings
+        ax press settings-appearance-auto >/dev/null
+        expect "settings-with-my-mac-is-selected" "selected: $(chosen settings-appearance)" until_ 2 is auto chosen settings-appearance
+        sleep 1
+        check_page "settings-with-my-mac-pressed" light Settings
+        finish "$P" || fail "buttons-settings-quits" "still running 10 s after Quit"
+    else
+        fail "buttons-settings-launches"
+    fi
+    defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------
