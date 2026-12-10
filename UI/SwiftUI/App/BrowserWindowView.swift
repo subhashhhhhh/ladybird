@@ -220,9 +220,9 @@ struct BrowserWindowView: View {
             let isSeparate = window.spacePendingDeletion.flatMap { id in window.spaces.first { $0.id == id } }?.keepsSitesApart ?? false
             // NB: A separate Space's cookies and site data go with it (LAD-26), so its tabs could come back signed out.
             if isSeparate {
-                Text("Its \(count == 1 ? "tab closes" : "\(count) tabs close"), and the cookies and site data it kept apart are deleted. Reopen Closed Tab brings the tabs back, signed out.")
+                Text("Its \(count == 1 ? "tab closes" : "\(count) tabs close"), and the cookies and site data it kept apart are deleted. Reopen Closed Tab brings \(count == 1 ? "the tab" : "the tabs") back, signed out.")
             } else {
-                Text("Its \(count == 1 ? "tab closes" : "\(count) tabs close"). Reopen Closed Tab brings them back.")
+                Text("Its \(count == 1 ? "tab closes" : "\(count) tabs close"). Reopen Closed Tab brings \(count == 1 ? "it" : "them") back.")
             }
         }
         .onAppear {
