@@ -258,6 +258,8 @@ struct CommandBar: View {
         .accessibilityLabel("Command Bar")
         .accessibilityValue(nowhereToGo ? "nowhere-to-go" : "")
         .accessibilityIdentifier("command-bar")
+        // VoiceOver's Escape, and an assistive app's cancel: what the Esc key does.
+        .accessibilityAction(.escape) { escape() }
         .onAppear {
             suggestions.onShowText = { shown, selectionStart in
                 // NB: Setting the text would end a composition the user is in the middle of.
