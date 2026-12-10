@@ -212,6 +212,13 @@ final class SidebarStore {
         return nil
     }
 
+    // The Spaces of the window that saved last in this run or before it: what a window opened while no other is open
+    // starts from, as after the last window was closed.
+    var keptSpaces: WindowRecord? {
+        loadIfNeeded()
+        return contents.lastSpaces
+    }
+
     func setLastSpaces(_ record: WindowRecord) {
         loadIfNeeded()
         guard contents.lastSpaces != record else { return }

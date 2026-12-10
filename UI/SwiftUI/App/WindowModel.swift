@@ -147,6 +147,9 @@ final class WindowModel {
         didSet {
             if oldValue == nil, nsWindow != nil {
                 giveKeyboardToPageAtOpen()
+                DispatchQueue.main.async { [weak self] in
+                    MainActor.assumeIsolated { self?.stepAsideFromOtherWindows() }
+                }
             }
             applyPendingPlacement()
             applyPendingSessionGeometry()
@@ -156,6 +159,23 @@ final class WindowModel {
             }
         }
     }
+    // A new window opens exactly over the one in front, which then looks replaced: it stands a step down and to the
+    // right instead, while that keeps it on its screen.
+    private func stepAsideFromOtherWindows() {
+        guard let nsWindow, !isPopup, pendingSessionGeometry == nil, !nsWindow.styleMask.contains(.fullScreen) else { return }
+        let others = BrowserController.shared.allWindows.compactMap { $0 === self ? nil : $0.nsWindow }.filter(\.isVisible)
+        var frame = nsWindow.frame
+        var moved = false
+        for _ in 0..<8 {
+            guard others.contains(where: { abs($0.frame.minX - frame.minX) < 2 && abs($0.frame.maxY - frame.maxY) < 2 }) else { break }
+            frame.origin.x += 26
+            frame.origin.y -= 26
+            moved = true
+        }
+        guard moved, let visible = (nsWindow.screen ?? NSScreen.main)?.visibleFrame, visible.contains(frame) else { return }
+        nsWindow.setFrame(frame, display: true)
+    }
+
     // Where a popup asked for its window to go, until the window is on screen.
     var pendingPlacement: LBWindowPlacement? {
         didSet { applyPendingPlacement() }
@@ -1069,6 +1089,10 @@ final class WindowModel {
         }
         let containerID = spaces[index].containerID
         let deleted = spaces.remove(at: index)
+        let others = BrowserController.shared.allWindows.filter { $0 !== self && !$0.isPrivate && !$0.isPopup }
+        for other in others {
+            other.sharedSpaceDeleted(spaceID)
+        }
         // Its site rules go too, unless another window has a Space they name still.
         let namedElsewhere = BrowserController.shared.allWindows.contains { other in
             other !== self && other.spaces.contains { $0.containerID == deleted.containerID && $0.name.compare(deleted.name, options: .caseInsensitive) == .orderedSame }
@@ -1077,7 +1101,8 @@ final class WindowModel {
             SiteRules.shared.spaceDeleted(deleted)
         }
         // What the Space's container kept goes with it, once its tabs have closed.
-        if let containerID {
+        // NB: Not while a window where the Space still holds tabs keeps it: its sign-ins are in use there.
+        if let containerID, !others.contains(where: { $0.spaces.contains { $0.containerID == containerID } }) {
             LBTab.deleteContainer(containerID)
         }
         deleteFolders(inSpace: spaceID)
@@ -1141,14 +1166,85 @@ final class WindowModel {
         saveSidebar()
     }
 
+    // MARK: The same Spaces in every window
+
+    // A new window starts with the Spaces of the window it was opened from, as they are there: the same IDs, names,
+    // icons, themes and containers. Its tabs are its own.
+    func startWithSpaces(of source: WindowModel) {
+        guard !isPrivate, !isPopup, tabs.isEmpty, !source.isPrivate, !source.isPopup else { return }
+        let shared = source.spaces.filter { $0.id != source.creatingSpaceID }
+        guard !shared.isEmpty else { return }
+        spaces = shared
+        activeSpaceID = shared.contains { $0.id == source.activeSpaceID } ? source.activeSpaceID : shared[0].id
+    }
+
+    private var isTakingSharedSpaces = false
+
+    // What changed in this window's Spaces goes to the other windows: a Space's name, icon and theme, and a new Space.
+    // A Space being set up is not one yet.
+    private func shareSpaces() {
+        guard !isPrivate, !isPopup, !isTakingSharedSpaces else { return }
+        let shared = spaces.filter { $0.id != creatingSpaceID }
+        for other in BrowserController.shared.allWindows where other !== self && !other.isPrivate && !other.isPopup {
+            other.takeShared(shared)
+        }
+    }
+
+    private func takeShared(_ shared: [Space]) {
+        var changed = false
+        for space in shared {
+            if let index = spaces.firstIndex(where: { $0.id == space.id }) {
+                if spaces[index].name != space.name || spaces[index].icon != space.icon || spaces[index].theme != space.theme {
+                    spaces[index].name = space.name
+                    spaces[index].icon = space.icon
+                    spaces[index].theme = space.theme
+                    changed = true
+                }
+                // NB: Tabs open here stay in the container they were opened in.
+                if spaces[index].containerID != space.containerID, tabs(inSpace: space.id).isEmpty {
+                    spaces[index].containerID = space.containerID
+                    changed = true
+                }
+            } else if !spaces.contains(where: { $0.name.compare(space.name, options: .caseInsensitive) == .orderedSame }) {
+                spaces.append(space)
+                changed = true
+            }
+        }
+        if changed {
+            isTakingSharedSpaces = true
+            saveSidebar()
+            isTakingSharedSpaces = false
+        }
+    }
+
+    // A Space deleted in another window goes from this one too, unless it holds tabs here.
+    private func sharedSpaceDeleted(_ spaceID: String) {
+        guard spaces.count > 1, let index = spaces.firstIndex(where: { $0.id == spaceID }), tabs(inSpace: spaceID).isEmpty,
+            spaceID != creatingSpaceID, spaceID != editingSpaceID else { return }
+        if spaceID == activeSpaceID {
+            switchToSpace(spaces[index == 0 ? 1 : index - 1].id)
+        }
+        spaces.removeAll { $0.id == spaceID }
+        deleteFolders(inSpace: spaceID)
+        lastShownInSpace.removeValue(forKey: spaceID)
+        isTakingSharedSpaces = true
+        saveSidebar()
+        isTakingSharedSpaces = false
+    }
+
     // A launch with no window to restore: the first window has the Spaces of the window used last, in place of the one
     // every window opens with. Only while it has no tab, which would be in a Space that goes.
     func startWithSpacesOfLastRun() {
         guard !isPrivate, tabs.isEmpty, let record = SidebarStore.shared.lastSpaces, !record.spaces.isEmpty else { return }
-        spaces = record.spaces.map { Space(record: $0) }
-        activeSpaceID = spaces.contains { $0.id == record.activeSpace } ? record.activeSpace : spaces[0].id
+        startWithSpaces(kept: record)
         BrowserController.log("first window: starts with the \(spaces.count) Spaces of the last run")
         saveSidebar()
+    }
+
+    func startWithSpaces(kept record: SidebarStore.WindowRecord?) {
+        guard !isPrivate, !isPopup, tabs.isEmpty, let record, !record.spaces.isEmpty else { return }
+        spaces = record.spaces.map { Space(record: $0) }
+        activeSpaceID = spaces.contains { $0.id == record.activeSpace } ? record.activeSpace : spaces[0].id
     }
 
     // Takes the Spaces a stored window had: a Space this window has by name already takes its tabs. Returns each stored
@@ -1210,6 +1306,7 @@ final class WindowModel {
         // NB: Called after every change to the list, so a split never keeps a tab that left it.
         pruneSplits()
         guard !isPrivate else { return }
+        shareSpaces()
         // NB: The Spaces are kept for the next launch even while the window has no tab, and so no ID to be kept by: a
         //     Space renamed and themed in a window with no tab was gone after a quit.
         var lastSpaces = SidebarStore.WindowRecord()
@@ -2000,12 +2097,33 @@ final class BrowserController: NSObject, LBTabOpener {
         //     or the first window would take the one opened for the session beside it, and stop being private.
         guard !window.isRegistered else { return false }
         window.isRegistered = true
-        guard !pendingWindows.isEmpty else { return false }
+        // NB: A new window has the user's Spaces, those of the window it was opened from, not a Personal of its own:
+        //     ⌘N looked as if the Space had been reset on the spot, and whichever window saved last decided which
+        //     Spaces the next launch had.
+        let source = windows.last { $0.model != nil && $0.model !== window && $0.model?.isPrivate == false && $0.model?.isPopup == false }?.model
+        guard !pendingWindows.isEmpty else {
+            if let source {
+                window.startWithSpaces(of: source)
+            } else if !(LBHub.initialWindowIsPrivate && allWindows.count <= 1) {
+                // NB: Not the launch's first window when it is to be private, which it isn't yet here.
+                window.startWithSpaces(kept: SidebarStore.shared.keptSpaces)
+            }
+            return false
+        }
         let pending = pendingWindows.removeFirst()
         Self.log("window takes a window asked for: private \(pending.isPrivate), tabs \(pending.tabs.count), sets up \(pending.setUp != nil), placement \(pending.placement.map { "\($0.width?.intValue ?? -1)×\($0.height?.intValue ?? -1) at \($0.x?.intValue ?? -1),\($0.y?.intValue ?? -1)" } ?? "none"), still waiting \(pendingWindows.count); was private \(window.isPrivate)")
         window.isPrivate = pending.isPrivate
         window.isPopup = pending.placement != nil
         window.pendingPlacement = pending.placement
+        // NB: With no other window open, as when the last one was closed and one is opened or brought back, the Spaces
+        //     are those kept from the window that saved last.
+        if !window.isPrivate, !window.isPopup {
+            if let source {
+                window.startWithSpaces(of: source)
+            } else {
+                window.startWithSpaces(kept: SidebarStore.shared.keptSpaces)
+            }
+        }
         pending.setUp?(window)
         for (index, tab) in pending.tabs.enumerated() {
             window.insert(tab, after: window.tabs.last, activate: index == 0, joinsFolder: false)
