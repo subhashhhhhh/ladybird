@@ -453,7 +453,6 @@ struct WelcomeOverlay: View {
             HStack {
                 Text("Each step spins one thread of your web.")
                 Spacer()
-                Text("Esc skips the setup")
             }
             .font(.system(size: 14))
             .foregroundStyle(Spinne.ink2)
@@ -594,7 +593,7 @@ struct WelcomeOverlay: View {
                     .accessibilityIdentifier("welcome-back-button")
                 }
                 Spacer()
-                if let quiet = model.quietTitle, model.position.chapter != .welcome {
+                if let quiet = model.quietTitle {
                     Button(action: { model.quiet() }) {
                         Text(verbatim: quiet)
                             .font(.system(size: 17, weight: .medium))
@@ -651,7 +650,7 @@ private struct StepPill: View {
         .overlay(Capsule().strokeBorder(Spinne.rule))
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Progress")
-        .accessibilityValue("\(index) of \(steps.count)")
+        .accessibilityValue(model.position.chapter == .finish ? "done" : "\(index) of \(steps.count)")
         .accessibilityIdentifier("welcome-dashes")
     }
 }
