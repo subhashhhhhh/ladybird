@@ -326,7 +326,9 @@ expect "new-tab-and-the-space-menu-sit-between-the-field-and-the-list" "field $a
 sleep 0.4
 # LAD-55: the new tab button opens the command bar, its field empty and with the keyboard.
 expect "new-tab-opens-the-command-bar" "focused: $("$D" "$P" focused command-bar-field 2>&1)" test "$("$D" "$P" focused command-bar-field 2>/dev/null)" == yes
-expect "new-tab-field-starts-empty" "field '$(read_ command-bar-field)'" test "$(read_ command-bar-field)" == ""
+# AXValue only: "read" falls back to the placeholder when the field is empty.
+bar_value_() { "$D" "$P" nth command-bar-field 1 attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2; exit }'; }
+expect "new-tab-field-starts-empty" "field '$(bar_value_)'" test "$(bar_value_)" == ""
 leave_field
 expect "abandoned-new-tab-adds-no-row" "rows: $(rows)" test "$(rows)" == $((3 + W))
 expect "abandoned-new-tab-keeps-the-shown-tab" "url '$(read_ tab-url)' field '$(read_ address-field)'" \
@@ -417,7 +419,7 @@ section "10. The engine status panel is for debugging only"
 
 # Every suite launches with -LadybirdShowEngineStatus YES to read it. Without that, a user doesn't see it.
 before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-open -n -g "$APP" --args -LadybirdSkipWelcome YES -ApplePersistenceIgnoreState YES --temporary-profile "$B/a.html"
+open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -ApplePersistenceIgnoreState YES --temporary-profile "$B/a.html"
 P=""
 for _ in $(seq 1 80); do
     for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
