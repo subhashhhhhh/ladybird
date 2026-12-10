@@ -10,6 +10,8 @@
 #include <LibWebView/AutocompleteRanker.h>
 #include <LibWebView/HistoryStore.h>
 #include <LibWebView/Omnibox.h>
+#include <LibWebView/SearchEngine.h>
+#include <LibWebView/Settings.h>
 #include <LibWebView/StringConversionsMacOS.h>
 #include <UI/SwiftUI/Engine/BrowserData.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
@@ -345,6 +347,45 @@ static Optional<WebView::SearchEngine> command_bar_search_engine()
     if (!hub || !hub->settings())
         return {};
     return hub->settings()->search_engine_settings().engine;
+}
+
++ (NSArray<NSString*>*)searchEngineNames
+{
+    NSMutableArray* names = [NSMutableArray array];
+    for (auto const& engine : WebView::builtin_search_engines())
+        [names addObject:ns_string(engine.name)];
+    return names;
+}
+
++ (BOOL)searchSuggestionsEnabled
+{
+    auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected();
+    return hub && hub->settings() && hub->settings()->search_engine_settings().suggestions;
+}
+
++ (void)setSearchEngineNamed:(NSString*)name suggestions:(BOOL)suggestions
+{
+    auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected();
+    auto* settings = hub ? hub->mutable_settings() : nullptr;
+    if (!settings)
+        return;
+    auto engine = settings->find_search_engine_by_name(WebView::ns_string_to_string(name));
+    if (!engine.has_value())
+        return;
+    settings->set_search_engine_settings({ .engine = engine.release_value(), .suggestions = suggestions == YES });
+}
+
++ (BOOL)contentBlockerEnabled
+{
+    auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected();
+    return hub && hub->settings() && hub->settings()->content_blocker_enabled();
+}
+
++ (void)setContentBlockerEnabled:(BOOL)enabled
+{
+    auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected();
+    if (auto* settings = hub ? hub->mutable_settings() : nullptr)
+        settings->set_content_blocker_enabled(enabled == YES);
 }
 
 + (NSString*)searchEngineName

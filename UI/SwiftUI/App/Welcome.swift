@@ -20,16 +20,33 @@ import SwiftUI
 final class WelcomeModel {
     static let shared = WelcomeModel()
 
+    // The steps, in the order of the design (LAD-73): each spins one thread of the user's web.
     enum Chapter: String, CaseIterable {
         case welcome
-        case everything
         case bring
         case yours
+        case spaces
+        case pins
+        case search
+        case privacy
         case links
         case finish
+        case keep
 
         // How many beats the chapter shows, each waiting for a press.
-        var beats: Int { self == .everything ? 4 : 1 }
+        var beats: Int { 1 }
+    }
+
+    // A Space as the welcome holds it until Finish: one of the window's, or a new one.
+    struct SpaceDraft: Identifiable, Equatable {
+        var id: String
+        var name: String
+        var icon: String
+        var theme: SpaceTheme
+        var ownSignIns: Bool
+        // A Space with tabs keeps its sign-ins as they are; only an empty one can change.
+        var canChangeSignIns: Bool
+        var isNew: Bool
     }
 
     struct Position: Equatable {
@@ -57,6 +74,16 @@ final class WelcomeModel {
     var pageStyle = PageStyle.card
     var theme = SpaceTheme.forest
     private(set) var wantsDefaultBrowser = false
+    var spaceDrafts: [SpaceDraft] = []
+    // Pins: the sites visited most, and those picked, at most eight.
+    private(set) var pinChoices: [LBHistorySite] = []
+    var pickedPins: [String] = []
+    static let maximumPins = 8
+    var searchEngine = "Google"
+    var searchSuggestions = true
+    var blocksAds = true
+    // When the web was spun: at Finish.
+    private(set) var spunDate = Date()
 
     // Bring things over.
     private(set) var sources: [BrowserImport.Source] = []
@@ -131,6 +158,15 @@ final class WelcomeModel {
         pageStyle = SidebarLayout.shared.isPageEdgeToEdge ? .edge : .card
         theme = window.activeSpace.theme
         wantsDefaultBrowser = false
+        spaceDrafts = window.spaces.map { space in
+            SpaceDraft(id: space.id, name: space.name, icon: space.icon, theme: space.theme, ownSignIns: space.keepsSitesApart,
+                canChangeSignIns: window.tabs(inSpace: space.id).isEmpty, isNew: false)
+        }
+        pinChoices = []
+        pickedPins = []
+        searchEngine = LBCommandBarData.searchEngineName() ?? "Google"
+        searchSuggestions = LBCommandBarData.searchSuggestionsEnabled()
+        blocksAds = LBCommandBarData.contentBlockerEnabled()
         importStatus = nil
         broughtIn = Set(Self.readRecord().broughtIn ?? [])
         counts = [:]
@@ -166,7 +202,11 @@ final class WelcomeModel {
             position.beat += 1
             return
         }
-        guard let index = chapters.firstIndex(of: position.chapter), index + 1 < chapters.count else { return }
+        guard var index = chapters.firstIndex(of: position.chapter), index + 1 < chapters.count else { return }
+        if chapters[index + 1] == .pins {
+            loadPinChoices()
+            if pinChoices.isEmpty, index + 2 < chapters.count { index += 1 }
+        }
         position = Position(chapter: chapters[index + 1], beat: 0)
     }
 
@@ -187,7 +227,7 @@ final class WelcomeModel {
             wantsDefaultBrowser = true
             Self.makeDefaultBrowser()
             forward()
-        case .finish:
+        case .keep:
             finish()
         default:
             forward()
@@ -203,6 +243,11 @@ final class WelcomeModel {
         case .links:
             wantsDefaultBrowser = false
             forward()
+        case .pins:
+            pickedPins = []
+            forward()
+        case .keep:
+            finish()
         case .finish:
             break
         default:
@@ -215,7 +260,8 @@ final class WelcomeModel {
         case .welcome: "Begin"
         case .bring: selectedSource.map { broughtIn.contains($0.id) } == true ? "Continue" : "Bring In"
         case .links: "Make Default"
-        case .finish: "Start Browsing"
+        case .pins: pickedPins.isEmpty ? "Continue" : "Pin \(pickedPins.count) Site\(pickedPins.count == 1 ? "" : "s")"
+        case .keep: "Start Browsing"
         default: "Continue"
         }
     }
@@ -223,7 +269,7 @@ final class WelcomeModel {
     var quietTitle: String? {
         switch position.chapter {
         case .bring: "Start Fresh"
-        case .links: "Not Now"
+        case .links, .pins, .keep: "Not Now"
         case .finish: nil
         default: "Skip"
         }
@@ -243,6 +289,20 @@ final class WelcomeModel {
         if space.theme != theme {
             window.updateSpace(space.id, name: space.name, icon: space.icon, theme: theme)
         }
+        for draft in spaceDrafts {
+            if draft.isNew {
+                window.addSpace(named: draft.name, icon: draft.icon, theme: draft.theme, keepsSitesApart: draft.ownSignIns)
+            } else if draft.canChangeSignIns {
+                window.setKeepsSitesApart(draft.ownSignIns, forSpace: draft.id)
+            }
+        }
+        for url in pickedPins.compactMap(URL.init(string:)) {
+            if let tab = window.openNewTab(url: url, activate: false) {
+                window.pin(tab)
+            }
+        }
+        LBCommandBarData.setSearchEngineNamed(searchEngine, suggestions: searchSuggestions)
+        LBCommandBarData.setContentBlockerEnabled(blocksAds)
         isFinishing = true
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         DispatchQueue.main.asyncAfter(deadline: .now() + (reduceMotion ? 0 : 0.7)) { [weak self] in
@@ -265,6 +325,54 @@ final class WelcomeModel {
         var record = Self.readRecord()
         record.finished = ISO8601DateFormatter().string(from: Date())
         Self.writeRecord(record)
+    }
+
+    // MARK: Spaces and pins
+
+    func addSpaceDraft() {
+        var number = spaceDrafts.count + 1
+        while spaceDrafts.contains(where: { $0.name == "Space \(number)" }) { number += 1 }
+        let theme = SpaceTheme.next(after: spaceDrafts.map(\.theme))
+        spaceDrafts.append(SpaceDraft(id: UUID().uuidString, name: "Space \(number)", icon: "", theme: theme, ownSignIns: false,
+            canChangeSignIns: true, isNew: true))
+    }
+
+    func removeSpaceDraft(_ id: String) {
+        spaceDrafts.removeAll { $0.id == id && $0.isNew }
+    }
+
+    private func loadPinChoices() {
+        guard pinChoices.isEmpty else { return }
+        pinChoices = LBCommandBarData.frequentSites(12)
+        // The four visited most are picked for the user, as in the design.
+        pickedPins = Array(pinChoices.prefix(4).map(\.url))
+    }
+
+    func togglePin(_ url: String) {
+        if let index = pickedPins.firstIndex(of: url) {
+            pickedPins.remove(at: index)
+        } else if pickedPins.count < Self.maximumPins {
+            pickedPins.append(url)
+        }
+    }
+
+    // The threads of the user's web, as Finish and the card show them: one for each choice.
+    var threads: [(symbol: String, label: String)] {
+        var threads: [(String, String)] = []
+        if let source = sources.first(where: { broughtIn.contains($0.id) }) {
+            threads.append(("square.and.arrow.down", "Brought from \(source.browser)"))
+        }
+        threads.append(("sidebar.\(sidebarOnRight ? "right" : "left")", "Sidebar on the \(sidebarOnRight ? "right" : "left")"))
+        for draft in spaceDrafts.prefix(4) {
+            threads.append(("circle.fill", draft.name))
+        }
+        if !pickedPins.isEmpty {
+            threads.append(("pin.fill", "\(pickedPins.count) pinned site\(pickedPins.count == 1 ? "" : "s")"))
+        }
+        threads.append(("magnifyingglass", searchEngine))
+        if blocksAds { threads.append(("shield.lefthalf.filled", "Blocking on")) }
+        if wantsDefaultBrowser || Self.isDefaultBrowser { threads.append(("link", "Links land here")) }
+        return threads
     }
 
     // MARK: Bringing things over
@@ -467,10 +575,11 @@ struct WelcomeOverlay: View {
     private var words: (title: String, line: String) {
         let source = model.selectedSource?.browser ?? "another browser"
         switch (model.position.chapter, model.position.beat) {
-        case (.everything, 0): return ("Everything\nin its place", "Your tabs live in the sidebar. Pin the sites you use most as tiles, and keep tabs in folders.")
-        case (.everything, 1): return ("Spin up\nyour Spaces", "Spaces keep work and life apart: each has its own tabs, colour and, if you like, its own sign-ins.")
-        case (.everything, 2): return ("Two pages,\nside by side", "Split view, from a tab’s menu or ⌥↩ in the command bar.")
-        case (.everything, _): return ("One bar for\neverything", "⌘T finds any tab, page or command, as you type.")
+        case (.spaces, _): return ("Spin up\nyour Spaces", "Spaces keep work and life apart: each has its own tabs, colour and, if you like, its own sign-ins.")
+        case (.pins, _): return ("Pin what you\nopen every day", "These are the sites you open most. Pinned sites sit at the top of every Space, signed in and ready.")
+        case (.search, _): return ("One bar\nfor everything", "Press ⌘L or ⌘T and type: an address, a search, a tab you already have open, or a command.")
+        case (.privacy, _): return ("Quiet by default", "Ads and trackers are stopped before a page loads, and each Space can keep its own sign-ins.")
+        case (.keep, _): return ("Keep your web", "Every web is spun once, from what you chose. This one is yours: keep it, or share it.")
         case (.bring, _):
             // NB: A browser that was removed can leave its bookmarks and history behind, which can still come in.
             if let browser = model.selectedSource?.browser, BringCard.appURL(for: browser) == nil {
@@ -486,7 +595,11 @@ struct WelcomeOverlay: View {
 
     private var chapterName: String {
         switch model.position.chapter {
-        case .everything: "Tour"
+        case .spaces: "Spaces"
+        case .pins: "Pins"
+        case .search: "Search"
+        case .privacy: "Privacy"
+        case .keep: "Keep"
         case .bring: "Bring"
         case .yours: "Shape"
         case .links: "Links"
@@ -519,6 +632,12 @@ struct WelcomeOverlay: View {
                     switch model.position.chapter {
                     case .bring: BringSources()
                     case .yours: YoursTiles()
+                    case .spaces: WelcomeSpacesList()
+                    case .pins: WelcomePinsPreview()
+                    case .search: WelcomeSearchChoices()
+                    case .privacy: WelcomePrivacyChoices()
+                    case .finish: WelcomeSpunNote()
+                    case .keep: WelcomeKeepActions()
                     default: EmptyView()
                     }
                 }
@@ -540,13 +659,25 @@ struct WelcomeOverlay: View {
             BringCard()
         case .links:
             LinksPicture()
+        case .spaces:
+            WelcomeSpacesPicture()
+        case .pins:
+            WelcomePinsGrid()
+        case .search:
+            WelcomeCommandBarPicture()
+        case .finish:
+            WelcomeWebPicture()
+        case .keep:
+            WelcomeCard.Turnable()
         default:
             // The window-to-be: Spinne's parts at their real size, scaled to fit, which grow into the window at Finish.
             let full = CGSize(width: 1280, height: 800)
             let scale = min(width / full.width, height / full.height, 0.7)
             WindowToBe(size: full, gap: 22, beat: model.position, played: played, sidebarOnRight: model.sidebarOnRight,
-                pageStyle: model.pageStyle, theme: model.theme,
-                showsCommandBar: model.position.chapter == .everything && model.position.beat == 3 || model.position.chapter == .finish)
+                pageStyle: model.pageStyle, theme: model.theme)
+                .overlay(alignment: .topTrailing) {
+                    if model.position.chapter == .privacy { WelcomeBlockedBadge().offset(x: 20, y: -24) }
+                }
                 .frame(width: full.width, height: full.height)
                 .scaleEffect(scale)
                 .frame(width: full.width * scale, height: full.height * scale)
@@ -559,7 +690,7 @@ struct WelcomeOverlay: View {
     // Finish: the window-to-be grows to the window's own size, then the welcome goes.
     private func finishingStage(in size: CGSize) -> some View {
         WindowToBe(size: size, gap: 0, beat: model.position, played: played, sidebarOnRight: model.sidebarOnRight,
-            pageStyle: model.pageStyle, theme: model.theme, showsCommandBar: false)
+            pageStyle: model.pageStyle, theme: model.theme)
             .frame(width: size.width, height: size.height)
             .accessibilityHidden(true)
     }
@@ -721,9 +852,6 @@ private struct WindowToBe: View {
     let sidebarOnRight: Bool
     let pageStyle: WelcomeModel.PageStyle
     let theme: SpaceTheme
-    let showsCommandBar: Bool
-
-    private var isEverything: Bool { beat.chapter == .everything }
 
     var body: some View {
         let edge = pageStyle == .edge
@@ -733,19 +861,13 @@ private struct WindowToBe: View {
         ZStack(alignment: .topLeading) {
             ThemeBackground(theme: shownTheme)
                 .clipShape(RoundedRectangle(cornerRadius: gap > 0 ? 14 : 0, style: .continuous))
-            SidebarPart(highlightsTiles: isEverything && beat.beat == 0 && played, showsSpaces: isEverything && beat.beat == 1)
+            SidebarPart(highlightsTiles: false, showsSpaces: false)
                 .frame(width: 240, height: size.height)
                 // NB: Inside the window's edges, as the real sidebar is.
                 .offset(x: sidebarOnRight ? size.width - 240 : 0)
-            PagePart(splits: isEverything && beat.beat == 2 && played, cornerRadius: edge ? 0 : 10)
+            PagePart(splits: false, cornerRadius: edge ? 0 : 10)
                 .frame(width: pageWidth, height: pageHeight)
                 .offset(x: sidebarOnRight ? inset : 240, y: inset)
-            if showsCommandBar {
-                CommandBarPart(typed: played, theme: theme)
-                    .frame(width: 652)
-                    .offset(x: (size.width - 652) / 2, y: size.height * 0.22 - gap * 2)
-                    .opacity(played || beat.chapter == .finish ? 1 : 0)
-            }
         }
         .frame(width: size.width, height: size.height, alignment: .topLeading)
         // NB: Nothing of the window shows outside it.
@@ -754,7 +876,7 @@ private struct WindowToBe: View {
 
     // Spaces: the second Space's colour, played in.
     private var shownTheme: SpaceTheme {
-        isEverything && beat.beat == 1 && played ? SpaceTheme.presets[1] : theme
+        theme
     }
 }
 
@@ -843,48 +965,6 @@ private struct PagePart: View {
         .padding(28)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(Color(white: 0.97), in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-    }
-}
-
-// As the real bar looks in dark: its near-solid body and the chosen row in a soft grey of the Space's hue.
-private struct CommandBarPart: View {
-    let typed: Bool
-    let theme: SpaceTheme
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Image(systemName: "plus").foregroundStyle(.secondary)
-                Text(typed ? "rec" : " ")
-                    .font(.system(size: 18))
-                Spacer()
-            }
-            .padding(.horizontal, 18)
-            .frame(height: 56)
-            Divider()
-            VStack(spacing: 4) {
-                row("Recipes — Pasta", "Switch to Tab", selected: true)
-                row("Reopen Closed Tab", "⇧⌘T", selected: false)
-                row("recipes for dinner", "Google", selected: false)
-            }
-            .padding(6)
-        }
-        .foregroundStyle(.white)
-        .background(Color(red: 0x2A / 255, green: 0x2A / 255, blue: 0x2A / 255).opacity(0.92), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(.white.opacity(0.12), lineWidth: 1))
-        .shadow(color: .black.opacity(0.3), radius: 28, y: 12)
-    }
-
-    private func row(_ title: String, _ hint: String, selected: Bool) -> some View {
-        HStack {
-            Text(verbatim: title)
-            Spacer()
-            Text(verbatim: hint).font(.system(size: 12)).foregroundStyle(.secondary)
-        }
-        .font(.system(size: 14))
-        .padding(.horizontal, 10)
-        .frame(height: 36)
-        .background(selected ? CommandBar.selectionColor(theme: theme, isDark: true) : .clear, in: RoundedRectangle(cornerRadius: 8))
     }
 }
 

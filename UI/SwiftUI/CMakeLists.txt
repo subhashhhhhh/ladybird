@@ -116,6 +116,7 @@ add_custom_command(
 add_executable(ladybird_swiftui
     App/LadybirdApp.swift
     App/Welcome.swift
+    App/WelcomeSteps.swift
     App/WindowModel.swift
     App/BrowserWindowView.swift
     App/TabModel.swift

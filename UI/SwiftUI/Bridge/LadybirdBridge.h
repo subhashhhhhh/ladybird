@@ -849,6 +849,13 @@ typedef NS_ENUM(NSInteger, LBSuggestionKind) {
 @interface LBCommandBarData : NSObject
 // The sites visited most of late, one page for each host, best first.
 + (NSArray<LBHistorySite*>*)frequentSites:(NSInteger)limit;
+// The welcome's choices (LAD-73): the search engines there are, by name; the one searched with and whether it suggests as
+// the user types; and whether ads and trackers are blocked.
++ (NSArray<NSString*>*)searchEngineNames;
++ (BOOL)searchSuggestionsEnabled;
++ (void)setSearchEngineNamed:(NSString*)name suggestions:(BOOL)suggestions;
++ (BOOL)contentBlockerEnabled;
++ (void)setContentBlockerEnabled:(BOOL)enabled;
 // Takes a page out of the history, as the user asked from a row that suggested it.
 + (void)removeHistoryEntryForURL:(NSString*)url;
 // The search engine's name, as "Google", and its address for a search.
