@@ -454,6 +454,13 @@ else
                 sleep 4
                 site_luma() { shot "$(wins | awk -F '\t' -v t="$title" 'index($4, t) { print $1; exit }')" "site-$name-$choice" && ground_luma "site-$name-$choice" "$PAGE_REGION"; }
                 site_is() { is_mode "$1" "$(site_luma)"; }
+                # Google answers too many searches from one network with a captcha page, which has no title (the
+                # window then shows the address). That says nothing about Spinne: the check is not judged.
+                if [[ "$name" == google* ]] && ! titles | grep -q "$title" && titles | grep -q 'https://www.google.com/'; then
+                    echo "  NOT JUDGED $name-is-$choice-in-$choice: Google served its captcha page (too many searches from this network today)"
+                    finish "$P" || fail "$name-$choice-quits" "still running 10 s after it was told to quit"
+                    continue
+                fi
                 expect "$name-is-$choice-in-$choice" "the page's ground has luminance $(site_luma) (dark < 75, light > 190)$(why_no_shot)" until_ 15 site_is "$choice"
             else
                 fail "$name-$choice-loads" "window titles after 45 s: $(titles) (no network?)"
