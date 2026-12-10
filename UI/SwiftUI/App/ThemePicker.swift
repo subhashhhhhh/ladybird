@@ -235,9 +235,9 @@ enum AppearanceChoice: String, CaseIterable {
 
     var symbol: String {
         switch self {
-        case .auto: "sparkles"
-        case .light: "sun.max"
-        case .dark: "moon.stars"
+        case .auto: "circle.lefthalf.filled"
+        case .light: "sun.max.fill"
+        case .dark: "moon.fill"
         }
     }
 
@@ -418,7 +418,7 @@ struct ThemePicker: View {
                 changed.harmony = ThemeHarmony.choices(for: dotCount - 1)[0]
                 setDot(changed)
             }
-            canvasButton("point.3.connected.trianglepath.dotted", help: "Match Another Way", id: "theme-cycle-harmony", enabled: dot != nil && dotCount >= 2) {
+            canvasButton("arrow.triangle.2.circlepath", help: "Match Another Way", id: "theme-cycle-harmony", enabled: dot != nil && dotCount >= 2) {
                 guard var changed = dot else { return }
                 let choices = ThemeHarmony.choices(for: dotCount)
                 let index = choices.firstIndex(of: changed.harmony) ?? -1
@@ -471,7 +471,9 @@ struct ThemePicker: View {
     private var presetRow: some View {
         HStack(spacing: 4) {
             pageButton("chevron.left", enabled: page > 0) { page -= 1 }
-            HStack(spacing: 8) {
+            // NB: Nine of 26 and their gaps are 282 wide, inside the 292 the arrows leave; at 34 they ran past the
+            //     picker's edges, which cut the first and last and pushed the arrows out of sight.
+            HStack(spacing: 6) {
                 ForEach(Array(ThemePickerPresets.pages[page].enumerated()), id: \.offset) { index, preset in
                     PresetSwatch(dot: preset, isSelected: dot == preset) {
                         setDot(preset)
@@ -481,7 +483,8 @@ struct ThemePicker: View {
                 }
             }
             .id(page)
-            .transition(.push(from: .trailing))
+            .transition(.opacity)
+            .frame(maxWidth: .infinity)
             pageButton("chevron.right", enabled: page < ThemePickerPresets.pages.count - 1) { page += 1 }
         }
         .animation(.easeOut(duration: 0.2), value: page)
@@ -570,8 +573,8 @@ private struct PresetSwatch: View {
             .overlay(Circle().strokeBorder(Spinne.ink.opacity(0.12), lineWidth: 1))
             .padding(isSelected ? 3 : 0)
             .overlay(Circle().strokeBorder(Spinne.brandInk, lineWidth: isSelected ? 2 : 0))
-            .frame(width: 34, height: 34)
-            .scaleEffect(isPressed ? 0.95 : (isHovered ? 1.05 : 1))
+            .frame(width: 26, height: 26)
+            .scaleEffect(isPressed ? 0.95 : (isHovered ? 1.08 : 1))
             .animation(.easeOut(duration: 0.1), value: isPressed)
             .animation(.easeOut(duration: 0.1), value: isHovered)
             .contentShape(Circle())
@@ -700,7 +703,7 @@ struct TextureDial: View {
                     .offset(x: cos(angle) * (size / 2 - 3), y: sin(angle) * (size / 2 - 3))
             }
             Circle()
-                .fill(.white)
+                .fill(Spinne.chip)
                 .overlay {
                     if kind != .none {
                         Circle()
