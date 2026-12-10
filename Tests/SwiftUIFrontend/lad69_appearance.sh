@@ -670,6 +670,51 @@ kill "$HINT_SERVER" 2>/dev/null
 fi # section
 
 # ---------------------------------------------------------------------------------------------------------------------
+section "7. An interface theme left in the profile's settings"
+
+# The user's report of 2026-12-10: "youtube and google are opening on light mode even though my mac is on dark mode".
+# Their profile's Settings.json said appearance.interfaceTheme "light", written by an earlier build; the engine takes
+# that for websites set to follow the browser, over Spinne's own choice. A fresh profile says "system", so nothing
+# above meets it.
+if want 7; then
+stale_profile() { # <light|dark>: a new profile whose settings say that interface theme.
+    fresh
+    mkdir -p "$PROFILE/config"
+    printf '{"appearance":{"interfaceTheme":"%s","websiteColorScheme":"system"}}\n' "$1" >"$PROFILE/config/Settings.json"
+}
+for stale in light dark; do
+    want_="dark"; [[ "$stale" == dark ]] && want_="light"
+    system="Dark"; [[ "$stale" == dark ]] && system="Light"
+    for choice in "$want_" auto; do
+        n="settings-say-$stale-spinne-$choice-on-a-$(lower "$system")-mac"
+        stale_profile "$stale"
+        if launch $(mac "$system") -SpinneAppearance "$choice" --profile-path "$PROFILE" "$PAGE_URL"; then
+            until_ 30 bash -c "'$WL' $P | cut -f4 | grep -q '^scheme [dl]'"
+            sleep 2 # Time for a wrong first answer to be put right, which the page would count.
+            expect "$n-page-is-told-$want_" "title: '$(page_title)', wanted 'scheme $want_ changes 0'" is "scheme $want_ changes 0" page_title
+            expect "$n-settings-say-system-again" "interfaceTheme in the profile's Settings.json: $(grep -o '"interfaceTheme" *: *"[^"]*"' "$PROFILE/config/Settings.json")" until_ 5 grep -q '"interfaceTheme" *: *"system"' "$PROFILE/config/Settings.json"
+            finish "$P" || fail "$n-quits" "still running 10 s after it was told to quit"
+        else
+            fail "$n-launches"
+        fi
+    done
+done
+# And a switch while running still reaches the page on such a profile.
+stale_profile light
+if launch $(mac Light) -SpinneSwitch dark,auto --profile-path "$PROFILE" "$PAGE_URL"; then
+    until_ 40 is "scheme dark changes 1" page_title
+    expect "settings-say-light-a-switch-to-dark-reaches-the-page" "title: '$(page_title)', wanted 'scheme dark changes 1'" is "scheme dark changes 1" page_title
+    until_ 12 is "scheme light changes 2" page_title
+    expect "settings-say-light-a-switch-back-reaches-the-page" "title: '$(page_title)', wanted 'scheme light changes 2'" is "scheme light changes 2" page_title
+    finish "$P" || fail "settings-say-light-switch-quits" "still running 10 s after it was told to quit"
+else
+    fail "settings-say-light-switch-launches"
+fi
+defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
+
+fi # section
+
+# ---------------------------------------------------------------------------------------------------------------------
 section "Summary"
 
 expect "no-background-launch-came-to-the-front" "frontmost when their checks ended:$CAME_FORWARD (opened with open -g; a click on a test window by the user does this too)" test -z "$CAME_FORWARD"
