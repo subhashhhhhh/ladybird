@@ -182,6 +182,15 @@ set_property(TARGET ladybird_swiftui APPEND PROPERTY LINK_DEPENDS "${ladybird_sw
 set(ladybird_swiftui_macos_dir "${ladybird_swiftui_bundle_dir}/Contents/MacOS")
 set(ladybird_swiftui_resources_dir "${ladybird_swiftui_bundle_dir}/Contents/Resources")
 
+# The icon is made after linking, so a changed icon relinks the app.
+set(ladybird_swiftui_icon_images)
+foreach (size IN ITEMS 16 32 128 256 512)
+    list(APPEND ladybird_swiftui_icon_images
+        "${CMAKE_CURRENT_SOURCE_DIR}/Icon/Spinne.iconset/icon_${size}x${size}.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/Icon/Spinne.iconset/icon_${size}x${size}@2x.png")
+endforeach()
+set_property(TARGET ladybird_swiftui APPEND PROPERTY LINK_DEPENDS ${ladybird_swiftui_icon_images})
+
 add_custom_command(TARGET ladybird_swiftui POST_BUILD
     # NB: The Swift driver leaves a dependency file and the debug symbols next to the executable when it links. Neither
     #     belongs in a bundle: the dependency file goes, and the symbols move out next to the bundle, where lldb and
@@ -194,7 +203,8 @@ add_custom_command(TARGET ladybird_swiftui POST_BUILD
     #     makes it not relocatable. Installing is a later step.
     COMMAND "${CMAKE_COMMAND}" -E create_symlink "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}" "${ladybird_swiftui_bundle_dir}/Contents/lib"
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${ladybird_swiftui_resources_dir}"
-    COMMAND iconutil --convert icns "${LADYBIRD_SOURCE_DIR}/UI/Icons/macos/app_icon.iconset" --output "${ladybird_swiftui_resources_dir}/app_icon.icns"
+    # Spinne's own icon (UI/SwiftUI/Icon, drawn by Scripts/make-icon.sh), not Ladybird's.
+    COMMAND iconutil --convert icns "${CMAKE_CURRENT_SOURCE_DIR}/Icon/Spinne.iconset" --output "${ladybird_swiftui_resources_dir}/app_icon.icns"
     VERBATIM
 )
 
