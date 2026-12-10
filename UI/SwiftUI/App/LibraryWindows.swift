@@ -258,6 +258,7 @@ struct BookmarksWindowView: View {
         .environment(\.colorScheme, .light)
         .frame(minWidth: 860, minHeight: 540)
         .ignoresSafeArea()
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("bookmarks-window")
     }
 
@@ -406,6 +407,7 @@ struct HistoryWindowView: View {
         .onAppear(perform: reload)
         .onChange(of: search) { _, _ in limit = 300; reload() }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in reload() }
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("history-window")
     }
 

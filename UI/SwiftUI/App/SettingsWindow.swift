@@ -154,6 +154,7 @@ struct SettingsWindowView: View {
         .environment(\.colorScheme, .light)
         .frame(minWidth: 820, minHeight: 560)
         .ignoresSafeArea()
+        .accessibilityElement(children: .contain)
         .accessibilityIdentifier("settings-window")
         .onChange(of: search) { _, _ in
             if let first = panes.first, !panes.contains(model.pane) { model.pane = first }
