@@ -1108,7 +1108,7 @@ final class WindowModel {
     // Delete Space: a Space with tabs asks first. The last Space stays.
     func requestDeleteSpace(_ spaceID: String) {
         guard spaces.count > 1 else { return }
-        if tabs(inSpace: spaceID).isEmpty {
+        if tabCountEverywhere(inSpace: spaceID) == 0 {
             deleteSpace(spaceID)
         } else {
             spacePendingDeletion = spaceID
@@ -1139,7 +1139,7 @@ final class WindowModel {
             SiteRules.shared.spaceDeleted(deleted)
         }
         // What the Space's container kept goes with it, once its tabs have closed.
-        // NB: Not while a window where the Space still holds tabs keeps it: its sign-ins are in use there.
+        // NB: Not while another window still has a Space in that container: its sign-ins are in use there.
         if let containerID, !others.contains(where: { $0.spaces.contains { $0.containerID == containerID } }) {
             LBTab.deleteContainer(containerID)
         }
@@ -1256,19 +1256,33 @@ final class WindowModel {
         }
     }
 
-    // A Space deleted in another window goes from this one too, unless it holds tabs here.
+    // A Space deleted in another window goes from this one too, with its tabs here, which the user was asked about.
     private func sharedSpaceDeleted(_ spaceID: String) {
-        guard spaces.count > 1, let index = spaces.firstIndex(where: { $0.id == spaceID }), tabs(inSpace: spaceID).isEmpty,
-            spaceID != creatingSpaceID, spaceID != editingSpaceID else { return }
+        guard spaces.count > 1, let index = spaces.firstIndex(where: { $0.id == spaceID }) else { return }
+        // NB: Nothing is shared from here meanwhile, or the tabs' closing would hand the Space back to the window
+        //     that deleted it.
+        isTakingSharedSpaces = true
+        defer { isTakingSharedSpaces = false }
+        if editingSpaceID == spaceID {
+            editingSpaceID = nil
+        }
         if spaceID == activeSpaceID {
             switchToSpace(spaces[index == 0 ? 1 : index - 1].id)
+        }
+        for tab in tabs(inSpace: spaceID) {
+            close(tab)
         }
         spaces.removeAll { $0.id == spaceID }
         deleteFolders(inSpace: spaceID)
         lastShownInSpace.removeValue(forKey: spaceID)
-        isTakingSharedSpaces = true
         saveSidebar()
-        isTakingSharedSpaces = false
+    }
+
+    // The Space's tabs in every window that has it, which go with it.
+    func tabCountEverywhere(inSpace spaceID: String) -> Int {
+        guard !isPrivate else { return tabs(inSpace: spaceID).count }
+        return BrowserController.shared.allWindows.filter { !$0.isPrivate && !$0.isPopup || $0 === self }
+            .reduce(0) { $0 + $1.tabs(inSpace: spaceID).count }
     }
 
     // A launch with no window to restore: the first window has the Spaces of the window used last, in place of the one

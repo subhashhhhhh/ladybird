@@ -216,7 +216,7 @@ struct BrowserWindowView: View {
             Button("Cancel", role: .cancel) { window.spacePendingDeletion = nil }
                 .accessibilityIdentifier("delete-space-cancel-button")
         } message: {
-            let count = window.spacePendingDeletion.map { window.tabs(inSpace: $0).count } ?? 0
+            let count = window.spacePendingDeletion.map { window.tabCountEverywhere(inSpace: $0) } ?? 0
             let isSeparate = window.spacePendingDeletion.flatMap { id in window.spaces.first { $0.id == id } }?.keepsSitesApart ?? false
             // NB: A separate Space's cookies and site data go with it (LAD-26), so its tabs could come back signed out.
             if isSeparate {
