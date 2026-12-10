@@ -211,23 +211,19 @@ enum AppearanceChoice: String, CaseIterable {
         AppearanceChoice(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .auto
     }
 
-    // The colour scheme Spinne's windows take: the chosen one, or the system's (nil).
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .auto: nil
-        case .light: .light
-        case .dark: .dark
-        }
-    }
-
     @MainActor
     func apply() {
         UserDefaults.standard.set(rawValue, forKey: Self.key)
         AppearanceState.shared.choice = self
+        // NB: Every window follows the app's appearance, and SwiftUI's colour scheme follows the window's. A window with an
+        //     appearance of its own would keep it, so none is left with one.
         switch self {
         case .auto: NSApplication.shared.appearance = nil
         case .light: NSApplication.shared.appearance = NSAppearance(named: .aqua)
         case .dark: NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        }
+        for window in NSApplication.shared.windows where window.appearance != nil {
+            window.appearance = nil
         }
         // NB: The pages follow the app's appearance, not the system's, so they're told of it as they are of the system's.
         LBHub.appAppearanceDidChange()
@@ -265,7 +261,7 @@ private func tick() {
 struct ThemePicker: View {
     @Binding var theme: SpaceTheme
     @State private var page = 0
-    @State private var appearance = AppearanceChoice.current
+    private var appearance: AppearanceChoice { AppearanceState.shared.choice }
     @State private var isDraggingDot = false
 
     private var dot: ThemeDot? {
@@ -303,9 +299,8 @@ struct ThemePicker: View {
         }
         .padding(12)
         .frame(width: 364)
-        .background(.white)
+        .background(Spinne.surface)
         .foregroundStyle(Spinne.ink)
-        .environment(\.colorScheme, .light)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("theme-picker")
     }
@@ -435,7 +430,7 @@ struct ThemePicker: View {
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Spinne.ink.opacity(enabled ? 0.85 : 0.3))
                 .frame(width: 30, height: 30)
-                .background(.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Spinne.chip, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.borderless)
@@ -449,14 +444,13 @@ struct ThemePicker: View {
         HStack(spacing: 6) {
             ForEach(AppearanceChoice.allCases, id: \.self) { choice in
                 Button {
-                    appearance = choice
                     choice.apply()
                 } label: {
                     Image(systemName: choice.symbol)
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(appearance == choice ? Color.white : Spinne.ink.opacity(0.8))
                         .frame(width: 32, height: 32)
-                        .background(appearance == choice ? Spinne.brand : Color.white.opacity(0.85), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .background(appearance == choice ? Spinne.brand : Spinne.chip, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
@@ -543,7 +537,7 @@ private struct ColorDot: View {
         Circle()
             .fill(color.color)
             .overlay(Circle().strokeBorder(.white, lineWidth: border))
-            .shadow(color: Spinne.ink.opacity(0.25), radius: 1.5, y: 1)
+            .shadow(color: Color.black.opacity(0.25), radius: 1.5, y: 1)
             .frame(width: size, height: size)
     }
 }
@@ -571,7 +565,7 @@ private struct PresetSwatch: View {
             .clipShape(Circle())
             .overlay(Circle().strokeBorder(Spinne.ink.opacity(0.12), lineWidth: 1))
             .padding(isSelected ? 3 : 0)
-            .overlay(Circle().strokeBorder(Spinne.brand, lineWidth: isSelected ? 2 : 0))
+            .overlay(Circle().strokeBorder(Spinne.brandInk, lineWidth: isSelected ? 2 : 0))
             .frame(width: 34, height: 34)
             .scaleEffect(isPressed ? 0.95 : (isHovered ? 1.05 : 1))
             .animation(.easeOut(duration: 0.1), value: isPressed)
@@ -620,11 +614,11 @@ struct WaveSlider: View {
                     .stroke(Spinne.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
                     .mask(alignment: .leading) { Rectangle().frame(width: thumbX) }
                 Circle()
-                    .fill(.white)
+                    .fill(Spinne.surface)
                     .overlay(Circle().strokeBorder(Spinne.ink, lineWidth: 2))
                     .frame(width: 18, height: 18)
                     .position(x: thumbX, y: threadY(at: thumbX, width: width, height: height, slack: 1 - clamped))
-                    .shadow(color: Spinne.ink.opacity(0.2), radius: 1, y: 1)
+                    .shadow(color: Color.black.opacity(0.2), radius: 1, y: 1)
             }
             .opacity(isEnabled ? 1 : 0.4)
             .contentShape(Rectangle())

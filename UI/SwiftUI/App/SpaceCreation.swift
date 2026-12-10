@@ -84,7 +84,7 @@ struct CreateSpaceForm: View {
                         Button { icon = isOn ? "" : value } label: {
                             Image(systemName: symbol)
                                 .font(.system(size: 14))
-                                .foregroundStyle(isOn ? AnyShapeStyle(Spinne.ink) : AnyShapeStyle(.white.opacity(0.85)))
+                                .foregroundStyle(isOn ? AnyShapeStyle(Spinne.fixedInk) : AnyShapeStyle(.white.opacity(0.85)))
                                 .frame(width: 34, height: 34)
                                 .background(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(0.12)), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                                 .contentShape(Rectangle())
@@ -174,7 +174,7 @@ struct CreateSpaceForm: View {
                 Button(action: create) {
                     Text("Create Space")
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Spinne.ink.opacity(canCreate ? 1 : 0.45))
+                        .foregroundStyle(Spinne.fixedInk.opacity(canCreate ? 1 : 0.45))
                         .frame(maxWidth: .infinity)
                         .frame(height: 38)
                         .background(.white.opacity(canCreate ? 1 : 0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -225,7 +225,7 @@ struct CreateSpaceForm: View {
                 if separate { Image(systemName: "person.2.fill").font(.system(size: 11)) }
                 Text(title).font(.system(size: 13, weight: isOn ? .semibold : .regular))
             }
-            .foregroundStyle(isOn ? AnyShapeStyle(Spinne.ink) : AnyShapeStyle(.white.opacity(0.85)))
+            .foregroundStyle(isOn ? AnyShapeStyle(Spinne.fixedInk) : AnyShapeStyle(.white.opacity(0.85)))
             .frame(maxWidth: .infinity)
             .frame(height: 30)
             .background(isOn ? AnyShapeStyle(.white) : AnyShapeStyle(.clear), in: RoundedRectangle(cornerRadius: 8, style: .continuous))

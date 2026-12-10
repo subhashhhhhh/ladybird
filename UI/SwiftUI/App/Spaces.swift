@@ -79,7 +79,7 @@ struct SpaceTheme: Codable, Equatable, Identifiable {
     static let privateWindow = SpaceTheme(name: "Private", colors: [ThemeColor(0.25, 0.15, 0.38)])
 
     // The colour the theme stands for, as on a Space's button: the middle of its gradient.
-    var color: Color { shownColors(dark: true)[1].color }
+    var color: Color { shownColors(dark: false)[1].color }
 
     // The theme a new Space gets: the first preset that no Space has, or else the next after the last.
     static func next(after themes: [SpaceTheme]) -> SpaceTheme {
@@ -109,8 +109,9 @@ struct SpaceTheme: Codable, Equatable, Identifiable {
         let maximumLuminance = 0.183
         return stops.map { stop in
             var color = stop.mixed(with: neutral, by: 1 - min(max(intensity, 0), 1))
-            // NB: In light, the Space's colour is a lighter value of itself, as in the design (LAD-69).
-            color = dark ? color.scaled(by: 0.85) : color.mixed(with: ThemeColor(1, 1, 1), by: 0.24)
+            // NB: In Light, the Space's colour is a lighter value of itself, as in the design (LAD-69). In Dark it is deep:
+            //     mostly night, with the colour still telling the Spaces apart.
+            color = dark ? color.mixed(with: ThemeColor(0.05, 0.05, 0.08), by: 0.5) : color.mixed(with: ThemeColor(1, 1, 1), by: 0.24)
             // Darkening scales the luminance by about the square of the factor's gamma; a few steps get it under.
             var steps = 0
             while color.luminance > maximumLuminance, steps < 20 {

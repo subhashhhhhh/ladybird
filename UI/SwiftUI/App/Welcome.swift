@@ -530,7 +530,7 @@ struct WelcomeOverlay: View {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
                     .frame(width: 168, height: 168)
-                    .shadow(color: Spinne.ink.opacity(0.18), radius: 6, y: 3)
+                    .shadow(color: Color.black.opacity(0.18), radius: 6, y: 3)
             }
             .offset(y: played ? 0 : -24)
             .opacity(played ? 1 : 0)
@@ -681,7 +681,7 @@ struct WelcomeOverlay: View {
                 .frame(width: full.width, height: full.height)
                 .scaleEffect(scale)
                 .frame(width: full.width * scale, height: full.height * scale)
-                .shadow(color: Spinne.ink.opacity(0.18), radius: 4, y: 2)
+                .shadow(color: Color.black.opacity(0.18), radius: 4, y: 2)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .accessibilityHidden(true)
         }

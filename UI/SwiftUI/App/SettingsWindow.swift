@@ -95,7 +95,7 @@ struct SettingsWindowView: View {
                 .font(.system(size: 14))
                 .padding(.horizontal, 12)
                 .frame(height: 36)
-                .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Spinne.rule))
                 .padding(.bottom, 10)
                 ForEach(panes) { pane in
@@ -151,7 +151,6 @@ struct SettingsWindowView: View {
         }
         .foregroundStyle(Spinne.ink)
         .tint(Spinne.brand)
-        .environment(\.colorScheme, .light)
         .frame(minWidth: 820, minHeight: 560)
         .ignoresSafeArea()
         .accessibilityElement(children: .contain)
@@ -181,7 +180,7 @@ private struct SettingsGroup<Content: View>: View {
             VStack(spacing: 0) {
                 _VariadicView.Tree(RuledRows()) { content }
             }
-            .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Spinne.rule))
         }
         .padding(.bottom, 22)
@@ -251,8 +250,8 @@ private struct Segments<Value: Hashable>: View {
                         .foregroundStyle(selected ? Spinne.ink : Spinne.ink2)
                         .padding(.horizontal, 12)
                         .frame(height: 28)
-                        .background(selected ? Color.white : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
-                        .shadow(color: Spinne.ink.opacity(selected ? 0.1 : 0), radius: 1, y: 0.5)
+                        .background(selected ? Spinne.chip : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .shadow(color: Color.black.opacity(selected ? 0.1 : 0), radius: 1, y: 0.5)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -275,10 +274,10 @@ private struct SettingsButton: View {
         Button(action: action) {
             Text(title)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(isDestructive ? Color(red: 0.7, green: 0.15, blue: 0.12) : Spinne.ink)
+                .foregroundStyle(isDestructive ? Spinne.danger : Spinne.ink)
                 .padding(.horizontal, 12)
                 .frame(height: 30)
-                .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Spinne.rule))
                 .contentShape(Rectangle())
         }
@@ -307,7 +306,6 @@ private struct SettingsPaneView: View {
     @State private var discardMinutes = LBSettings.discardHiddenTabsAfterMinutes
     @State private var engine = LBCommandBarData.searchEngineName() ?? "Google"
     @State private var suggestions = LBCommandBarData.searchSuggestionsEnabled()
-    @State private var appearance = AppearanceChoice.current
     @State private var isDefault = WelcomeModel.isDefaultBrowser
 
     private var layout: SidebarLayout { .shared }
@@ -347,7 +345,7 @@ private struct SettingsPaneView: View {
                     }
                     Spacer()
                     if isDefault {
-                        Label("Default", systemImage: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Spinne.brand)
+                        Label("Default", systemImage: "checkmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(Spinne.brandInk)
                     } else {
                         SettingsButton(title: "Make Default") {
                             WelcomeModel.makeDefaultBrowser()
@@ -389,8 +387,9 @@ private struct SettingsPaneView: View {
         VStack(alignment: .leading, spacing: 0) {
             SettingsGroup {
                 SettingsRow(title: "Appearance") {
-                    Segments(options: [(AppearanceChoice.auto, "With my Mac"), (.light, "Light"), (.dark, "Dark")], selection: $appearance)
-                        .onChange(of: appearance) { _, value in value.apply() }
+                    // NB: Read from the one place that knows, so the theme picker's buttons and these agree.
+                    Segments(options: [(AppearanceChoice.auto, "With my Mac"), (.light, "Light"), (.dark, "Dark")],
+                        selection: Binding(get: { AppearanceState.shared.choice }, set: { $0.apply() }))
                         .accessibilityIdentifier("settings-appearance")
                 }
                 SettingsRow(title: "Sidebar") {
@@ -487,7 +486,7 @@ private struct SettingsPaneView: View {
                             Text(name).font(.system(size: 14))
                             Spacer()
                             if engine == name {
-                                Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Spinne.brand)
+                                Image(systemName: "checkmark").font(.system(size: 12, weight: .bold)).foregroundStyle(Spinne.brandInk)
                             }
                         }
                         .padding(.horizontal, 18)

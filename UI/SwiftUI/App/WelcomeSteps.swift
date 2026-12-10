@@ -371,7 +371,7 @@ struct WelcomeCommandBarPicture: View {
             }
             .background(.white, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Spinne.rule))
-            .shadow(color: Spinne.ink.opacity(0.12), radius: 4, y: 2)
+            .shadow(color: Color.black.opacity(0.12), radius: 4, y: 2)
             HStack(spacing: 22) {
                 key("⌘L", "Go anywhere")
                 key("⌘T", "New tab")
@@ -489,7 +489,7 @@ struct WelcomeBlockedBadge: View {
         .frame(height: 68)
         .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Spinne.rule))
-        .shadow(color: Spinne.ink.opacity(0.12), radius: 4, y: 2)
+        .shadow(color: Color.black.opacity(0.12), radius: 4, y: 2)
         .accessibilityHidden(true)
     }
 }
@@ -715,7 +715,7 @@ enum WelcomeCard {
                         if isTurned { Back() } else { Front() }
                     }
                     .rotationEffect(.degrees(-2))
-                    .shadow(color: Spinne.ink.opacity(0.12), radius: 4, y: 2)
+                    .shadow(color: Color.black.opacity(0.12), radius: 4, y: 2)
                 }
                 .scaleEffect(0.82)
                 .frame(width: WelcomeCard.size.width * 0.82 + 40, height: WelcomeCard.size.height * 0.82 + 30)

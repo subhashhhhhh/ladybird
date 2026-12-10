@@ -359,7 +359,7 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
     auto* process_arguments = [[NSProcessInfo processInfo] arguments];
     for (NSUInteger i = 1; i < process_arguments.count; ++i) {
         NSString* argument = process_arguments[i];
-        if ([argument hasPrefix:@"-NS"] || [argument hasPrefix:@"-Apple"] || [argument hasPrefix:@"-Ladybird"]) {
+        if ([argument hasPrefix:@"-NS"] || [argument hasPrefix:@"-Apple"] || [argument hasPrefix:@"-Ladybird"] || [argument hasPrefix:@"-Spinne"]) {
             ++i;
             continue;
         }

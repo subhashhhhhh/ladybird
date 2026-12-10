@@ -105,8 +105,6 @@ struct BrowserWindowView: View {
         .navigationTitle(windowTitle)
         // NB: Code outside SwiftUI, as AppKit menus, opens the app's own windows through this.
         .onAppear { AppWindows.opener = openWindow }
-        // Spinne's own Light or Dark, or the system's (LAD-69).
-        .preferredColorScheme(AppearanceState.shared.choice.colorScheme)
         .focusedSceneValue(\.browserWindow, window)
         .background(WindowActivityObserver(window: window))
         // NB: A card too, not a sheet: AppKit won't quit while a window has a sheet, and ⌘Q must still quit.
@@ -326,7 +324,8 @@ private struct PageCard: View {
         ZStack {
             if tab == nil {
                 Text("Press ⌘T to open a new tab")
-                    .foregroundStyle(.secondary)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Spinne.ink3)
                     .accessibilityIdentifier("no-tab-hint")
             }
             PageView(tab: tab, frameModel: frameModel, cornerRadius: cornerRadius, onMouseDown: onMouseDown)
@@ -419,7 +418,7 @@ private struct PageCard: View {
         //     the page view would be clipped with it.
         .background {
             RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                .fill(Color(nsColor: .windowBackgroundColor))
+                .fill(tab == nil ? Spinne.paper2 : Color(nsColor: .windowBackgroundColor))
                 .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
         }
     }
@@ -1336,7 +1335,7 @@ private struct SidebarRow: View {
             Text(title)
                 .lineLimit(1)
                 .truncationMode(.tail)
-                .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.ink) : AnyShapeStyle(.white.opacity(isFolder ? 1 : 0.88)))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.inkOnChip) : AnyShapeStyle(.white.opacity(isFolder ? 1 : 0.88)))
                 .opacity(isRenaming ? 0 : 1)
             Spacer(minLength: 0)
             if let tab, !isFolder {
@@ -1358,7 +1357,7 @@ private struct SidebarRow: View {
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.ink.opacity(tab.isMuted ? 0.5 : 0.75)) : AnyShapeStyle(.white.opacity(tab.isMuted ? 0.55 : 0.8)))
+                    .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.inkOnChip.opacity(tab.isMuted ? 0.5 : 0.75)) : AnyShapeStyle(.white.opacity(tab.isMuted ? 0.55 : 0.8)))
                     .help(tab.isMuted ? "Unmute Tab" : "Mute Tab")
                     .accessibilityLabel(tab.isMuted ? "Unmute Tab" : "Mute Tab")
                     .accessibilityIdentifier("tab-audio-button")
@@ -1372,14 +1371,14 @@ private struct SidebarRow: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.ink.opacity(0.55)) : AnyShapeStyle(.white.opacity(0.7)))
+                .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.inkOnChip.opacity(0.55)) : AnyShapeStyle(.white.opacity(0.7)))
                 .help("Close Tab")
                 .accessibilityLabel("Close Tab")
                 .accessibilityIdentifier("tab-close-button")
             }
         }
         .font(.system(size: 13, weight: isFolder ? .semibold : (isSelected ? .medium : .regular)))
-        .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.ink) : AnyShapeStyle(.white.opacity(0.85)))
+        .foregroundStyle(isSelected ? AnyShapeStyle(Spinne.inkOnChip) : AnyShapeStyle(.white.opacity(0.85)))
         .padding(.horizontal, 8)
         .frame(height: 32)
         .overlay(alignment: .leading) {
@@ -1391,7 +1390,7 @@ private struct SidebarRow: View {
         }
         .background {
             RoundedRectangle(cornerRadius: 9, style: .continuous)
-                .fill(isSelected ? AnyShapeStyle(.white) : AnyShapeStyle(.white.opacity(isHovered ? 0.08 : 0)))
+                .fill(isSelected ? AnyShapeStyle(Spinne.sidebarChip) : AnyShapeStyle(.white.opacity(isHovered ? 0.08 : 0)))
                 .shadow(color: .black.opacity(isSelected ? 0.12 : 0), radius: 1.5, y: 1)
         }
         // The tabs of a split view: a bar at their left, which joins them.
@@ -1537,7 +1536,7 @@ private struct SpaceButton: View {
                 Circle().fill(.white).frame(width: 22, height: 22)
                 SpaceIconView(icon: space.badgeSymbol.map { Space.symbolPrefix + $0 } ?? space.badge, size: 10)
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(Spinne.ink)
+                    .foregroundStyle(Spinne.fixedInk)
             } else {
                 // NB: A bead in the Space's colour, ringed in white so that it shows on any sidebar.
                 Circle()
@@ -1829,7 +1828,7 @@ private struct SpaceEditor: View {
                     Button(action: done) {
                         Text("Done")
                             .font(.system(size: 14, weight: .semibold))
-                            .foregroundStyle(Spinne.ink.opacity(canFinish ? 1 : 0.45))
+                            .foregroundStyle(Spinne.fixedInk.opacity(canFinish ? 1 : 0.45))
                             .frame(maxWidth: .infinity)
                             .frame(height: 38)
                             .background(.white.opacity(canFinish ? 1 : 0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -2237,7 +2236,7 @@ private struct PageStatusIcon: View {
             if tab?.isLoading ?? false {
                 ProgressView()
                     .controlSize(.small)
-                    .tint(isOnLight ? Spinne.ink : .white)
+                    .tint(isOnLight ? Spinne.inkOnChip : .white)
                     .accessibilityLabel("Loading")
                     .accessibilityIdentifier(isAddressFieldIcon ? "loading-indicator" : "tab-loading-indicator")
             } else if isAddressFieldIcon, let scheme = tab?.url?.scheme, scheme == "https" || scheme == "http" {
@@ -2255,7 +2254,7 @@ private struct PageStatusIcon: View {
                     .accessibilityHidden(true)
             } else {
                 Image(systemName: "globe")
-                    .foregroundStyle(isOnLight ? Spinne.ink.opacity(0.6) : .white.opacity(0.6))
+                    .foregroundStyle(isOnLight ? Spinne.inkOnChip.opacity(0.6) : .white.opacity(0.6))
                     .accessibilityHidden(true)
             }
         }

@@ -151,15 +151,14 @@ struct DownloadsPanel: View {
             }
             .buttonStyle(.borderless)
             .font(.system(size: 13))
-            .foregroundStyle(Spinne.brand)
+            .foregroundStyle(Spinne.brandInk)
             .padding(.horizontal, 14)
             .frame(height: 40)
             .background(Spinne.paper2)
             .overlay(alignment: .top) { Rectangle().fill(Spinne.rule).frame(height: 1) }
         }
         .frame(width: 400)
-        .background(.white)
-        .environment(\.colorScheme, .light)
+        .background(Spinne.surface)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Downloads")
         .accessibilityIdentifier("downloads-panel")
@@ -227,7 +226,7 @@ private struct DownloadRow: View {
                 }
                 Text(line)
                     .font(.system(size: 12))
-                    .foregroundStyle(item.status == .failed ? Color(red: 0.70, green: 0.15, blue: 0.12) : Spinne.ink2)
+                    .foregroundStyle(item.status == .failed ? Spinne.danger : Spinne.ink2)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -299,7 +298,7 @@ private struct ProgressThread: View {
                     path.addQuadCurve(to: CGPoint(x: width - 1, y: y), control: CGPoint(x: width / 2, y: y + 3))
                 }
                 .trim(from: 0, to: fraction)
-                .stroke(isPaused ? Spinne.ink3 : Spinne.brand, style: StrokeStyle(lineWidth: 2, lineCap: .round))
+                .stroke(isPaused ? Spinne.ink3 : Spinne.brandInk, style: StrokeStyle(lineWidth: 2, lineCap: .round))
             }
         }
         .accessibilityHidden(true)

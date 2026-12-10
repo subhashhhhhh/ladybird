@@ -102,7 +102,7 @@ private struct LibrarySearchField: View {
         .font(.system(size: 14))
         .padding(.horizontal, 14)
         .frame(height: 38)
-        .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(Spinne.rule))
     }
 }
@@ -112,7 +112,7 @@ private struct LibraryCard<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) { content }
-            .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Spinne.rule))
             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
@@ -128,10 +128,10 @@ private struct HeaderButton: View {
         Button(action: action) {
             Label(title, systemImage: symbol)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(isDestructive ? Color(red: 0.7, green: 0.15, blue: 0.12) : Spinne.ink)
+                .foregroundStyle(isDestructive ? Spinne.danger : Spinne.ink)
                 .padding(.horizontal, 12)
                 .frame(height: 32)
-                .background(.white, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Spinne.rule))
                 .contentShape(Rectangle())
         }
@@ -255,7 +255,6 @@ struct BookmarksWindowView: View {
             .background(Spinne.paper2)
         }
         .foregroundStyle(Spinne.ink)
-        .environment(\.colorScheme, .light)
         .frame(minWidth: 860, minHeight: 540)
         .ignoresSafeArea()
         .accessibilityElement(children: .contain)
@@ -401,7 +400,6 @@ struct HistoryWindowView: View {
             .background(Spinne.paper2)
         }
         .foregroundStyle(Spinne.ink)
-        .environment(\.colorScheme, .light)
         .frame(minWidth: 860, minHeight: 540)
         .ignoresSafeArea()
         .onAppear(perform: reload)
