@@ -158,21 +158,30 @@ if launch "$PAGE_URL" && until_ 30 title_is "typed nothing" && front; then
     expect "command-comma-shows-settings-over-a-page" "window title '$(title)'" until_ 5 has native-page-settings
     storm "settings-over-a-page"
     expect "the-hidden-page-got-none-of-it" "tab titles: $("$D" "$P" read-all tab-row 2>/dev/null | paste -sd '|' -)" bash -c "'$D' $P read-all tab-row | grep -qx 'typed nothing'"
-    # Back to the page: it must still hear the keyboard.
+    # Back to the page, by its tab row and with no click in the page: it must have the keyboard again (its text field
+    # had it before Settings was shown).
     "$D" "$P" nth tab-row 1 press >/dev/null 2>&1
     expect "the-page-is-shown-again" "window title '$(title)'" until_ 5 title_is "typed nothing"
+    front
+    "$X" type "$P" "abc" 2>/dev/null
+    expect "the-page-gets-what-is-typed-without-a-click" "window title '$(title)', wanted 'typed abc'" until_ 4 title_is "typed abc"
+    # And after a click in it, whatever the last check found.
     read -r px py pw ph <<<"$("$D" "$P" frame page-view 2>/dev/null)"
     [[ -n "${pw:-}" ]] && "$X" click "$P" $((px + pw / 2)) $((py + ph / 2)) 2>/dev/null
     sleep 0.4
-    "$X" type "$P" "abc" 2>/dev/null
-    expect "the-page-still-gets-what-is-typed" "window title '$(title)', wanted 'typed abc'" until_ 4 title_is "typed abc"
-    # And once more through Settings and back, with the keyboard only (⌘, then the tab row).
+    before="$(title)"
+    "$X" type "$P" "d" 2>/dev/null
+    expect "the-page-gets-what-is-typed-after-a-click" "window title '$(title)', wanted '${before}d'" until_ 4 title_is "${before}d"
+    # Once more through Settings and back, with the keyboard only: ⌘, then the tab's own shortcut, ⌘1.
+    before="$(title)"
     k , cmd
     until_ 5 has native-page-settings
     k x; k y
-    "$D" "$P" nth tab-row 1 press >/dev/null 2>&1
+    k 1 cmd
     until_ 5 bash -c "[[ \"\$('$D' $P window-title)\" == typed* ]]"
-    expect "keys-typed-over-settings-never-reach-the-page" "window title '$(title)'" title_is "typed abc"
+    expect "keys-typed-over-settings-never-reach-the-page" "window title '$(title)', wanted '$before'" title_is "$before"
+    "$X" type "$P" "e" 2>/dev/null
+    expect "the-page-has-the-keyboard-after-command-1" "window title '$(title)', wanted '${before}e'" until_ 4 title_is "${before}e"
     finish || fail "page-quits" "still running 10 s after Quit"
 else
     fail "page-is-in-front" "no launch, no page, or the test copy would not come forward; window title '$(title)'"
