@@ -1,0 +1,416 @@
+#!/usr/bin/env bash
+#
+# TESTER-OWNED acceptance suite for Spinne's own appearance (LAD-69, LAD-65): Light, Dark, or the Mac's. The builder must
+# not edit this file. If a check is wrong, message the tester.
+#
+# Sections 1 to 4 need no Accessibility permission: the app is launched in the background (open -g, never activated), a
+# page says in its title what it was told (prefers-color-scheme, and how often it changed), the window server gives that
+# title, and colours are read from captures of the app's own windows only (screencapture -l), which are deleted.
+#   1. -SpinneAppearance at launch, under each of the Mac's appearances (given to this copy alone by launch arguments:
+#      the Mac's own setting is read, never changed): pages are told the right scheme once, the sidebar and the empty
+#      page follow, and the argument is not written to the settings.
+#   2. Every window follows: Settings, Bookmarks and History are on the palette's paper, Light or Dark.
+#   3. The switch while running (-SpinneSwitch, the same code as the buttons): pages hear of each change once and at
+#      once, every open window follows, going back to the Mac's appearance leaves no window behind, and the choice is
+#      kept for the next launch.
+#   4. Real sites (github.com, youtube.com) are dark in Dark and light in Light. REAL_SITES=0 skips this section.
+# Section 5 presses the real buttons (the theme picker's and Settings > Appearance), so it needs Accessibility.
+#
+# Usage: Tests/SwiftUIFrontend/lad69_appearance.sh [build-dir]
+
+set -uo pipefail
+
+SOURCE_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+BUILD_DIR="$(cd "${1:-$SOURCE_DIR/Build/release}" && pwd)"
+# Use the spelling CMake recorded. The volume ignores case, but the path comparisons below don't, and a shell can reach
+# this folder as .../developer/ladybird as well as .../Developer/ladybird.
+if [[ -f "$BUILD_DIR/CMakeCache.txt" ]]; then
+    cmake_source="$(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$BUILD_DIR/CMakeCache.txt")"
+    cmake_build="$(sed -n 's/^CMAKE_CACHEFILE_DIR:INTERNAL=//p' "$BUILD_DIR/CMakeCache.txt")"
+    [[ -n "$cmake_source" && "$cmake_source" -ef "$SOURCE_DIR" ]] && SOURCE_DIR="$cmake_source"
+    [[ -n "$cmake_build" && "$cmake_build" -ef "$BUILD_DIR" ]] && BUILD_DIR="$cmake_build"
+fi
+APP="$BUILD_DIR/bin/Spinne.app"
+APP_EXE_PATTERN="bin/Spinne.app/Contents/MacOS/Spinne"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/lad69-tests.XXXXXX")"
+# Crash reports the app leaves while this suite runs (a crash on quit shows nowhere else).
+crash_reports() { ls ~/Library/Logs/DiagnosticReports/ 2>/dev/null | grep '^Spinne-' | sort; }
+CRASH_REPORTS_BEFORE="$(crash_reports)"
+DEFAULTS_DOMAIN="org.spinne.Spinne.Development"
+defaults export "$DEFAULTS_DOMAIN" "$WORK/defaults.plist" 2>/dev/null
+
+PASSED=0
+FAILED=0
+FAILED_NAMES=()
+pass() { PASSED=$((PASSED + 1)); printf '  \033[32mPASS\033[0m %s\n' "$1"; }
+fail() {
+    FAILED=$((FAILED + 1))
+    FAILED_NAMES+=("$1")
+    printf '  \033[31mFAIL\033[0m %s\n' "$1"
+    [[ -n "${2:-}" ]] && printf '       %s\n' "$2"
+}
+expect() { local name="$1" detail="$2"; shift 2; if "$@" >/dev/null 2>&1; then pass "$name"; else fail "$name" "$detail"; fi; }
+section() { printf '\n== %s\n' "$1"; }
+
+STARTED_PIDS=""
+cleanup() {
+    for p in $STARTED_PIDS; do kill -0 "$p" 2>/dev/null && kill -TERM "$p" 2>/dev/null; done
+    [[ -s "$WORK/defaults.plist" ]] && defaults import "$DEFAULTS_DOMAIN" "$WORK/defaults.plist"
+    if [[ -n "${KEEP_WORK:-}" ]]; then echo "Kept $WORK"; else rm -rf "${WORK:?}"; fi
+}
+trap cleanup EXIT
+
+echo "LAD-69 appearance suite"
+echo "  build: $BUILD_DIR"
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "0. Setup"
+
+T="$SOURCE_DIR/Tests/SwiftUIFrontend"
+WL="$WORK/windowlist"
+IMG="$WORK/imageprobe"
+D="$WORK/axdriver"
+for tool in "WindowList:$WL" "ImageProbe:$IMG" "AXDriver:$D"; do
+    if ! xcrun swiftc -O "$T/${tool%%:*}.swift" -o "${tool#*:}" >"$WORK/compile.log" 2>&1; then
+        fail "tools-compile" "${tool%%:*}: $(grep -m3 error "$WORK/compile.log" | tr '\n' ' ')"
+        exit 1
+    fi
+done
+pass "tools-compile"
+AX_OK=1
+"$D" "$$" windows >/dev/null 2>&1
+[[ $? -eq 4 ]] && AX_OK=0
+
+# The page: says in its title what it is told and how often that changed, and paints with the system's colours.
+PAGE="$WORK/scheme.html"
+cat >"$PAGE" <<'EOF'
+<!doctype html>
+<html><head><meta charset="utf-8"><title>scheme ?</title><meta name="color-scheme" content="light dark"></head>
+<body><p id="t"></p>
+<script>
+let n = 0;
+const q = matchMedia('(prefers-color-scheme: dark)');
+function show() { const s = q.matches ? 'dark' : 'light'; document.title = 'scheme ' + s + ' changes ' + n; document.getElementById('t').textContent = document.title; }
+q.addEventListener('change', () => { n++; show(); });
+show();
+</script></body></html>
+EOF
+PAGE_URL="file://$PAGE"
+
+# The settings as they were before this suite: what "not written" is judged against.
+saved_choice() { defaults read "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null || echo unset; }
+defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
+pass "settings-start-without-a-choice"
+
+SYSTEM=Light; [[ "$(defaults read -g AppleInterfaceStyle 2>/dev/null)" == Dark ]] && SYSTEM=Dark
+echo "  the Mac's appearance: $SYSTEM"
+lower() { tr '[:upper:]' '[:lower:]' <<<"$1"; }
+# mac <Light|Dark>: launch arguments that give this copy alone a Light or a Dark Mac, whatever the Mac is set to.
+# NB: -AppleInterfaceStyle Light does not make a copy light on a Dark Mac; asking for Aqua does.
+mac() { if [[ "$1" == Light ]]; then echo "-NSRequiresAquaSystemAppearance YES"; else echo "-AppleInterfaceStyle Dark -NSRequiresAquaSystemAppearance NO"; fi; }
+
+# Starts the app in the background with the given arguments; sets P to its pid (new pids only, so another copy that is
+# already running is never mistaken for ours). Returns 1 if it never started.
+launch() {
+    P=""
+    local before
+    before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
+    open -n -g --stderr "$WORK/stderr.$(date +%s).$RANDOM.log" "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO \
+        -ApplePersistenceIgnoreState YES ${SUITE_ARGS:-} "$@"
+    for _ in $(seq 1 80); do
+        for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
+        [[ -n "$P" ]] && break
+        sleep 0.25
+    done
+    [[ -z "$P" ]] && return 1
+    STARTED_PIDS+=" $P"
+    return 0
+}
+# Ends one app this suite started, and waits for it. Prints "slow" if it had to be killed.
+finish() {
+    local pid="$1"
+    "$D" "$pid" quit >/dev/null 2>&1 || kill -TERM "$pid" 2>/dev/null
+    for _ in $(seq 1 40); do kill -0 "$pid" 2>/dev/null || return 0; sleep 0.25; done
+    kill -9 "$pid" 2>/dev/null
+    sleep 1
+    return 1
+}
+fresh() { PROFILE="$WORK/profile.$RANDOM$RANDOM"; mkdir -p "$PROFILE"; }
+until_() { local deadline=$(($(date +%s) + $1)); shift; while :; do "$@" >/dev/null 2>&1 && return 0; [[ $(date +%s) -ge $deadline ]] && return 1; sleep 0.2; done; }
+is() { [[ "$("${@:2}")" == "$1" ]]; }
+gt() { [[ -n "$1" && -n "$2" && "$1" -gt "$2" ]]; }
+lt() { [[ -n "$1" && -n "$2" && "$1" -lt "$2" ]]; }
+
+# Windows, from the window server. A window on another Space still counts.
+wins() { "$WL" "$P" 2>/dev/null; }
+titles() { wins | cut -f4 | paste -sd '|' -; }
+# win_id <title>: the id of the window with exactly that title; win_like <prefix>: with a title starting so.
+win_id() { wins | awk -F '\t' -v t="$1" '$4 == t { print $1; exit }'; }
+win_like() { wins | awk -F '\t' -v t="$1" 'index($4, t) == 1 { print $1; exit }'; }
+# The page's title, which is its window's: "scheme dark changes 0".
+page_title() { wins | awk -F '\t' 'index($4, "scheme ") == 1 { print $4; exit }'; }
+scheme() { page_title | awk '{ print $2 }'; }
+changes() { page_title | awk '{ print $4 }'; }
+# shot <window id> <name>: captures that window alone into $WORK/<name>.png.
+shot() { [[ -n "$1" ]] && screencapture -x -o -l"$1" "$WORK/$2.png" 2>/dev/null && [[ -s "$WORK/$2.png" ]]; }
+# luma <name> ["x y w h" in hundredths of the image]: the median luminance there, 0 to 255.
+luma() { IMAGEPROBE_REGION_PERCENT="${2:-}" "$IMG" "$WORK/$1.png" luma 2>/dev/null; }
+# common <name> [region]: "r g b percent" of the commonest colour there.
+common() { IMAGEPROBE_REGION_PERCENT="${2:-}" "$IMG" "$WORK/$1.png" common 2>/dev/null; }
+# Regions of the browser window, sidebar on the left: the page's middle, and the sidebar clear of its rows and foot.
+PAGE_REGION="50 20 40 60"
+SIDE_REGION="2 45 10 35"
+# near_one_of "<r g b ...>" <tolerance> <hex>...: is the colour within the tolerance, per channel, of one of them?
+near_one_of() {
+    local c=($1) tol="$2" h r g b; shift 2
+    [[ ${#c[@]} -ge 3 ]] || return 1
+    for h in "$@"; do
+        r=$((16#${h:0:2})); g=$((16#${h:2:2})); b=$((16#${h:4:2}))
+        (( c[0] - r <= tol && r - c[0] <= tol && c[1] - g <= tol && g - c[1] <= tol && c[2] - b <= tol && b - c[2] <= tol )) && return 0
+    done
+    return 1
+}
+# The palette's grounds (UI/SwiftUI/App/SpinneStyle.swift: paper, paper2, surface), Light and Dark.
+LIGHT_GROUNDS=(EEE8FA F5F2FC FFFFFF)
+DARK_GROUNDS=(171330 1D1839 272147)
+grounds() { if [[ "$1" == dark ]]; then echo "${DARK_GROUNDS[@]}"; else echo "${LIGHT_GROUNDS[@]}"; fi; }
+# Captures are in the display's colours, a little off the palette's: this far per channel is still the same colour.
+TOL=14
+# is_mode <dark|light> <luminance>: a dark surface is under 75, a light one over 190.
+is_mode() { if [[ "$1" == dark ]]; then lt "$2" 75; else gt "$2" 190; fi; }
+
+if ! [[ -d "$APP" ]]; then
+    fail "app-is-built" "no $APP"
+    exit 1
+fi
+pass "app-is-built"
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "1. The choice at launch, under each of the Mac's appearances"
+
+SIDE_light=""; SIDE_dark=""
+for system in Light Dark; do
+    for choice in auto light dark; do
+        want="$choice"; [[ "$choice" == auto ]] && want="$(lower "$system")"
+        n="$(lower "$system")-mac-$choice"
+        fresh
+        if ! launch $(mac "$system") -SpinneAppearance "$choice" --profile-path "$PROFILE" "$PAGE_URL"; then
+            fail "$n-launches"
+            continue
+        fi
+        expect "$n-page-is-told-$want" "window titles: $(titles)" until_ 30 is "$want" scheme
+        sleep 2 # Time for a wrong first answer to be put right, which the page would count.
+        expect "$n-page-is-told-once" "title: '$(page_title)'" is "scheme $want changes 0" page_title
+        if shot "$(win_like 'scheme ')" "one-$n"; then
+            pl="$(luma "one-$n" "$PAGE_REGION")"; sl="$(luma "one-$n" "$SIDE_REGION")"
+            expect "$n-page-is-painted-$want" "page luminance $pl (dark < 75, light > 190)" is_mode "$want" "$pl"
+            # The sidebar is the Space's colour: full in Light, deepened in Dark. One Space colour for all six launches.
+            if [[ "$want" == dark ]]; then SIDE_dark+=" $sl"; else SIDE_light+=" $sl"; fi
+        else
+            fail "$n-window-can-be-captured" "windows: $(wins | tr '\t\n' ' ;')"
+        fi
+        expect "$n-argument-is-not-saved" "SpinneAppearance in $DEFAULTS_DOMAIN is now '$(saved_choice)'" is unset saved_choice
+        finish "$P" || fail "$n-quits" "still running 10 s after it was told to quit"
+        defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
+    done
+done
+# Every Dark sidebar is darker than every Light one, and the three of a kind are one colour.
+max_of() { printf '%s\n' $1 | sort -n | tail -1; }
+min_of() { printf '%s\n' $1 | sort -n | head -1; }
+expect "the-sidebar-is-deeper-in-dark" "sidebar luminance in Dark:$SIDE_dark, in Light:$SIDE_light" \
+    bash -c "[[ -n '$SIDE_dark' && -n '$SIDE_light' && $(max_of "$SIDE_dark") -lt $(($(min_of "$SIDE_light") - 12)) ]]"
+expect "the-sidebar-is-the-same-however-dark-was-reached" "sidebar luminance in Dark:$SIDE_dark" \
+    bash -c "[[ $(($(max_of "$SIDE_dark") - $(min_of "$SIDE_dark"))) -le 3 ]]"
+expect "the-sidebar-is-the-same-however-light-was-reached" "sidebar luminance in Light:$SIDE_light" \
+    bash -c "[[ $(($(max_of "$SIDE_light") - $(min_of "$SIDE_light"))) -le 3 ]]"
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "2. Every window follows the choice at launch"
+
+# check_windows <label> <dark|light>: Settings, Bookmarks, History and the empty browser window are on the palette's
+# grounds for that mode, with nothing of the other mode's left.
+check_windows() {
+    local label="$1" mode="$2" w id c l
+    for w in Settings Bookmarks History; do
+        id="$(win_id "$w")"
+        if ! shot "$id" "$label-$w"; then
+            fail "$label-$(lower "$w")-window-is-open" "window titles: $(titles)"
+            continue
+        fi
+        c="$(common "$label-$w")"; l="$(luma "$label-$w")"
+        expect "$label-$(lower "$w")-is-on-$mode-paper" "commonest colour $c (r g b percent), wanted one of $(grounds "$mode") within $TOL" near_one_of "$c" "$TOL" $(grounds "$mode")
+        expect "$label-$(lower "$w")-is-$mode-overall" "median luminance $l (dark < 75, light > 190)" is_mode "$mode" "$l"
+    done
+}
+for choice in light dark; do
+    fresh
+    # The Mac's appearance is set against the choice, so a window that follows the Mac and not Spinne is caught.
+    against=Dark; [[ "$choice" == dark ]] && against=Light
+    if launch $(mac "$against") -SpinneAppearance "$choice" -SpinneShow settings:appearance,bookmarks,history --profile-path "$PROFILE"; then
+        until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' '\$4 == \"History\"')\" ]]"
+        sleep 1.5
+        check_windows "launch-$choice" "$choice"
+        # The browser window with no tab: its page area is the palette's paper.
+        if shot "$(win_id Spinne)" "launch-$choice-browser"; then
+            c="$(common "launch-$choice-browser" "$PAGE_REGION")"
+            expect "launch-$choice-empty-page-is-on-$choice-paper" "commonest colour $c, wanted one of $(grounds "$choice") within $TOL" near_one_of "$c" "$TOL" $(grounds "$choice")
+        else
+            fail "launch-$choice-browser-window-can-be-captured" "window titles: $(titles)"
+        fi
+        finish "$P" || fail "launch-$choice-quits" "still running 10 s after it was told to quit"
+    else
+        fail "launch-$choice-launches"
+    fi
+done
+for system in Light Dark; do
+    fresh
+    mode="$(lower "$system")"
+    if launch $(mac "$system") -SpinneAppearance auto -SpinneShow settings:appearance,bookmarks,history --profile-path "$PROFILE"; then
+        until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' '\$4 == \"History\"')\" ]]"
+        sleep 1.5
+        check_windows "auto-on-a-$mode-mac" "$mode"
+        finish "$P" || fail "auto-on-a-$mode-mac-quits" "still running 10 s after it was told to quit"
+    else
+        fail "auto-on-a-$mode-mac-launches"
+    fi
+done
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "3. The switch while running"
+
+# -SpinneSwitch "dark,light,auto" applies each choice in turn, 4 s apart, starting 6 s after the first window shows,
+# through the same code as the theme picker's buttons and Settings' segments.
+# The Mac is Light for this copy, so going back to the Mac's appearance is a change the page hears.
+fresh
+SWITCH_PROFILE="$PROFILE"
+if launch $(mac Light) -SpinneShow settings:appearance,bookmarks,history -SpinneSwitch dark,light,dark,auto --profile-path "$PROFILE" "$PAGE_URL"; then
+    expect "switch-starts-light" "title: '$(page_title)'; windows: $(titles)" until_ 30 is "scheme light changes 0" page_title
+    step=0
+    for want in dark light dark light; do
+        step=$((step + 1))
+        choice="$want"; [[ $step -eq 4 ]] && choice=auto
+        n="switch-$step-to-$choice"
+        expect "$n-page-hears-it" "title: '$(page_title)', wanted 'scheme $want changes $step'" until_ 12 is "scheme $want changes $step" page_title
+        t0=$(date +%s)
+        sleep 1
+        expect "$n-page-hears-it-once" "title: '$(page_title)'" is "scheme $want changes $step" page_title
+        check_windows "$n" "$want"
+        if shot "$(win_like 'scheme ')" "$n-browser"; then
+            pl="$(luma "$n-browser" "$PAGE_REGION")"
+            expect "$n-page-is-painted-$want" "page luminance $pl (dark < 75, light > 190)" is_mode "$want" "$pl"
+        else
+            fail "$n-browser-window-can-be-captured" "window titles: $(titles)"
+        fi
+        if [[ "$choice" == auto ]]; then
+            expect "$n-choice-is-kept" "SpinneAppearance is '$(saved_choice)'" bash -c "c=\$(defaults read '$DEFAULTS_DOMAIN' SpinneAppearance 2>/dev/null || echo unset); [[ \$c == auto || \$c == unset ]]"
+        else
+            expect "$n-choice-is-kept" "SpinneAppearance is '$(saved_choice)'" is "$choice" saved_choice
+        fi
+        # The checks of one step must end before the next switch, or they would have judged a later state.
+        [[ $(($(date +%s) - t0)) -le 3 ]] || echo "  note: step $step's checks took $(($(date +%s) - t0)) s"
+    done
+    sleep 2
+    expect "switch-ends-quietly" "title: '$(page_title)'" is "scheme light changes 4" page_title
+    finish "$P" || fail "switch-quits" "still running 10 s after it was told to quit"
+else
+    fail "switch-launches"
+fi
+
+# A choice made while running is there at the next launch, with no argument, on the same profile.
+defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
+fresh
+if launch $(mac Light) -SpinneSwitch dark --profile-path "$PROFILE" "$PAGE_URL"; then
+    expect "kept-choice-is-made" "title: '$(page_title)'" until_ 40 is "scheme dark changes 1" page_title
+    expect "kept-choice-is-saved" "SpinneAppearance is '$(saved_choice)'" until_ 3 is dark saved_choice
+    finish "$P" || fail "kept-choice-quits" "still running 10 s after it was told to quit"
+    if launch $(mac Light) --profile-path "$PROFILE" "$PAGE_URL"; then
+        expect "kept-choice-is-there-at-the-next-launch" "title: '$(page_title)'; SpinneAppearance '$(saved_choice)'" until_ 30 is "scheme dark changes 0" page_title
+        finish "$P" || fail "kept-choice-relaunch-quits" "still running 10 s after it was told to quit"
+    else
+        fail "kept-choice-relaunches"
+    fi
+else
+    fail "kept-choice-launches"
+fi
+defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "4. Real sites"
+
+if [[ "${REAL_SITES:-1}" == 0 ]]; then
+    echo "  NOT RUN: REAL_SITES=0"
+else
+    # Sites that take their colours from prefers-color-scheme for a visitor who isn't signed in.
+    for site in "github|https://github.com/LadybirdBrowser/ladybird|GitHub" "youtube|https://www.youtube.com/|YouTube"; do
+        IFS='|' read -r name url title <<<"$site"
+        for choice in light dark; do
+            fresh
+            against=Dark; [[ "$choice" == dark ]] && against=Light
+            if ! launch $(mac "$against") -SpinneAppearance "$choice" --profile-path "$PROFILE" "$url"; then
+                fail "$name-$choice-launches"
+                continue
+            fi
+            if until_ 45 bash -c "'$WL' $P | cut -f4 | grep -q '$title'"; then
+                pass "$name-$choice-loads"
+                sleep 4
+                site_luma() { shot "$(wins | awk -F '\t' -v t="$title" 'index($4, t) { print $1; exit }')" "site-$name-$choice" && luma "site-$name-$choice" "$PAGE_REGION"; }
+                expect "$name-is-$choice-in-$choice" "page luminance $(site_luma) (dark < 75, light > 190)" until_ 15 bash -c "$(declare -f site_luma shot wins luma is_mode lt gt); WL='$WL' IMG='$IMG' WORK='$WORK' P=$P title='$title' name='$name' choice='$choice' PAGE_REGION='$PAGE_REGION'; is_mode $choice \"\$(site_luma)\""
+            else
+                fail "$name-$choice-loads" "window titles after 45 s: $(titles) (no network?)"
+            fi
+            finish "$P" || fail "$name-$choice-quits" "still running 10 s after it was told to quit"
+        done
+    done
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "5. The buttons themselves"
+
+if [[ $AX_OK -eq 0 ]]; then
+    fail "accessibility-permission" "the terminal running this suite needs Accessibility permission (System Settings > Privacy & Security): the theme picker's buttons and Settings' segments were not pressed"
+else
+    ax() { "$D" "$P" "$@" 2>/dev/null; }
+    has() { "$D" "$P" exists "$1" 2>/dev/null; }
+    sel() { [[ -n "$("$D" "$P" selected "$1" 2>/dev/null)" ]]; }
+    fresh
+    if launch $(mac Light) -SpinneShow settings:appearance,theme --profile-path "$PROFILE" "$PAGE_URL"; then
+        expect "buttons-start-light" "title: '$(page_title)'" until_ 30 is "scheme light changes 0" page_title
+        expect "the-picker-has-its-three-buttons" "missing: $(for i in auto light dark; do has theme-appearance-$i || echo $i; done | paste -sd ' ' -)" \
+            until_ 10 bash -c "for i in auto light dark; do '$D' $P exists theme-appearance-\$i || exit 1; done"
+        expect "the-picker-starts-on-the-macs" "selected: $(for i in auto light dark; do sel theme-appearance-$i && echo $i; done | paste -sd ' ' -)" sel theme-appearance-auto
+        ax press theme-appearance-dark >/dev/null
+        expect "the-pickers-dark-reaches-the-page" "title: '$(page_title)'" until_ 3 is "scheme dark changes 1" page_title
+        expect "the-pickers-dark-is-selected" "selected: $(for i in auto light dark; do sel theme-appearance-$i && echo $i; done | paste -sd ' ' -)" \
+            until_ 2 bash -c "[[ -n \"\$('$D' $P selected theme-appearance-dark)\" && -z \"\$('$D' $P selected theme-appearance-auto)\" ]]"
+        expect "settings-shows-dark-too" "Settings' Dark segment is not selected" until_ 2 sel settings-appearance-dark
+        sleep 0.5
+        check_windows "pressed-dark" dark 2>/dev/null | grep -v -i -E 'bookmarks|history'
+        AXDRIVER_WINDOW=Settings "$D" "$P" press settings-appearance-light >/dev/null 2>&1
+        expect "settings-light-reaches-the-page" "title: '$(page_title)'" until_ 3 is "scheme light changes 2" page_title
+        expect "the-picker-shows-light-too" "selected: $(for i in auto light dark; do sel theme-appearance-$i && echo $i; done | paste -sd ' ' -)" until_ 2 sel theme-appearance-light
+        expect "settings-light-is-saved" "SpinneAppearance is '$(saved_choice)'" until_ 2 is light saved_choice
+        ax press theme-appearance-dark >/dev/null; until_ 3 is "scheme dark changes 3" page_title
+        AXDRIVER_WINDOW=Settings "$D" "$P" press settings-appearance-auto >/dev/null 2>&1
+        expect "settings-with-my-mac-reaches-the-page" "title: '$(page_title)'" until_ 3 is "scheme light changes 4" page_title
+        expect "the-picker-shows-the-macs-too" "selected: $(for i in auto light dark; do sel theme-appearance-$i && echo $i; done | paste -sd ' ' -)" until_ 2 sel theme-appearance-auto
+        ax press theme-appearance-auto >/dev/null; sleep 1
+        expect "pressing-the-chosen-one-changes-nothing" "title: '$(page_title)'" is "scheme light changes 4" page_title
+        finish "$P" || fail "buttons-quit" "still running 10 s after Quit"
+    else
+        fail "buttons-launch"
+    fi
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "Summary"
+
+sleep 5 # ReportCrash takes a few seconds to write a report.
+new_crashes="$(comm -13 <(echo "$CRASH_REPORTS_BEFORE") <(crash_reports) | tr '\n' ' ')"
+expect "the-app-never-crashed" "new crash reports in ~/Library/Logs/DiagnosticReports: $new_crashes" test -z "$new_crashes"
+echo
+echo "$PASSED passed, $FAILED failed"
+if [[ $FAILED -gt 0 ]]; then
+    echo "Failed:"
+    for n in "${FAILED_NAMES[@]}"; do echo "  $n"; done
+    exit 1
+fi
