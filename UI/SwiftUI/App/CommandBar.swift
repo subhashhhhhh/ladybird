@@ -190,6 +190,11 @@ struct CommandBar: View {
                                             if let resting = pointerRestingAt, resting == location { return }
                                             pointerRestingAt = nil
                                             hoveredRowID = row.id
+                                            // The rows hold still from here on, for this text (see rows).
+                                            if heldRows == nil || heldQuery != query {
+                                                heldRows = rows
+                                                heldQuery = query
+                                            }
                                         case .ended:
                                             if hoveredRowID == row.id { hoveredRowID = nil }
                                         }
@@ -210,8 +215,12 @@ struct CommandBar: View {
                 }
                 .onHover { inside in
                     isPointerOverList = inside
-                    heldRows = inside ? rows : nil
-                    heldQuery = query
+                    // NB: The rows are held once the pointer moves over one, not as soon as it is over the list: a
+                    //     pointer resting where the list comes up held the rows of that moment for as long as it
+                    //     rested, and a bar that opened on its draft kept showing the rows of the empty field.
+                    if !inside {
+                        heldRows = nil
+                    }
                 }
             }
 
@@ -411,7 +420,7 @@ struct CommandBar: View {
                     suggestions.textEdited(query, cursorAtEnd: true)
                 }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-                    Self.log("a second on: text \(text.count), query \(query.count), rows \(rows.count), of the omnibox \(suggestions.rows.count), showing \(suggestions.isVisible)")
+                    Self.log("a second on: text \(text.count), query \(query.count), rows \(rows.count), held \(heldRows?.count ?? -1), of the omnibox \(suggestions.rows.count), showing \(suggestions.isVisible)")
                 }
                 // What was typed while the field was getting the keyboard goes in as typed, over the selection.
                 let typed = earlyKeys
