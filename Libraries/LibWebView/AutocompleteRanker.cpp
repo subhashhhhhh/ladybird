@@ -85,6 +85,10 @@ static AutocompleteMatchClass classify_match(StringView folded_query, StringView
         return AutocompleteMatchClass::URLSubstring;
     if (folded_title.has_value() && all_tokens_match(folded_query, [&](auto token) { return folded_title->contains(token); }))
         return AutocompleteMatchClass::TitleSubstring;
+    // FORK: (LAD-67) Words spread over the title and the address match too ("flow project" for a page titled Flow at
+    //       an address with /project/).
+    if (folded_title.has_value() && all_tokens_match(folded_query, [&](auto token) { return folded_title->contains(token) || url.contains(token); }))
+        return AutocompleteMatchClass::TitleSubstring;
     return AutocompleteMatchClass::None;
 }
 

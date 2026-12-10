@@ -73,6 +73,20 @@ static StringView autocomplete_url_contains_query(StringView query)
     return query;
 }
 
+// FORK: (LAD-67) Whether each typed word is somewhere in the page's title or address, in any order.
+static bool entry_has_every_word(HistoryEntry const& entry, ReadonlySpan<StringView> words)
+{
+    auto searchable_url = autocomplete_searchable_url(entry.url.bytes_as_string_view());
+    for (auto word : words) {
+        if (searchable_url.contains(word, CaseSensitivity::CaseInsensitive))
+            continue;
+        if (entry.title.has_value() && entry.title->bytes_as_string_view().contains(word, CaseSensitivity::CaseInsensitive))
+            continue;
+        return false;
+    }
+    return true;
+}
+
 static bool matches_query(HistoryEntry const& entry, StringView title_query, StringView url_query)
 {
     auto searchable_url = autocomplete_searchable_url(entry.url.bytes_as_string_view());
@@ -661,6 +675,33 @@ Vector<HistoryEntry> HistoryStore::autocomplete_entries(StringView query, size_t
     auto url_query = autocomplete_url_query(trimmed_query);
 
     auto entries = m_storage->autocomplete_entries(title_query, url_query, limit);
+
+    // FORK: (LAD-67) Several words find the pages that have each of them, in the title or the address and in any
+    //       order ("chiara flow" for "Google Flow – chiara"), as other browsers do. The storage only finds the text as
+    //       typed, in one piece, so the pages with the longest word are asked for and those with every word kept.
+    Vector<StringView> words;
+    for (auto word : trimmed_query.split_view_if([](char ch) { return is_ascii_space(ch); })) {
+        if (!word.is_empty())
+            words.append(word);
+    }
+    if (words.size() > 1 && entries.size() < limit) {
+        static constexpr size_t candidate_limit = 250;
+        auto longest_word = words[0];
+        for (auto word : words) {
+            if (word.length() > longest_word.length())
+                longest_word = word;
+        }
+        auto candidates = m_storage->autocomplete_entries(autocomplete_title_query(longest_word), autocomplete_url_query(longest_word), candidate_limit);
+        for (auto& candidate : candidates) {
+            if (entries.size() >= limit)
+                break;
+            if (!entry_has_every_word(candidate, words))
+                continue;
+            if (entries.contains([&](auto const& entry) { return entry.url == candidate.url; }))
+                continue;
+            entries.append(move(candidate));
+        }
+    }
 
     dbgln_if(WEBVIEW_HISTORY_DEBUG, "[History] {} history autocomplete suggestions for '{}' (title_query='{}', url_query='{}', limit={}): {}",
         m_storage->name(),
