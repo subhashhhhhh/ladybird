@@ -13,6 +13,8 @@
 #   4. Renamed with no tab, then launched with an address, as a link clicked in another app does.
 #   5. Renamed with no tab, then File > New Window, then quit: the renamed Space is still there at the next launch.
 #   6. The only window closed and its tab reopened: the renamed Space only, no new Personal beside it.
+#   7. Two windows have the same Spaces: a new window starts with them, and a rename or a new Space in one shows in
+#      the other, before and after a quit.
 #
 # Usage: Tests/SwiftUIFrontend/lad_space_kept_without_tabs.sh [build-dir]
 
@@ -230,6 +232,78 @@ if launch "$PAGE_URL"; then
     finish || fail "reopen-quits" "still running 10 s after Quit"
 else
     fail "reopen-launches"
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "6. Two windows have the same Spaces"
+
+# Accessibility lists only an app's main window while its windows are on a desktop that isn't showing (the user may be
+# in a full-screen app), so this reads the window in front, and the one behind once the one in front is closed. The
+# window list and Sidebar.json say the rest.
+front() { "$D" "$P" window-titles 2>/dev/null | head -1; }
+front_spaces() { AXDRIVER_WINDOW="$(front)" "$D" "$P" read-all space-button 2>/dev/null | paste -sd '|' -; }
+front_rows() { AXDRIVER_WINDOW="$(front)" "$D" "$P" read-all tab-row 2>/dev/null | paste -sd '|' -; }
+win_frame() { "$WL" "$P" | awk -F '\t' -v t="$1" '$4 == t { print $2; exit }'; }
+titled() { "$WL" "$P" | awk -F '\t' '$4 != "" { print $4 }' | sort | paste -sd '|' -; }
+# file_spaces: the names of the Spaces of each window in Sidebar.json, as "id: a|b; id: a|b".
+file_spaces() { python3 -I -c '
+import json, sys
+d = json.load(open(sys.argv[1]))
+print("; ".join("%s: %s" % (k, "|".join(s.get("name", "?") for s in v.get("spaces", []))) for k, v in sorted(d.get("windows", {}).items())))' "$(find "$PROFILE" -name Sidebar.json | head -1)" 2>/dev/null; }
+printf '<!doctype html><title>Page B</title><p>b' >"$WORK/pages/b.html"
+PROFILE="$WORK/profile-two"; mkdir -p "$PROFILE"
+if launch "$PAGE_URL"; then
+    until_ 15 is "Page A" front
+    rename_space "Work things" || fail "two-the-space-can-be-renamed" "the Edit Space form did not open or close"
+    "$D" "$P" menu File "New Window" >/dev/null 2>&1
+    until_ 5 bash -c "[[ \"\$('$D' $P window-titles | head -1)\" != 'Page A' ]]"
+    AXDRIVER_WINDOW="$(front)" "$D" "$P" submit address-field "file://$WORK/pages/b.html" >/dev/null 2>&1
+    if until_ 15 is "Page B" front; then
+        pass "two-the-new-window-loads-a-page"
+        expect "two-the-new-window-has-the-first-ones-spaces" "the new window's spaces: $(front_spaces), wanted 'Work things'" is "Work things" front_spaces
+        fa="$(win_frame "Page A")"; fb="$(win_frame "Page B")"
+        expect "two-the-first-window-is-still-there" "titled windows: $(titled)" test -n "$fa"
+        read -r ax ay aw ah <<<"$fa"; read -r bx by bw bh <<<"$fb"
+        expect "two-the-new-window-is-the-first-ones-size" "frames (x y w h): first '$fa', new '$fb'" test "$aw $ah" = "$bw $bh"
+        expect "two-the-new-window-is-offset-from-the-first" "frames (x y w h): first '$fa', new '$fb'" test -n "$fb" -a "$ax $ay" != "$bx $by"
+
+        # A change in the new window reaches the first one, with no launch between.
+        rename_space "Renamed in two"
+        "$D" "$P" press new-space-button >/dev/null 2>&1; until_ 5 has create-space-name-field
+        "$D" "$P" type create-space-name-field "Second" >/dev/null 2>&1; sleep 0.3
+        "$D" "$P" press create-space-create-button >/dev/null 2>&1; sleep 1
+        "$D" "$P" nth space-button 1 press >/dev/null 2>&1
+        until_ 5 is "Page B" front
+        expect "two-the-new-window-has-both-spaces" "spaces: $(front_spaces)" is "Renamed in two|Second" front_spaces
+        sleep 1.5
+        fs_ok() { [[ "$(file_spaces)" == *": Renamed in two|Second; "*": Renamed in two|Second" ]]; }
+        expect "two-the-file-has-both-spaces-for-both-windows" "Sidebar.json windows: $(file_spaces)" until_ 3 fs_ok
+        finish || fail "two-quits" "still running 10 s after Quit"
+
+        if launch; then
+            until_ 15 is "Page A|Page B" titled
+            sleep 1
+            expect "two-both-windows-come-back" "titled windows: $(titled)" is "Page A|Page B" titled
+            first="$(front)"
+            expect "two-the-one-in-front-has-both-spaces" "'$first' has spaces: $(front_spaces)" is "Renamed in two|Second" front_spaces
+            expect "two-and-its-own-tab-only" "'$first' has rows: $(front_rows)" is "$first" front_rows
+            # Close it: the other is then the main window and can be read.
+            AXDRIVER_WINDOW="$first" "$D" "$P" close-window >/dev/null 2>&1
+            until_ 5 bash -c "[[ \"\$('$D' $P window-titles | head -1)\" != '$first' ]]"
+            other="$(front)"
+            expect "two-the-other-window-is-the-other-page" "in front after closing '$first': '$other'" bash -c "[[ '$first|$other' == 'Page A|Page B' || '$first|$other' == 'Page B|Page A' ]]"
+            expect "two-the-other-has-both-spaces" "'$other' has spaces: $(front_spaces)" is "Renamed in two|Second" front_spaces
+            expect "two-and-its-own-tab-only-too" "'$other' has rows: $(front_rows)" is "$other" front_rows
+            finish || fail "two-quits-again" "still running 10 s after Quit"
+        else
+            fail "two-launches-again"
+        fi
+    else
+        fail "two-the-new-window-loads-a-page" "window in front: '$(front)'; titled windows: $(titled)"
+        finish
+    fi
+else
+    fail "two-launches"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------
