@@ -595,6 +595,9 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 // A <select> asks for its dropdown, at a point of the page view in points from its top-left, at least as wide as given
 // in points. Answer once with -closeSelectDropdownWithItemID:, -1 for none. Without a handler, none is picked.
 @property (copy, nullable) void (^onSelectDropdownRequest)(NSPoint position, CGFloat minimumWidth, NSArray<LBSelectItem*>* items);
+// The page closed its dropdown itself, as when its <select> went away. The menu goes; there is nothing to answer.
+// NB: A request while a dropdown is open brings new items for it, or another dropdown in its place.
+@property (copy, nullable) void (^onSelectDropdownClosedByPage)(void);
 - (void)closeSelectDropdownWithItemID:(int64_t)itemID;
 // An <input type=file> asks for files: one, or many, of the types given (none for any type). Answer once with the
 // paths the user picked, none if they cancelled.

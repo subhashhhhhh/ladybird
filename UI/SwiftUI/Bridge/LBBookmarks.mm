@@ -157,10 +157,14 @@ static Optional<String const&> folder_id(Optional<String> const& folder)
     if (!bookmarks || !view)
         return;
     Optional<String> favicon_hash;
-    if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected(); hub && !view->is_private())
+    // NB: The site's own /favicon.ico is only a stand-in, which the page's own icon replaces once one is seen.
+    bool favicon_is_site_fallback = false;
+    if (auto* hub = Ladybird::SwiftUIHubConnection::the_if_connected(); hub && !view->is_private()) {
         favicon_hash = hub->favicon_hash(view->view_id());
+        favicon_is_site_fallback = favicon_hash.has_value() && hub->favicon_is_root(view->view_id());
+    }
     auto folder = optional_string(folderID);
-    bookmarks->add_bookmark(view->state().url, optional_string(title), move(favicon_hash), folder_id(folder));
+    bookmarks->add_bookmark(view->state().url, optional_string(title), move(favicon_hash), folder_id(folder), favicon_is_site_fallback);
 }
 
 + (void)addBookmarkWithURL:(NSURL*)url title:(nullable NSString*)title inFolder:(nullable NSString*)folderID
@@ -188,7 +192,9 @@ static Optional<String const&> folder_id(Optional<String> const& folder)
     auto parsed = url_from_ns_url(url);
     if (!bookmarks || !parsed.has_value())
         return;
-    bookmarks->edit_bookmark(StringView { identifier.UTF8String, strlen(identifier.UTF8String) }, parsed.release_value(), optional_string(title));
+    // NB: A bookmark keeps its favicon unless its address changes; then it has none until that page is seen, as from
+    //     the Qt frontend's bookmark popover.
+    bookmarks->edit_bookmark(StringView { identifier.UTF8String, strlen(identifier.UTF8String) }, parsed.release_value(), optional_string(title), {});
 }
 
 + (void)editFolder:(NSString*)identifier title:(nullable NSString*)title

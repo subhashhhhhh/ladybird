@@ -12,6 +12,7 @@
 #include <AK/Vector.h>
 #include <LibCore/GeolocationProvider.h>
 #include <LibHTTP/Header.h>
+#include <LibURL/URL.h>
 #include <LibWebView/CaptureAuthorizer.h>
 #include <LibWebView/NotificationBackend.h>
 #include <LibWebView/Settings.h>
@@ -122,7 +123,7 @@ private:
     virtual void view_title_change(u64 view_id, Utf16String title) override;
     virtual void view_url_change(u64 view_id, URL::URL url) override;
     virtual void view_loading_state_change(u64 view_id, bool is_loading) override;
-    virtual void view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon) override;
+    virtual void view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon, Optional<URL::URL> icon_url, Vector<URL::URL> redirect_sources) override;
     virtual void view_set_remote_layer(u64 view_id, Compositing::RemoteLayerHostHandle host_handle) override;
     virtual void view_did_present_frame_in_remote_layer(u64 view_id, Gfx::IntSize size, double device_pixel_ratio) override;
     virtual void view_finish_handling_key_event(u64 view_id, u64 input_id, Web::KeyEvent event) override;
@@ -165,7 +166,8 @@ private:
     virtual void view_before_browser_initiated_navigation(u64 view_id) override;
     virtual void view_request_accept_dialog(u64 view_id) override;
     virtual void view_request_dismiss_dialog(u64 view_id) override;
-    virtual void view_request_select_dropdown(u64 view_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items) override;
+    virtual void view_close_select_dropdown(u64 view_id) override;
+    virtual void view_request_select_dropdown(u64 view_id, u64 request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items) override;
     virtual void view_request_file_picker(u64 view_id, Web::HTML::FileFilter accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) override;
     virtual void view_request_color_picker(u64 view_id, Color current_color) override;
     virtual void view_request_date_picker(u64 view_id, Utf16String input_type, Utf16String value, Utf16String minimum, Utf16String maximum) override;
@@ -290,7 +292,15 @@ private:
     HashMap<i64, WebView::SpellChecker::DocumentTag> m_spell_document_tags;
     HashMap<u64, Function<void(RequestResponse)>> m_requests;
     u64 m_next_request_id { 1 };
-    HashMap<u64, String> m_favicon_hashes;
+    // The favicon a view last showed, as the stores want to hear of it again when the page finishes loading: whether it
+    // is the site's own /favicon.ico, which stands in for the site's other pages, and where it came from.
+    struct ViewFavicon {
+        String hash;
+        bool is_root { false };
+        Optional<URL::URL> icon_url;
+        Vector<URL::URL> redirect_sources;
+    };
+    HashMap<u64, ViewFavicon> m_favicons;
 
     Core::GeolocationProvider* ensure_geolocation_provider();
     WebView::NotificationBackend& notification_backend();
@@ -300,7 +310,17 @@ private:
     OwnPtr<WebView::NotificationBackend> m_notification_backend;
 
 public:
-    Optional<String> favicon_hash(u64 view_id) const { return m_favicon_hashes.get(view_id).copy(); }
+    Optional<String> favicon_hash(u64 view_id) const
+    {
+        if (auto favicon = m_favicons.get(view_id); favicon.has_value())
+            return favicon->hash;
+        return {};
+    }
+    bool favicon_is_root(u64 view_id) const
+    {
+        auto favicon = m_favicons.get(view_id);
+        return favicon.has_value() && favicon->is_root;
+    }
 };
 
 }

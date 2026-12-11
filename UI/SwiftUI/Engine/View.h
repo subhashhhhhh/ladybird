@@ -240,7 +240,10 @@ public:
     // The page's form controls that pick with the browser's UI: a <select>'s dropdown, a file, a color and a date. Each is
     // answered once; a view with no handler answers as if the user cancelled. The dropdown opens at a point of the view,
     // in device pixels, at least as wide as given, also in device pixels.
+    // NB: A request for a dropdown that is open brings new items for it. The page can also close its dropdown itself,
+    //     which is not answered.
     Function<void(Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem>)> on_request_select_dropdown;
+    Function<void()> on_close_select_dropdown;
     Function<void(Web::HTML::FileFilter const&, Web::HTML::AllowMultipleFiles)> on_request_file_picker;
     Function<void(Color current_color)> on_request_color_picker;
     Function<void(Utf16String const& input_type, Utf16String const& value, Utf16String const& minimum, Utf16String const& maximum)> on_request_date_picker;
@@ -289,6 +292,8 @@ public:
     void did_change_url(URL::URL);
     void did_change_loading_state(bool is_loading);
     void did_change_favicon(RefPtr<Gfx::Bitmap const>);
+    void did_request_select_dropdown(u64 request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem>);
+    void did_close_select_dropdown();
     void did_set_remote_layer(u32 context_id);
     void did_present_frame_in_remote_layer(Gfx::IntSize, double device_pixel_ratio);
     void did_finish_handling_key_event(u64 input_id, Web::KeyEvent);
@@ -369,6 +374,8 @@ private:
     void notify_change();
 
     u64 m_view_id { 0 };
+    // The request whose dropdown is open, or was last.
+    u64 m_select_dropdown_request_id { 0 };
     bool m_is_private { false };
     HashMap<u64, Function<void(Optional<ByteString>)>> m_pending_selected_text;
     u64 m_next_selected_text_request_id { 1 };

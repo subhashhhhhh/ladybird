@@ -8,6 +8,7 @@
 #include <AK/JsonValue.h>
 #include <LibGfx/ImageFormats/PNGWriter.h>
 #include <LibCore/Process.h>
+#include <LibWebView/URL.h>
 #include <LibWebView/MediaSessionPlatformBackendMacOS.h>
 #include <UI/Qt/DefaultBrowserMacOS.h>
 #include <UI/Qt/ExternalURLHandler.h>
@@ -104,7 +105,7 @@ void SwiftUIHubConnection::view_loading_state_change(u64 view_id, bool is_loadin
         view->did_change_loading_state(is_loading);
 }
 
-void SwiftUIHubConnection::view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon)
+void SwiftUIHubConnection::view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon, Optional<URL::URL> icon_url, Vector<URL::URL> redirect_sources)
 {
     auto* view = SwiftUIView::find(view_id);
     if (!view)
@@ -113,15 +114,19 @@ void SwiftUIHubConnection::view_favicon_change(u64 view_id, Optional<Gfx::Sharea
     if (favicon.has_value() && favicon->is_valid())
         bitmap = favicon->bitmap();
     // The history keeps the favicon of the page, but not a private tab's.
-    m_favicon_hashes.remove(view_id);
+    m_favicons.remove(view_id);
     if (bitmap && !view->is_private()) {
         if (auto* data = BrowserData::the()) {
             if (auto png = Gfx::PNGWriter::encode(*bitmap); !png.is_error()) {
                 if (auto hash = data->favicon_store().add_favicon(png.release_value()); hash.has_value()) {
-                    m_favicon_hashes.set(view_id, *hash);
-                    data->history_store().update_favicon(view->state().url, *hash);
-                    // A bookmark of the page shows its newest favicon, as in the Qt frontend.
-                    data->bookmark_store().update_favicon(view->state().url, *hash);
+                    // The site's own /favicon.ico also stands in for its pages that have no icon, as in the Qt frontend.
+                    auto const& page_url = view->state().url;
+                    auto is_root = icon_url.has_value() && WebView::is_root_favicon(page_url, *icon_url);
+                    data->history_store().update_favicon(page_url, *hash, is_root);
+                    // A bookmark of the page shows its newest favicon, as in the Qt frontend; so does one of an address
+                    // that redirected here.
+                    data->bookmark_store().update_favicon(page_url, *hash, icon_url, redirect_sources);
+                    m_favicons.set(view_id, ViewFavicon { hash.release_value(), is_root, move(icon_url), move(redirect_sources) });
                 }
             }
         }
@@ -317,14 +322,21 @@ void SwiftUIHubConnection::view_request_dismiss_dialog(u64 view_id)
         view->on_request_dismiss_dialog();
 }
 
-void SwiftUIHubConnection::view_request_select_dropdown(u64 view_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)
+// The page closed its dropdown itself, as when its <select> went away: the menu goes, and nothing is answered.
+void SwiftUIHubConnection::view_close_select_dropdown(u64 view_id)
+{
+    if (auto* view = SwiftUIView::find(view_id))
+        view->did_close_select_dropdown();
+}
+
+void SwiftUIHubConnection::view_request_select_dropdown(u64 view_id, u64 request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)
 {
     auto* view = SwiftUIView::find(view_id);
     note_picker_request("select dropdown"sv, view && view->on_request_select_dropdown);
     if (view && view->on_request_select_dropdown)
-        view->on_request_select_dropdown(content_position, minimum_width, move(items));
+        view->did_request_select_dropdown(request_id, content_position, minimum_width, move(items));
     else
-        async_view_select_dropdown_closed(view_id, {});
+        async_view_select_dropdown_closed(view_id, request_id, {});
 }
 
 void SwiftUIHubConnection::view_request_file_picker(u64 view_id, Web::HTML::FileFilter accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files)
@@ -1125,9 +1137,9 @@ void SwiftUIHubConnection::view_load_finish(u64 view_id, URL::URL url)
     auto* data = BrowserData::the();
     if (!view || !data || view->is_private())
         return;
-    if (auto hash = m_favicon_hashes.get(view_id); hash.has_value()) {
-        data->history_store().update_favicon(url, *hash);
-        data->bookmark_store().update_favicon(url, *hash);
+    if (auto favicon = m_favicons.get(view_id); favicon.has_value()) {
+        data->history_store().update_favicon(url, favicon->hash, favicon->is_root);
+        data->bookmark_store().update_favicon(url, favicon->hash, favicon->icon_url, favicon->redirect_sources);
     }
 }
 

@@ -187,6 +187,7 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
     view->on_request_dismiss_dialog = nullptr;
     view->on_before_browser_initiated_navigation = nullptr;
     view->on_request_select_dropdown = nullptr;
+    view->on_close_select_dropdown = nullptr;
     view->on_request_file_picker = nullptr;
     view->on_request_color_picker = nullptr;
     view->on_request_date_picker = nullptr;
@@ -534,10 +535,24 @@ void SwiftUIView::prompt_closed(Optional<Utf16String> response)
         hub->async_view_prompt_closed(m_view_id, move(response));
 }
 
+// The answer names the request whose menu the choice was made in: the engine drops the answer to any other.
 void SwiftUIView::select_dropdown_closed(Optional<u32> selected_item_id)
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
-        hub->async_view_select_dropdown_closed(m_view_id, selected_item_id);
+        hub->async_view_select_dropdown_closed(m_view_id, m_select_dropdown_request_id, selected_item_id);
+}
+
+void SwiftUIView::did_request_select_dropdown(u64 request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)
+{
+    m_select_dropdown_request_id = request_id;
+    if (on_request_select_dropdown)
+        on_request_select_dropdown(content_position, minimum_width, move(items));
+}
+
+void SwiftUIView::did_close_select_dropdown()
+{
+    if (on_close_select_dropdown)
+        on_close_select_dropdown();
 }
 
 void SwiftUIView::file_picker_closed(Vector<Web::HTML::SelectedFile> selected_files)

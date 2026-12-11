@@ -127,7 +127,7 @@ final class TabModel: Identifiable {
 
     // A <select>'s dropdown, which opens at a point of the page view, in points from its top-left.
     struct SelectDropdown: Identifiable {
-        let id = UUID()
+        var id = UUID()
         let position: CGPoint
         let minimumWidth: CGFloat
         let items: [LBSelectItem]
@@ -266,9 +266,25 @@ final class TabModel: Identifiable {
         tab.onSelectDropdownRequest = { [weak self] position, minimumWidth, items in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.selectDropdown = SelectDropdown(position: position, minimumWidth: minimumWidth, items: items)
-                self.dropdownsOpened += 1
-                self.dropdownLog = "opened \(self.dropdownsOpened), closed \(self.dropdownsClosed)"
+                var dropdown = SelectDropdown(position: position, minimumWidth: minimumWidth, items: items)
+                if let open = self.selectDropdown {
+                    // NB: The page can send new items for the dropdown that is open. It stays the same menu: a new one
+                    //     in its place would have the old one close on its way out, with nothing picked.
+                    dropdown.id = open.id
+                } else {
+                    self.dropdownsOpened += 1
+                    self.dropdownLog = "opened \(self.dropdownsOpened), closed \(self.dropdownsClosed)"
+                }
+                self.selectDropdown = dropdown
+            }
+        }
+        tab.onSelectDropdownClosedByPage = { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.selectDropdown != nil else { return }
+                // NB: Nothing is answered: the page closed it, and the bridge has already forgotten it.
+                self.selectDropdown = nil
+                self.dropdownsClosed += 1
+                self.dropdownLog = "opened \(self.dropdownsOpened), closed \(self.dropdownsClosed) (last: closed by the page)"
             }
         }
         tab.onFullscreenRequest = { [weak self] in

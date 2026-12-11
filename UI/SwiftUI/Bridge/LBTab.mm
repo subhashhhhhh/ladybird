@@ -952,6 +952,13 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
             scale = 1;
         strong_self.onSelectDropdownRequest(NSMakePoint(content_position.x() / scale, content_position.y() / scale), minimum_width / scale, select_items(items));
     };
+    _view->on_close_select_dropdown = [weak_self] {
+        LBTab* strong_self = weak_self;
+        if (!strong_self || !exchange(strong_self->_selectDropdownIsOpen, NO))
+            return;
+        if (strong_self.onSelectDropdownClosedByPage)
+            strong_self.onSelectDropdownClosedByPage();
+    };
     _view->on_request_file_picker = [weak_self](Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) {
         LBTab* strong_self = weak_self;
         if (!strong_self)
