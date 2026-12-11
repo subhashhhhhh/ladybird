@@ -215,8 +215,9 @@ if launch && until_ 30 has new-tab-button; then
         ask "older two"
         expect "the-command-bar-finds-an-old-page" "rows for 'older two': $(bar_rows | paste -sd ';' - | cut -c1-400)" bash -c "grep -q '^history|Older two' <<<\"\$0\"" "$(bar_rows)"
         ask "older"
-        found="$(bar_rows | grep -c '^history|Older ')"
-        expect "and-the-others" "history rows for 'older': $found of 3; rows: $(bar_rows | paste -sd ';' - | cut -c1-400)" test "$found" -ge 2
+        # One word lists at most two pages of a site; the bookmark's row is one of them.
+        found="$(bar_rows | grep -c -E '^(history|bookmark)\|Older ')"
+        expect "and-another-of-them" "page rows for 'older': $found, wanted 2; rows: $(bar_rows | paste -sd ';' - | cut -c1-400)" test "$found" -ge 2
         count0="$(hq "SELECT visit_count FROM History WHERE url = '$B/old-one.html'")"
         "$D" "$P" submit command-bar-field "$B/old-one.html" >/dev/null 2>&1
         expect "an-old-page-loads" "window '$("$D" "$P" window-title 2>/dev/null)'" until_ 15 title_is "Older one"
@@ -254,11 +255,18 @@ fi
 # ---------------------------------------------------------------------------------------------------------------------
 section "4. A second launch"
 
-ROWS_BEFORE="$(hq "SELECT url, title, visit_count FROM History ORDER BY url")"
+# The pages' rows, without their counts: a tab that comes back with the session loads its page again.
+kept_rows() { hq "SELECT url, title FROM History ORDER BY url"; }
+old_counts() { hq "SELECT url, visit_count FROM History WHERE url LIKE '%/old-%' ORDER BY url"; }
+ROWS_BEFORE="$(kept_rows)"
+COUNTS_BEFORE="$(old_counts)"
+NEW_COUNT_BEFORE="$(hq "SELECT visit_count FROM History WHERE url = '$B/new.html'")"
 if launch && until_ 30 has new-tab-button; then
     sleep 2
     expect "the-app-is-up-on-the-second-launch" "pid $P ended" kill -0 "$P"
-    expect "nothing-is-lost-over-a-launch" "before: $(tr '\n' ';' <<<"$ROWS_BEFORE") now: $(hq "SELECT url, title, visit_count FROM History ORDER BY url" | tr '\n' ';')" test "$(hq "SELECT url, title, visit_count FROM History ORDER BY url")" == "$ROWS_BEFORE"
+    expect "nothing-is-lost-over-a-launch" "before: $(tr '\n' ';' <<<"$ROWS_BEFORE") now: $(kept_rows | tr '\n' ';')" test "$(kept_rows)" == "$ROWS_BEFORE"
+    expect "the-old-pages-counts-stand" "before: $(tr '\n' ';' <<<"$COUNTS_BEFORE") now: $(old_counts | tr '\n' ';')" test "$(old_counts)" == "$COUNTS_BEFORE"
+    echo "       (the page shown at the quit, new.html: visit_count $NEW_COUNT_BEFORE before the launch, $(hq "SELECT visit_count FROM History WHERE url = '$B/new.html'") after)"
     expect "four-pages-are-in-the-history" "rows: $(hq "SELECT COUNT(*) FROM History")" test "$(hq "SELECT COUNT(*) FROM History WHERE url LIKE '$B/%'")" -eq 4
     quit_
 else
