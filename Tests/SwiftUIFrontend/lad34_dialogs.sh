@@ -591,6 +591,35 @@ else
     trace_rows "step 54"
     "$X" key "$P" escape; dropdown_gone
     trace_rows "step 55"
+    # The page takes its select away while the dropdown is open (upstream's did_close_select_dropdown, merged
+    # 2026-12-12): the dropdown goes with nothing chosen, and the next select still opens.
+    load_ "$B/select.html?remove" "Select remove"; sleep 0.5
+    n_ch="$(count_events change top)"
+    click_css 120 35
+    if until_ 5 dropdown; then
+        expect "a-removed-selects-dropdown-goes" "dropdown still up 6 s after the press (the page removes its select after 1.5 s); log: $(read_ dropdown-log)" until_ 6 bash -c "! '$D' $P exists select-dropdown"
+        expect "and-nothing-was-chosen" "changes: $(count_events change top), were $n_ch" test "$(count_events change top)" == "$n_ch"
+        expect "the-app-lives-through-it" "pid $P ended" kill -0 "$P"
+        click_css 120 95
+        expect "another-select-still-opens-after-that" "no select-dropdown; log: $(read_ dropdown-log)" until_ 5 dropdown
+        "$X" key "$P" escape; dropdown_gone
+    else
+        fail "the-select-opens-before-its-removal" "no select-dropdown; title '$(read_ tab-title)'"
+    fi
+    # The page adds an option while the dropdown is open: the list shows it in place, and it can be picked.
+    load_ "$B/select.html?grow" "Select grow"; sleep 0.5
+    click_css 120 35
+    if until_ 5 dropdown; then
+        expect "an-option-added-while-open-shows-in-the-dropdown" "options: $("$D" "$P" read-all select-option | paste -sd '|' -); log: $(read_ dropdown-log)" until_ 6 bash -c "'$D' $P read-all select-option | grep -q -x Eggplant"
+        expect "the-dropdown-stayed-open-for-it" "no select-dropdown; log: $(read_ dropdown-log)" dropdown
+        egg="$("$D" "$P" read-all select-option | grep -n -x Eggplant | cut -d: -f1)"
+        "$D" "$P" nth select-option "${egg:-5}" press >/dev/null 2>&1
+        expect "the-added-option-can-be-picked" "changes: $(events_of change top | paste -sd ' ' -)" until_ 5 is eggplant bash -c "$(declare -f events_of); WORK='$WORK'; events_of change top | tail -1"
+        expect "picking-it-closes-the-dropdown" "dropdown still up" dropdown_gone
+    else
+        fail "the-select-opens-before-it-grows" "no select-dropdown; title '$(read_ tab-title)'"
+    fi
+    load_ "$B/select.html" "Select"; sleep 0.5
     if ! "$D" "$P" read-all tab-row | grep -q -x 'Page A'; then
         echo "       rows read: '$(row_titles)'; pointer at $("$X" cursor-position 2>/dev/null)"
         echo "       tab-row 2 attributes: $("$D" "$P" nth tab-row 2 attrs | tr '\t\n' '=;' | head -c 1500)"

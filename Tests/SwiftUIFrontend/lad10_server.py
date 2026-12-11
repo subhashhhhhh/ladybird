@@ -152,7 +152,17 @@ html, body { margin: 0; height: 100%; } select { position: fixed; font-size: 16p
 <select id=wide style="left:20px;top:80px;width:4000px"><option value=w1>Wide one</option><option value=w2>Wide two</option></select>
 <select id=low style="left:20px;bottom:4px;width:200px">"""
                + "".join(f"<option value=i{i}>Item {i}</option>" for i in range(1, 41))
-               + "</select>" + REPORT_INPUTS + "</body></html>")
+               + "</select>" + REPORT_INPUTS + """<script>
+// /select.html?remove takes #top out of the page 1.5 s after it is pressed; ?grow adds the option Eggplant to it then.
+const mode = location.search.slice(1), first = document.getElementById('top');
+if (mode) {
+    document.title = 'Select ' + mode;
+    first.addEventListener('mousedown', () => setTimeout(() => {
+        if (mode == 'remove') first.remove();
+        if (mode == 'grow') first.querySelector('optgroup[label=Veg]').append(new Option('Eggplant', 'eggplant'));
+    }, 1500), { once: true });
+}
+</script></body></html>""")
 
 # /date.html: one input of each kind, 50 px apart from (20,20), each 200x30, with values; #d has min and max.
 DATE_PAGE = """<!DOCTYPE html><html><head><meta charset=utf-8><title>Dates</title><style>
