@@ -441,6 +441,11 @@ void SwiftUIHubConnection::view_visited_page(u64 view_id, URL::URL url, Optional
     auto* data = BrowserData::the();
     if (!view || !data || view->is_private())
         return;
+    // NB: A tab that comes back with the session, or after its process crashed, was not visited again. The store would
+    //     count it all the same (only its ranking leaves such loads out), and the count breaks ties among the most
+    //     visited sites.
+    if (transition == WebView::HistoryVisitTransition::Restore)
+        return;
     data->history_store().record_visit(url, title, UnixDateTime::now(), transition);
 }
 
