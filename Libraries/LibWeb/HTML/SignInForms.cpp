@@ -22,6 +22,14 @@
 
 namespace Web::HTML {
 
+// NB: What getBoundingClientRect() gives, which the engine's own code asks its Rust side for.
+static CSSPixelRect bounding_client_rect_of(HTMLInputElement& input)
+{
+    CSSPixelRect rect;
+    DOM::RustFFI::rust_dom_element_bounding_client_rect(&input, &rect);
+    return rect;
+}
+
 using InputType = HTMLInputElement::TypeAttributeState;
 
 // The fields of one sign-in form: a password, and the user name before it when there is one.
@@ -142,7 +150,7 @@ void user_interacted_with_possible_sign_in_field(HTMLElement& element)
     auto fields = sign_in_fields(inputs_of(document, input->form()), false);
     if (!fields.has_value() || (fields->password.ptr() != input && fields->username.ptr() != input))
         return;
-    auto rect = document.page().enclosing_device_rect(input->get_bounding_client_rect()).to_type<int>();
+    auto rect = document.page().enclosing_device_rect(bounding_client_rect_of(*input)).to_type<int>();
     document.page().client().page_did_interact_with_sign_in_field(document.url(), rect);
 }
 
@@ -154,7 +162,7 @@ bool page_shows_sign_in_form(Page& page)
     bool shows = false;
     document->for_each_in_inclusive_subtree_of_type<HTMLInputElement>([&](HTMLInputElement& input) {
         // NB: Rendered, with a box: a hidden field, or one that is not displayed, has none.
-        if (input.type_state() == InputType::Password && !input.get_bounding_client_rect().is_empty()) {
+        if (input.type_state() == InputType::Password && !bounding_client_rect_of(input).is_empty()) {
             shows = true;
             return TraversalDecision::Break;
         }
