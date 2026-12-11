@@ -11,7 +11,6 @@
 #include <LibWeb/HTML/AttributeNames.h>
 #include <LibWeb/HTML/EventNames.h>
 #include <LibWeb/HTML/HTMLFormElement.h>
-#include <LibWeb/HTML/Focus.h>
 #include <LibWeb/HTML/HTMLInputElement.h>
 #include <LibWeb/HTML/HTMLTextAreaElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
@@ -186,7 +185,7 @@ bool set_text_field_value_from_assistive_technology(DOM::Element& element, Strin
         if (!is_text_field || !input->is_mutable())
             return false;
         if (document.focused_area().ptr() != input)
-            run_focusing_steps(input, nullptr, FocusTrigger::Key);
+            document.run_focusing_steps(*input, FocusTrigger::Key);
         set_value_as_typed(*input, value);
         return true;
     }
@@ -194,7 +193,7 @@ bool set_text_field_value_from_assistive_technology(DOM::Element& element, Strin
         if (!text_area->is_mutable())
             return false;
         if (document.focused_area().ptr() != text_area)
-            run_focusing_steps(text_area, nullptr, FocusTrigger::Key);
+            document.run_focusing_steps(*text_area, FocusTrigger::Key);
         // NB: A textarea's value is set as typed text replacing all of it, as an input method commits it.
         text_area->select_all();
         auto navigable = document.navigable();
