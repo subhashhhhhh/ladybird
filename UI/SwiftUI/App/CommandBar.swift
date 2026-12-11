@@ -136,6 +136,10 @@ struct CommandBar: View {
                         textSetByApp = nil
                         Self.log("text changed: \(newText.count), set by the app \(setByApp?.count ?? -1), query \(query.count)")
                         guard newText != setByApp, !isComposing else { return }
+                        // A hold is for a late answer to the same text; another text ends it, wherever the pointer is.
+                        if newText != query {
+                            heldRows = nil
+                        }
                         query = newText
                         userChoseRow = false
                         chosenRow = nil
@@ -186,12 +190,19 @@ struct CommandBar: View {
                                     .onContinuousHover { phase in
                                         switch phase {
                                         case .active:
+                                            // NB: Only a pointer that moved, in the window the user works in. Rows
+                                            //     laid out anew under a pointer at rest report it as over them again.
                                             let location = NSEvent.mouseLocation
                                             if let resting = pointerRestingAt, resting == location { return }
-                                            pointerRestingAt = nil
+                                            guard window.nsWindow?.isKeyWindow ?? false else { return }
+                                            pointerRestingAt = location
                                             hoveredRowID = row.id
                                             // The rows hold still from here on, for this text (see rows).
-                                            if heldRows == nil || heldQuery != query {
+                                            // NB: Not before the omnibox has answered the text: the rows on show are
+                                            //     still those of the text before, and held under the new text they
+                                            //     stayed for as long as the pointer was over the list.
+                                            if !suggestions.isAwaitingRows, heldRows == nil || heldQuery != query {
+                                                Self.log("rows held: \(rows.count), query \(query.count)")
                                                 heldRows = rows
                                                 heldQuery = query
                                             }

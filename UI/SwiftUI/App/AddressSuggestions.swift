@@ -29,6 +29,8 @@ final class AddressSuggestions {
     @ObservationIgnored private var omnibox: LBOmnibox?
     @ObservationIgnored private var keyMonitor: Any?
     @ObservationIgnored private(set) var isShowingText = false
+    // From an edit until the omnibox has answered it: the rows are still those of the text before.
+    @ObservationIgnored private(set) var isAwaitingRows = false
 
     var isAvailable: Bool { omnibox?.isAvailable ?? false }
 
@@ -58,6 +60,7 @@ final class AddressSuggestions {
     func textEdited(_ text: String, cursorAtEnd: Bool) {
         Self.log("text edited: \(text.count), caret at end \(cursorAtEnd), showing \(isShowingText), editing \(omnibox != nil)")
         guard !isShowingText else { return }
+        isAwaitingRows = omnibox != nil
         omnibox?.textEdited(text, cursorAtEnd: cursorAtEnd)
     }
 
@@ -157,6 +160,7 @@ final class AddressSuggestions {
 
     private func refreshRows() {
         guard let omnibox else { return }
+        isAwaitingRows = false
         isVisible = omnibox.isPopupVisible
         rows = isVisible ? omnibox.popupSuggestions : []
         selectedRow = omnibox.popupSelectedRow >= 0 ? omnibox.popupSelectedRow : nil
