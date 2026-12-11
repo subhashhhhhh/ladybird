@@ -255,7 +255,7 @@ fi
 # ---------------------------------------------------------------------------------------------------------------------
 section "4. A second launch"
 
-# The pages' rows, without their counts: a tab that comes back with the session loads its page again.
+# The pages' rows, and their counts apart: a tab that comes back with the session is not a visit.
 kept_rows() { hq "SELECT url, title FROM History ORDER BY url"; }
 old_counts() { hq "SELECT url, visit_count FROM History WHERE url LIKE '%/old-%' ORDER BY url"; }
 ROWS_BEFORE="$(kept_rows)"
@@ -266,7 +266,7 @@ if launch && until_ 30 has new-tab-button; then
     expect "the-app-is-up-on-the-second-launch" "pid $P ended" kill -0 "$P"
     expect "nothing-is-lost-over-a-launch" "before: $(tr '\n' ';' <<<"$ROWS_BEFORE") now: $(kept_rows | tr '\n' ';')" test "$(kept_rows)" == "$ROWS_BEFORE"
     expect "the-old-pages-counts-stand" "before: $(tr '\n' ';' <<<"$COUNTS_BEFORE") now: $(old_counts | tr '\n' ';')" test "$(old_counts)" == "$COUNTS_BEFORE"
-    echo "       (the page shown at the quit, new.html: visit_count $NEW_COUNT_BEFORE before the launch, $(hq "SELECT visit_count FROM History WHERE url = '$B/new.html'") after)"
+    expect "the-page-shown-at-the-quit-is-not-visited-again" "new.html: visit_count $NEW_COUNT_BEFORE before the launch, $(hq "SELECT visit_count FROM History WHERE url = '$B/new.html'") after" test "$(hq "SELECT visit_count FROM History WHERE url = '$B/new.html'")" == "$NEW_COUNT_BEFORE"
     expect "four-pages-are-in-the-history" "rows: $(hq "SELECT COUNT(*) FROM History")" test "$(hq "SELECT COUNT(*) FROM History WHERE url LIKE '$B/%'")" -eq 4
     quit_
 else

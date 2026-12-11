@@ -230,6 +230,9 @@ sleep 1
 expected_frame="$(frame_)"
 echo "       before quitting: rows $(row_titles), selected $expected_sel, frame $expected_frame"
 sleep 2
+# visits <url>: the history's count for the page (read only; the app may have the file open).
+visits() { sqlite3 "file:$PROFILE/data/History.db?mode=ro" "SELECT visit_count FROM History WHERE url = '$1'" 2>/dev/null; }
+visits_a="$(visits "$B/a.html")"; visits_b="$(visits "$B/b.html")"
 quit_
 expect "quit-ends-the-app" "still running" bash -c "! kill -0 $P"
 db="$(store)"
@@ -256,6 +259,15 @@ expect "forward-after-back" "forward enabled: $("$D" "$P" enabled tab-forward)" 
 other="$(row_of 'Page A')"
 "$D" "$P" nth tab-row "$other" press >/dev/null
 expect "other-restored-tab-loads" "url '$(read_ tab-url)' title '$(read_ tab-title)'" until_ 10 is "Page A" read_ tab-title
+# A tab that comes back with the session is not a visit to its page (the count rose at every launch until 2026-12-12);
+# going there again is one.
+sleep 1.5
+expect "the-pages-were-counted-before-the-quit" "a.html '$visits_a', b.html '$visits_b'" test "${visits_a:-0}" -ge 1 -a "${visits_b:-0}" -ge 1
+expect "a-restored-tab-is-not-a-visit" "visit counts before the quit: a.html $visits_a, b.html $visits_b; after the restore: a.html $(visits "$B/a.html"), b.html $(visits "$B/b.html")" \
+    test "$(visits "$B/a.html")" == "$visits_a" -a "$(visits "$B/b.html")" == "$visits_b"
+submit "$B/a.html" >/dev/null 2>&1
+expect "going-there-again-is-a-visit" "a.html: $visits_a before, $(visits "$B/a.html") now" until_ 8 bash -c "[[ \$(sqlite3 'file:$PROFILE/data/History.db?mode=ro' \"SELECT visit_count FROM History WHERE url = '$B/a.html'\") -eq $((${visits_a:-0} + 1)) ]]"
+until_ 10 is "Page A" read_ tab-title
 
 # ---------------------------------------------------------------------------------------------------------------------
 section "3. It comes back after a crash"
