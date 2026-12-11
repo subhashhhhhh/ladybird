@@ -281,8 +281,11 @@ struct CommandBar: View {
                     setText(shown)
                     return
                 }
-                // NB: What the editor then tells the binding is the app's, not the user's.
-                if let shownText = AddressSuggestions.show(shown, selectionStart: selectionStart, in: editor) {
+                // NB: What the editor then tells the binding is the app's, not the user's. Only when the text did change:
+                //     a completion that is what was typed changes nothing, the binding is told nothing, and the mark
+                //     would stay for the next edit that comes to the same text.
+                let before = editor.string
+                if let shownText = AddressSuggestions.show(shown, selectionStart: selectionStart, in: editor), shownText != before {
                     textSetByApp = shownText
                 }
             }
