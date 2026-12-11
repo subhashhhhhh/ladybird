@@ -1346,6 +1346,7 @@ static ErrorOr<int> run_tests(Core::AnonymousBuffer const& theme, Web::DevicePix
         warnln("test-web: {} of {} views did not finish their initial about:blank load within {} seconds", concurrency - initial_load_tracker.ready_count(), concurrency, app.per_test_timeout_in_seconds);
         return Error::from_string_literal("Timed out waiting for the initial about:blank loads");
     }
+    TRY(app.wait_for_test_extensions());
 
     // Initialize view display states (used for idle tracking even when not on TTY)
     s_view_display_states.resize(concurrency);
@@ -1648,6 +1649,7 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
     TRY(Core::Directory::create(app->results_directory, Core::Directory::CreateDirectories::Yes));
 
     TRY(app->launch_test_fixtures());
+    TRY(app->load_test_extensions());
     TRY(app->create_service_worker_store());
 
     return TestWeb::run_tests(theme, window_size);

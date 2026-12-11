@@ -12,16 +12,11 @@
 #include <LibWeb/HTML/HTMLObjectElement.h>
 #include <LibWeb/Layout/Box.h>
 #include <LibWeb/Layout/ImageProvider.h>
-#include <LibWeb/Layout/NodeArena.h>
 
 namespace Web::Layout {
 
 Box::Box(DOM::Document& document, BindToPreparedArenaSlot bind, Compositing::RustFFI::NodeSlotId slot, RustFFI::NodeKind kind)
     : NodeWithStyle(document, bind, slot, kind)
-{
-}
-
-Box::~Box()
 {
 }
 

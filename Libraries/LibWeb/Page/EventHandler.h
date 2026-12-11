@@ -23,7 +23,6 @@
 #include <LibWeb/CSS/PseudoElement.h>
 #include <LibWeb/DOM/HoverEventData.h>
 #include <LibWeb/DOM/NodeIdentity.h>
-#include <LibWeb/Editing/SpellingMarkers.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
@@ -37,13 +36,27 @@
 #include <LibWebCommon/PixelUnits.h>
 #include <LibWebCommon/UIEvents/KeyCode.h>
 
-namespace Web::HTML {
+namespace Web::DOM::RustFFI {
 
-enum class SequentialFocusDirection : u8;
+struct InputData;
+struct KeyInputState;
+struct TargetRange;
+enum class ClipboardAction : uint8_t;
+enum class EventHandlerStep : uint8_t;
+enum class EventResult : uint8_t;
+enum class InputEventsTargetEdit : uint8_t;
+enum class InputEventsTargetKind : uint8_t;
+enum class InputEventsTargetMovement : uint8_t;
+enum class InputType : uint8_t;
+enum class KeyScroll : uint8_t;
+enum class SelectedContentsCopy : uint8_t;
+enum class KeyboardActivationStep : uint8_t;
 
 }
 
 namespace Web {
+
+struct ContextMenuMisspelling;
 
 struct AsyncScrollOperation {
     GC::Ptr<HTML::LocalNavigable> navigable;
@@ -136,6 +149,22 @@ public:
     EventResult handle_keyup(UIEvents::KeyCode, unsigned modifiers, u32 code_point, bool repeat, UIEvents::KeyCode physical_key = UIEvents::KeyCode::Key_Invalid);
     void cancel_keyboard_activation();
 
+    // The handling of keys runs in Rust, see Rust/src/html/key_input.rs. These are the callbacks through which it
+    // reaches the event handler of a navigable, the events and the input events targets that C++ keeps.
+    static void key_input_state(EventHandler*, DOM::RustFFI::KeyInputState*);
+    static bool input_events_target_edit(DOM::Node* target, DOM::RustFFI::InputEventsTargetKind, DOM::RustFFI::InputEventsTargetEdit, DOM::RustFFI::InputType, DOM::RustFFI::InputData const*, u32 typed_code_point, DOM::RustFFI::TargetRange*);
+    static void input_events_target_move(DOM::Node* target, DOM::RustFFI::InputEventsTargetKind, DOM::RustFFI::InputEventsTargetMovement, bool collapse);
+    static DOM::RustFFI::EventResult key_input_step(EventHandler*, DOM::RustFFI::EventHandlerStep, DOM::Node* document, u32 modifiers);
+    static bool content_navigable_event_handler(DOM::Node* container, EventHandler** handler);
+    static EventHandler* hosted_focused_navigable_event_handler(EventHandler*);
+    static DOM::Node* keyboard_activation_target(EventHandler*, DOM::RustFFI::KeyboardActivationStep, DOM::Node* element);
+    static void fire_a_trusted_synthetic_click_event(DOM::Node* element, u32 modifiers);
+    static void show_the_picker_if_applicable(DOM::Node* input);
+    static void scroll_for_key(EventHandler*, DOM::Node* document, u32 key, DOM::RustFFI::KeyScroll);
+    static bool script_may_access_clipboard(DOM::Node* document);
+    static bool fire_clipboard_event(DOM::Node* target, DOM::Node* document, DOM::RustFFI::ClipboardAction, bool may_access_clipboard, EventHandler* state_handler, DOM::RustFFI::KeyInputState*);
+    static DOM::RustFFI::SelectedContentsCopy copy_selected_contents(EventHandler*, DOM::Node* document, bool leave_selected_contents);
+
     EventResult handle_drag_and_drop_event(DragEvent::Type, CSSPixelPoint, CSSPixelPoint screen_position, unsigned button, unsigned buttons, unsigned modifiers, Vector<HTML::SelectedFile> files);
     EventResult handle_pinch_event(CSSPixelPoint, PinchEvent const&, Optional<RemoteInputEventTarget>* remote_target);
     [[nodiscard]] EventResult perform_paste_action(Clipboard::PasteMode);
@@ -204,16 +233,11 @@ private:
     GC::Ptr<DOM::Node> scroll_target_for_key_input() const;
     int page_scroll_distance_for_key_input() const;
 
-    EventResult fire_keyboard_event(Utf16FlyString const& event_name, HTML::LocalNavigable&, UIEvents::KeyCode, unsigned modifiers, u32 code_point, bool repeat, Optional<u32> key_code = {}, UIEvents::KeyCode physical_key = UIEvents::KeyCode::Key_Invalid);
-    EventResult handle_keyboard_activation(Utf16FlyString const& event_name, UIEvents::KeyCode, u32 modifiers, DOM::Node& target, bool cancelled, bool repeat);
-    [[nodiscard]] EventResult fire_text_input_event(HTML::LocalNavigable&, Utf16String const& data);
-    [[nodiscard]] EventResult input_event(Utf16FlyString const& event_name, Utf16FlyString const& input_type, HTML::LocalNavigable&, Variant<u32, Utf16String> code_point_or_string, GC::Ptr<DOM::StaticRange> deletion_range = nullptr);
+    void fill_key_input_state(DOM::RustFFI::KeyInputState&) const;
+    EventResult insert_text(DOM::RustFFI::InputType, Utf16String const& text, Utf16String const* html);
+    void scroll_for_key(DOM::Document&, UIEvents::KeyCode, DOM::RustFFI::KeyScroll);
 
-    [[nodiscard]] EventResult perform_copy_action();
-    [[nodiscard]] EventResult perform_cut_action();
-    EventResult insert_pasted_content(Utf16View plain_text, Optional<Utf16View> html);
-
-    EventResult focus_sequentially(HTML::SequentialFocusDirection);
+    EventResult insert_pasted_content(Utf16View plain_text, Optional<Utf16String> const& html);
 
     struct MouseEventCoordinates {
         CSSPixelPoint page_offset;
@@ -321,8 +345,7 @@ private:
     bool initiate_paragraph_selection(DOM::Document&, Painting::CaretPosition const&, CSS::UserSelect);
     void move_caret_for_context_menu_press(Layout::BegunRead const& read, DOM::Document&, CSSPixelPoint visual_viewport_position, DOM::Node& hit_node, GC::Ptr<DOM::Node> editing_host);
     bool select_context_menu_text(Layout::BegunRead const& read, DOM::Document&, MouseEventCoordinates const&, DOM::Element const* link = nullptr);
-    Optional<Editing::ContextMenuMisspelling> select_context_menu_misspelling(Layout::BegunRead const& read, DOM::Document&, MouseEventCoordinates const&);
-    static GC::Ptr<DOM::Range> context_menu_url_token_range(DOM::Text&, size_t offset);
+    Optional<ContextMenuMisspelling> select_context_menu_misspelling(Layout::BegunRead const& read, DOM::Document&, MouseEventCoordinates const&);
     bool select_word_at_position(Layout::BegunRead const& read, DOM::Document&, CSSPixelPoint visual_viewport_position);
 #if defined(AK_OS_MACOS)
     void start_selection_from_preserved_mousedown(Layout::BegunRead const& read, DOM::Document&);
@@ -438,7 +461,8 @@ private:
 
     OwnPtr<AutoScrollHandler> m_auto_scroll_handler;
     OwnPtr<MiddleButtonScrollHandler> m_middle_button_scroll_handler;
-    NonnullOwnPtr<DragAndDropEventHandler> m_drag_and_drop_event_handler;
+    // The drag-and-drop operation in progress, a cell of Bindings/Rust/src/html/drag_and_drop.rs.
+    GC::Ptr<GC::ForeignCell> m_drag_and_drop_operation;
 
     GC::Weak<DOM::Element> m_keyboard_activation_target;
     Optional<UIEvents::KeyCode> m_held_scroll_key;

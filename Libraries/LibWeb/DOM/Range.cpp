@@ -8,7 +8,6 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
-#include <AK/AllOf.h>
 #include <LibGC/Heap.h>
 #include <LibWeb/CSS/HighlightRegistry.h>
 #include <LibWeb/DOM/Document.h>
@@ -21,23 +20,13 @@
 #include <LibWeb/DOM/SelectionchangeEventDispatching.h>
 #include <LibWeb/DOM/ShadowRoot.h>
 #include <LibWeb/DOM/Text.h>
-#include <LibWeb/Editing/EditingHistory.h>
-#include <LibWeb/Geometry/DOMRect.h>
-#include <LibWeb/Geometry/DOMRectList.h>
 #include <LibWeb/HTML/HTMLHtmlElement.h>
-#include <LibWeb/HTML/HTMLInsertion.h>
 #include <LibWeb/HTML/HTMLScriptElement.h>
 #include <LibWeb/HTML/Scripting/Environments.h>
 #include <LibWeb/HTML/Window.h>
-#include <LibWeb/Layout/TextNode.h>
-#include <LibWeb/Layout/Viewport.h>
 #include <LibWeb/Namespace.h>
-#include <LibWeb/Painting/BoxViews.h>
-#include <LibWeb/Painting/DocumentPaintState.h>
-#include <LibWeb/Painting/PaintingRustBridge.h>
 #include <LibWeb/Selection/Selection.h>
 #include <LibWeb/TrustedTypes/RequireTrustedTypesForDirective.h>
-#include <LibWeb/TrustedTypes/TrustedTypePolicy.h>
 
 namespace Web::DOM {
 
@@ -165,8 +154,8 @@ void Range::update_associated_selection()
 
     // NB: A selection change ends typing coalescence in the editing history, like Blink closing its open typing
     //     command whenever the frame selection is set.
-    if (auto history = document.editing_history_if_exists())
-        history->selection_changed();
+    if (document.has_editing_history())
+        RustFFI::rust_editing_history_selection_changed(&document);
 }
 
 // https://dom.spec.whatwg.org/#concept-range-root
@@ -263,6 +252,9 @@ GC::Ref<Range> Range::clone_range() const
 extern "C" {
 // NB: The Rust bindings of Range call this, see Bindings/Rust/src/dom/range.rs.
 WEB_API Range* web_dom_range_create(Node* start_container, u32 start_offset, Node* end_container, u32 end_offset);
+// NB: The Rust bindings of Range call this with the node and the result of the get trusted type compliant input
+//     algorithm, see Bindings/Rust/src/dom/range.rs.
+bool web_dom_range_create_contextual_fragment(RustFFI::HookException*, Node*, FlatPtr string, TrustedTypes::TrustedHTMLParserOptions*, DocumentFragment** result);
 }
 
 Range* web_dom_range_create(Node* start_container, u32 start_offset, Node* end_container, u32 end_offset)
@@ -329,154 +321,10 @@ WebIDL::ExceptionOr<void> Range::delete_contents()
     return throw_range_exception(outcome.exception, outcome.argument);
 }
 
-// https://drafts.csswg.org/cssom-view/#dom-element-getclientrects
-// https://drafts.csswg.org/cssom-view/#extensions-to-the-range-interface
-GC::Ref<Geometry::DOMRectList> Range::get_client_rects()
-{
-    return Geometry::DOMRectList::create(client_rects());
-}
-
-Vector<Gfx::DoubleRect> Range::client_rects()
-{
-    // 1. return an empty DOMRectList object if the range is not in the document
-    if (!start_container()->document().navigable())
-        return {};
-
-    auto& document = start_container()->document();
-    document.update_layout(DOM::UpdateLayoutReason::RangeGetClientRects);
-    Layout::ForcedReadScope read { document };
-    Vector<Gfx::DoubleRect> rects;
-    Optional<Layout::RustFFI::FfiViewportMapping> viewport_mapping;
-
-    // 2. Iterate the node included in Range
-    auto next_after_subtree = [](Node& node) -> GC::Ptr<Node> {
-        for (auto* current = &node; current; current = current->parent_node()) {
-            if (auto* next = current->next_sibling())
-                return next;
-        }
-        return nullptr;
-    };
-
-    GC::Ptr<Node> start_node = start_container();
-    if (!is<DOM::Text>(*start_node)) {
-        auto* start_child = start_node->child_at_index(start_offset());
-        if (start_child) {
-            start_node = *start_child;
-        } else if (start_node->last_child()) {
-            start_node = next_after_subtree(*start_node);
-        } else {
-            start_node = start_node->next_in_pre_order();
-        }
-    }
-
-    // The first node in tree order that follows the range. An element end offset counts children, so every
-    // descendant of the children before it is inside the range.
-    GC::Ptr<Node> stop_node;
-    if (is<CharacterData>(*end_container())) {
-        stop_node = end_container()->next_in_pre_order();
-    } else if (auto* end_child = end_container()->child_at_index(end_offset())) {
-        stop_node = end_child;
-    } else {
-        stop_node = next_after_subtree(*end_container());
-    }
-
-    for (GC::Ptr<Node> node = start_node; node && node != stop_node; node = node->next_in_pre_order()) {
-        // NB: Only a boundary point's own container is partially selected. The offsets of an element container
-        //     count children, so the child nodes they select are selected in full.
-        auto const is_start_container = node.ptr() == start_container().ptr();
-        auto const is_end_container = node.ptr() == end_container().ptr();
-        auto selection_state = Painting::SelectionState::Full;
-        if (is_start_container && is_end_container) {
-            selection_state = Painting::SelectionState::StartAndEnd;
-        } else if (is_start_container) {
-            selection_state = Painting::SelectionState::Start;
-        } else if (is_end_container) {
-            selection_state = Painting::SelectionState::End;
-        }
-
-        auto node_type = static_cast<NodeType>(node->node_type());
-        if (node_type == NodeType::ELEMENT_NODE) {
-            // 1. For each element selected by the range, whose parent is not selected by the range, include the border
-            // areas returned by invoking getClientRects() on the element.
-            if (contains_node(*node) && (!node->parent() || !contains_node(*node->parent()))) {
-                auto const& element = static_cast<DOM::Element const&>(*node);
-                auto const element_rects = element.get_client_rects();
-                for (auto& rect : element_rects)
-                    rects.append(rect.to_type<double>());
-            }
-        } else if (node_type == NodeType::TEXT_NODE) {
-            // 2. For each Text node selected or partially selected by the range (including when the boundary-points
-            // are identical), include scaled DOMRect object (for the part that is selected, not the whole line box).
-            auto const& text = static_cast<DOM::Text const&>(*node);
-
-            // A text node without a box renders nothing, so it has no rects.
-            auto const* layout_node = text.layout_node(read);
-            if (!layout_node)
-                continue;
-
-            if (!viewport_mapping.has_value() && !document.can_compute_client_rects_without_accumulated_visual_contexts_update(*layout_node))
-                viewport_mapping = Painting::viewport_mapping(document);
-
-            size_t filter_dom_start = 0;
-            size_t filter_dom_end = NumericLimits<size_t>::max();
-            switch (selection_state) {
-            case Painting::SelectionState::Full:
-                break;
-            case Painting::SelectionState::StartAndEnd:
-                filter_dom_start = start_offset();
-                filter_dom_end = end_offset();
-                break;
-            case Painting::SelectionState::Start:
-                filter_dom_start = start_offset();
-                break;
-            case Painting::SelectionState::End:
-                filter_dom_end = end_offset();
-                break;
-            case Painting::SelectionState::None:
-                VERIFY_NOT_REACHED();
-            }
-
-            Layout::RustFFI::layout_script_text_range_rects(
-                layout_node->document_host(), Layout::Node::slot_id(layout_node),
-                to_underlying(selection_state), start_offset(), end_offset(), filter_dom_start, filter_dom_end,
-                viewport_mapping.value_or(Layout::RustFFI::FfiViewportMapping {}), &rects, [](void* context, CSSPixelRect rect) {
-                    static_cast<Vector<Gfx::DoubleRect>*>(context)->append(rect.to_type<float>().to_type<double>());
-                });
-        }
-    }
-    return rects;
-}
-
-// https://w3c.github.io/csswg-drafts/cssom-view/#dom-range-getboundingclientrect
-GC::Ref<Geometry::DOMRect> Range::get_bounding_client_rect()
-{
-    auto rect = bounding_client_rect();
-    return Geometry::DOMRect::create(rect.x(), rect.y(), rect.width(), rect.height());
-}
-
 Gfx::DoubleRect Range::bounding_client_rect()
 {
-    // 1. Let list be the result of invoking getClientRects() on element.
-    auto list = client_rects();
-
-    // 2. If the list is empty return a DOMRect object whose x, y, width and height members are zero.
-    if (list.is_empty())
-        return {};
-
-    // 3. If all rectangles in list have zero width or height, return the first rectangle in list.
-    auto all_rectangle_has_zero_width_or_height = all_of(list, [](auto const& rect) { return rect.width() == 0 || rect.height() == 0; });
-    if (all_rectangle_has_zero_width_or_height)
-        return list[0];
-
-    // 4. Otherwise, return a DOMRect object describing the smallest rectangle that includes all of the rectangles in
-    //    list of which the height or width is not zero.
-    auto bounding_rect = list[0];
-    for (auto const& rect : list.span().slice(1)) {
-        if (rect.width() == 0 || rect.height() == 0)
-            continue;
-        bounding_rect.unite(rect);
-    }
-    return bounding_rect.to_type<float>().to_type<double>();
+    auto rect = RustFFI::rust_dom_range_bounding_client_rect(this);
+    return { rect.x, rect.y, rect.width, rect.height };
 }
 
 // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-range-createcontextualfragment
@@ -510,21 +358,14 @@ static WebIDL::ExceptionOr<GC::Ref<DocumentFragment>> create_contextual_fragment
     return Element::parse_fragment(Variant<GC::Ref<Element>, GC::Ref<DocumentFragment>> { *element }, markup.utf16_view(), scripting_mode, HTML::FragmentFastPath::Allow, trusted_options);
 }
 
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-range-createcontextualfragment
-WebIDL::ExceptionOr<GC::Ref<DocumentFragment>> Range::create_contextual_fragment(TrustedTypes::TrustedHTMLOrString const& string)
+bool web_dom_range_create_contextual_fragment(RustFFI::HookException* exception, Node* node, FlatPtr string, TrustedTypes::TrustedHTMLParserOptions* trusted_options, DocumentFragment** result)
 {
-    // 1. Let node be this's start node.
-    GC::Ref<Node> node = *start_container();
-
-    // 2. Let (compliantString, compliantOptions) be the result of invoking the get trusted type compliant input
-    //    algorithm with this's relevant global object, string, a new SetHTMLUnsafeOptions dictionary whose runScripts
-    //    member is set to true and whose other members are set to their default values, "Range
-    //    createContextualFragment", node's node document's type, and false.
-    // NOTE: A Trusted Types default policy can override the options, for example by setting runScripts to false to
-    //       prevent scripts from executing when inserting the returned fragment.
-    auto const [compliant_string, trusted_options] = TRY(HTML::get_trusted_type_compliant_input_for_legacy_sink(node, string, TrustedTypes::InjectionSink::Range_createContextualFragment, HTML::LegacySinkRunScripts::Yes));
-
-    return create_contextual_fragment_for_node(node, compliant_string.to_utf8_but_should_be_ported_to_utf16(), trusted_options, HTML::ParserScriptingMode::Fragment);
+    *result = nullptr;
+    auto fragment = create_contextual_fragment_for_node(*node, Utf16String::from_raw(string).to_utf8_but_should_be_ported_to_utf16(), trusted_options, HTML::ParserScriptingMode::Fragment);
+    if (!completed_normally(*exception, fragment))
+        return false;
+    *result = fragment.release_value().ptr();
+    return true;
 }
 
 // https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-range-createcontextualfragment

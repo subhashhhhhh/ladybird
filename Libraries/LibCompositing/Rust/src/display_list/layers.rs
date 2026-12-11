@@ -10,7 +10,9 @@ use crate::display_list::commands::{EffectNodeIndex, SpatialNodeIndex};
 use crate::display_list::effect_geometry::{
     LARGEST_FILTER_READ_REACH_IN_DEVICE_PIXELS, filter_may_spread_at_some_sample,
 };
-pub use crate::display_list::placement::{CompositeClip, RasterSpace, RasterSpaceAnchorKind, RasterSpaceIndex};
+pub use crate::display_list::placement::{
+    CompositeClip, CompositeClipPath, RasterSpace, RasterSpaceAnchorKind, RasterSpaceIndex,
+};
 use crate::display_list::placement::{
     EXTENT_LIMIT_IN_DEVICE_PIXELS, enclosing_int_rect_within_extent_limit, space_and_ancestors_below_viewport,
 };
@@ -31,18 +33,30 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, Hash, Hasher};
 
 pub mod planning;
-mod wire;
-
-pub use wire::compositor_takes_plans_within;
 
 // Twice the extent limit of a plan, which leaves room for the margins that planning adds past the extent of a space.
 // The rects of a stack are within it, and so are the offsets a frame composites spaces at, so that
 // a rect offset by such an offset still fits in an `IntRect`.
 const COORDINATE_LIMIT_IN_DEVICE_PIXELS: i32 = 2 * EXTENT_LIMIT_IN_DEVICE_PIXELS as i32;
 
+/// Whether `rect` lies within the coordinate limit that the rects of a stack keep to. A list in a viewport that does not
+/// is one layer.
+fn rect_is_within_coordinate_limit(rect: IntRect) -> bool {
+    let limit = i64::from(COORDINATE_LIMIT_IN_DEVICE_PIXELS);
+    let (x, y, width, height) = (
+        i64::from(rect.x),
+        i64::from(rect.y),
+        i64::from(rect.width),
+        i64::from(rect.height),
+    );
+    width >= 0 && height >= 0 && x >= -limit && y >= -limit && x + width <= limit && y + height <= limit
+}
+
 /// The most carets and scroll bars that get layers, each of which the compositor paints into a small surface of its
 /// own.
 pub const MAXIMUM_LAYER_COUNT_OF_LIVE_CONTENT_DRAWN_BY_ITS_RECORD: usize = 64;
+
+pub const MAXIMUM_REACH_OF_NESTED_CONTEXT_SHOWN_FROM_OWN_SURFACE_IN_VIEWPORTS: i32 = 2;
 
 /// The most composited effects that nest around a layer of a plan: the effects a frame composites the layer inside,
 /// each inside the next. Pages nest far fewer, as the compositor composites only an effect that it animates, or one
@@ -88,26 +102,23 @@ impl std::fmt::Display for WhyCompositorCannotCompositeEffect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WhyListIsOneLayer {
     EmptyViewport,
+    ViewportIsPastCoordinateLimit,
     EmptyDisplayList,
     RootIsolationEffectIsNotPlainGroup,
     CompositedEffectsNestTooDeep,
-    PlanHoldsMoreThanCompositorDecodes,
+    PlanHoldsTooManyNodesOrSpans,
     /// What an effect that replays into a layer of its own applies to is not one stretch of the list: other content is
     /// painted in between, or a depth sort replays some of it.
     EffectIsEnteredTwice,
-    /// The frame draws the list otherwise than a plan of its layers is made for, as through a raster transform or a
-    /// visual viewport transform the plan does not know.
-    FrameIsNotDrawnAsPlanned,
     /// A frame drawn as the plan was made for shows more tiles than the compositor holds for a frame.
     PlanShowsTooManyTiles,
-    /// The plan fails the checks the planner runs on its output.
-    PlanFailsChecksOfCompositor,
 }
 
 impl std::fmt::Display for WhyListIsOneLayer {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             WhyListIsOneLayer::EmptyViewport => "empty viewport",
+            WhyListIsOneLayer::ViewportIsPastCoordinateLimit => "viewport is past the coordinate limit",
             WhyListIsOneLayer::EmptyDisplayList => "empty display list",
             WhyListIsOneLayer::RootIsolationEffectIsNotPlainGroup => "root isolation effect is not a plain group",
             WhyListIsOneLayer::CompositedEffectsNestTooDeep => {
@@ -116,13 +127,11 @@ impl std::fmt::Display for WhyListIsOneLayer {
                     "composited effects nest deeper than {MAXIMUM_NESTING_OF_COMPOSITED_EFFECTS}"
                 );
             }
-            WhyListIsOneLayer::PlanHoldsMoreThanCompositorDecodes => {
+            WhyListIsOneLayer::PlanHoldsTooManyNodesOrSpans => {
                 "plan exceeds the limit on compositing nodes or run spans"
             }
             WhyListIsOneLayer::EffectIsEnteredTwice => "an effect is entered twice",
-            WhyListIsOneLayer::FrameIsNotDrawnAsPlanned => "frame is not drawn as the plan was made for",
             WhyListIsOneLayer::PlanShowsTooManyTiles => "plan shows more tiles than a frame holds",
-            WhyListIsOneLayer::PlanFailsChecksOfCompositor => "plan fails the checks of the compositor",
         })
     }
 }
@@ -408,7 +417,7 @@ pub struct WindowServerCompositing {
 /// precomposite for it.
 pub struct WhatWindowServerShowsOfFrame<'a> {
     pub compositing: WindowServerCompositing,
-    /// Whether it can show the canvas, video or nested context of a media layer by itself.
+    /// Whether it can show the canvas or video of a media layer by itself.
     pub can_show_media_of_layer: &'a dyn Fn(LayerIndex) -> bool,
     /// Whether it can composite the effect of a composited node by itself, around the layers the node holds.
     pub can_composite_effect_of_node: &'a dyn Fn(GroupIndex) -> bool,
@@ -468,6 +477,8 @@ pub enum WhyFrameHoldsLayer {
     ListIsOneLayer,
     InsideAnEffectTheCompositorComposites,
     WindowServerCannotShowItsContent,
+    CompositedWithinAPath,
+    ReachesFartherThanASurfaceOfItsOwnHolds,
     UnderALayerTheFrameHolds,
 }
 
@@ -479,6 +490,10 @@ impl std::fmt::Display for WhyFrameHoldsLayer {
                 "it is inside an effect the compositor composites"
             }
             WhyFrameHoldsLayer::WindowServerCannotShowItsContent => "the window server cannot show its content",
+            WhyFrameHoldsLayer::CompositedWithinAPath => "it is composited within a path",
+            WhyFrameHoldsLayer::ReachesFartherThanASurfaceOfItsOwnHolds => {
+                "it reaches farther than a surface of its own holds"
+            }
             WhyFrameHoldsLayer::UnderALayerTheFrameHolds => "it is under a layer the frame holds",
         })
     }
@@ -599,6 +614,9 @@ fn identity_of_node(
             hasher.write_i32(value);
         }
         clip.corner_radii.hash(&mut hasher);
+        if let Some(path) = &clip.path {
+            path.hash_into(&mut hasher);
+        }
     }
     CompositingIdentity(hasher.finish())
 }
@@ -809,7 +827,7 @@ impl LayerStack {
             CompositingNode::Painted(layer) => (layer.reach, LayerContent::Painted, layer.runs.as_slice()),
             CompositingNode::Foreign(layer) => {
                 let record_span = layer.record_span;
-                let content = if layer.content.is_drawn_by_its_record() {
+                let content = if layer.content.is_shown_from_surface_of_its_layer() {
                     LayerContent::OwnSurface { record_span }
                 } else {
                     LayerContent::Media { record_span }
@@ -857,6 +875,7 @@ impl LayerStack {
             for clip in &mut placement.composite_clips {
                 clip.rect = scaled(clip.rect);
                 clip.corner_radii = corner_radii_at_raster_scale(clip.corner_radii, factor);
+                clip.path = clip.path.as_ref().map(|path| path.scaled(factor as f32));
             }
         };
         for node in stack.tree.iter_mut().flat_map(|group| &mut group.0) {
@@ -1036,6 +1055,23 @@ impl LayerStack {
             })
     }
 
+    /// The paths of the composite clips of a node, in the viewport, which the clip of
+    /// `composite_clip_of_node_in_viewport` bounds.
+    pub fn paths_of_composite_clips_of_node_in_viewport(
+        &self,
+        placement: &LayerPlacement,
+        composite_offsets: &[IntPoint],
+    ) -> Vec<CompositeClipPath> {
+        placement
+            .composite_clips
+            .iter()
+            .filter_map(|clip| {
+                let offset = composite_offsets[clip.raster_space_index.0];
+                Some(clip.path.as_ref()?.translated(offset.x as f32, offset.y as f32))
+            })
+            .collect()
+    }
+
     /// The rounded composite clips of a node, in the viewport, which the clip of `composite_clip_of_node_in_viewport`
     /// bounds.
     pub fn rounded_composite_clips_of_node_in_viewport(
@@ -1130,6 +1166,26 @@ impl LayerStack {
         (window_server.can_precomposite_effect_of_node)(outermost_group).then_some(outermost_group)
     }
 
+    fn nested_context_reaches_farther_than_own_surface_holds(&self, layer_index: LayerIndex) -> bool {
+        let layer = self.layer(layer_index);
+        if !matches!(
+            layer.identity,
+            LayerIdentity::Media {
+                content: LiveContent::CompositedContext(_),
+                ..
+            }
+        ) {
+            return false;
+        }
+        let viewport_rect = self.spaces[RasterSpaceIndex::VIEWPORT.0].extent;
+        let reaches_farther_than_surface_holds = |reach: i32, viewport: i32| {
+            i64::from(reach)
+                > i64::from(MAXIMUM_REACH_OF_NESTED_CONTEXT_SHOWN_FROM_OWN_SURFACE_IN_VIEWPORTS) * i64::from(viewport)
+        };
+        reaches_farther_than_surface_holds(layer.reach.width, viewport_rect.width)
+            || reaches_farther_than_surface_holds(layer.reach.height, viewport_rect.height)
+    }
+
     /// Why the frame holds the layer whatever it does with the layers around it, as the window server cannot show the
     /// layer by itself, and the compositor precomposites no effect around it. None for a layer the window server can
     /// show, by itself or inside a precomposited effect.
@@ -1147,17 +1203,32 @@ impl LayerStack {
         let window_server_composites_effects_around_layer = self
             .groups_around_layer(layer_index)
             .all(|group_index| (window_server.can_composite_effect_of_node)(group_index));
-        let window_server_cannot_show_content = match self.layer(layer_index).content {
-            // The window server shows a caret or a scroll bar from a surface of its own as it shows a tile.
-            LayerContent::Painted | LayerContent::OwnSurface { .. } => false,
-            LayerContent::Media { .. } => !(window_server.can_show_media_of_layer)(layer_index),
+        let is_composited_within_a_path = self
+            .layer(layer_index)
+            .placement
+            .composite_clips
+            .iter()
+            .any(|clip| clip.path.is_some());
+        let why_window_server_cannot_show_content = match self.layer(layer_index).content {
+            // The window server shows a caret, a scroll bar or a nested context from a surface of its own as it shows
+            // a tile, and it clips tiles to rects only.
+            LayerContent::Painted | LayerContent::OwnSurface { .. } if is_composited_within_a_path => {
+                Some(WhyFrameHoldsLayer::CompositedWithinAPath)
+            }
+            LayerContent::OwnSurface { .. }
+                if self.nested_context_reaches_farther_than_own_surface_holds(layer_index) =>
+            {
+                Some(WhyFrameHoldsLayer::ReachesFartherThanASurfaceOfItsOwnHolds)
+            }
+            LayerContent::Painted | LayerContent::OwnSurface { .. } => None,
+            // The window server places a canvas or a video within the clips of the tree by itself.
+            LayerContent::Media { .. } => (!(window_server.can_show_media_of_layer)(layer_index))
+                .then_some(WhyFrameHoldsLayer::WindowServerCannotShowItsContent),
         };
-        if !window_server_composites_effects_around_layer {
-            Some(WhyFrameHoldsLayer::InsideAnEffectTheCompositorComposites)
-        } else if window_server_cannot_show_content {
-            Some(WhyFrameHoldsLayer::WindowServerCannotShowItsContent)
+        if window_server_composites_effects_around_layer {
+            why_window_server_cannot_show_content
         } else {
-            None
+            Some(WhyFrameHoldsLayer::InsideAnEffectTheCompositorComposites)
         }
     }
 
@@ -1199,11 +1270,12 @@ impl LayerStack {
     /// Which layers the window server shows, by themselves or inside a precomposited effect, rather than the frame
     /// holding them, of the base layer and those above it that can hold content. A window server that shows no tiles
     /// shows none. The frame holds every layer up to the topmost one it must hold of those that can show in the
-    /// viewport: one inside an effect the compositor composites and cannot precomposite, or a canvas, video or nested
-    /// context the window server cannot show by itself, as `window_server` says. An effect is composited around all it
-    /// holds by the frame or by the window server, so the frame holds every layer inside an effect it holds a layer
-    /// inside. Below the topmost layer the frame holds, the window server still shows a canvas or video it can show,
-    /// that is inside no composited effect, where no layer above it that the frame holds can show over it.
+    /// viewport: one inside an effect the compositor composites and cannot precomposite, a canvas or video the window
+    /// server cannot show by itself, as `window_server` says, or a nested context that reaches farther than a surface
+    /// of its layer's own holds. An effect is composited around all it holds by the frame or by the window server, so
+    /// the frame holds every layer inside an effect it holds a layer inside. Below the topmost layer the frame holds,
+    /// the window server still shows a canvas or video it can show, that is inside no composited effect, where no
+    /// layer above it that the frame holds can show over it.
     ///
     /// Above the topmost layer the frame must hold, the window server shows every layer but those the frame must hold,
     /// which show nowhere in the viewport: the frame holds them and draws nothing of them, so that the window server is
@@ -1359,9 +1431,7 @@ impl LayerStack {
         world_of_frame: &WorldTransformsWorkedOutAsRead<'_>,
         viewport_rect: IntRect,
     ) -> WindowServerPlacementsOfMedia {
-        let window_server_may_show_content = |content: &LiveContent| {
-            !matches!(content, LiveContent::CompositedContext(_)) && !content.is_drawn_by_its_record()
-        };
+        let window_server_may_show_content = |content: &LiveContent| !content.is_shown_from_surface_of_its_layer();
         let has_media_the_window_server_may_show = self.layers().any(|layer| {
             matches!(&layer.identity, LayerIdentity::Media { content, .. } if window_server_may_show_content(content))
         });

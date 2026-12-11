@@ -33,6 +33,7 @@ use crate::dom::id_map::get_an_element_by_id;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::queries::flat_tree_parent;
 use crate::dom::strings::units_equal_ascii;
 use crate::html::input_state::type_state;
 use crate::html::presentational_hints::attribute;
@@ -307,13 +308,16 @@ fn has_one_of_local_names(main_thread: &MainThread<'_>, element: NodeRef, local_
         .any(|local_name| has_local_name(main_thread, element, local_name))
 }
 
-/// The parent of `node` where it is an element.
-fn parent_element(node: NodeRef) -> Option<NodeRef> {
-    node.parent().filter(|parent| parent.is_element())
+/// The parent of `node` in the flat tree, where it is an element. The accessibility tree follows the flat tree, so the
+/// context a role depends on does too.
+fn flat_tree_parent_element(node: NodeRef) -> Option<NodeRef> {
+    flat_tree_parent(node).filter(|parent| parent.is_element())
 }
 
 fn ancestor_elements(element: NodeRef) -> impl Iterator<Item = NodeRef> {
-    core::iter::successors(parent_element(element), |&ancestor| parent_element(ancestor))
+    core::iter::successors(flat_tree_parent_element(element), |&ancestor| {
+        flat_tree_parent_element(ancestor)
+    })
 }
 
 fn role_or_default(main_thread: &mut MainThread<'_>, element: NodeRef) -> Option<AriaRole> {
@@ -453,6 +457,47 @@ fn image_default_role(main_thread: &MainThread<'_>, image: NodeRef) -> AriaRole 
     Role::none
 }
 
+/// The default role of `select`, a select element.
+fn select_default_role(main_thread: &MainThread<'_>, select: NodeRef) -> AriaRole {
+    let element = select
+        .read(main_thread)
+        .as_element()
+        .expect("a select element is an element");
+    // https://www.w3.org/TR/html-aria/#el-select-multiple-or-size-greater-1
+    if attribute(element, "multiple").is_some() {
+        return AriaRole::listbox;
+    }
+    if let Some(size) = attribute(element, "size")
+        && size_as_ak_number(size.units()).is_some_and(|size| size > 1)
+    {
+        return AriaRole::listbox;
+    }
+    // https://www.w3.org/TR/html-aria/#el-select
+    AriaRole::combobox
+}
+
+/// The integer that `units` spell between leading and trailing whitespace, with an optional sign before its digits, or
+/// None where it does not fit into an i32, as AK's to_number<int>() reads it.
+fn size_as_ak_number(units: Utf16StringUnits<'_>) -> Option<i32> {
+    let units = crate::html::microsyntaxes::code_units(units);
+    let is_whitespace = |unit: &u16| matches!(*unit, 0x20 | 0x09 | 0x0A | 0x0B | 0x0C | 0x0D);
+    let start = units.iter().position(|unit| !is_whitespace(unit))?;
+    let end = units.iter().rposition(|unit| !is_whitespace(unit))? + 1;
+    let number = &units[start..end];
+    let digits = match number.first() {
+        Some(&unit) if unit == u16::from(b'-') || unit == u16::from(b'+') => &number[1..],
+        _ => number,
+    };
+    if digits.is_empty()
+        || !digits
+            .iter()
+            .all(|&unit| (u16::from(b'0')..=u16::from(b'9')).contains(&unit))
+    {
+        return None;
+    }
+    i32::try_from(crate::html::microsyntaxes::integer_digits_value(number)?).ok()
+}
+
 fn default_role(main_thread: &mut MainThread<'_>, element: NodeRef) -> Option<AriaRole> {
     use AriaRole as Role;
 
@@ -465,6 +510,10 @@ fn default_role(main_thread: &mut MainThread<'_>, element: NodeRef) -> Option<Ar
 
     if class_id == NodeClassId::HTMLInputElement {
         return input_default_role(main_thread, element);
+    }
+
+    if class_id == NodeClassId::HTMLSelectElement {
+        return Some(select_default_role(main_thread, element));
     }
 
     if matches!(class_id, NodeClassId::HTMLAnchorElement | NodeClassId::HTMLAreaElement) {
@@ -847,14 +896,14 @@ fn role_from_role_value(
         // without the required accessible parent of role list), User Agents MUST ignore the role token, and return the
         // computedrole as if the ignored role token had not been included.
         if let Some(context_roles) = required_context_roles(role) {
-            let mut ancestor = parent_element(element);
+            let mut ancestor = flat_tree_parent_element(element);
             while let Some(current) = ancestor {
                 if role_or_default(main_thread, current)
                     .is_some_and(|ancestor_role| context_roles.contains(&ancestor_role))
                 {
                     return Some(role);
                 }
-                ancestor = parent_element(current);
+                ancestor = flat_tree_parent_element(current);
             }
             continue;
         }

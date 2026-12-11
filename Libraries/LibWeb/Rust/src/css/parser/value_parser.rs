@@ -1436,11 +1436,14 @@ fn parse_specific_keyword(value: &ComponentValue, accepted: &[u16]) -> Option<St
 }
 
 fn keyword_sequence(values: &[ComponentValue]) -> Option<Vec<u16>> {
+    keywords_of(values).collect()
+}
+
+fn keywords_of(values: &[ComponentValue]) -> impl Iterator<Item = Option<u16>> {
     values
         .iter()
         .filter(|value| !value.is_whitespace())
         .map(|value| keyword_from_ascii_case_insensitive(value.ident()?))
-        .collect()
 }
 
 fn keyword_value_list(keywords: Vec<u16>) -> StyleValueData {
@@ -3985,7 +3988,7 @@ fn parse_generic_property_keyword(property: u16, values: &[ComponentValue]) -> P
 }
 
 fn parse_display_keyword(values: &[ComponentValue]) -> ParseOutcome {
-    let Some(keywords) = keyword_sequence(values) else {
+    let Some(keywords) = keywords_of(values).collect::<Option<smallvec::SmallVec<[u16; 4]>>>() else {
         return ParseOutcome::Invalid;
     };
     let display = if let [keyword] = keywords.as_slice() {
@@ -6743,11 +6746,12 @@ pub(crate) fn parse_css_value_from_source(
     property_id: u16,
     source: TokenizerInput<'_>,
 ) -> ParseOutcome {
-    let mut source_utf16 = Vec::with_capacity(source.len());
-    source.append_to(&mut source_utf16);
     match component_values_from_source(source) {
         Ok(values) => {
             if property_id == property_id::CUSTOM || contains_arbitrary_substitution_function(&values) {
+                // NB: Only such a value keeps its text, so only it is tokenized with it.
+                let mut source_utf16 = Vec::with_capacity(source.len());
+                source.append_to(&mut source_utf16);
                 match consume_a_list_of_component_values(tokenize_for_parser(source_utf16.as_slice())) {
                     Ok(values) => parse_css_value_with_utf16_source(context, property_id, &values, &source_utf16),
                     Err(()) => ParseOutcome::NotHandled,
@@ -6802,6 +6806,28 @@ pub(crate) fn parse_attribute_as_css_type(
     let random_function_index = RandomFunctionIndex::new(0);
     let context = ParseContext {
         in_quirks_mode,
+        random_function_index: Some(&random_function_index),
+        ..ParseContext::default()
+    };
+    // NB: C++ accepts any value of the type that a float can hold.
+    parse_entire_css_primitive_from_source(
+        &context,
+        value_type,
+        TokenizerInput::Utf16(source),
+        f64::from(f32::MIN),
+        f64::from(f32::MAX),
+    )
+}
+
+/// Parses an attribute value as one value of the primitive CSS value type `value_type`, as C++'s parse_css_type() does
+/// with the parsing params of an SVG presentation attribute, which name no document.
+pub(crate) fn parse_svg_presentation_attribute_as_css_type(value_type: u8, source: &[u16]) -> Option<StyleValueArc> {
+    if source.is_empty() {
+        return None;
+    }
+    let random_function_index = RandomFunctionIndex::new(0);
+    let context = ParseContext {
+        is_svg_presentation_attribute: true,
         random_function_index: Some(&random_function_index),
         ..ParseContext::default()
     };

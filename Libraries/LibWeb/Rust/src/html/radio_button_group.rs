@@ -142,6 +142,10 @@ pub(crate) fn is_checked(input: NodeRef) -> bool {
     text_control_core(&input).has(INPUT_CHECKED)
 }
 
+pub(crate) fn is_indeterminate(input: NodeRef) -> bool {
+    text_control_core(&input).has(INPUT_INDETERMINATE)
+}
+
 /// The node a group holds.
 fn node(pointer: NodePointer) -> NodeRef {
     // SAFETY: The groups keep their members alive.
@@ -507,7 +511,7 @@ pub(crate) fn suffering_from_being_missing(main_thread: &MainThread<'_>, input: 
 
 /// The steps of the Radio Button state for when a type change is signalled for `input`.
 /// https://html.spec.whatwg.org/multipage/input.html#radio-button-state-(type=radio):signal-a-type-change
-fn signal_a_type_change(main_thread: &mut MainThread<'_>, input: NodeRef) {
+pub(crate) fn signal_a_type_change(main_thread: &mut MainThread<'_>, input: NodeRef) {
     // When any of the following phenomena occur, if the element's checkedness state is true after the occurrence, the
     // checkedness state of all the other elements in the same radio button group must be set to false:
     // ...
@@ -539,7 +543,7 @@ pub(crate) fn set_indeterminateness(main_thread: &mut MainThread<'_>, input: Nod
 }
 
 /// https://html.spec.whatwg.org/multipage/input.html#the-input-element:legacy-pre-activation-behavior
-fn legacy_pre_activation_behavior(main_thread: &mut MainThread<'_>, input: NodeRef) {
+pub(crate) fn legacy_pre_activation_behavior(main_thread: &mut MainThread<'_>, input: NodeRef) {
     let core = text_control_core(&input);
     core.set(
         INPUT_CHECKED_BEFORE_LEGACY_PRE_ACTIVATION_BEHAVIOR,
@@ -575,7 +579,7 @@ fn legacy_pre_activation_behavior(main_thread: &mut MainThread<'_>, input: NodeR
 }
 
 /// https://html.spec.whatwg.org/multipage/input.html#the-input-element:legacy-canceled-activation-behavior
-fn legacy_canceled_activation_behavior(main_thread: &mut MainThread<'_>, input: NodeRef) {
+pub(crate) fn legacy_canceled_activation_behavior(main_thread: &mut MainThread<'_>, input: NodeRef) {
     // 1. If the element's type attribute is in the Checkbox state, then set the element's checkedness and the
     //    element's indeterminateness back to the values they had before the legacy-pre-activation behavior was run.
     if type_state(input) == INPUT_TYPE_STATE_CHECKBOX {
@@ -642,67 +646,22 @@ pub unsafe extern "C" fn rust_html_input_update_radio_button_group_registration(
     update_radio_button_group_registration(&mut main_thread, input);
 }
 
-/// Has the radio button group `input`, an input element that is registered with one, count its required members anew,
-/// after the required attribute of `input` was added or removed, for C++.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_radio_button_required_state_changed(input: &NodeCell) {
-    // SAFETY: Guaranteed by the caller.
-    let (mut main_thread, input) = unsafe { input_entry(input) };
-    let scope = registered_scope(input).expect("the radio button is registered with a group");
-    required_state_changed(&mut main_thread, scope, input);
+/// Registers `input`, an input element, with the radio button group it is in now, where it is a radio button or is
+/// registered with a group.
+pub(crate) fn update_radio_button_group_registration_if_needed(main_thread: &mut MainThread<'_>, input: NodeRef) {
+    // NB: An element that is not a radio button and is registered with no group has nothing to update.
+    if type_state(input) != INPUT_TYPE_STATE_RADIO_BUTTON && registered_scope(input).is_none() {
+        return;
+    }
+    update_radio_button_group_registration(main_thread, input);
 }
 
-/// Sets the indeterminateness of `input`, an input element, for C++.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_set_indeterminateness(input: &NodeCell, indeterminate: bool) {
-    // SAFETY: Guaranteed by the caller.
-    let (mut main_thread, input) = unsafe { input_entry(input) };
-    set_indeterminateness(&mut main_thread, input, indeterminate);
-}
-
-/// Runs the legacy-pre-activation behavior of `input`, an input element, for C++.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_legacy_pre_activation_behavior(input: &NodeCell) {
-    // SAFETY: Guaranteed by the caller.
-    let (mut main_thread, input) = unsafe { input_entry(input) };
-    legacy_pre_activation_behavior(&mut main_thread, input);
-}
-
-/// Runs the legacy-canceled-activation behavior of `input`, an input element, for C++.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_legacy_canceled_activation_behavior(input: &NodeCell) {
-    // SAFETY: Guaranteed by the caller.
-    let (mut main_thread, input) = unsafe { input_entry(input) };
-    legacy_canceled_activation_behavior(&mut main_thread, input);
-}
-
-/// Forgets the element that the legacy-pre-activation behavior of `input`, an input element, got a reference to, as
-/// its legacy-canceled-activation behavior was not run, for C++.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_legacy_canceled_activation_behavior_was_not_run(input: &NodeCell) {
-    // SAFETY: Guaranteed by the caller.
-    let (_main_thread, input) = unsafe { input_entry(input) };
-    forget_legacy_pre_activation_state(input);
+/// Has the radio button group of `input`, an input element, count its required members anew, after its required
+/// attribute was added or removed, where it is registered with one.
+pub(crate) fn required_attribute_changed(main_thread: &mut MainThread<'_>, input: NodeRef) {
+    if let Some(scope) = registered_scope(input) {
+        required_state_changed(main_thread, scope, input);
+    }
 }
 
 /// Forgets what the legacy-pre-activation behavior of `input`, an input element, saved.
@@ -710,16 +669,4 @@ pub(crate) fn forget_legacy_pre_activation_state(input: NodeRef) {
     membership(input)
         .legacy_pre_activation_behavior_checked_element_in_group
         .set(None);
-}
-
-/// Runs the steps of the Radio Button state for when a type change is signalled for `input`, for C++.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_signal_a_type_change(input: &NodeCell) {
-    // SAFETY: Guaranteed by the caller.
-    let (mut main_thread, input) = unsafe { input_entry(input) };
-    signal_a_type_change(&mut main_thread, input);
 }

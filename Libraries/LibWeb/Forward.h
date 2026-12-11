@@ -55,8 +55,6 @@ GC_UNTRACED_CAPTURE(URL::Origin);
 namespace Web {
 
 class AutoScrollHandler;
-class DragAndDropEventHandler;
-class ElementResizeAction;
 class EventHandler;
 class MiddleButtonScrollHandler;
 class InputEventsTarget;
@@ -425,6 +423,14 @@ struct ParsingParams;
 
 }
 
+namespace Web::DOM::RustFFI {
+
+enum class SelectionAlteration : u8;
+enum class SelectionDirection : u8;
+enum class SelectionGranularity : u8;
+
+}
+
 namespace Web::DOM {
 
 class AbortController;
@@ -497,11 +503,6 @@ class DocumentTranslator;
 namespace Web::Editing {
 
 class EditCommand;
-class EditingHistory;
-class SpellCheckController;
-class SpellingMarkers;
-class WritingSuggestionController;
-class UndoStep;
 enum class HistoryAction : u8;
 
 }
@@ -635,7 +636,6 @@ class DOMStringList;
 class DOMStringMap;
 class DragDataStore;
 class ElementInternals;
-class EventHandler;
 class EventLoop;
 class External;
 class FormAssociatedElement;
@@ -837,8 +837,6 @@ class ForcedReadScope;
 class Node;
 class NodeArena;
 class NodeWithStyle;
-class TextNode;
-class Viewport;
 
 using BegunRead = RustFFI::BegunRead;
 
@@ -996,13 +994,6 @@ namespace Web::SVG {
 
 class Path;
 class SMILTimeContainer;
-class SVGAnimatedEnumeration;
-class SVGAnimatedInteger;
-class SVGAnimatedLength;
-class SVGAnimatedLengthList;
-class SVGAnimatedNumber;
-class SVGAnimatedNumberList;
-class SVGAnimatedRect;
 class SVGAnimateElement;
 class SVGAnimateMotionElement;
 class SVGAnimationElement;
@@ -1028,7 +1019,6 @@ class SVGFEImageElement;
 class SVGFEMorphologyElement;
 class SVGFETurbulenceElement;
 class SVGFilterElement;
-class SVGFitToViewBox;
 class SVGForeignObjectElement;
 class SVGGElement;
 class SVGGeometryElement;

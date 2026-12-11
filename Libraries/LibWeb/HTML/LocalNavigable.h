@@ -327,9 +327,10 @@ public:
     bool take_recording_in_flight_in(TakeIn);
     bool has_recording_in_flight() const { return m_recording_in_flight; }
 
-    // Paints into the target, which must be a shareable bitmap, then calls the callback. The target's top left corner is
-    // at origin, in device pixels from the viewport's.
-    void render_screenshot(NonnullRefPtr<Gfx::Bitmap> target, PaintConfig, Function<void(Compositor::ScreenshotResult)>&& callback, Gfx::IntPoint origin = {});
+    // Paints the frame of the screenshot the Browser asked for, which is of the area of the given size whose top left
+    // corner is at origin, in device pixels from the viewport's. Calls the callback once the frame has been named to the
+    // compositor, or once it won't be, which the Browser is told of.
+    void render_screenshot(Compositing::ScreenshotRequestId, Gfx::IntSize, PaintConfig, Function<void(Compositor::ScreenshotResult)>&& callback, Gfx::IntPoint origin = {});
 
     // Tells the clock lanes of the active document whether a task begins or the event loop goes idle: a task that begins
     // lets them sample the animations they held, at once. Answers whether the navigable still has lanes to tell.
@@ -459,8 +460,16 @@ protected:
     Variant<Empty, Traversal, Utf16String> m_ongoing_navigation;
 
 private:
-    void render_screenshot_once(NonnullRefPtr<Gfx::Bitmap> target, PaintConfig, Gfx::IntPoint origin, Function<void(Compositor::ScreenshotResult)>&& callback);
-    void render_screenshot_of_painted_subtree(NonnullRefPtr<Gfx::Bitmap> target, PaintConfig, Gfx::IntPoint origin, Function<void(Compositor::ScreenshotResult)>&& callback);
+    struct ScreenshotFrame {
+        Compositing::ScreenshotRequestId request_id;
+        Gfx::IntSize size;
+        PaintConfig paint_config;
+        Gfx::IntPoint origin;
+    };
+    void render_screenshot_frame(ScreenshotFrame, Function<void(Compositor::ScreenshotResult)>);
+    void commit_screenshot_frame(ScreenshotFrame const&, Function<void(Compositor::ScreenshotResult)>);
+    void render_screenshot_frame_once_compositor_reconnects(ScreenshotFrame const&, Function<void(Compositor::ScreenshotResult)>);
+    static void fail_screenshot_frame(Page&, Compositing::ScreenshotRequestId, Function<void(Compositor::ScreenshotResult)>);
     void record_rendering_invalidation();
 
     // A rendering update's recording that flies beside the event loop, with what its frame is finished with.
@@ -701,6 +710,8 @@ private:
         Optional<CSSPixelPoint> destination_scroll_offset;
         ScrollTrigger trigger { ScrollTrigger::Programmatic };
         Compositing::ScrollAnimationKind animation_kind { Compositing::ScrollAnimationKind::SmoothScroll };
+        // A layout clamped the box while the scroll ran, which the box's offset learns from the compositor once it ends.
+        bool box_clamped_by_layout { false };
     };
     Vector<PendingAsyncScrollOperation> m_pending_async_scroll_operations;
     // The operations whose wait is expected to begin, and whether each has ended already.
@@ -734,6 +745,7 @@ private:
     // which it asks for nothing about.
     Compositing::ScrollRequest& unsent_scroll_request_for(Web::AsyncScrollNodeStableID);
     u64 last_scroll_request_id_for(Web::AsyncScrollNodeStableID) const;
+    void request_offset_report(Web::AsyncScrollNodeStableID);
     void request_scroll_jump(Web::AsyncScrollNodeStableID, ScrollTrigger);
     void request_relative_scroll(Web::AsyncScrollNodeStableID, CSSPixelPoint displacement, ScrollTrigger);
     void request_viewport_scroll_by_a_distance(CSSPixelPoint displacement, double visual_viewport_max_x, double visual_viewport_max_y, ScrollTrigger);

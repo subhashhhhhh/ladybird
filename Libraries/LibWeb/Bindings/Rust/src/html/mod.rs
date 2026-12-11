@@ -112,6 +112,8 @@ pub(crate) mod dom_string_list;
 #[cfg(not(test))]
 pub(crate) mod dom_string_map;
 #[cfg(not(test))]
+pub(crate) mod drag_and_drop;
+#[cfg(not(test))]
 pub(crate) mod drag_data_store;
 #[cfg(not(test))]
 pub(crate) mod drag_event;
@@ -181,6 +183,8 @@ pub(crate) mod html_iframe_element;
 pub(crate) mod html_image_element;
 #[cfg(not(test))]
 pub(crate) mod html_input_element;
+#[cfg(not(test))]
+pub(crate) mod html_insertion;
 #[cfg(not(test))]
 pub(crate) mod html_label_element;
 #[cfg(not(test))]

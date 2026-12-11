@@ -79,22 +79,6 @@ enum class DocumentSteps : u8 {
     WebkitExitFullscreen,
 };
 
-// The queries of the editing commands that web_dom_document_query_command() runs.
-enum class QueryCommand : u8 {
-    Enabled,
-    Indeterm,
-    State,
-    Supported,
-    Value,
-};
-
-static TrustedTypes::TrustedHTMLOrString trusted_html_or_string(TrustedTypes::TrustedHTML* trusted_html, FlatPtr string)
-{
-    if (trusted_html)
-        return GC::Ref { *trusted_html };
-    return Utf16String::from_raw(string);
-}
-
 extern "C" {
 
 // Called by Bindings/Rust/src/dom/document.rs.
@@ -108,13 +92,10 @@ void* web_dom_document_object(Document*, DocumentObject);
 HTML::WindowProxy* web_dom_document_default_view(Document*);
 bool web_dom_document_create_element(RustFFI::HookException*, Document*, bool is_namespaced, bool has_namespace, FlatPtr namespace_, FlatPtr name, bool options_is_string, bool has_is, FlatPtr is, bool has_registry, HTML::CustomElementRegistry* registry, Element** result);
 bool web_dom_document_import_node(RustFFI::HookException*, Document*, Node*, bool self_only, HTML::CustomElementRegistry* registry, Node** result);
-bool web_dom_document_create_event(RustFFI::HookException*, Document*, FlatPtr interface, Event** result);
 bool web_dom_document_open(RustFFI::HookException*, Document*);
 bool web_dom_document_open_window(RustFFI::HookException*, Document*, FlatPtr url, FlatPtr name, FlatPtr features, HTML::WindowProxy** result);
 bool web_dom_document_close(RustFFI::HookException*, Document*);
 bool web_dom_document_write(RustFFI::HookException*, Document*, bool is_writeln, TrustedTypes::TrustedHTML* const* trusted_html, FlatPtr const* strings, size_t count);
-bool web_dom_document_exec_command(RustFFI::HookException*, Document*, FlatPtr command, bool show_ui, TrustedTypes::TrustedHTML* trusted_html, FlatPtr value, bool* result);
-bool web_dom_document_query_command(RustFFI::HookException*, Document*, QueryCommand, FlatPtr command, bool* boolean_result, FlatPtr* string_result);
 void web_dom_document_run(Document*, DocumentSteps);
 void web_dom_document_exit_fullscreen(Document*, WebIDL::Promise*);
 void web_dom_document_exit_picture_in_picture(Document*, WebIDL::Promise*);
@@ -271,16 +252,6 @@ bool web_dom_document_import_node(RustFFI::HookException* exception, Document* d
     return true;
 }
 
-bool web_dom_document_create_event(RustFFI::HookException* exception, Document* document, FlatPtr interface, Event** result)
-{
-    *result = nullptr;
-    auto event = document->create_event(Utf16FlyString { Utf16String::from_raw(interface) });
-    if (!completed_normally(*exception, event))
-        return false;
-    *result = event.release_value().ptr();
-    return true;
-}
-
 bool web_dom_document_open(RustFFI::HookException* exception, Document* document)
 {
     auto result = document->open();
@@ -313,49 +284,6 @@ bool web_dom_document_write(RustFFI::HookException* exception, Document* documen
         text.unchecked_append(trusted_html[i] ? Utf16String {} : Utf16String::from_raw(strings[i]));
     auto result = is_writeln ? Bindings::writeln(*document, trusted_html_span, text) : Bindings::write(*document, trusted_html_span, text);
     return completed_normally(*exception, result);
-}
-
-bool web_dom_document_exec_command(RustFFI::HookException* exception, Document* document, FlatPtr command, bool show_ui, TrustedTypes::TrustedHTML* trusted_html, FlatPtr value, bool* result)
-{
-    *result = false;
-    auto executed = document->exec_command(Utf16FlyString { Utf16String::from_raw(command) }, show_ui, trusted_html_or_string(trusted_html, value));
-    if (!completed_normally(*exception, executed))
-        return false;
-    *result = executed.release_value();
-    return true;
-}
-
-bool web_dom_document_query_command(RustFFI::HookException* exception, Document* document, QueryCommand which, FlatPtr raw_command, bool* boolean_result, FlatPtr* string_result)
-{
-    *boolean_result = false;
-    *string_result = 0;
-    auto command = Utf16FlyString { Utf16String::from_raw(raw_command) };
-    if (which == QueryCommand::Value) {
-        auto value = document->query_command_value(command);
-        if (!completed_normally(*exception, value))
-            return false;
-        *string_result = value.release_value().to_raw_leaked();
-        return true;
-    }
-    auto answer = [&] {
-        switch (which) {
-        case QueryCommand::Enabled:
-            return document->query_command_enabled(command);
-        case QueryCommand::Indeterm:
-            return document->query_command_indeterm(command);
-        case QueryCommand::State:
-            return document->query_command_state(command);
-        case QueryCommand::Supported:
-            return document->query_command_supported(command);
-        case QueryCommand::Value:
-            break;
-        }
-        VERIFY_NOT_REACHED();
-    }();
-    if (!completed_normally(*exception, answer))
-        return false;
-    *boolean_result = answer.release_value();
-    return true;
 }
 
 void web_dom_document_run(Document* document, DocumentSteps steps)

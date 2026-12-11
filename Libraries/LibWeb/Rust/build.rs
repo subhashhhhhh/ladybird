@@ -271,7 +271,7 @@ fn generate_descriptor_metadata(manifest_dir: &Path, out_dir: &Path) -> Result<(
          #[derive(Clone, Copy, Debug, PartialEq, Eq)]\n\
          pub(crate) enum DescriptorSyntax { Keyword(&'static str), Property(u16), ValueType(DescriptorValueType) }\n\n\
          #[derive(Clone, Copy, Debug, PartialEq, Eq)]\n\
-         pub(crate) enum DescriptorValueType { CounterStyleSystem, CounterStyleAdditiveSymbols, CounterStyleName, CounterStyleNegative, CounterStylePad, CounterStyleRange, CropOrCross, FamilyName, FontSrcList, FontWeightAbsolutePair, FontWidthPair, Length, OptionalDeclarationValue, PageSize, PositivePercentage, String, Symbol, Symbols, UnicodeRangeTokens }\n\n\
+         pub(crate) enum DescriptorValueType { CounterStyleSystem, CounterStyleAdditiveSymbols, CounterStyleName, CounterStyleNegative, CounterStylePad, CounterStyleRange, CropOrCross, FamilyName, FamilyNames, FontSrcList, FontWeightAbsolutePair, FontWidthPair, Length, NonNegativeInteger, OptionalDeclarationValue, OverrideColors, PageSize, PositivePercentage, String, Symbol, Symbols, UnicodeRangeTokens }\n\n\
          pub(crate) struct DescriptorMetadata { pub id: u8, pub syntax: &'static [DescriptorSyntax], pub allow_arbitrary_substitution_functions: bool, pub allow_css_wide_keywords: bool }\n\n\
          #[derive(Clone, Copy, Debug, PartialEq, Eq)]\n\
          pub(crate) struct DescriptorLonghand { pub descriptor_id: u8, pub property_id: u16, pub name: &'static str }\n\n\
@@ -305,6 +305,8 @@ fn generate_descriptor_metadata(manifest_dir: &Path, out_dir: &Path) -> Result<(
                 } else if syntax.starts_with('<') {
                     let value_type = match syntax {
                         "<family-name>" => "FamilyName",
+                        "<family-name>#" => "FamilyNames",
+                        "<integer [0,∞]>" => "NonNegativeInteger",
                         "<font-src-list>" => "FontSrcList",
                         "<font-weight-absolute>{1,2}" => "FontWeightAbsolutePair",
                         "<'font-width'>{1,2}" => "FontWidthPair",
@@ -330,6 +332,11 @@ fn generate_descriptor_metadata(manifest_dir: &Path, out_dir: &Path) -> Result<(
                     )?;
                 } else if syntax == "crop || cross" {
                     write!(output, "DescriptorSyntax::ValueType(DescriptorValueType::CropOrCross),")?;
+                } else if syntax == "[ <integer [0,∞]> <color> ]#" {
+                    write!(
+                        output,
+                        "DescriptorSyntax::ValueType(DescriptorValueType::OverrideColors),"
+                    )?;
                 } else {
                     write!(output, "DescriptorSyntax::Keyword(\"{syntax}\"),")?;
                 }
@@ -926,6 +933,7 @@ fn generate_property_metadata(manifest_dir: &Path, out_dir: &Path) -> Result<(),
         "font-feature-settings",
         "font-kerning",
         "font-optical-sizing",
+        "font-palette",
         "font-size",
         "font-size-adjust",
         "font-style",
@@ -2575,7 +2583,7 @@ impl ForwardedStep {
                 "    virtual void children_changed(ChildrenChangedMetadata const& metadata) override\n    \
                  {\n        \
                  Base::children_changed(metadata);\n        \
-                 DOM::RustFFI::rust_dom_run_class_children_changed_steps(this, metadata.type == ChildrenChangedMetadata::Type::Removal ? metadata.node.ptr() : nullptr);\n    \
+                 DOM::RustFFI::rust_dom_run_class_children_changed_steps(this, static_cast<DOM::RustFFI::ChildrenChangeKind>(metadata.type), metadata.type == ChildrenChangedMetadata::Type::Removal ? metadata.node.ptr() : nullptr);\n    \
                  }\n"
             }
             Self::Adopting => {
@@ -3007,17 +3015,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     // SVG parser header - namespace Web::SVG::RustFFI.
     let mut svg_config = base_config.clone();
     svg_config.namespaces = Some(vec!["Web".to_string(), "SVG".to_string(), "RustFFI".to_string()]);
-    svg_config.export.include = vec![
-        "FfiUtf16View".to_string(),
-        "FfiSvgPoint".to_string(),
-        "FfiSvgTransform".to_string(),
-        "TRANSFORM_MATRIX".to_string(),
-        "TRANSFORM_ROTATE".to_string(),
-        "TRANSFORM_SCALE".to_string(),
-        "TRANSFORM_SKEW_X".to_string(),
-        "TRANSFORM_SKEW_Y".to_string(),
-        "TRANSFORM_TRANSLATE".to_string(),
-    ];
+    svg_config.export.include = vec!["FfiUtf16View".to_string(), "FfiSvgTransformMatrix".to_string()];
     // A parsed path is opaque to C++, which holds it by pointer.
     svg_config
         .export
@@ -3044,6 +3042,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     dom_config.includes = vec![
         "AK/Utf16FlyString.h".to_string(),
         "AK/Utf16String.h".to_string(),
+        "LibCompositing/RustFFI.h".to_string(),
         "LibGC/CAPI.h".to_string(),
         "LibGC/Member.h".to_string(),
         "LibGC/Ptr.h".to_string(),
@@ -3112,6 +3111,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "TextAreaCore".to_string(),
         "TextControlCore".to_string(),
         "MediaCore".to_string(),
+        "LinkCore".to_string(),
         "RadioButtonGroupMembership".to_string(),
         "ShadowRootCore".to_string(),
         "ToggleAttributeForce".to_string(),
@@ -3143,6 +3143,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("ShadowRootMember", "GC::Member<Web::DOM::ShadowRoot>"),
         ("EventTargetMember", "GC::Member<Web::DOM::EventTarget>"),
         ("WindowMember", "GC::Member<Web::HTML::Window>"),
+        ("SelectionMember", "GC::Member<Web::Selection::Selection>"),
         ("EventCell", "Web::DOM::Event"),
         ("EventRef", "GC::Ref<Web::DOM::Event>"),
         ("EventTargetCell", "Web::DOM::EventTarget"),
@@ -3164,6 +3165,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("StyleNodeField", "Web::CSS::StyleNodeID"),
         ("TreeScopeField", "Web::CSS::TreeScopeID"),
         ("StyleEngineHostField", "Web::Layout::RustFFI::DocumentHost*"),
+        // NB: The document host and the begun read of a document's layout, which text directives search.
+        ("DocumentHost", "Web::Layout::RustFFI::DocumentHost"),
+        ("BegunRead", "Web::Layout::RustFFI::BegunRead"),
+        // NB: The row of an image, onto which the areas of its image map are published.
+        ("NodeSlotId", "Compositing::RustFFI::NodeSlotId"),
         ("CppNodeFlags", "Web::DOM::CppNodeFlags"),
         ("QualifiedNameField", "Web::DOM::QualifiedName"),
         ("QualifiedNameImpl", "Web::DOM::QualifiedName::Impl"),
@@ -3175,6 +3181,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         ("MoveScope", "Web::DOM::MoveScope"),
         // NB: Rust hands the registry back to C++, which alone names it.
         ("FallbackRegistry", "Web::HTML::CustomElementRegistry*"),
+        // NB: Rust hands the event handler of a navigable back to C++, which alone names it.
+        ("EventHandlerRef", "Web::EventHandler*"),
         ("RangeCell", "Web::DOM::AbstractRange"),
         // NB: HTMLCollection and LiveNodeList share this base, whose start is theirs.
         ("CollectionCell", "Web::Bindings::GCAllocatedWrappable"),
@@ -3199,8 +3207,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     // NB: C++ declares the table of what applies to the type attribute states of an input element itself, as it does
     //     the table above.
     dom_config.export.exclude.push("ladybird_input_type_facts".to_string());
+    expose_css_pixel_types_as_web_types(&mut dom_config);
     dom_config.after_includes.get_or_insert_with(String::new).push_str(
-        "\nnamespace Web::DOM { class AbstractRange; class DOMEventListener; class Document; class Element; class Event; class EventTarget; class IDLEventListener; class MutationObserver; class Node; class ShadowRoot; struct MoveScope; }\nnamespace Web::Bindings { class GCAllocatedWrappable; }\nnamespace Web::HTML { class CustomElementRegistry; class Window; }\nnamespace Web::Layout::RustFFI { struct DocumentHost; }\nnamespace Web::CSS::Parser::ValueParserFFI { struct DeclarationBlock; }",
+        "\nnamespace Web { class EventHandler; }\nnamespace Web::DOM { class AbstractRange; class DOMEventListener; class Document; class Element; class Event; class EventTarget; class IDLEventListener; class MutationObserver; class Node; class ShadowRoot; struct MoveScope; }\nnamespace Web::Bindings { class GCAllocatedWrappable; }\nnamespace Web::HTML { class CustomElementRegistry; class Window; }\nnamespace Web::Layout::RustFFI { struct DocumentHost; struct BegunRead; }\nnamespace Web::CSS::Parser::ValueParserFFI { struct DeclarationBlock; }",
     );
     generate_ffi_header_strict(
         dom_config,
@@ -3214,10 +3223,12 @@ fn main() -> Result<(), Box<dyn Error>> {
             manifest_dir.join("src/dom/attr.rs"),
             manifest_dir.join("src/dom/attributes.rs"),
             manifest_dir.join("src/dom/character_data.rs"),
+            manifest_dir.join("src/dom/cssom_view.rs"),
             manifest_dir.join("src/dom/queries.rs"),
             manifest_dir.join("src/dom/qualified_name.rs"),
             manifest_dir.join("src/dom/dispatch.rs"),
             manifest_dir.join("src/dom/event.rs"),
+            manifest_dir.join("src/dom/event_handlers.rs"),
             manifest_dir.join("src/dom/event_listeners.rs"),
             manifest_dir.join("src/dom/event_target.rs"),
             manifest_dir.join("src/dom/fullscreen.rs"),
@@ -3251,6 +3262,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             manifest_dir.join("src/dom/collection.rs"),
             manifest_dir.join("src/dom/trace.rs"),
             manifest_dir.join("src/dom/tree_version.rs"),
+            manifest_dir.join("src/dom/user_select.rs"),
+            manifest_dir.join("src/dom/box_description.rs"),
             manifest_dir.join("src/dom/weak_cells.rs"),
             manifest_dir.join("src/dom/xpath.rs"),
             manifest_dir.join("src/html/accessible_name.rs"),
@@ -3261,11 +3274,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             manifest_dir.join("src/html/directionality.rs"),
             manifest_dir.join("src/html/scroll_into_view.rs"),
             manifest_dir.join("src/html/tokenized_features.rs"),
-            manifest_dir.join("src/html/attr_associated.rs"),
             manifest_dir.join("src/html/button.rs"),
             manifest_dir.join("src/html/close_watcher.rs"),
             manifest_dir.join("src/html/constraint_validation.rs"),
             manifest_dir.join("src/html/html_element.rs"),
+            manifest_dir.join("src/html/drag_and_drop.rs"),
+            manifest_dir.join("src/html/press_targets.rs"),
+            manifest_dir.join("src/html/key_input.rs"),
             manifest_dir.join("src/html/autocomplete.rs"),
             manifest_dir.join("src/html/available_images.rs"),
             manifest_dir.join("src/html/bitmap_image.rs"),
@@ -3283,6 +3298,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             manifest_dir.join("src/html/frameset.rs"),
             manifest_dir.join("src/html/gauges.rs"),
             manifest_dir.join("src/html/input.rs"),
+            manifest_dir.join("src/html/input_interaction.rs"),
             manifest_dir.join("src/html/input_state.rs"),
             manifest_dir.join("src/html/hyperlink.rs"),
             manifest_dir.join("src/html/label.rs"),
@@ -3295,16 +3311,34 @@ fn main() -> Result<(), Box<dyn Error>> {
             manifest_dir.join("src/html/popover.rs"),
             manifest_dir.join("src/html/image.rs"),
             manifest_dir.join("src/html/link.rs"),
-            manifest_dir.join("src/html/offset_parent.rs"),
             manifest_dir.join("src/html/radio_button_group.rs"),
             manifest_dir.join("src/html/select.rs"),
+            manifest_dir.join("src/html/select_rendering.rs"),
             manifest_dir.join("src/html/selected_content.rs"),
             manifest_dir.join("src/html/source_set.rs"),
             manifest_dir.join("src/html/summary.rs"),
+            manifest_dir.join("src/html/table.rs"),
             manifest_dir.join("src/html/template.rs"),
             manifest_dir.join("src/html/text_area.rs"),
             manifest_dir.join("src/html/text_control.rs"),
+            manifest_dir.join("src/html/text_control_editing.rs"),
+            manifest_dir.join("src/html/date_time_fields.rs"),
             manifest_dir.join("src/html/title.rs"),
+            manifest_dir.join("src/mathml/mod.rs"),
+            manifest_dir.join("src/selection/caret_navigation.rs"),
+            manifest_dir.join("src/selection/modifier.rs"),
+            manifest_dir.join("src/selection/user_selection.rs"),
+            manifest_dir.join("src/editing/algorithms.rs"),
+            manifest_dir.join("src/editing/command_table.rs"),
+            manifest_dir.join("src/editing/commands.rs"),
+            manifest_dir.join("src/editing/deletion.rs"),
+            manifest_dir.join("src/editing/exec_command.rs"),
+            manifest_dir.join("src/editing/formatting.rs"),
+            manifest_dir.join("src/editing/history.rs"),
+            manifest_dir.join("src/editing/clipboard.rs"),
+            manifest_dir.join("src/editing/document_editing.rs"),
+            manifest_dir.join("src/editing/spelling.rs"),
+            manifest_dir.join("src/editing/writing_suggestions.rs"),
         ],
         &out_dir,
         Path::new("DOM/RustFFI.h"),
@@ -3494,6 +3528,7 @@ fn main() -> Result<(), Box<dyn Error>> {
             manifest_dir.join("src/css/layer_names.rs"),
             manifest_dir.join("src/css/container_conditions.rs"),
             manifest_dir.join("src/css/font_feature_values.rs"),
+            manifest_dir.join("src/css/font_palette_values.rs"),
             manifest_dir.join("src/css/font_matching.rs"),
             manifest_dir.join("src/css/keyframes.rs"),
             manifest_dir.join("src/css/style_rule.rs"),
@@ -3857,13 +3892,9 @@ fn main() -> Result<(), Box<dyn Error>> {
     tree_builder_config.export.include = vec![
         "DomPaintFact".to_string(),
         "FfiDomTextRange".to_string(),
-        "FfiCodePointCategoryFacts".to_string(),
         "FfiGeneratedImage".to_string(),
         "FfiNodeIdentity".to_string(),
         "FfiPseudoElement".to_string(),
-        "FfiRenderedTextView".to_string(),
-        "FfiRenderedTextOffset".to_string(),
-        "FfiRenderedTextWithOffsetsView".to_string(),
         "FfiStylePayloads".to_string(),
         "FfiUtf16View".to_string(),
         // Lent and handed back through the layout header, which builds on this one.
@@ -3874,7 +3905,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         "NodeKind".to_string(),
     ];
     tree_builder_config.export.exclude = vec![
-        "ladybird_layout_code_point_category_facts".to_string(),
         "ladybird_layout_node_shell_destroy".to_string(),
         "rust_calc_resolve".to_string(),
     ];
@@ -4158,6 +4188,20 @@ fn main() -> Result<(), Box<dyn Error>> {
         .export
         .include
         .extend(["FfiCompositorAnimationRequest", "FfiCompositorAnimationHost"].map(String::from));
+    // Resnap selection reads the focused node and the targeted element, which C++ hands over as the cells it
+    // allocates.
+    layout_config.export.exclude.push("NodeCell".to_string());
+    layout_config
+        .export
+        .rename
+        .insert("NodeCell".to_string(), "Web::DOM::Node".to_string());
+    // A shape element whose geometry the DOM measures crosses as the cell C++ allocates it.
+    layout_config.includes.push("LibGC/Ptr.h".to_string());
+    layout_config.export.exclude.push("NodeRef".to_string());
+    layout_config
+        .export
+        .rename
+        .insert("NodeRef".to_string(), "GC::Ref<Web::DOM::Node>".to_string());
     // The line content of a text geometry source is opaque to C++, which holds it by pointer.
     layout_config
         .after_includes
@@ -4165,6 +4209,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         .push_str("\nnamespace Web::Layout::RustFFI { struct InlineContent; }");
     // The effects whose descriptions and samples cross here are named by their identities.
     declare_animation_effect_id_of_animations_header(&mut layout_config);
+    // The style an SVG element held before its references are published is named by its groups.
+    declare_style_record_groups_of_computed_values_header(&mut layout_config);
     generate_ffi_header(
         layout_config,
         &[
@@ -4211,6 +4257,13 @@ fn main() -> Result<(), Box<dyn Error>> {
             manifest_dir.join("src/painting/vector_image_cache.rs"),
             manifest_dir.join("src/painting/recorded_scrolling.rs"),
             manifest_dir.join("src/painting/rasterize.rs"),
+            manifest_dir.join("src/svg/filter.rs"),
+            manifest_dir.join("src/svg/geometry.rs"),
+            manifest_dir.join("src/dom/svg_graphics_element.rs"),
+            manifest_dir.join("src/svg/paint_servers.rs"),
+            manifest_dir.join("src/svg/resources.rs"),
+            manifest_dir.join("src/svg/style_references.rs"),
+            manifest_dir.join("src/svg/view_box.rs"),
         ],
         &out_dir,
         Path::new("Layout/LayoutRustFFI.h"),

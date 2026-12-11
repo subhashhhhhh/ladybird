@@ -16,6 +16,7 @@
 #include <QPixmap>
 #include <QSize>
 
+class QBrush;
 class QPainter;
 class QPalette;
 class QRectF;
@@ -82,6 +83,7 @@ constexpr inline int TOOLBAR_ICON_SIZE = 18;
 QIcon load_icon_from_uri(StringView);
 QPixmap favicon_with_rounded_corners(QPixmap const&);
 QIcon favicon_from_png(ReadonlyBytes, int logical_size);
+QIcon favicon_in_color(QIcon const&, QColor const&);
 QIcon create_chrome_icon(ChromeIcon, QPalette const&, ChromeStyle::WindowActivity = ChromeStyle::WindowActivity::Active, int logical_size = CHROME_ICON_CANVAS_SIZE);
 // The site settings icon with its two knobs moved toward each other's place, by a travel from 0 to 1.
 QIcon create_site_settings_icon(QPalette const&, qreal knob_travel);
@@ -95,8 +97,7 @@ QPixmap create_chrome_icon_pixmap(ChromeIcon, QColor, qreal device_pixel_ratio);
 
 QSize physical_size_for_device_pixel_ratio(QSize size, qreal device_pixel_ratio);
 
-// Strokes Ladybird's logomark, a Lissajous figure, to fill the given rect. The stroke width is on the logomark's own
-// 22 by 18.4 box.
-void paint_logomark(QPainter&, QRectF const&, QColor const&, qreal stroke_width);
+// Fills Ladybird's logomark, centered in the given rect.
+void paint_logomark(QPainter&, QRectF const&, QBrush const&);
 
 }

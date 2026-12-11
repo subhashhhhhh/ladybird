@@ -882,6 +882,19 @@ define_static_property_lookup_cache_sites! {
     RegExpPrototypeToStringSource,
     RegExpPrototypeToStringFlags,
     IteratorConcatIteratorMethod,
+    ProxyGetPrototypeOf,
+    ProxySetPrototypeOf,
+    ProxyIsExtensible,
+    ProxyPreventExtensions,
+    ProxyGetOwnPropertyDescriptor,
+    ProxyDefineProperty,
+    ProxyHas,
+    ProxyGet,
+    ProxySet,
+    ProxyDeleteProperty,
+    ProxyOwnKeys,
+    ProxyApply,
+    ProxyConstruct,
 }
 
 /// The caches of the static call sites, one set per VM, which prunes them like the caches of executables.
@@ -1627,7 +1640,7 @@ impl Executable {
             let shared_function_data = if let Some(flushed_code) = flushed_code {
                 tables.slice(flushed_code.shared_function_data.iter().copied())
             } else {
-                match Arc::get_mut(&mut data) {
+                let functions = match Arc::get_mut(&mut data) {
                     Some(code) => tables.slice(code.shared_function_data.take_elements().map(|pending| {
                         SharedFunctionInstanceData::create_from_owned_pending_shared_function_data(
                             vm,
@@ -1644,7 +1657,15 @@ impl Executable {
                             source_code,
                         )
                     })),
+                };
+                for class in &data.class_blueprints {
+                    functions[class.constructor_sfd_index as usize].initialize_class_constructor(
+                        class.has_super_class,
+                        class.source_text_offset,
+                        class.source_text_length,
+                    );
                 }
+                functions
             };
             let template_object_caches = flushed_code.map(|flushed_code| &flushed_code.template_object_caches[..]);
             vm.heap().allocate(|defer_gc| {
@@ -1705,7 +1726,7 @@ impl Executable {
         let class_blueprints: ThinSlice<ClassBlueprint> = data
             .class_blueprints
             .iter()
-            .map(|blueprint| ClassBlueprint::create(vm, blueprint, source_code, defer_gc))
+            .map(|blueprint| ClassBlueprint::create(vm, blueprint, defer_gc))
             .collect();
         let property_keys = match Arc::get_mut(&mut data) {
             Some(code) => tables.slice(code.property_key_table.take_elements().map(PropertyKey::from)),
@@ -1947,9 +1968,9 @@ impl Executable {
         ranges.get(index).is_some_and(|range| range.start_offset <= pc)
     }
 
-    /// The index of the length in the property key table, if it is there.
-    pub fn length_identifier(&self) -> Option<usize> {
-        self.code.length_identifier().map(|index| index.0 as usize)
+    /// Whether CreateRestParams of the code creates no array (see `ExecutableData::rest_parameter_is_only_forwarded`).
+    pub fn rest_parameter_is_only_forwarded(&self) -> bool {
+        self.code.rest_parameter_is_only_forwarded
     }
 
     pub fn is_strict_mode(&self) -> bool {

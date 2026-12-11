@@ -66,7 +66,6 @@
 #include <LibWeb/HTML/BroadcastChannel.h>
 #include <LibWeb/HTML/BrowsingContext.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
-#include <LibWeb/HTML/Focus.h>
 #include <LibWeb/HTML/FormAssociatedElement.h>
 #include <LibWeb/HTML/HTMLIFrameElement.h>
 #include <LibWeb/HTML/HTMLInputElement.h>
@@ -83,8 +82,8 @@
 #include <LibWeb/HTML/Storage.h>
 #include <LibWeb/HTML/Window.h>
 #include <LibWeb/HTML/WorkerAgentParent.h>
+#include <LibWeb/Layout/Box.h>
 #include <LibWeb/Layout/Node.h>
-#include <LibWeb/Layout/Viewport.h>
 #include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWeb/Loader/SourceHighlighter.h>
 #include <LibWeb/Namespace.h>
@@ -105,6 +104,8 @@
 #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 #include <LibWeb/UIEvents/InputTypes.h>
 #include <LibWeb/WebDriver/BiDi/Network.h>
+#include <LibWeb/WebExtensions/ContentScripts.h>
+#include <LibWeb/WebExtensions/ExtensionAPI.h>
 #include <LibWebCommon/HTML/SelectedFile.h>
 #include <LibWebCommon/Infra/Strings.h>
 #include <LibWebCommon/Loader/UserAgent.h>
@@ -130,6 +131,10 @@ ConnectionFromClient::ConnectionFromClient(NonnullOwnPtr<IPC::Transport> transpo
     , m_page_host(PageHost::create(*this))
     , m_enable_test_mode(enable_test_mode)
 {
+    // The UI process started this process, and die() ends it. So, once the UI process has closed the connection, shut
+    // down right away, rather than handle startup messages and make sync requests on a closed connection.
+    set_peer_owns_this_process(true);
+
     Web::StorageAPI::set_storage_area_mirror_client(this);
     Web::IndexedDB::set_indexed_db_client(this);
 }
@@ -411,8 +416,10 @@ void ConnectionFromClient::run_focusing_steps_for_navigable(Web::PageId page_id,
     auto page = this->page(page_id);
     if (!page.has_value())
         return;
-    if (auto* navigable = as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr()))
-        Web::HTML::run_focusing_steps(navigable->active_document(), nullptr, focus_trigger);
+    if (auto* navigable = as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr())) {
+        if (auto document = navigable->active_document())
+            document->run_focusing_steps(*document, focus_trigger);
+    }
 }
 
 void ConnectionFromClient::focus_window_of_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id)
@@ -495,7 +502,7 @@ static void take_viewport_sizes_held_for_webdriver_command(PageHost& page_host)
     });
 }
 
-void ConnectionFromClient::run_webdriver_command(Web::PageId page_id, u64 command_id, Optional<Web::HTML::CrossProcessId> navigable_id, String name, JsonValue payload, Vector<String> arguments)
+void ConnectionFromClient::run_webdriver_command(Web::PageId page_id, u64 command_id, Optional<Web::HTML::CrossProcessId> navigable_id, String name, JsonValue payload, Vector<String> arguments, Optional<Compositing::ScreenshotRequestId> screenshot_request_id)
 {
     auto page = this->page(page_id);
     if (!page.has_value()) {
@@ -505,10 +512,10 @@ void ConnectionFromClient::run_webdriver_command(Web::PageId page_id, u64 comman
     }
 
     take_viewport_sizes_held_for_webdriver_command(*m_page_host);
-    page->run_webdriver_command(command_id, navigable_id, name, move(payload), move(arguments));
+    page->run_webdriver_command(command_id, navigable_id, name, move(payload), move(arguments), screenshot_request_id);
 }
 
-void ConnectionFromClient::run_webdriver_bidi_command(Web::PageId page_id, u64 command_id, Web::HTML::CrossProcessId navigable_id, String method, JsonValue params)
+void ConnectionFromClient::run_webdriver_bidi_command(Web::PageId page_id, u64 command_id, Web::HTML::CrossProcessId navigable_id, String method, JsonValue params, Optional<Compositing::ScreenshotRequestId> screenshot_request_id)
 {
     auto page = this->page(page_id);
     if (!page.has_value()) {
@@ -518,7 +525,7 @@ void ConnectionFromClient::run_webdriver_bidi_command(Web::PageId page_id, u64 c
     }
 
     take_viewport_sizes_held_for_webdriver_command(*m_page_host);
-    WebContent::run_webdriver_bidi_command(*page, command_id, navigable_id, method, move(params));
+    WebContent::run_webdriver_bidi_command(*page, command_id, navigable_id, method, move(params), screenshot_request_id);
 }
 
 void ConnectionFromClient::set_webdriver_bidi_session_state(Web::WebDriver::BiDiSessionState state)
@@ -2256,7 +2263,7 @@ void ConnectionFromClient::perform_accessibility_action(Web::PageId page_id, i64
                 // A focusable element takes real DOM focus (FocusTrigger::Key so :focus-visible matches and the ring
                 // is drawn, same as tabbing). Drop any browse-mode accessibility focus ring so it does not linger.
                 element.document().set_accessibility_focus_target(nullptr);
-                Web::HTML::run_focusing_steps(&element, nullptr, Web::HTML::FocusTrigger::Key);
+                element.document().run_focusing_steps(element, Web::HTML::FocusTrigger::Key);
             } else {
                 // A non-focusable element (heading, paragraph, etc.) cannot take DOM focus. Show the accessibility
                 // focus ring instead of forcing focusability by writing a tabindex attribute, which was a permanent,
@@ -2784,22 +2791,28 @@ void ConnectionFromClient::remove_dom_node(Web::PageId page_id, Web::UniqueNodeI
     async_did_finish_editing_dom_node(page_id, previous_dom_node->unique_id());
 }
 
-void ConnectionFromClient::take_document_screenshot(Web::PageId page_id, bool from_the_viewport)
+void ConnectionFromClient::take_document_screenshot(Web::PageId page_id, Compositing::ScreenshotRequestId request_id, bool from_the_viewport)
 {
     auto page = this->page(page_id);
     if (!page.has_value())
         return;
 
-    page->queue_screenshot_task({}, from_the_viewport ? Web::ScreenshotOrigin::Viewport : Web::ScreenshotOrigin::Document);
+    page->queue_screenshot_task(request_id, {}, from_the_viewport ? Web::ScreenshotOrigin::Viewport : Web::ScreenshotOrigin::Document);
 }
 
-void ConnectionFromClient::take_dom_node_screenshot(Web::PageId page_id, Web::UniqueNodeID node_id)
+void ConnectionFromClient::take_dom_node_screenshot(Web::PageId page_id, Compositing::ScreenshotRequestId request_id, Web::UniqueNodeID node_id)
 {
     auto page = this->page(page_id);
     if (!page.has_value())
         return;
 
-    page->queue_screenshot_task(node_id);
+    page->queue_screenshot_task(request_id, node_id);
+}
+
+void ConnectionFromClient::screenshot_finished(Web::PageId page_id, Compositing::ScreenshotRequestId request_id)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().screenshot_finished(request_id);
 }
 
 static void append_page_text(Web::Page& page, StringBuilder& builder)
@@ -3371,6 +3384,7 @@ void ConnectionFromClient::update_input_method_state(Web::PageId page_id)
     // Blocking there re-enters the run loop and can deadlock input-method server <-> UI <-> WebContent message flow.
     Optional<Web::DevicePixelRect> caret_rect;
     bool is_enabled = false;
+    bool is_sensitive = false;
     i32 cursor_position = 0;
     i32 anchor_position = 0;
     Utf16String text_before_cursor;
@@ -3382,7 +3396,14 @@ void ConnectionFromClient::update_input_method_state(Web::PageId page_id)
             caret_rect = page->page().enclosing_device_rect(*rect);
 
         if (auto const* text_control = as_if<Web::HTML::FormAssociatedTextControlElement>(document->focused_area().ptr())) {
-            if (text_control->selection_applies()) {
+            auto const& html_element = text_control->text_control_to_html_element();
+            auto const* input_element = as_if<Web::HTML::HTMLInputElement>(html_element);
+            if (input_element && input_element->type_state() == Web::HTML::HTMLInputElement::TypeAttributeState::Password) {
+                // NB: Password fields report no surrounding text and are marked as sensitive. Composition still
+                //     works without surrounding text.
+                is_enabled = input_element->is_mutable();
+                is_sensitive = true;
+            } else if (text_control->selection_applies()) {
                 auto value = text_control->relevant_value();
                 auto selection_start = text_control->selection_start();
                 auto selection_end = text_control->selection_end();
@@ -3392,8 +3413,7 @@ void ConnectionFromClient::update_input_method_state(Web::PageId page_id)
                 auto text_before_start = cursor > maximum_input_method_surrounding_text_length ? cursor - maximum_input_method_surrounding_text_length : 0;
                 auto text_after_length = min(value_length - cursor, maximum_input_method_surrounding_text_length);
 
-                auto const& html_element = text_control->text_control_to_html_element();
-                if (auto const* input_element = as_if<Web::HTML::HTMLInputElement>(html_element))
+                if (input_element)
                     is_enabled = input_element->is_mutable();
                 else if (auto const* text_area_element = as_if<Web::HTML::HTMLTextAreaElement>(html_element))
                     is_enabled = text_area_element->is_mutable();
@@ -3431,7 +3451,7 @@ void ConnectionFromClient::update_input_method_state(Web::PageId page_id)
         }
     }
 
-    async_did_update_input_method_state(page_id, caret_rect, is_enabled, cursor_position, anchor_position, move(text_before_cursor), move(text_after_cursor));
+    async_did_update_input_method_state(page_id, caret_rect, is_enabled, is_sensitive, cursor_position, anchor_position, move(text_before_cursor), move(text_after_cursor));
 }
 
 void ConnectionFromClient::set_content_blocking_policy(Web::PageId page_id, bool enabled, Vector<String> disabled_sites)
@@ -3549,6 +3569,12 @@ void ConnectionFromClient::permission_request_completed(Web::PageId page_id, u64
         page->permission_request_completed(request_id, state);
 }
 
+void ConnectionFromClient::did_answer_extension_popup_request_for_testing(Web::PageId page_id, u64 request_id, String answer)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->did_answer_extension_popup_request_for_testing(request_id, answer);
+}
+
 void ConnectionFromClient::notification_shown(Web::PageId page_id, u64 notification_id)
 {
     if (auto page = this->page(page_id); page.has_value())
@@ -3603,6 +3629,18 @@ void ConnectionFromClient::set_is_scripting_enabled(Web::PageId page_id, bool is
         page->set_is_scripting_enabled(is_scripting_enabled);
 }
 
+void ConnectionFromClient::set_top_level_traversable_is_closable_by_script(Web::PageId page_id, bool closable)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().set_top_level_traversable_is_closable_by_script(closable);
+}
+
+void ConnectionFromClient::set_is_extension_popup(Web::PageId page_id, bool is_extension_popup)
+{
+    if (auto page = this->page(page_id); page.has_value())
+        page->page().set_is_extension_popup(is_extension_popup);
+}
+
 void ConnectionFromClient::set_zoom_level(Web::PageId page_id, double zoom_level)
 {
     if (auto page = this->page(page_id); page.has_value())
@@ -3653,6 +3691,68 @@ void ConnectionFromClient::handle_file_return(Web::PageId, i32 error, Optional<I
     VERIFY(file_request.value().on_file_request_finish);
 
     file_request.value().on_file_request_finish(error != 0 ? Error::from_errno(error) : ErrorOr<Core::Handle> { file->take_handle() });
+}
+
+void ConnectionFromClient::request_extension_resource(Web::PageId page_id, URL::URL const& url, Optional<Web::HTML::CrossProcessId> client_document_id, Web::PageClient::ExtensionResourceCallback on_complete)
+{
+    i32 const id = last_id++;
+    m_requested_extension_resources.set(id, { page_id, move(on_complete) });
+    async_did_request_extension_resource(page_id, url, client_document_id, id);
+}
+
+// The reads that a page started end with it, so that what their callbacks hold does not outlive the page.
+void ConnectionFromClient::drop_requested_extension_resources(Web::PageId page_id)
+{
+    m_requested_extension_resources.remove_all_matching([&](auto, auto const& request) {
+        return request.page_id == page_id;
+    });
+}
+
+void ConnectionFromClient::handle_extension_resource_return(Web::PageId, i32 request_id, Optional<ByteBuffer> data, Vector<HTTP::Header> response_headers)
+{
+    // NB: The read is no longer pending once its page has closed.
+    auto request = m_requested_extension_resources.take(request_id);
+    if (!request.has_value())
+        return;
+    request->on_complete(move(data), move(response_headers));
+}
+
+void ConnectionFromClient::set_hosted_extension(String uuid, String bootstrap_json)
+{
+    Web::WebExtensions::set_hosted_extension(move(uuid), move(bootstrap_json));
+}
+
+void ConnectionFromClient::deliver_extension_api_response(Web::PageId, Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 request_id, Optional<String> error, Optional<String> result_json)
+{
+    Web::WebExtensions::deliver_response(document_id, content_script_extension_uuid, request_id, move(error), move(result_json));
+}
+
+void ConnectionFromClient::deliver_extension_event(Web::PageId page_id, Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 token, String event_name, String arguments_json)
+{
+    if (!Web::WebExtensions::deliver_event(document_id, content_script_extension_uuid, token, move(event_name), move(arguments_json)) && token != 0)
+        async_did_reply_to_extension_event(page_id, document_id, move(content_script_extension_uuid), token, false, false, {}, {});
+}
+
+void ConnectionFromClient::retire_extension_event(Web::PageId, Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 token)
+{
+    Web::WebExtensions::retire_event(document_id, content_script_extension_uuid, token);
+}
+
+void ConnectionFromClient::inject_extension_content(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::HTML::CrossProcessId document_id, u64 token, Web::WebExtensions::ContentInjection injection)
+{
+    auto reply = [weak_this = make_weak_ptr<ConnectionFromClient>(), page_id, document_id, token](bool threw, Optional<String> result_json) {
+        if (weak_this)
+            weak_this->async_did_inject_extension_content(page_id, document_id, token, threw, move(result_json));
+    };
+
+    auto page = this->page(page_id);
+    auto* navigable = page.has_value() ? as_if<Web::HTML::LocalNavigable>(page->page().navigable_with_id(navigable_id).ptr()) : nullptr;
+    auto document = navigable ? navigable->active_document() : nullptr;
+    if (!document || document->id() != document_id) {
+        reply(false, {});
+        return;
+    }
+    Web::WebExtensions::inject_content(*document, move(injection), move(reply));
 }
 
 void ConnectionFromClient::request_file(Web::PageId page_id, Web::FileRequest file_request)
@@ -3796,10 +3896,10 @@ void ConnectionFromClient::file_picker_closed(Web::PageId page_id, Vector<Web::H
         page->page().file_picker_closed(selected_files);
 }
 
-void ConnectionFromClient::select_dropdown_closed(Web::PageId page_id, Optional<u32> selected_item_id)
+void ConnectionFromClient::select_dropdown_closed(Web::PageId page_id, u64 request_id, Optional<u32> selected_item_id)
 {
     if (auto page = this->page(page_id); page.has_value())
-        page->page().select_dropdown_closed(selected_item_id);
+        page->page().select_dropdown_closed(request_id, selected_item_id);
 }
 
 void ConnectionFromClient::retrieved_clipboard_entries(Web::PageId page_id, u64 request_id, Vector<Web::Clipboard::SystemClipboardItem> items)

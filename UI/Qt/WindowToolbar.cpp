@@ -7,6 +7,7 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/AnyOf.h>
 #include <AK/GenericShorthands.h>
 #include <AK/kmalloc.h>
 #include <LibWebView/Application.h>
@@ -47,6 +48,7 @@
 #include <QFrame>
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
@@ -715,6 +717,7 @@ static constexpr int TOOLBAR_LOCATION_EDIT_MARGIN = 6;
 // The address field's focus ring reaches 3 px past its edge. With the toolbar's spacing, this room also puts the
 // downloads button 6 px after the field.
 static constexpr int TOOLBAR_LOCATION_FOCUS_RING_ROOM = 4;
+static constexpr int UPDATE_POPOVER_WIDTH = 400;
 // In the open sidebar, the navigation buttons have a row of their own, above the address field, and the toolbar's other
 // buttons sit in a footer at its bottom.
 static constexpr QSize SIDEBAR_NAVIGATION_BUTTON_SIZE { 26, 28 };
@@ -830,7 +833,7 @@ private:
         painter.drawRoundedRect(QRectF(rect()), radius, radius);
 #endif
         if (m_suggestions_area)
-            painter.fillRect(QRect(FIELD_PANEL_DIVIDER_INSET, m_suggestions_area->y(), width() - (2 * FIELD_PANEL_DIVIDER_INSET), 1), Theme::panel().separator_soft);
+            painter.fillRect(QRect(FIELD_PANEL_DIVIDER_INSET, m_suggestions_area->y(), width() - (2 * FIELD_PANEL_DIVIDER_INSET), 1), Theme::panel(*this).separator_soft);
     }
 
     bool m_expanded { false };
@@ -854,7 +857,7 @@ static constexpr int toolbar_right_margin(bool has_custom_window_controls)
     return has_custom_window_controls ? 0 : TOOLBAR_HORIZONTAL_MARGIN - TOOLBAR_LOCATION_FOCUS_RING_ROOM;
 }
 static constexpr int DOWNLOADS_POPOVER_WIDTH = 380;
-static constexpr int DOWNLOADS_POPOVER_MAX_HEIGHT = 360;
+static constexpr size_t DOWNLOADS_POPOVER_FULLY_VISIBLE_ROWS = 3;
 
 // A small page with the file's extension on it.
 class DownloadFileIcon final : public QWidget {
@@ -1059,18 +1062,19 @@ public:
         layout->setSpacing(0);
 
         auto* header = new QHBoxLayout;
-        header->setContentsMargins(10, 0, 4, 6);
+        header->setContentsMargins(10, 0, 6, 6);
         auto* title = new QLabel("Downloads", this);
         title->setObjectName("LadybirdDownloadsPopoverTitle");
         header->addWidget(title, 1);
-        auto* clear_button = new QPushButton("Clear finished", this);
-        clear_button->setObjectName("LadybirdPopoverLink");
-        clear_button->setCursor(Qt::PointingHandCursor);
-        QObject::connect(clear_button, &QPushButton::clicked, this, [this] {
+        m_clear_button = new QPushButton("Clear finished", this);
+        m_clear_button->setObjectName("LadybirdPopoverHeaderButton");
+        m_clear_button->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+        m_clear_button->setEnabled(false);
+        QObject::connect(m_clear_button, &QPushButton::clicked, this, [this] {
             if (on_clear_finished)
                 on_clear_finished();
         });
-        header->addWidget(clear_button);
+        header->addWidget(m_clear_button);
         layout->addLayout(header);
 
         m_empty_label = new QLabel("No downloads", this);
@@ -1122,6 +1126,9 @@ public:
     {
         bool geometry_changed = false;
         auto visible_downloads = recent_downloads_for_popover(downloads);
+        m_clear_button->setEnabled(any_of(downloads, [](auto const& download) {
+            return !WebView::FileDownloader::status_is_active(download.status);
+        }));
 
         if (!rows_match(visible_downloads)) {
             rebuild_rows(visible_downloads);
@@ -1146,6 +1153,23 @@ public:
         }
 
         return geometry_changed;
+    }
+
+    // The list grows with its downloads up to three of them. Past that, it scrolls with half of the next one in view.
+    void fit_rows_in_view(int max_card_height)
+    {
+        m_rows_widget->ensurePolished();
+        auto height = 0;
+        for (size_t i = 0; i < min(m_download_rows.size(), DOWNLOADS_POPOVER_FULLY_VISIBLE_ROWS); ++i)
+            height += m_download_rows[i]->sizeHint().height();
+        if (m_download_rows.size() > DOWNLOADS_POPOVER_FULLY_VISIBLE_ROWS)
+            height += m_download_rows[DOWNLOADS_POPOVER_FULLY_VISIBLE_ROWS]->sizeHint().height() / 2;
+        m_scroll_area->setFixedHeight(height);
+
+        // On a short screen, the rows give way so that the whole card stays on it.
+        auto overflow = card().sizeHint().height() - max_card_height;
+        if (overflow > 0)
+            m_scroll_area->setFixedHeight(max(height - overflow, 0));
     }
 
     Function<void(u64)> on_cancel_download;
@@ -1207,6 +1231,7 @@ private:
         m_download_rows.clear();
     }
 
+    QPushButton* m_clear_button { nullptr };
     QLabel* m_empty_label { nullptr };
     QScrollArea* m_scroll_area { nullptr };
     QWidget* m_rows_widget { nullptr };
@@ -1251,6 +1276,19 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
             show_feedback_popover();
         });
     }
+
+    m_update_button = new QPushButton(m_toolbar);
+    m_update_button->setObjectName("LadybirdUpdateButton");
+    m_update_button->setCheckable(true);
+    m_update_button->setFocusPolicy(Qt::NoFocus);
+    m_update_button->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    m_update_button->installEventFilter(this);
+    QObject::connect(m_update_button, &QPushButton::clicked, this, [this] {
+        // NB: The button only stays checked while the popover is open, which showing it sees to.
+        m_update_button->setChecked(m_update_popover && m_update_popover->isVisible());
+        Application::the().show_update_popover(browser_window());
+    });
+    set_update_button_label(Application::the().update_button_label());
 
     // NB: The application's home and reload actions own the shortcuts, so the window and its View menu share one action for each.
     //     The window also stays shown while a page is full screen, which the toolbar doesn't.
@@ -1349,7 +1387,7 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
     sidebar_slot_layout->addSpacing(SIDEBAR_SLOT_SEPARATOR_MARGIN - 1);
     auto* sidebar_slot_separator = new QWidget(m_sidebar_slot);
     sidebar_slot_separator->setObjectName("LadybirdToolbarWindowControlsSeparator");
-    sidebar_slot_separator->setFixedSize(1, 16);
+    sidebar_slot_separator->setFixedSize(1, ChromeStyle::SEPARATOR_LENGTH);
     sidebar_slot_separator->setAttribute(Qt::WA_TransparentForMouseEvents);
     sidebar_slot_layout->addWidget(sidebar_slot_separator, 0, Qt::AlignVCenter);
     sidebar_slot_layout->addSpacing(SIDEBAR_SLOT_SEPARATOR_MARGIN);
@@ -1458,6 +1496,7 @@ void WindowToolbar::lay_out_as_row()
     toolbar_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
     if (m_feedback_button)
         toolbar_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
+    toolbar_layout->addWidget(m_update_button, 0, Qt::AlignVCenter);
     toolbar_layout->addWidget(m_trailing_sidebar_slot, 0, Qt::AlignVCenter);
     if (!m_window_controls_on_left) {
         toolbar_layout->addWidget(m_window_controls_separator, 0, Qt::AlignVCenter);
@@ -1496,6 +1535,7 @@ void WindowToolbar::lay_out_in_sidebar()
     footer_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
     if (m_feedback_button)
         footer_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
+    footer_layout->addWidget(m_update_button, 0, Qt::AlignVCenter);
     footer_layout->setContentsMargins(m_sidebar_footer_leading_room, 0, m_sidebar_inset, 0);
 
     layout()->setContentsMargins(0, 0, 0, 0);
@@ -1634,6 +1674,12 @@ void WindowToolbar::update_field_panel()
 
 bool WindowToolbar::eventFilter(QObject* watched, QEvent* event)
 {
+    if (watched == m_update_button) {
+        if (first_is_one_of(event->type(), QEvent::Move, QEvent::Resize, QEvent::Show))
+            update_update_button_corner();
+        return false;
+    }
+
     if (!m_field_panel)
         return false;
 
@@ -1908,17 +1954,22 @@ void WindowToolbar::set_window_controls_visible(bool visible)
     m_toolbar->layout()->invalidate();
 }
 
-// How far the navigation buttons sit past the toolbar's leading margin beside the collapsed sidebar, where the Ladybird
-// button and the sidebar's toggle come before them.
-int WindowToolbar::lead_beside_collapsed_sidebar(QWidget const& ladybird_buttons, QSize sidebar_toggle_size) const
+// How far the navigation buttons sit past the toolbar's leading margin beside the collapsed sidebar, where any window
+// controls on the left, the Ladybird button and the sidebar's toggle come before them. The window controls count even
+// while the open sidebar holds them, as they are back in the toolbar once the sidebar has collapsed.
+int WindowToolbar::lead_beside_collapsed_sidebar(QWidget const& ladybird_buttons, QSize sidebar_toggle_size, bool window_controls_visible) const
 {
     auto toolbar_spacing = m_toolbar->layout()->spacing();
-    auto lead = 0;
-    if (m_window_controls_on_left && !m_window_controls->isHidden()) {
-        lead += m_window_controls->width() + toolbar_spacing;
+    auto controls_lead = window_controls_visible && m_window_controls_on_left;
+    auto lead = toolbar_left_margin(!use_native_macos_window_controls() && controls_lead);
+    if (controls_lead) {
+        lead += m_window_controls->sizeHint().expandedTo(m_window_controls->minimumSize()).width() + toolbar_spacing;
         if constexpr (!use_native_macos_window_controls())
             lead += m_window_controls_separator->width() + toolbar_spacing;
     }
+    // Custom window controls take the place of the leading margin, so the lead counts from the margin the toolbar has
+    // now.
+    lead -= toolbar_left_margin(!use_native_macos_window_controls() && m_window_controls_visible && m_window_controls_on_left);
 
     auto slot_width = m_sidebar_slot->layout()->sizeHint().width();
     auto slot_spacing = m_sidebar_slot->layout()->spacing();
@@ -1942,6 +1993,11 @@ void WindowToolbar::set_leading_room(int room)
     margins.setLeft(left_margin);
     m_toolbar->layout()->setContentsMargins(margins);
     // NB: The toolbar moves along with the sidebar's edge at once, so its contents must too, or they lag a frame behind.
+    m_toolbar->layout()->activate();
+}
+
+void WindowToolbar::activate_layout()
+{
     m_toolbar->layout()->activate();
 }
 
@@ -1994,6 +2050,9 @@ bool WindowToolbar::event(QEvent* event)
     // NB: The monitor's row lies outside the toolbar, and leaves with it, as in full screen.
     if (event->type() == QEvent::Show || event->type() == QEvent::Hide)
         update_performance_monitor_row();
+
+    if (event->type() == QEvent::Move || event->type() == QEvent::Resize)
+        update_update_button_corner();
 
     return QWidget::event(event);
 }
@@ -2051,6 +2110,9 @@ void WindowToolbar::update_chrome_style()
         m_downloads_popover->update_chrome_style(palette());
     if (m_feedback_popover)
         m_feedback_popover->update_chrome_style(palette());
+    update_update_button_corner();
+    if (m_update_popover)
+        m_update_popover->update_chrome_style(palette());
     m_is_updating_chrome_style = false;
 }
 
@@ -2218,26 +2280,115 @@ void WindowToolbar::position_downloads_popover()
     if (!m_downloads_popover)
         return;
 
+    m_downloads_popover->fit_rows_in_view(room_for_popover_at_button(*m_downloads_popover, *m_downloads_button));
     m_downloads_popover->adjustSize();
     auto& card = m_downloads_popover->card();
-    auto size = card.sizeHint();
-    size.setWidth(DOWNLOADS_POPOVER_WIDTH);
-    if (size.height() > DOWNLOADS_POPOVER_MAX_HEIGHT)
-        size.setHeight(DOWNLOADS_POPOVER_MAX_HEIGHT);
-    card.setFixedSize(size);
+    card.setFixedSize(DOWNLOADS_POPOVER_WIDTH, card.sizeHint().height());
     m_downloads_popover->adjustSize();
 
     move_popover_to_button(*m_downloads_popover, *m_downloads_button);
 }
 
+// While Ladybird offers an update, or a restart into one, the toolbar shows a button for it until the user acts on it.
+// On macOS, the update button can end up in the window's rounded top trailing corner. There it keeps as far from the
+// window's trailing edge as from its top, and rounds its own corner to follow the window's, a concentric curve around it.
+void WindowToolbar::update_update_button_corner()
+{
+    static constexpr int gap_above_button = (browser_chrome_layout_policy().toolbar_height - ChromeStyle::UPDATE_BUTTON_HEIGHT) / 2;
+    static constexpr int trailing_room_in_corner = gap_above_button - toolbar_right_margin(false);
+    if (m_update_button->isHidden())
+        return;
+
+    auto in_window_corner = false;
+#if defined(AK_OS_MACOS)
+    auto window_corner_radius = appkit_window_corner_radius();
+    if (!window()->isFullScreen()) {
+        auto top_trailing = m_update_button->mapTo(window(), QPoint(m_update_button->width(), 0));
+        in_window_corner = top_trailing.y() < window_corner_radius && window()->width() - top_trailing.x() < window_corner_radius;
+    }
+#else
+    auto window_corner_radius = 0;
+#endif
+
+    // NB: The button's fill starts as far after the button before it as the address field ends before the button after it.
+    m_update_button_margins = QMargins(TOOLBAR_LOCATION_FOCUS_RING_ROOM, 0, in_window_corner ? trailing_room_in_corner : 0, 0);
+    auto top_trailing_radius = in_window_corner ? window_corner_radius - gap_above_button : static_cast<int>(ChromeStyle::CONTROL_FRAME_RADIUS);
+    if (auto style_sheet = ChromeStyle::update_button_style_sheet(m_update_button_margins, top_trailing_radius); m_update_button->styleSheet() != style_sheet)
+        m_update_button->setStyleSheet(style_sheet);
+}
+
+void WindowToolbar::set_update_button_label(Optional<QString> const& label)
+{
+    if (m_update_popover)
+        m_update_popover->close();
+    if (!label.has_value()) {
+        m_update_button->hide();
+        return;
+    }
+    m_update_button->setText(*label);
+    m_update_button->show();
+}
+
+void WindowToolbar::show_update_popover(QString const& title, QString const& text, Optional<MessagePopover::Action> link, Optional<MessagePopover::Action> dismiss, MessagePopover::Action accept)
+{
+    open_update_popover(*m_update_button, title, text, AK::move(link), AK::move(dismiss), AK::move(accept));
+}
+
+// A check that finds nothing to install has no update button to point at. Its result hangs from the Ladybird button
+// instead, whose menu has Check for Updates, and reaches over the chrome below it, where a page cannot draw.
+void WindowToolbar::show_update_check_result_popover(QString const& title, QString const& text, Optional<MessagePopover::Action> dismiss)
+{
+    open_update_popover(browser_window().ladybird_button(), title, text, {}, AK::move(dismiss), { "OK", {} });
+}
+
+void WindowToolbar::open_update_popover(QWidget& anchor, QString const& title, QString const& text, Optional<MessagePopover::Action> link, Optional<MessagePopover::Action> dismiss, MessagePopover::Action accept)
+{
+    // NB: A popover that is still fading out is still a popup, which the new one would open as a child of on Wayland.
+    if (m_update_popover)
+        m_update_popover->close_immediately();
+    m_update_popover = new MessagePopover(this, UPDATE_POPOVER_WIDTH, title, text, AK::move(dismiss), AK::move(accept), QIcon(":/Icons/ladybird.png"), AK::move(link));
+    m_update_popover->setAttribute(Qt::WA_DeleteOnClose);
+    m_update_popover->set_shows_arrow(true);
+    m_update_popover->set_passes_scrolling_through(true);
+    auto points_at_update_button = &anchor == m_update_button;
+    if (points_at_update_button)
+        m_update_popover->on_visibility_change = [this](bool visible) { m_update_button->setChecked(visible); };
+    m_update_popover->update_chrome_style(palette());
+    m_update_popover->adjustSize();
+
+    auto position = [&] {
+        if (points_at_update_button) {
+            // NB: A button that was only just shown has no place in its layout yet, and the sidebar may still widen for it.
+            QApplication::sendPostedEvents(nullptr, QEvent::LayoutRequest);
+            move_popover_to_button(*m_update_popover, *m_update_button, m_update_button->rect().marginsRemoved(m_update_button_margins));
+            return;
+        }
+        auto& ladybird_button = browser_window().ladybird_button();
+        auto is_on_trailing_side = ladybird_button.mapTo(&browser_window(), ladybird_button.rect().center()).x() > browser_window().width() / 2;
+        move_popover_below(*m_update_popover, ladybird_button, is_on_trailing_side ? PopoverAlignment::Trailing : PopoverAlignment::Leading, ladybird_button.tile_rect());
+    };
+    position();
+    m_update_popover->show();
+    position();
+    m_update_popover->raise();
+}
+
 // A button on the toolbar row hangs its popover below it. In the sidebar's footer, at the bottom of the window, the
 // popover stands on the button instead, reaching over the page.
-void WindowToolbar::move_popover_to_button(Popover& popover, QWidget& button)
+void WindowToolbar::move_popover_to_button(Popover& popover, QWidget& button, Optional<QRect> button_rect)
 {
     if (m_arrangement == ToolbarArrangement::Sidebar)
-        move_popover_above(popover, button, PopoverAlignment::Leading);
+        move_popover_above(popover, button, PopoverAlignment::Leading, button_rect);
     else
-        move_popover_below(popover, button, PopoverAlignment::Trailing);
+        move_popover_below(popover, button, PopoverAlignment::Trailing, button_rect);
+}
+
+int WindowToolbar::room_for_popover_at_button(Popover const& popover, QWidget const& button) const
+{
+    if (m_arrangement == ToolbarArrangement::Sidebar)
+        return room_for_popover_above(popover, button);
+    // A popover that does not fit below its button goes above it.
+    return max(room_for_popover_below(popover, button), room_for_popover_above(popover, button));
 }
 
 void WindowToolbar::download_added(WebView::FileDownloader::Download const& download)

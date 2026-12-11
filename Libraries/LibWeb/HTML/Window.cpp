@@ -40,10 +40,8 @@
 #include <LibWeb/HTML/CustomElements/CustomElementRegistry.h>
 #include <LibWeb/HTML/DedicatedWorkerGlobalScope.h>
 #include <LibWeb/HTML/DocumentState.h>
-#include <LibWeb/HTML/EventHandler.h>
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/External.h>
-#include <LibWeb/HTML/Focus.h>
 #include <LibWeb/HTML/HTMLEmbedElement.h>
 #include <LibWeb/HTML/HTMLFormElement.h>
 #include <LibWeb/HTML/HTMLImageElement.h>
@@ -70,7 +68,7 @@
 #include <LibWeb/HTML/WindowProxy.h>
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Internals/Internals.h>
-#include <LibWeb/Layout/Viewport.h>
+#include <LibWeb/Layout/Box.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
 #include <LibWeb/Painting/BoxViews.h>
@@ -99,13 +97,30 @@ WebIDL::ExceptionOr<void> initialize_window_web_interfaces(HTML::Window& window,
     return {};
 }
 
-GC::Ref<GC::Cell> create_a_realm_of_wrapper_world_for_window(HTML::Window& window, WrapperWorld& wrapper_world)
+extern "C" {
+// For the Rust bindings, see Bindings/Rust/src/bindings/world_realms.rs.
+GC::Cell* web_bindings_create_a_realm_of_wrapper_world_for_window(Wrappable* window, WrapperWorld* wrapper_world);
+// Defined on the Rust side, see Bindings/Rust/src/bindings/world_realms.rs.
+GC::Cell* web_bindings_realm_execution_context_of_wrapper_world_for_window(Wrappable* window, WrapperWorld* wrapper_world);
+}
+
+// Creates a new realm of the wrapper world for the window, whose principal realm is the principal realm of the window,
+// and sets up the web interfaces of the window in it. Setting the host defined data of the realm up registers the realm
+// with the window, which keeps it alive. Returns the realm execution context of the new realm.
+GC::Cell* web_bindings_create_a_realm_of_wrapper_world_for_window(Wrappable* wrappable, WrapperWorld* wrapper_world)
 {
+    auto& window = as<HTML::Window>(*wrappable);
     auto& principal_host_defined = window.relevant_settings_object().principal_host_defined();
-    auto execution_context = create_a_new_javascript_realm(principal_host_defined.environment_settings_object->agent_cluster_cross_origin_isolation_mode(), window, window.browsing_context(), wrapper_world);
-    set_host_defined_of_new_realm(execution_context, GC::Heap::the().allocate<HostDefined>(wrapper_world, principal_host_defined));
+    auto execution_context = create_a_new_javascript_realm(principal_host_defined.environment_settings_object->agent_cluster_cross_origin_isolation_mode(), window, window.browsing_context(), *wrapper_world);
+    set_host_defined_of_new_realm(execution_context, GC::Heap::the().allocate<HostDefined>(*wrapper_world, principal_host_defined));
     MUST(initialize_window_web_interfaces(window, execution_context));
-    return execution_context;
+    return execution_context.ptr();
+}
+
+GC::Ref<GC::Cell> realm_execution_context_of_wrapper_world_for_window(HTML::Window& window, WrapperWorld& wrapper_world)
+{
+    VERIFY(!wrapper_world.is_main_world());
+    return *web_bindings_realm_execution_context_of_wrapper_world_for_window(&window, &wrapper_world);
 }
 
 }
@@ -236,6 +251,10 @@ void Window::visit_edges(GC::Cell::Visitor& visitor)
     visitor.visit(m_associated_document);
     visitor.visit(m_environment_settings_object);
     visitor.visit(m_current_event);
+    for (auto& [world, event] : m_current_event_of_other_worlds) {
+        visitor.visit(world);
+        visitor.visit(event);
+    }
     visitor.visit(m_screen);
     visitor.visit(m_location);
     visitor.visit(m_navigator);
@@ -839,9 +858,23 @@ void Window::set_environment_settings_object(Badge<WindowEnvironmentSettingsObje
     m_environment_settings_object = &settings_object;
 }
 
-void Window::set_current_event(DOM::Event* event)
+DOM::Event* Window::current_event(Bindings::WrapperWorld const& world) const
 {
-    m_current_event = event;
+    if (world.is_main_world())
+        return m_current_event.ptr();
+    if (auto event = m_current_event_of_other_worlds.get(const_cast<Bindings::WrapperWorld&>(world)); event.has_value())
+        return event->ptr();
+    return nullptr;
+}
+
+void Window::set_current_event(Bindings::WrapperWorld& world, DOM::Event* event)
+{
+    if (world.is_main_world())
+        m_current_event = event;
+    else if (event)
+        m_current_event_of_other_worlds.set(world, *event);
+    else
+        m_current_event_of_other_worlds.remove(world);
 }
 
 GC::Ptr<BrowsingContext const> Window::browsing_context() const
@@ -1067,7 +1100,7 @@ void Window::focus()
     // 4. Run the focusing steps with current.
     // FIXME: We should pass in the browsing context itself instead of the active document, however the focusing steps don't currently accept browsing contexts.
     //        Passing in a browsing context always makes it resolve to its active document for focus, so this is fine for now.
-    run_focusing_steps(current->active_document());
+    DOM::RustFFI::rust_html_run_focusing_steps(current->active_document().ptr(), nullptr, DOM::RustFFI::FocusTrigger::Other, DOM::RustFFI::ScrollIntoViewOnFocus::Yes, DOM::RustFFI::RequestedFocusVisibility::Unspecified);
 
     // FIXME: 5. If current is a top-level traversable, user agents are encouraged to trigger some sort of notification to
     //           indicate to the user that the page is attempting to gain focus.
@@ -1398,11 +1431,11 @@ void Window::queue_posted_message(SerializedTransferRecord record, Variant<Utf16
 }
 
 // https://dom.spec.whatwg.org/#dom-window-event
-Variant<GC::Ref<DOM::Event>, Empty> Window::event() const
+Variant<GC::Ref<DOM::Event>, Empty> Window::event(Bindings::WrapperWorld const& world) const
 {
     // The event getter steps are to return this’s current event.
-    if (auto* current_event = this->current_event())
-        return GC::Ref<DOM::Event> { const_cast<DOM::Event&>(*current_event) };
+    if (auto* current_event = this->current_event(world))
+        return GC::Ref<DOM::Event> { *current_event };
     return Empty {};
 }
 

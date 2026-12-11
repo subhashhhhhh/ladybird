@@ -1448,9 +1448,9 @@ def rust_cpp_steps_result(
     if kind == "boolean":
         return f"Ok(Value::from_bool({result} != 0))"
     if kind == "integer":
-        return f"({result} as {INTEGER_TYPES[idl_type.name]}).to_js(&cx)"
+        return f"cx.with_brand(|cx| ({result} as {INTEGER_TYPES[idl_type.name]}).to_js(cx))"
     if kind == "floating point":
-        return f"f64::from_bits({result}).to_js(&cx)"
+        return f"cx.with_brand(|cx| f64::from_bits({result}).to_js(cx))"
     if kind == "enumeration":
         enumeration = context.enumeration(idl_type)
         assert enumeration is not None
@@ -1458,20 +1458,25 @@ def rust_cpp_steps_result(
             f'            {index} => const {{ crate::bindings::conversions::EnumerationValue::new("{enumeration_value}") }},\n'
             for index, enumeration_value in enumerate(enumeration.values)
         )
-        return f"""Ok(crate::bindings::conversions::enumeration_value_to_js(&cx, match {result} {{
+        return f"""Ok(cx.with_brand(|cx| crate::bindings::conversions::enumeration_value_to_js(cx, match {result} {{
 {arms}            _ => unreachable!("the C++ steps return a value of the enumeration"),
-        }}))"""
+        }})))"""
     if kind == "promise":
         # SAFETY: The C++ steps return a live promise.
-        promise = f"Value::from_object(unsafe {{ crate::bindings::promise::promise_from_abi({result} as *mut c_void) }}.promise())"
+        promise = f"unsafe {{ crate::bindings::promise::promise_from_abi({result} as *mut c_void) }}"
         if is_attribute:
             # NB: A promise that C++ keeps is of the realm of the main world, which script of another world gets a
-            #     promise of its own realm in place of, see crate::bindings::world_value.
-            return f"Ok(crate::bindings::world_value::promise_value_for_world_of_call(&cx, {promise}))"
-        return f"Ok({promise})"
+            #     promise of its own realm in place of, see crate::bindings::world::StoredPromise.
+            return (
+                "Ok(Value::from_object(cx.with_brand(|cx| "
+                f"crate::bindings::world::StoredPromise::from({promise}).load(cx).raw())))"
+            )
+        # NB: A promise that the C++ steps of an operation create is for the call alone, so script of the main world
+        #     never sees it, see crate::bindings::world::BrandedCallContext::operation_promise().
+        return f"Ok(Value::from_object(cx.with_brand(|cx| cx.operation_promise(crate::bindings::promise::promise_object({promise})).raw())))"
     if kind == "string":
         # SAFETY: The C++ steps hand over a reference to the string.
-        string = "unsafe { ak::Utf16String::from_raw_owned(raw as usize) }.to_js(&cx)"
+        string = "cx.with_brand(|cx| unsafe { ak::Utf16String::from_raw_owned(raw as usize) }.to_js(cx))"
         null_arm = "0 => Ok(Value::NULL), " if idl_type.nullable else ""
         return f"match {result} {{ {null_arm}raw => {string} }}"
     if kind == "cpp object":
@@ -1488,7 +1493,7 @@ def rust_cpp_steps_result(
         choices = "".join(
             f"""                // SAFETY: The C++ steps return a live cell.
                 if let Some(object) = unsafe {{ crate::bindings::interface::cell_if_abi::<{rust_interface_path(candidate)}>(cell) }} {{
-                    break 'wrapper crate::bindings::interface::wrap(&cx, object);
+                    break 'wrapper cx.with_brand(|cx| crate::bindings::interface::wrap(cx, object));
                 }}
 """
             for candidate in [interface] + inheriting_interfaces(interface, context)

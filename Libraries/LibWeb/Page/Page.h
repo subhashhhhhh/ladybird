@@ -48,13 +48,12 @@
 #include <LibWeb/Bindings/AgentType.h>
 #include <LibWeb/Bindings/Navigation.h>
 #include <LibWeb/DOM/RequestFullscreenError.h>
-#include <LibWeb/Editing/SpellingMarkers.h>
+#include <LibWeb/DOM/Text.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
 #include <LibWeb/Geolocation/Geolocation.h>
 #include <LibWeb/Geolocation/GeolocationCoordinates.h>
 #include <LibWeb/HTML/DedicatedWorkerThreadLink.h>
-#include <LibWeb/HTML/Focus.h>
 #include <LibWeb/HTML/NavigationSourceSnapshot.h>
 #include <LibWeb/HTML/PreparedNavigationDescriptor.h>
 #include <LibWeb/HTML/SameDocumentNavigationEntry.h>
@@ -80,7 +79,9 @@
 #include <LibWebCommon/HTML/ActivateTab.h>
 #include <LibWebCommon/HTML/ColorPickerUpdateState.h>
 #include <LibWebCommon/HTML/CrossProcessId.h>
+#include <LibWebCommon/HTML/FaviconChangeCause.h>
 #include <LibWebCommon/HTML/FileFilter.h>
+#include <LibWebCommon/HTML/FocusTrigger.h>
 #include <LibWebCommon/HTML/HistoryHandlingBehavior.h>
 #include <LibWebCommon/HTML/HistoryOperation.h>
 #include <LibWebCommon/HTML/POSTResource.h>
@@ -117,6 +118,14 @@
 #include <LibWebCommon/WebView/StorageSetResult.h>
 
 namespace Web {
+
+// The misspelling a right-click landed on, which the context menu's guesses replace.
+struct ContextMenuMisspelling {
+    GC::Weak<DOM::Text> text;
+    size_t start { 0 };
+    size_t end { 0 };
+    Utf16String word;
+};
 
 class PageClient;
 
@@ -223,7 +232,7 @@ public:
     void focused_navigable_changed_in_another_page(HTML::CrossProcessId);
     void navigable_document_destroyed(Badge<DOM::Document>, HTML::LocalNavigable&);
 
-    void queue_screenshot_task(Optional<UniqueNodeID> node_id, ScreenshotOrigin = ScreenshotOrigin::Document);
+    void queue_screenshot_task(Compositing::ScreenshotRequestId, Optional<UniqueNodeID> node_id, ScreenshotOrigin = ScreenshotOrigin::Document);
     void process_screenshot_requests();
 
     CSSPixelPoint device_to_css_point(DevicePixelPoint) const;
@@ -273,6 +282,16 @@ public:
 
     bool is_scripting_enabled() const { return m_is_scripting_enabled; }
     void set_is_scripting_enabled(bool b) { m_is_scripting_enabled = b; }
+
+    // The browser keeps script from closing a top-level traversable that it opened for itself, such as the background
+    // page of a WebExtension.
+    bool top_level_traversable_is_closable_by_script() const { return m_top_level_traversable_is_closable_by_script; }
+    void set_top_level_traversable_is_closable_by_script(bool closable) { m_top_level_traversable_is_closable_by_script = closable; }
+
+    // The popup of a WebExtension's toolbar button is browser UI, which script of the popup can always close, and
+    // which the browser sizes to fit its content, as the page tells it.
+    bool is_extension_popup() const { return m_is_extension_popup; }
+    void set_is_extension_popup(bool is_extension_popup) { m_is_extension_popup = is_extension_popup; }
 
     bool should_block_pop_ups() const { return m_should_block_pop_ups; }
     void set_should_block_pop_ups(bool b) { m_should_block_pop_ups = b; }
@@ -369,8 +388,11 @@ public:
     void did_request_file_picker(GC::Weak<HTML::HTMLInputElement> target, HTML::FileFilter const& accepted_file_types, HTML::AllowMultipleFiles);
     void file_picker_closed(Span<HTML::SelectedFile> selected_files);
 
-    void did_request_select_dropdown(GC::Weak<HTML::HTMLSelectElement> target, HTML::CrossProcessId local_root_id, Web::CSSPixelPoint content_position, Web::CSSPixels minimum_width, Vector<Web::HTML::SelectItem> items);
-    void select_dropdown_closed(Optional<u32> const& selected_item_id);
+    bool did_request_select_dropdown(GC::Weak<HTML::HTMLSelectElement> target, HTML::CrossProcessId local_root_id, Web::CSSPixelPoint content_position, Web::CSSPixels minimum_width, Vector<Web::HTML::SelectItem> items);
+    void select_dropdown_closed(u64 request_id, Optional<u32> const& selected_item_id);
+    u64 select_dropdown_request_id() const { return m_select_dropdown_request_id; }
+    void close_select_dropdown_of(HTML::HTMLSelectElement const&);
+    Vector<HTML::SelectItem> const& select_dropdown_items() const { return m_select_dropdown_items; }
 
     using ClipboardRequest = GC::Ref<GC::Function<void(Vector<Clipboard::SystemClipboardItem>)>>;
     void request_clipboard_entries_for_paste(ClipboardRequest);
@@ -513,6 +535,13 @@ public:
     void when_compositor_reconnects(Function<void()>);
     void did_finish_reconnecting_compositor();
 
+    // A screenshot the Browser asked for whose frame was named to the compositor is named again to one that replaces a
+    // lost one, until the Browser has the screenshot or no longer wants it.
+    void hold_screenshot_until_finished(Compositing::ScreenshotRequestId, Function<void(Page&)> name_frame_again);
+    void screenshot_finished(Compositing::ScreenshotRequestId);
+    // Tells the Browser that the screenshot it asked for won't be taken.
+    void cancel_screenshot(Compositing::ScreenshotRequestId);
+
     struct ContextMenuRequest {
         enum class Kind : u8 {
             Page,
@@ -529,7 +558,7 @@ public:
     };
     void record_context_menu_request(Badge<EventHandler>, ContextMenuRequest);
     void clear_context_menu_request() { m_context_menu_request.clear(); }
-    void record_context_menu_misspelling(Badge<EventHandler>, Optional<Editing::ContextMenuMisspelling> misspelling) { m_context_menu_misspelling = move(misspelling); }
+    void record_context_menu_misspelling(Badge<EventHandler>, Optional<ContextMenuMisspelling> misspelling) { m_context_menu_misspelling = move(misspelling); }
     void replace_context_menu_misspelling(Utf16String const& replacement);
     void accept_spelling_word(Utf16String const& word);
     bool is_accepted_spelling_word(Utf16View word) const;
@@ -689,13 +718,18 @@ private:
     GC::Ref<HTML::HistoryExecutor> m_history_executor;
     GC::Ref<PictureInPicture::PictureInPictureController> m_picture_in_picture_controller;
 
+    HashMap<Compositing::ScreenshotRequestId, Function<void(Page&)>> m_screenshots_held_until_finished;
+
     struct ScreenshotTask {
+        Compositing::ScreenshotRequestId request_id;
         Optional<UniqueNodeID> node_id;
         ScreenshotOrigin origin { ScreenshotOrigin::Document };
     };
     Queue<ScreenshotTask> m_screenshot_tasks;
 
     bool m_is_scripting_enabled { true };
+    bool m_top_level_traversable_is_closable_by_script { true };
+    bool m_is_extension_popup { false };
     bool m_should_block_pop_ups { true };
     bool m_enable_autoscroll { true };
     bool m_enable_primary_paste { true };
@@ -738,6 +772,8 @@ private:
 
     PendingNonBlockingDialog m_pending_non_blocking_dialog { PendingNonBlockingDialog::None };
     GC::Weak<HTML::HTMLElement> m_pending_non_blocking_dialog_target;
+    Vector<HTML::SelectItem> m_select_dropdown_items;
+    u64 m_select_dropdown_request_id { 0 };
     Optional<Utf16String> m_value_before_color_picker;
     Utf16String m_pending_date_picker_input_type;
 
@@ -807,7 +843,7 @@ private:
 
     Optional<ContextMenuRequest> m_context_menu_request;
     InputTraceRecorder m_input_trace;
-    Optional<Editing::ContextMenuMisspelling> m_context_menu_misspelling;
+    Optional<ContextMenuMisspelling> m_context_menu_misspelling;
     HashTable<Utf16String> m_accepted_spelling_words;
     GC::Ptr<GC::Function<void(String)>> m_on_spelling_menu_action_for_testing;
     size_t m_active_screen_wake_lock_count { 0 };
@@ -1000,7 +1036,7 @@ public:
     virtual void page_did_middle_click_link(HTML::PreparedNavigationDescriptor, [[maybe_unused]] ByteString const& target, [[maybe_unused]] unsigned modifiers) { }
     virtual void page_did_enter_tooltip_area(ByteString const&) { }
     virtual void page_did_leave_tooltip_area() { }
-    virtual void page_did_change_favicon(Gfx::Bitmap const&) { }
+    virtual void page_did_change_favicon(HTML::CrossProcessId, Optional<URL::URL> const&, Gfx::Bitmap const&, HTML::FaviconChangeCause) { }
     virtual void page_did_change_media_session_state(Optional<MediaSession::MediaSessionState> const&) { }
     virtual void page_did_request_alert(Utf16String const&) { }
     virtual void page_did_request_before_unload(String const&) { }
@@ -1092,13 +1128,25 @@ public:
     virtual void page_did_notify_about_user_activation([[maybe_unused]] HTML::CrossProcessId document_id) { }
 
     virtual void request_file(FileRequest) = 0;
+    // Asks the Hub process for the file of a WebExtension that the URL names. Gives no data if there is no such file,
+    // or if this process may not load it.
+    using ExtensionResourceCallback = Function<void(Optional<ByteBuffer>, Vector<HTTP::Header>)>;
+    // NB: The navigable of the Window that asks lets the browser decide which files of an extension it may load.
+    virtual void request_extension_resource(URL::URL const&, Optional<HTML::CrossProcessId> /* client_document_id */, ExtensionResourceCallback on_complete) { on_complete({}, {}); }
+    // Sends a request that a page of the WebExtension whose pages this process hosts, or the content scripts of the
+    // extension with the UUID in a document, made through its API to the Hub, which answers it with
+    // WebExtensions::deliver_response().
+    virtual void page_did_send_extension_api_request([[maybe_unused]] HTML::CrossProcessId document_id, [[maybe_unused]] Optional<String> content_script_extension_uuid, [[maybe_unused]] u64 request_id, [[maybe_unused]] String namespace_name, [[maybe_unused]] String function_name, [[maybe_unused]] String arguments_json) { }
+    // Answers an event of the WebExtension API that the Hub gave a document of this process, which it waits for.
+    virtual void page_did_reply_to_extension_event([[maybe_unused]] HTML::CrossProcessId document_id, [[maybe_unused]] Optional<String> content_script_extension_uuid, [[maybe_unused]] u64 token, [[maybe_unused]] bool has_listeners, [[maybe_unused]] bool has_response, [[maybe_unused]] Optional<String> response_json, [[maybe_unused]] Optional<String> error) { }
 
     // https://html.spec.whatwg.org/multipage/input.html#show-the-picker,-if-applicable
     virtual void page_did_request_color_picker([[maybe_unused]] Color current_color) { }
     virtual void page_did_request_date_picker([[maybe_unused]] Utf16String input_type, [[maybe_unused]] Utf16String value, [[maybe_unused]] Utf16String minimum, [[maybe_unused]] Utf16String maximum) { }
     virtual void page_did_request_file_picker([[maybe_unused]] HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles) { }
     virtual void page_did_show_validation_message(HTML::CrossProcessId, CSSPixelPoint, Utf16String) { }
-    virtual void page_did_request_select_dropdown([[maybe_unused]] HTML::CrossProcessId local_root_id, [[maybe_unused]] Web::CSSPixelPoint content_position, [[maybe_unused]] Web::CSSPixels minimum_width, [[maybe_unused]] Vector<Web::HTML::SelectItem> items) { }
+    virtual void page_did_close_select_dropdown() { }
+    virtual void page_did_request_select_dropdown([[maybe_unused]] u64 request_id, [[maybe_unused]] HTML::CrossProcessId local_root_id, [[maybe_unused]] Web::CSSPixelPoint content_position, [[maybe_unused]] Web::CSSPixels minimum_width, [[maybe_unused]] Vector<Web::HTML::SelectItem> items) { }
     virtual void page_did_request_geolocation_position([[maybe_unused]] u64 request_id, [[maybe_unused]] HTML::CrossProcessId requesting_document_id) { }
     virtual void page_did_cancel_geolocation_position_request([[maybe_unused]] u64 request_id) { }
     virtual void page_did_start_geolocation_position_watch([[maybe_unused]] u64 request_id, [[maybe_unused]] HTML::CrossProcessId requesting_document_id) { }
@@ -1114,6 +1162,11 @@ public:
     virtual void page_did_set_system_camera_authorization_for_testing([[maybe_unused]] String const& authorization, [[maybe_unused]] String const& answer, [[maybe_unused]] bool held) { }
     virtual void page_did_release_system_camera_answer_for_testing() { }
     virtual String page_did_request_camera_state_for_testing() { return "{}"_string; }
+    // Calls back with why the browser refused to open the popup, or with the empty string once its page has loaded.
+    virtual void page_did_request_open_extension_popup_for_testing([[maybe_unused]] String const& extension_id, GC::Ref<GC::Function<void(String)>> on_answer) { on_answer->function()("Not supported"_string); }
+    virtual String page_did_request_extension_popup_state_for_testing() { return "null"_string; }
+    // Calls back with the state of the popup once it is no longer the one given.
+    virtual void page_did_request_extension_popup_state_change_for_testing([[maybe_unused]] String const& state, GC::Ref<GC::Function<void(String)>> on_answer) { on_answer->function()("null"_string); }
     virtual void page_did_release_held_permission_prompt_for_testing([[maybe_unused]] u32 waiters) { }
     virtual Optional<Web::Permissions::PermissionSnapshot> page_did_advance_permission_clock_for_testing([[maybe_unused]] u64 milliseconds) { return {}; }
     virtual void page_did_request_show_notification([[maybe_unused]] u64 notification_id, [[maybe_unused]] HTML::CrossProcessId document_id, [[maybe_unused]] NotificationsAPI::NotificationData const&, [[maybe_unused]] RefPtr<Gfx::Bitmap const> icon) { }
@@ -1159,6 +1212,8 @@ public:
     virtual void page_did_request_text_replacement([[maybe_unused]] u64 request_id, [[maybe_unused]] Utf16String const& text) { }
     virtual void page_did_request_primary_paste() { }
     virtual void page_did_complete_paste_action() { }
+    // The focused area changed, or the focused text control changed in a way that the platform input method must know.
+    virtual void page_did_change_input_method_context() { }
     virtual void page_did_update_primary_selection(Utf16String const&) { }
 
     // Every audio context and media element gets its own, which plays its sound for this page.
@@ -1231,7 +1286,7 @@ public:
     virtual void flush_pending_dom_mutations() { }
     virtual void page_did_change_accessibility_tree() { }
 
-    virtual void page_did_take_screenshot(Gfx::ShareableBitmap const&) { }
+    virtual void page_did_cancel_screenshot(Compositing::ScreenshotRequestId) { }
 
     virtual void received_message_from_web_ui([[maybe_unused]] Utf16String const& name, [[maybe_unused]] JsonValue data) { }
 

@@ -28,7 +28,6 @@
 #include <LibWeb/HTML/EventLoop/EventLoop.h>
 #include <LibWeb/HTML/EventLoop/FrameCompletion.h>
 #include <LibWeb/HTML/EventLoop/RenderingSchedulerCounters.h>
-#include <LibWeb/HTML/Focus.h>
 #include <LibWeb/HTML/FormAssociatedElement.h>
 #include <LibWeb/HTML/HTMLMediaElement.h>
 #include <LibWeb/HTML/LocalTraversableNavigable.h>
@@ -854,7 +853,7 @@ static HeldTasks tasks_rendering_update_holds(Vector<GC::Root<DOM::Document>> co
         return HeldTasks::All;
     // The focus fixup of every doc whose focused area is not its viewport reads that area as the update leaves it, and
     // the Event Timing entries pending for a doc are reported as the update reaches them.
-    if (any_of(docs.span().slice(0, docs.size() - 1), [](auto const& document) { return focus_fixup_rule_may_apply(*document) || EventTiming::has_pending_event_timing_entries(*document); }))
+    if (any_of(docs.span().slice(0, docs.size() - 1), [](auto const& document) { return DOM::RustFFI::rust_html_focus_fixup_rule_may_apply(document->focused_area().ptr()) || EventTiming::has_pending_event_timing_entries(*document); }))
         return HeldTasks::All;
     // The lanes of a doc the update took in present nothing until it seals their plan, which its tasks would hold up.
     auto lanes_wait = [&](DOM::Document const& document) {
@@ -864,7 +863,7 @@ static HeldTasks tasks_rendering_update_holds(Vector<GC::Root<DOM::Document>> co
     if (any_of(docs.span().slice(0, docs.size() - 1), [&](auto const& document) { return lanes_wait(*document); }))
         return HeldTasks::All;
     auto& document = *docs.last();
-    if (document.has_resize_observers() || focus_fixup_rule_may_apply(document) || EventTiming::has_pending_event_timing_entries(document))
+    if (document.has_resize_observers() || DOM::RustFFI::rust_html_focus_fixup_rule_may_apply(document.focused_area().ptr()) || EventTiming::has_pending_event_timing_entries(document))
         return HeldTasks::OfLastDocument;
     if (lanes_wait(document))
         return HeldTasks::OfLastDocument;
@@ -1101,6 +1100,11 @@ void EventLoop::update_the_rendering()
     });
 
     // FIXME: 5. Remove from docs all Document objects for which the user agent believes that it's preferable to skip updating the rendering for other reasons.
+
+    // AD-HOC: A style sheet link only holds the first rendering of its document, see
+    //         HTMLLinkElement::stylesheet_linked_resource_fetch_setup_steps().
+    for (auto& document : docs)
+        document->set_has_been_rendered();
 
     // FIXME: 6. For each doc of docs, reveal doc.
 
@@ -1344,7 +1348,7 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
         // 6. If doc has active resize observations:
         if (document.has_active_resize_observations()) {
             // 1. Set resizeObserverDepth to the result of broadcasting active resize observations given doc.
-            resize_observer_depth = document.broadcast_active_resize_observations(read);
+            resize_observer_depth = document.broadcast_active_resize_observations();
 
             // 2. Continue.
             continue;
@@ -1434,11 +1438,14 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
         //         tasks of a doc whose focused area is not its viewport, so that script found the viewport focused, which
         //         needs no fixup: the next rendering update fixes up what the script focused.
         if (update_in_flight && update_in_flight->ran_script_of_beside(*document)) {
-            if (focus_fixup_rule_applies(*document))
+            if (DOM::RustFFI::rust_html_focus_fixup_rule_applies(document.ptr()))
                 document->page().client().request_frame();
             continue;
         }
-        run_focus_fixup_rule(*document);
+        if (!DOM::RustFFI::rust_html_focus_fixup_rule_applies(document.ptr()))
+            continue;
+        TemporaryExecutionContext execution_context { document->relevant_settings_object() };
+        DOM::RustFFI::rust_html_run_focus_fixup_rule(document.ptr());
     }
 
     // 18. For each doc of docs, perform pending transition operations for doc. [CSSVIEWTRANSITIONS]
@@ -1702,7 +1709,7 @@ void EventLoop::ensure_frame_completion_registered()
 
 bool EventLoop::has_frame_in_flight() const
 {
-    if (m_rendering_update_in_flight && m_rendering_update_in_flight->document().style_computer().style_engine().render_document().frame_flies())
+    if (m_rendering_update_in_flight && Layout::RustFFI::document_host_frame_flies(m_rendering_update_in_flight->document().style_computer().style_engine().render_document().host()))
         return true;
     return !m_navigables_with_frames_in_flight.is_empty();
 }
@@ -1912,6 +1919,7 @@ void web_html_run_in_decoded_svg_document(DOM::Document&, void* context, void (*
 static_assert(sizeof(MicrotaskCheckpointState) == 32);
 static_assert(offsetof(MicrotaskCheckpointState, execution_pause_depth) == 4);
 static_assert(offsetof(MicrotaskCheckpointState, microtask_checkpoint_deferrals) == 8);
+static_assert(offsetof(MicrotaskCheckpointState, script_forbidden_depth) == 12);
 static_assert(offsetof(MicrotaskCheckpointState, microtasks_run) == 16);
 static_assert(offsetof(MicrotaskCheckpointState, microtask_queue_size) == 24);
 

@@ -208,36 +208,12 @@ set(SOURCES
     DOM/XMLDocument.cpp
     DOMURL/DOMURL.cpp
     Dump.cpp
-    Editing/CommandNames.cpp
-    Editing/Commands.cpp
     Editing/ClipboardSanitizer.cpp
-    Editing/ClipboardSerializer.cpp
-    Editing/EditCommand.cpp
     Editing/EditingHistory.cpp
-    Editing/ExecCommand.cpp
-    Editing/InlineInsertion.cpp
-    Editing/InsertedContent.cpp
-    Editing/InsertedNodes.cpp
-    Editing/ReplacementEndpoints.cpp
-    Editing/InterchangeWhitespace.cpp
     Editing/LegacyFontStyle.cpp
     Editing/Internal/Algorithms.cpp
-    Editing/MutationTrackedRange.cpp
-    Editing/ParagraphIntegration.cpp
-    Editing/ParagraphOperations.cpp
-    Editing/ParagraphTransfer.cpp
-    Editing/ReplacementFragment.cpp
-    Editing/ReplacementRangeCleanup.cpp
     Editing/ReplacementStyleCleanup.cpp
-    Editing/SpellCheckController.cpp
     Editing/TextReplacement.cpp
-    Editing/WritingSuggestionController.cpp
-    Editing/SpellingMarkers.cpp
-    Editing/StyledMarkupAccumulator.cpp
-    Editing/StyledMarkupSelection.cpp
-    Editing/StyledMarkupSerializer.cpp
-    Editing/VisiblePosition.cpp
-    Editing/ReplaceSelection.cpp
     EventTiming/EventTiming.cpp
     Fetch/Fetching/AgentFetching.cpp
     Fetch/Fetching/BodyStreamPullSource.cpp
@@ -265,12 +241,10 @@ set(SOURCES
     Gamepad/NavigatorGamepad.cpp
     Geolocation/Geolocation.cpp
     Geolocation/GeolocationCoordinates.cpp
-    Geometry/DOMMatrix.cpp
     Geometry/DOMMatrixReadOnly.cpp
     Geometry/DOMPoint.cpp
     Geometry/DOMPointReadOnly.cpp
     Geometry/DOMRect.cpp
-    Geometry/DOMRectList.cpp
     Geometry/DOMRectReadOnly.cpp
     HighResolutionTime/TimeOrigin.cpp
     HTML/AnimationFrameCallbackDriver.cpp
@@ -305,7 +279,6 @@ set(SOURCES
     HTML/DragEvent.cpp
     HTML/ElementInternals.cpp
     HTML/ErrorEvent.cpp
-    HTML/EventHandler.cpp
     HTML/EventLoop/ClockPlan.cpp
     HTML/EventLoop/EventLoop.cpp
     HTML/EventLoop/FrameCompletion.cpp
@@ -314,11 +287,9 @@ set(SOURCES
     HTML/EventNames.cpp
     HTML/EventSource.cpp
     HTML/External.cpp
-    HTML/Focus.cpp
     HTML/FormAssociatedElement.cpp
     HTML/FormControlInfrastructure.cpp
     HTML/FormDataEvent.cpp
-    HTML/GlobalEventHandlers.cpp
     HTML/GlobalScopeBindingsExports.cpp
     HTML/HashChangeEvent.cpp
     HTML/History.cpp
@@ -334,7 +305,6 @@ set(SOURCES
     HTML/HTMLIFrameElement.cpp
     HTML/HTMLImageElement.cpp
     HTML/HTMLInputElement.cpp
-    HTML/HTMLInputElementDateTimeFields.cpp
     HTML/HTMLInsertion.cpp
     HTML/HTMLLinkElement.cpp
     HTML/HTMLMediaElement.cpp
@@ -345,7 +315,6 @@ set(SOURCES
     HTML/HTMLOrSVGOrMathMLElement.cpp
     HTML/HTMLOrSVGScriptElement.cpp
     HTML/HTMLScriptElement.cpp
-    HTML/HTMLSelectElement.cpp
     HTML/HTMLStyleElement.cpp
     HTML/HTMLTextAreaElement.cpp
     HTML/HTMLTrackElement.cpp
@@ -420,15 +389,12 @@ set(SOURCES
     HTML/SourceSnapshotParams.cpp
     HTML/TargetSnapshotParams.cpp
     HTML/Storage.cpp
-    HTML/StorageEvent.cpp
     HTML/StructuredSerialize.cpp
     HTML/StructuredSerializeRustIntegration.cpp
     HTML/SubmitEvent.cpp
     HTML/SupportedImageTypes.cpp
     HTML/SyntaxHighlighter/SyntaxHighlighter.cpp
     HTML/TagNames.cpp
-    HTML/TextDirective.cpp
-    HTML/TextDirectiveGenerator.cpp
     HTML/TextTrack.cpp
     HTML/TextTrackList.cpp
     HTML/Timer.cpp
@@ -470,11 +436,8 @@ set(SOURCES
     Layout/Node.cpp
     Layout/NodeArena.cpp
     Layout/RenderDocument.cpp
-    Layout/SearchableText.cpp
-    Layout/TextNode.cpp
     Layout/TreeBuilder.cpp
     Layout/UpdateLayout.cpp
-    Layout/Viewport.cpp
     Loader/FileRequest.cpp
     Loader/ResourceLoader.cpp
     Loader/SourceHighlighter.cpp
@@ -500,8 +463,6 @@ set(SOURCES
     NavigationTiming/PerformanceNavigationTiming.cpp
     NotificationsAPI/Notification.cpp
     Page/AutoScrollHandler.cpp
-    Page/DragAndDropEventHandler.cpp
-    Page/ElementResizeAction.cpp
     Page/EventHandler.cpp
     Page/MiddleButtonScrollHandler.cpp
     Page/Page.cpp
@@ -512,7 +473,6 @@ set(SOURCES
     PaintTiming/PaintTiming.cpp
     PaintTiming/PerformancePaintTiming.cpp
     Painting/Blending.cpp
-    Painting/BoxModelMetrics.cpp
     Painting/BoxViews.cpp
     Painting/PaintFacts.cpp
     Painting/ChromeWidget.cpp
@@ -540,8 +500,6 @@ set(SOURCES
     ResizeObserver/ResizeObserver.cpp
     ResourceTiming/PerformanceResourceTiming.cpp
     Selection/Selection.cpp
-    Selection/CaretNavigation.cpp
-    Selection/SelectionModifier.cpp
     ServiceWorker/Cache.cpp
     ServiceWorker/EventNames.cpp
     ServiceWorker/HandleFetch.cpp
@@ -558,78 +516,28 @@ set(SOURCES
     SVG/SMILTimeContainer.cpp
     SVG/SVGAElement.cpp
     SVG/SVGAngle.cpp
-    SVG/SVGAnimatedBoolean.cpp
-    SVG/SVGAnimatedEnumeration.cpp
-    SVG/SVGAnimatedInteger.cpp
-    SVG/SVGAnimatedLength.cpp
-    SVG/SVGAnimatedLengthList.cpp
-    SVG/SVGAnimatedNumber.cpp
-    SVG/SVGAnimatedNumberList.cpp
-    SVG/SVGAnimatedPreserveAspectRatio.cpp
-    SVG/SVGAnimatedRect.cpp
-    SVG/SVGAnimatedString.cpp
-    SVG/SVGAnimatedTransformList.cpp
     SVG/SVGAnimateElement.cpp
     SVG/SVGAnimateMotionElement.cpp
     SVG/SVGAnimationElement.cpp
-    SVG/SVGCircleElement.cpp
-    SVG/SVGClipPathElement.cpp
-    SVG/SVGComponentTransferFunctionElement.cpp
     SVG/SVGDecodedImageData.cpp
     SVG/SVGElement.cpp
-    SVG/SVGEllipseElement.cpp
-    SVG/SVGFEBlendElement.cpp
-    SVG/SVGFEColorMatrixElement.cpp
-    SVG/SVGFEComponentTransferElement.cpp
-    SVG/SVGFECompositeElement.cpp
-    SVG/SVGFEConvolveMatrixElement.cpp
-    SVG/SVGFEDiffuseLightingElement.cpp
-    SVG/SVGFEDisplacementMapElement.cpp
-    SVG/SVGFEDistantLightElement.cpp
-    SVG/SVGFEDropShadowElement.cpp
-    SVG/SVGFEFloodElement.cpp
-    SVG/SVGFEGaussianBlurElement.cpp
     SVG/SVGFEImageElement.cpp
-    SVG/SVGFEMergeElement.cpp
-    SVG/SVGFEMergeNodeElement.cpp
-    SVG/SVGFEMorphologyElement.cpp
-    SVG/SVGFEOffsetElement.cpp
-    SVG/SVGFEPointLightElement.cpp
-    SVG/SVGFESpecularLightingElement.cpp
-    SVG/SVGFESpotLightElement.cpp
-    SVG/SVGFETurbulenceElement.cpp
-    SVG/SVGFilterElement.cpp
-    SVG/SVGFilterPrimitiveStandardAttributes.cpp
-    SVG/SVGFitToViewBox.cpp
     SVG/SVGForeignObjectElement.cpp
     SVG/SVGGeometryElement.cpp
-    SVG/SVGGradientElement.cpp
     SVG/SVGGraphicsElement.cpp
     SVG/SVGImageElement.cpp
     SVG/SVGLength.cpp
     SVG/SVGLengthValue.cpp
-    SVG/SVGLinearGradientElement.cpp
-    SVG/SVGLineElement.cpp
-    SVG/SVGMarkerElement.cpp
-    SVG/SVGMaskElement.cpp
     SVG/SVGMPathElement.cpp
     SVG/SVGPatternElement.cpp
-    SVG/SVGPointList.cpp
-    SVG/SVGPolygonElement.cpp
-    SVG/SVGPolylineElement.cpp
-    SVG/SVGRadialGradientElement.cpp
-    SVG/SVGRectElement.cpp
     SVG/SVGResourceDocument.cpp
     SVG/SVGScriptElement.cpp
     SVG/SVGSetElement.cpp
-    SVG/SVGStopElement.cpp
-    SVG/SVGStringList.cpp
     SVG/SVGStyleElement.cpp
     SVG/SVGSVGElement.cpp
     SVG/SVGSymbolElement.cpp
     SVG/SVGTextContentElement.cpp
     SVG/SVGTextElement.cpp
-    SVG/SVGTextPathElement.cpp
     SVG/SVGTextPositioningElement.cpp
     SVG/SVGTitleElement.cpp
     SVG/SVGTSpanElement.cpp
@@ -648,13 +556,11 @@ set(SOURCES
     TrustedTypes/TrustedTypePolicyFactory.cpp
     UIEvents/CompositionEvent.cpp
     UIEvents/EventNames.cpp
-    UIEvents/FocusEvent.cpp
     UIEvents/InputEvent.cpp
     UIEvents/InputTypes.cpp
     UIEvents/KeyboardEvent.cpp
     UIEvents/MouseEvent.cpp
     UIEvents/PointerTypes.cpp
-    UIEvents/TextEvent.cpp
     UIEvents/Touch.cpp
     UIEvents/UIEvent.cpp
     ViewTransition/ViewTransition.cpp
@@ -687,6 +593,8 @@ set(SOURCES
     WebDriver/JSON.cpp
     WebDriver/Screenshot.cpp
     WebDriver/UserPrompt.cpp
+    WebExtensions/ContentScripts.cpp
+    WebExtensions/ExtensionAPI.cpp
     WebGL/WebGLRenderingContextBase.cpp
     WebIDL/AbstractOperations.cpp
     WebIDL/CallbackType.cpp
@@ -722,6 +630,8 @@ generate_html_implementation()
 
 generate_picture_in_picture_implementation()
 
+generate_web_extensions_implementation()
+
 set(GENERATED_SOURCES
     CSS/DefaultStyleSheetSource.cpp
     CSS/DescriptorID.cpp
@@ -739,6 +649,7 @@ set(GENERATED_SOURCES
     SVG/SVGStyleSheetSource.cpp
     HTML/MediaControlsDOM.cpp
     PictureInPicture/PictureInPicturePlayerDOM.cpp
+    WebExtensions/ExtensionAPISurfaceScriptSource.cpp
 )
 
 ladybird_lib(LibWeb web EXPLICIT_SYMBOL_EXPORT)
@@ -836,6 +747,7 @@ sync_rust_crate_ffi_headers(
         HTML/HTMLPreElement.h
         HTML/HTMLProgressElement.h
         HTML/HTMLQuoteElement.h
+        HTML/HTMLSelectElement.h
         HTML/HTMLSelectedContentElement.h
         HTML/HTMLSlotElement.h
         HTML/HTMLSourceElement.h
@@ -856,15 +768,48 @@ sync_rust_crate_ffi_headers(
         MathML/MathMLMiElement.h
         MathML/MathMLMspaceElement.h
         SVG/SVGDefsElement.h
+        SVG/SVGCircleElement.h
+        SVG/SVGClipPathElement.h
         SVG/SVGDescElement.h
+        SVG/SVGEllipseElement.h
+        SVG/SVGFEBlendElement.h
+        SVG/SVGFEColorMatrixElement.h
+        SVG/SVGFEComponentTransferElement.h
+        SVG/SVGFECompositeElement.h
+        SVG/SVGFEConvolveMatrixElement.h
+        SVG/SVGFEDiffuseLightingElement.h
+        SVG/SVGFEDisplacementMapElement.h
+        SVG/SVGFEDistantLightElement.h
+        SVG/SVGFEDropShadowElement.h
+        SVG/SVGFEFloodElement.h
         SVG/SVGFEFuncAElement.h
         SVG/SVGFEFuncBElement.h
         SVG/SVGFEFuncGElement.h
         SVG/SVGFEFuncRElement.h
+        SVG/SVGFEGaussianBlurElement.h
+        SVG/SVGFEMergeElement.h
+        SVG/SVGFEMergeNodeElement.h
+        SVG/SVGFEMorphologyElement.h
+        SVG/SVGFEOffsetElement.h
+        SVG/SVGFEPointLightElement.h
+        SVG/SVGFESpecularLightingElement.h
+        SVG/SVGFESpotLightElement.h
+        SVG/SVGFETurbulenceElement.h
+        SVG/SVGFilterElement.h
         SVG/SVGGElement.h
+        SVG/SVGLinearGradientElement.h
+        SVG/SVGLineElement.h
+        SVG/SVGMarkerElement.h
+        SVG/SVGMaskElement.h
         SVG/SVGMetadataElement.h
         SVG/SVGPathElement.h
+        SVG/SVGPolygonElement.h
+        SVG/SVGPolylineElement.h
+        SVG/SVGRadialGradientElement.h
+        SVG/SVGRectElement.h
+        SVG/SVGStopElement.h
         SVG/SVGSwitchElement.h
+        SVG/SVGTextPathElement.h
 )
 add_dependencies(LibWeb libweb_rust-ffi-headers)
 target_link_libraries(libweb_bindings_rust INTERFACE LibGfx LibGC LibUnicode)

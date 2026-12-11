@@ -357,6 +357,14 @@ impl DeclarationScopes {
     pub(crate) fn position_try_fallbacks(self) -> Option<TreeScopeID> {
         (self.position_try_fallbacks != Self::NO_SCOPE).then_some(TreeScopeID(self.position_try_fallbacks))
     }
+
+    /// Whether either declaration came from a sheet of a shadow tree, which the names it refers to are looked for in.
+    pub(in super::super) fn name_shadow_tree(self) -> bool {
+        self.animation_name != TreeScopeID::DOCUMENT
+            || self
+                .position_try_fallbacks()
+                .is_some_and(|scope| scope != TreeScopeID::DOCUMENT)
+    }
 }
 
 impl RareStyleFacts {
@@ -710,6 +718,11 @@ impl RetainedState {
 }
 
 impl Record {
+    /// The computed values the record holds.
+    pub(crate) fn computed_values(&self) -> crate::css::computed_value_views::ComputedValuesView<'_> {
+        crate::css::computed_value_views::ComputedValuesView::of(&self.payloads)
+    }
+
     /// What the element's computation recorded and read beyond its values, which most elements
     /// share with their siblings, and which the record's rare set holds beside its groups.
     pub(in super::super) fn rare(&self) -> &Arc<RareStyleFacts> {

@@ -128,7 +128,6 @@ asm_dispatch_table:
     .quad asm_handler_Mod
     .quad asm_handler_StrictlyEquals
     .quad asm_handler_StrictlyInequals
-    .quad asm_handler_GetCalleeAndThisFromEnvironment
     .quad asm_handler_DynamicGetCalleeAndThisFromEnvironment
     .quad asm_handler_LooselyEquals
     .quad asm_handler_LooselyInequals
@@ -161,6 +160,7 @@ asm_dispatch_table:
     .quad asm_handler_CallConstruct
     .quad asm_handler_CallDirectEval
     .quad asm_handler_CallWithArgumentArray
+    .quad asm_handler_CallWithRestArguments
     .quad asm_handler_CallDirectEvalWithArgumentArray
     .quad asm_handler_CallConstructWithArgumentArray
     .quad asm_handler_SuperCallWithArgumentArray
@@ -993,10 +993,6 @@ CSYM(js_interpreter_handler_ranges):
     .quad asm_handler_StrictlyInequals_hot_end
     .quad asm_handler_StrictlyInequals_cold
     .quad asm_handler_StrictlyInequals_cold_end
-    .quad asm_handler_GetCalleeAndThisFromEnvironment
-    .quad asm_handler_GetCalleeAndThisFromEnvironment_hot_end
-    .quad asm_handler_GetCalleeAndThisFromEnvironment_cold
-    .quad asm_handler_GetCalleeAndThisFromEnvironment_cold_end
     .quad asm_handler_DynamicGetCalleeAndThisFromEnvironment
     .quad asm_handler_DynamicGetCalleeAndThisFromEnvironment_hot_end
     .quad asm_handler_DynamicGetCalleeAndThisFromEnvironment_cold
@@ -1125,6 +1121,10 @@ CSYM(js_interpreter_handler_ranges):
     .quad asm_handler_CallWithArgumentArray_hot_end
     .quad asm_handler_CallWithArgumentArray_cold
     .quad asm_handler_CallWithArgumentArray_cold_end
+    .quad asm_handler_CallWithRestArguments
+    .quad asm_handler_CallWithRestArguments_hot_end
+    .quad asm_handler_CallWithRestArguments_cold
+    .quad asm_handler_CallWithRestArguments_cold_end
     .quad asm_handler_CallDirectEvalWithArgumentArray
     .quad asm_handler_CallDirectEvalWithArgumentArray_hot_end
     .quad asm_handler_CallDirectEvalWithArgumentArray_cold
@@ -4894,41 +4894,6 @@ asm_handler_StrictlyInequals:
 asm_handler_StrictlyInequals_hot_end:
 
 .p2align 4
-asm_handler_GetCalleeAndThisFromEnvironment:
-    ldr x0, [x28, #32]
-    add x2, x21, #7
-    ldrb w1, [x2]
-    ldurh w2, [x2, #1]
-    cbz x0, .Lasm_GetCalleeAndThisFromEnvironment.assert_predicate_failure_11
-    cbz w1, .Lasm_GetCalleeAndThisFromEnvironment.ssa_block_3
-.Lasm_GetCalleeAndThisFromEnvironment.ssa_block_4:
-    ldr w0, [x0, #16]
-    add x9, x24, w0, uxtw #3
-    cmp w0, #0
-    csel x0, x9, xzr, ne
-    cbz x0, .Lasm_GetCalleeAndThisFromEnvironment.assert_predicate_failure_27
-    subs x1, x1, #1
-    cbnz w1, .Lasm_GetCalleeAndThisFromEnvironment.ssa_block_4
-.Lasm_GetCalleeAndThisFromEnvironment.ssa_block_3:
-    cbz x0, .Lasm_GetCalleeAndThisFromEnvironment.assert_predicate_failure_15
-    ldr x0, [x0, #24]
-    cbz x0, .Lasm_GetCalleeAndThisFromEnvironment.assert_failure_0
-    ldr x0, [x0, x2, lsl #3]
-    movz x9, #0x7ffb, lsl #48
-    cmp x0, x9
-    b.eq .Lasm_GetCalleeAndThisFromEnvironment.ssa_block_1
-    ldrb w9, [x21, #3]
-    str x0, [x27, x9, lsl #3]
-    ldrb w9, [x21, #4]
-    movz x10, #0x7ffe, lsl #48
-    str x10, [x27, x9, lsl #3]
-    ldrb w9, [x21, #10]
-    add x21, x21, #10
-    ldr x10, [x19, x9, lsl #3]
-    br x10
-asm_handler_GetCalleeAndThisFromEnvironment_hot_end:
-
-.p2align 4
 asm_handler_DynamicGetCalleeAndThisFromEnvironment:
     ldr x0, [x28, #88]
     ldr x0, [x0, #200]
@@ -6816,6 +6781,9 @@ asm_handler_IteratorClose_hot_end:
 
 .p2align 4
 asm_handler_IteratorNextUnpack:
+    ldrb w3, [x21, #4]
+    ldr x0, [x27, x3, lsl #3]
+    tbnz x0, #0, .Lasm_IteratorNextUnpack.ssa_block_2
     ldrb w2, [x21, #2]
     ldr x0, [x27, x2, lsl #3]
     lsr x9, x0, #48
@@ -6823,11 +6791,6 @@ asm_handler_IteratorNextUnpack:
     b.ne .Lasm_IteratorNextUnpack.ssa_block_1
     sxtw x0, w0
     tbz w0, #31, 1f
-    b .Lasm_IteratorNextUnpack.ssa_block_1
-1:
-    ldrb w3, [x21, #4]
-    ldr x1, [x27, x3, lsl #3]
-    tbz x1, #0, 1f
     b .Lasm_IteratorNextUnpack.ssa_block_1
 1:
     ldrb w1, [x21, #3]
@@ -6847,7 +6810,7 @@ asm_handler_IteratorNextUnpack:
 1:
     ldr w4, [x1, #16]
     cmp x0, x4
-    b.lo .Lasm_IteratorNextUnpack.ssa_block_7
+    b.lo .Lasm_IteratorNextUnpack.ssa_block_8
     ldrb w9, [x21, #1]
     movz x10, #0x7ffe, lsl #48
     str x10, [x27, x9, lsl #3]
@@ -6858,7 +6821,7 @@ asm_handler_IteratorNextUnpack:
     add x21, x21, #5
     ldr x10, [x19, x9, lsl #3]
     br x10
-.Lasm_IteratorNextUnpack.ssa_block_7:
+.Lasm_IteratorNextUnpack.ssa_block_8:
     ldrb w3, [x1, #14]
     cmp x3, #1
     b.lo .Lasm_IteratorNextUnpack.ssa_block_1
@@ -6879,6 +6842,14 @@ asm_handler_IteratorNextUnpack:
     str x1, [x27, x9, lsl #3]
     movk x0, #0x7ffa, lsl #48
     str x0, [x27, x2, lsl #3]
+    ldrb w9, [x21, #5]
+    add x21, x21, #5
+    ldr x10, [x19, x9, lsl #3]
+    br x10
+.Lasm_IteratorNextUnpack.ssa_block_2:
+    ldrb w9, [x21, #1]
+    movz x10, #0x7ffe, lsl #48
+    str x10, [x27, x9, lsl #3]
     ldrb w9, [x21, #5]
     add x21, x21, #5
     ldr x10, [x19, x9, lsl #3]
@@ -13820,61 +13791,6 @@ asm_handler_StrictlyInequals_cold:
     b.eq .Lasm_StrictlyInequals.ssa_block_3
     b .Lasm_StrictlyInequals.ssa_block_2
 asm_handler_StrictlyInequals_cold_end:
-asm_handler_GetCalleeAndThisFromEnvironment_cold:
-// Cold paths for GetCalleeAndThisFromEnvironment
-.Lasm_GetCalleeAndThisFromEnvironment.ssa_block_1:
-    mov x0, x20
-    sub w1, w21, w26
-    str w1, [x28, #64]
-    sub sp, sp, #16
-    mov x0, x20
-    sub w1, w21, w26
-    mov x2, x21
-    add x3, sp, #0
-    bl CSYM(asm_slow_path_get_callee_and_this)
-    tbz x0, #63, 1f
-    b .Lasm_GetCalleeAndThisFromEnvironment.values_exceptional_outputs_3
-1:
-    tbnz x0, #32, 1f
-    b .Lasm_GetCalleeAndThisFromEnvironment.values_exceptional_outputs_3
-1:
-    ldrb w12, [x21, #3]
-    ldr x11, [sp]
-    str x11, [x27, x12, lsl #3]
-.Lasm_GetCalleeAndThisFromEnvironment.skip_output_value_4:
-    ldrb w12, [x21, #4]
-    ldr x11, [sp, #8]
-    str x11, [x27, x12, lsl #3]
-.Lasm_GetCalleeAndThisFromEnvironment.skip_output_value_5:
-    add sp, sp, #16
-    add x21, x26, w0, uxtw
-    ldrb w9, [x21]
-    ldr x10, [x19, x9, lsl #3]
-    br x10
-.Lasm_GetCalleeAndThisFromEnvironment.values_exceptional_outputs_3:
-.Lasm_GetCalleeAndThisFromEnvironment.values_restore_stack_2:
-    add sp, sp, #16
-.Lasm_GetCalleeAndThisFromEnvironment.values_call_done_1:
-    tbz x0, #63, 1f
-    b .Lexit
-1:
-    tbnz x0, #32, 1f
-    b .Lasm_GetCalleeAndThisFromEnvironment.slow_path_transfer_6
-1:
-    add x21, x26, w0, uxtw
-    ldrb w9, [x21]
-    ldr x10, [x19, x9, lsl #3]
-    br x10
-.Lasm_GetCalleeAndThisFromEnvironment.slow_path_transfer_6:
-    ldr x28, [x20]
-    ldr x9, [x28, #88]
-    ldr x26, [x9, #40]
-    add x27, x28, #136
-    add x21, x26, w0, uxtw
-    ldrb w9, [x21]
-    ldr x10, [x19, x9, lsl #3]
-    br x10
-asm_handler_GetCalleeAndThisFromEnvironment_cold_end:
 asm_handler_DynamicGetCalleeAndThisFromEnvironment_cold:
 // Cold paths for DynamicGetCalleeAndThisFromEnvironment
 .Lasm_DynamicGetCalleeAndThisFromEnvironment.ssa_block_1:
@@ -16351,59 +16267,40 @@ asm_handler_IteratorToArray:
     mov x0, x20
     sub w1, w21, w26
     str w1, [x28, #64]
-    sub sp, sp, #32
-    ldrb w12, [x21, #2]
-    ldr x11, [x27, x12, lsl #3]
-.Lasm_IteratorToArray.value_ready_1:
-    mov x4, x11
-    ldrb w12, [x21, #3]
-    ldr x11, [x27, x12, lsl #3]
-.Lasm_IteratorToArray.value_ready_2:
-    mov x5, x11
-    ldrb w12, [x21, #4]
-    ldr x11, [x27, x12, lsl #3]
-.Lasm_IteratorToArray.value_ready_3:
-    mov x6, x11
+    ldrb w9, [x21, #2]
+    ldr x10, [x27, x9, lsl #3]
+.Lasm_IteratorToArray.scalar_value_ready_0:
+    mov x3, x10
+    ldrb w9, [x21, #3]
+    ldr x10, [x27, x9, lsl #3]
+.Lasm_IteratorToArray.scalar_value_ready_1:
+    mov x4, x10
+    ldrb w9, [x21, #4]
+    ldr x10, [x27, x9, lsl #3]
+.Lasm_IteratorToArray.scalar_value_ready_2:
+    mov x5, x10
     mov x0, x20
     sub w1, w21, w26
     mov x2, x21
-    add x3, sp, #0
     bl CSYM(asm_slow_path_iterator_to_array)
-    tbnz x0, #63, .Lasm_IteratorToArray.values_exceptional_outputs_5
-    tbz x0, #32, .Lasm_IteratorToArray.values_exceptional_outputs_5
-    ldrb w12, [x21, #1]
-    ldr x11, [sp]
-    str x11, [x27, x12, lsl #3]
-.Lasm_IteratorToArray.skip_output_value_6:
-    ldrb w12, [x21, #4]
-    ldr x11, [sp, #24]
-    str x11, [x27, x12, lsl #3]
-.Lasm_IteratorToArray.skip_output_value_7:
-    add sp, sp, #32
+    tbnz x0, #63, .Lasm_IteratorToArray.scalar_result_done_3
+    tbz x0, #32, .Lasm_IteratorToArray.scalar_result_done_3
+    ldrb w9, [x21, #1]
+    str x1, [x27, x9, lsl #3]
     add x21, x26, w0, uxtw
     ldrb w9, [x21]
     ldr x10, [x19, x9, lsl #3]
     br x10
-.Lasm_IteratorToArray.values_exceptional_outputs_5:
-    ldr x9, [x20]
-    cmp x9, x28
-    b.ne .Lasm_IteratorToArray.values_restore_stack_4
-    ldrb w12, [x21, #4]
-    ldr x11, [sp, #24]
-    str x11, [x27, x12, lsl #3]
-.Lasm_IteratorToArray.skip_exceptional_output_8:
-.Lasm_IteratorToArray.values_restore_stack_4:
-    add sp, sp, #32
-.Lasm_IteratorToArray.values_call_done_0:
+.Lasm_IteratorToArray.scalar_result_done_3:
     tbz x0, #63, 1f
     b .Lexit
 1:
-    tbz x0, #32, .Lasm_IteratorToArray.slow_path_transfer_9
+    tbz x0, #32, .Lasm_IteratorToArray.slow_path_transfer_4
     add x21, x26, w0, uxtw
     ldrb w9, [x21]
     ldr x10, [x19, x9, lsl #3]
     br x10
-.Lasm_IteratorToArray.slow_path_transfer_9:
+.Lasm_IteratorToArray.slow_path_transfer_4:
     ldr x28, [x20]
     ldr x9, [x28, #88]
     ldr x26, [x9, #40]
@@ -16656,6 +16553,57 @@ asm_handler_CallWithArgumentArray_cold:
 asm_handler_CallWithArgumentArray_cold_end:
 
 .p2align 4
+asm_handler_CallWithRestArguments:
+    mov x0, x20
+    sub w1, w21, w26
+    str w1, [x28, #64]
+    ldrb w9, [x21, #4]
+    ldr x10, [x27, x9, lsl #3]
+.Lasm_CallWithRestArguments.scalar_value_ready_0:
+    mov x3, x10
+    ldrb w9, [x21, #5]
+    ldr x10, [x27, x9, lsl #3]
+.Lasm_CallWithRestArguments.scalar_value_ready_1:
+    mov x4, x10
+    ldrb w9, [x21, #6]
+    ldr x10, [x27, x9, lsl #3]
+.Lasm_CallWithRestArguments.scalar_value_ready_2:
+    mov x5, x10
+    mov x0, x20
+    sub w1, w21, w26
+    mov x2, x21
+    bl CSYM(asm_slow_path_call_with_rest_arguments)
+    tbnz x0, #63, .Lasm_CallWithRestArguments.scalar_result_done_3
+    tbz x0, #32, .Lasm_CallWithRestArguments.scalar_result_done_3
+    ldrb w9, [x21, #3]
+    str x1, [x27, x9, lsl #3]
+    add x21, x26, w0, uxtw
+    ldrb w9, [x21]
+    ldr x10, [x19, x9, lsl #3]
+    br x10
+.Lasm_CallWithRestArguments.scalar_result_done_3:
+    tbz x0, #63, 1f
+    b .Lexit
+1:
+    tbz x0, #32, .Lasm_CallWithRestArguments.slow_path_transfer_4
+    add x21, x26, w0, uxtw
+    ldrb w9, [x21]
+    ldr x10, [x19, x9, lsl #3]
+    br x10
+.Lasm_CallWithRestArguments.slow_path_transfer_4:
+    ldr x28, [x20]
+    ldr x9, [x28, #88]
+    ldr x26, [x9, #40]
+    add x27, x28, #136
+    add x21, x26, w0, uxtw
+    ldrb w9, [x21]
+    ldr x10, [x19, x9, lsl #3]
+    br x10
+asm_handler_CallWithRestArguments_hot_end:
+asm_handler_CallWithRestArguments_cold:
+asm_handler_CallWithRestArguments_cold_end:
+
+.p2align 4
 asm_handler_CallDirectEvalWithArgumentArray:
     mov x0, x20
     sub w1, w21, w26
@@ -16719,32 +16667,28 @@ asm_handler_CallConstructWithArgumentArray:
     ldr x10, [x27, x9, lsl #3]
 .Lasm_CallConstructWithArgumentArray.scalar_value_ready_1:
     mov x4, x10
-    ldrb w9, [x21, #6]
-    ldr x10, [x27, x9, lsl #3]
-.Lasm_CallConstructWithArgumentArray.scalar_value_ready_2:
-    mov x5, x10
     mov x0, x20
     sub w1, w21, w26
     mov x2, x21
     bl CSYM(asm_slow_path_call_construct_with_argument_array)
-    tbnz x0, #63, .Lasm_CallConstructWithArgumentArray.scalar_result_done_3
-    tbz x0, #32, .Lasm_CallConstructWithArgumentArray.scalar_result_done_3
+    tbnz x0, #63, .Lasm_CallConstructWithArgumentArray.scalar_result_done_2
+    tbz x0, #32, .Lasm_CallConstructWithArgumentArray.scalar_result_done_2
     ldrb w9, [x21, #3]
     str x1, [x27, x9, lsl #3]
     add x21, x26, w0, uxtw
     ldrb w9, [x21]
     ldr x10, [x19, x9, lsl #3]
     br x10
-.Lasm_CallConstructWithArgumentArray.scalar_result_done_3:
+.Lasm_CallConstructWithArgumentArray.scalar_result_done_2:
     tbz x0, #63, 1f
     b .Lexit
 1:
-    tbz x0, #32, .Lasm_CallConstructWithArgumentArray.slow_path_transfer_4
+    tbz x0, #32, .Lasm_CallConstructWithArgumentArray.slow_path_transfer_3
     add x21, x26, w0, uxtw
     ldrb w9, [x21]
     ldr x10, [x19, x9, lsl #3]
     br x10
-.Lasm_CallConstructWithArgumentArray.slow_path_transfer_4:
+.Lasm_CallConstructWithArgumentArray.slow_path_transfer_3:
     ldr x28, [x20]
     ldr x9, [x28, #88]
     ldr x26, [x9, #40]
@@ -18433,7 +18377,7 @@ asm_handler_NewFunction:
     mov x0, x20
     sub w1, w21, w26
     str w1, [x28, #64]
-    ldrb w9, [x21, #6]
+    ldrb w9, [x21, #4]
     movz x10, #0x7ffb, lsl #48
     mov w11, #255
     cmp w9, w11
@@ -18480,7 +18424,7 @@ asm_handler_NewFunctionWide:
     mov x0, x20
     sub w1, w21, w26
     str w1, [x28, #64]
-    ldrb w9, [x21, #8]
+    ldrb w9, [x21, #6]
     movz x10, #0x7ffb, lsl #48
     mov w11, #255
     cmp w9, w11
@@ -21418,14 +21362,6 @@ asm_assertion_failure_traps:
 .Lasm_DynamicSetVariableBinding.assert_failure_2:
     brk #0
 .Lasm_DynamicSetVariableBinding.assert_failure_3:
-    brk #0
-.Lasm_GetCalleeAndThisFromEnvironment.assert_predicate_failure_11:
-    brk #0
-.Lasm_GetCalleeAndThisFromEnvironment.assert_predicate_failure_27:
-    brk #0
-.Lasm_GetCalleeAndThisFromEnvironment.assert_predicate_failure_15:
-    brk #0
-.Lasm_GetCalleeAndThisFromEnvironment.assert_failure_0:
     brk #0
 .Lasm_DynamicGetCalleeAndThisFromEnvironment.assert_predicate_failure_19:
     brk #0

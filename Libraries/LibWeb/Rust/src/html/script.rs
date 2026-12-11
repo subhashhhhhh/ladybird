@@ -14,6 +14,7 @@
 //! document and the preparation-time document of the element, its script text, its result, and the fetching and
 //! creating of scripts, which the steps here reach through hooks::script_step().
 
+use crate::dom::dispatch::{ERROR, LOAD, fire_an_event};
 use core::cell::Cell;
 
 use ak::Utf16StringUnits;
@@ -23,7 +24,11 @@ use crate::dom::hooks::ScriptStep;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
+use crate::dom::qualified_name::QualifiedNameImpl;
+use crate::dom::strings::BorrowedString;
 use crate::dom::strings::equals_ignoring_ascii_case;
+use crate::dom::strings::units_equal_ascii;
+use crate::html::body::changed_attribute_value;
 use crate::html::presentational_hints::attribute;
 use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
@@ -593,7 +598,7 @@ fn execute_script(main_thread: &mut MainThread<'_>, element: NodeRef, core: &Scr
 
     // 3. If el's result is null, then fire an event named error at el, and return.
     if step(main_thread, element, ScriptStep::ResultIsNull) {
-        step(main_thread, element, ScriptStep::FireErrorEvent);
+        fire_an_event(main_thread, element, ERROR, 0);
         return;
     }
 
@@ -624,7 +629,7 @@ fn execute_script(main_thread: &mut MainThread<'_>, element: NodeRef, core: &Scr
 
     // 8. If el's from an external file is true, then fire an event named load at el.
     if core.has(SCRIPT_FROM_AN_EXTERNAL_FILE) {
-        step(main_thread, element, ScriptStep::FireLoadEvent);
+        fire_an_event(main_thread, element, LOAD, 0);
     }
 }
 
@@ -642,6 +647,54 @@ pub unsafe extern "C" fn rust_execute_script(element: &NodeCell, core: &ScriptCo
     // SAFETY: The node is live.
     let element = unsafe { NodeRef::from_cell(element, &main_thread) };
     execute_script(&mut main_thread, element, core);
+}
+
+/// The attribute change steps of an HTML script element.
+pub(crate) fn attribute_change_steps(
+    main_thread: &mut MainThread<'_>,
+    element: NodeRef,
+    name: &QualifiedNameImpl,
+    _old_value: Option<BorrowedString>,
+    _value_changed: bool,
+) {
+    let local_name = name.local_name().units();
+    if units_equal_ascii(local_name, "src") {
+        // https://html.spec.whatwg.org/multipage/scripting.html#script-processing-model:concept-element-attributes-change-ext
+        // 1. If namespace is not null, then return.
+        if name.namespace().is_some() {
+            return;
+        }
+
+        // 2. If localName is src, value is not null, and element is connected, then run the script HTML element
+        //    post-connection steps, given element.
+        if changed_attribute_value(main_thread, element, name, |_| ()).is_some() && element.is_connected() {
+            post_connection_steps(main_thread, element);
+        }
+    }
+
+    // https://html.spec.whatwg.org/multipage/scripting.html#script-processing-model:script-force-async
+    // When an async attribute is added to a script element el, the user agent must set el's force async to false.
+    if units_equal_ascii(local_name, "async") {
+        set_force_async(element.cell(), false);
+    }
+}
+
+/// The script HTML element post-connection steps, given `inserted_node`, an HTML script element.
+/// https://html.spec.whatwg.org/multipage/scripting.html#script-processing-model:html-element-post-connection-steps
+fn post_connection_steps(main_thread: &mut MainThread<'_>, inserted_node: NodeRef) {
+    // 1. If insertedNode is parser-inserted, then return.
+    if step(main_thread, inserted_node, ScriptStep::IsParserInserted) {
+        return;
+    }
+
+    // 2. Prepare the script element given insertedNode.
+    // NB: An element that is not parser-inserted has no parser document.
+    prepare_script(
+        main_thread,
+        inserted_node,
+        html_script_element_core(inserted_node.cell()),
+        None,
+    );
 }
 
 /// Prepares the script element `element`, whose core is `core` and whose parser document is `parser_document`.

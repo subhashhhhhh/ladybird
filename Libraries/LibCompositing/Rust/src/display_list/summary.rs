@@ -56,6 +56,10 @@ impl LiveContent {
     pub fn is_drawn_by_its_record(self) -> bool {
         matches!(self, LiveContent::Caret | LiveContent::ScrollBar { .. })
     }
+
+    pub fn is_shown_from_surface_of_its_layer(self) -> bool {
+        self.is_drawn_by_its_record() || matches!(self, LiveContent::CompositedContext(_))
+    }
 }
 
 /// A top-level record that draws live content, itself or in a record nested in it.
@@ -212,7 +216,8 @@ fn note_referenced_ids(command_type: DisplayListCommandType, payload: &[u8], ids
         | T::Canvas2DClipPath
         | T::Canvas2DReset
         | T::Canvas2DClearCanvas
-        | T::Canvas2DPutImageFrame => {}
+        | T::Canvas2DPutImageFrame
+        | T::Canvas2DPutPixels => {}
     }
 }
 
@@ -416,7 +421,8 @@ fn destination_blend(command_type: DisplayListCommandType, payload: &[u8]) -> Op
         | T::Canvas2DClipPath
         | T::Canvas2DReset
         | T::Canvas2DClearCanvas
-        | T::Canvas2DPutImageFrame => None,
+        | T::Canvas2DPutImageFrame
+        | T::Canvas2DPutPixels => None,
     }
 }
 

@@ -120,6 +120,11 @@ public:
     void mouse_event_through_ui_process(Bindings::MouseEventThroughUIProcessType, double x, double y, Bindings::MouseEventThroughUIProcessOptions const&, GC::Ref<WebIDL::Promise>);
     void wheel_through_ui_process(double x, double y, double delta_x, double delta_y, bool precise, Bindings::ScrollGesturePhase, Bindings::WheelTicks const&, WebIDL::UnsignedShort modifiers, GC::Ref<WebIDL::Promise>);
     void send_key(HTML::HTMLElement&, Utf16String const&, WebIDL::UnsignedShort modifiers, WebIDL::UnsignedLong repeat_count);
+    String select_picker_items();
+    void choose_select_picker_item(Utf16String const& label);
+    WebIDL::UnsignedLong select_picker_item_id(Utf16String const& label);
+    WebIDL::UnsignedLongLong select_picker_request_id();
+    void complete_select_picker(WebIDL::UnsignedLongLong request_id, WebIDL::UnsignedLong item_id);
     void send_key_at_position(HTML::HTMLElement&, Utf16String const& position_key_name, Utf16String const& character, WebIDL::UnsignedShort modifiers);
     WebIDL::ExceptionOr<void> send_text_editing_command(HTML::HTMLElement&, Utf16String const& command_name, bool extend_selection);
     void paste(HTML::HTMLElement& target, Utf16String const& text);
@@ -190,6 +195,9 @@ public:
     WebIDL::ExceptionOr<bool> has_cookie_for_url(Utf16String const& url, String const& name, String const& value);
 
     bool set_http_memory_cache_enabled(bool enabled);
+    WebIDL::UnsignedLongLong insert_css(Utf16String const& css, Bindings::InternalsCSSOrigin);
+    bool remove_css(Utf16String const& css, Bindings::InternalsCSSOrigin);
+    bool remove_css_by_handle(WebIDL::UnsignedLongLong handle);
     bool compiled_script_cache_contains(Utf16String const& url);
     bool set_disk_cache_enabled_for_navigations(bool enabled);
     void simulate_request_server_connection_loss();
@@ -321,6 +329,9 @@ public:
     GC::Ref<WebIDL::Promise> advance_permission_clock(WebIDL::UnsignedLongLong milliseconds);
     Vector<String> permission_cache_origins();
     String notifications_state_for_testing();
+    GC::Ref<WebIDL::Promise> open_extension_popup(Utf16String const& extension_id);
+    String extension_popup_state();
+    GC::Ref<WebIDL::Promise> extension_popup_state_change(Utf16String const& state);
     String virtual_authenticator_command_for_testing(Utf16String const& command, Utf16String const& parameters);
     void click_notification_for_testing(NotificationsAPI::Notification&);
     void click_notification_by_id_for_testing(WebIDL::UnsignedLongLong browser_notification_id);
@@ -446,8 +457,6 @@ private:
     DOM::AccessibilityChangeTracker m_accessibility_change_tracker;
     HashMap<i64, WebView::AccessibilityNodeData> m_accessibility_tracked_tree;
     String m_last_accessibility_change_size;
-    // The realms that the window has in worlds other than the main one, which evaluateInWorld() made, by world name.
-    HashMap<Utf16String, GC::Ref<GC::Cell>> m_world_realm_execution_contexts;
 };
 
 }

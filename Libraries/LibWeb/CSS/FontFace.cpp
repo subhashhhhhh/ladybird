@@ -171,19 +171,28 @@ static int compute_width(StyleValue const& value)
     return 100;
 }
 
-// NB: The single width a font-width descriptor declares, if it declares one. A range of widths leaves wdth unclamped.
-static Optional<float> width_descriptor_value(StyleValue const& value)
+static Optional<FontWidthRange> compute_width_descriptor(StyleValue const& value)
 {
-    auto const* single_value = &value;
-    if (value.is_value_list()) {
-        auto const& width_values = value.as_value_list().values();
-        if (width_values.size() != 1)
-            return {};
-        single_value = width_values[0].ptr();
-    }
-    if (single_value->to_keyword() == Keyword::Auto)
+    if (value.to_keyword() == Keyword::Auto)
         return {};
-    return StyleComputer::compute_font_width(*single_value)->as_percentage().raw_value();
+    auto width_of = [](StyleValue const& width) {
+        return static_cast<float>(StyleComputer::compute_font_width(width)->as_percentage().raw_value());
+    };
+    if (!value.is_value_list()) {
+        auto width = width_of(value);
+        return FontWidthRange { width, width };
+    }
+    auto const& width_values = value.as_value_list().values();
+    if (width_values.size() == 1) {
+        auto width = width_of(width_values[0]);
+        return FontWidthRange { width, width };
+    }
+    if (width_values.size() == 2) {
+        auto first = width_of(width_values[0]);
+        auto second = width_of(width_values[1]);
+        return FontWidthRange { min(first, second), max(first, second) };
+    }
+    return {};
 }
 
 static NonnullRefPtr<Core::Promise<NonnullRefPtr<Gfx::Typeface const>>> load_vector_font(ByteBuffer data)
@@ -398,6 +407,8 @@ NonnullRefPtr<FontFaceState> FontFaceState::create_css_connected(HTML::Environme
 
     font_face->m_css_font_face_rule_identity = rule_identity;
     font_face->m_source_style_sheet = &sheet;
+    for (auto const* ancestor = &sheet; ancestor; ancestor = ancestor->parent_style_sheet())
+        font_face->m_is_from_injected_style_sheet |= ancestor->is_injected();
     font_face->reparse_connected_css_font_face_rule_descriptors();
 
     // NB: A change to the rule's src connects a new FontFace, so the sources stay the rule's for this one's lifetime.
@@ -738,7 +749,10 @@ i64 FontFaceState::font_download_elapsed_time() const
 
 bool FontFaceState::has_pending_rendering() const
 {
-    return m_font_download_timer_start.has_value() && m_status == FontFaceLoadStatus::Loading && !m_font_display_failed;
+    return m_font_download_timer_start.has_value()
+        && !m_font_download_completed
+        && m_status == FontFaceLoadStatus::Loading
+        && !m_font_display_failed;
 }
 
 bool FontFaceState::is_pending_rendering_from_cache() const
@@ -826,7 +840,7 @@ void FontFaceState::apply_descriptor(DescriptorID descriptor, StyleValue const& 
         break;
     case DescriptorID::FontWidth:
         m_cached_width = compute_width(*absolutized());
-        m_width_descriptor = width_descriptor_value(*absolutized());
+        m_width_descriptor = compute_width_descriptor(*absolutized());
         break;
     case DescriptorID::UnicodeRange: {
         text = serialize_style_value_to_utf16(value);

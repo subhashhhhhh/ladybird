@@ -27,8 +27,6 @@
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/LargestContentfulPaint/LargestContentfulPaint.h>
 #include <LibWeb/Layout/Box.h>
-#include <LibWeb/Layout/TextNode.h>
-#include <LibWeb/Layout/Viewport.h>
 #include <LibWeb/PaintTiming/PaintTiming.h>
 #include <LibWeb/PaintTiming/PerformancePaintTiming.h>
 #include <LibWeb/Painting/BoxViews.h>
@@ -143,11 +141,11 @@ static bool is_contentful(Layout::Node const& node)
 
     // - target has a text node child, representing non-empty text, and the node's used opacity is greater than zero.
     // NB: The opacity of the text node's ancestors is checked as part of whether it is paintable.
-    if (auto const* text_node = as_if<Layout::TextNode>(node)) {
-        if (auto const* dom_text = text_node->dom_text())
+    if (node.is_text_node()) {
+        if (auto const* dom_text = node.kind() == Layout::RustFFI::NodeKind::TextNode ? as_if<DOM::Text>(node.dom_node()) : nullptr)
             return is_non_empty(dom_text->data().utf16_view());
         // NB: Generated text has no DOM node, so its rendered text is looked at instead.
-        auto rendered_text = text_node->rendered_text_for_dom();
+        auto rendered_text = Utf16String::adopt_raw(Layout::RustFFI::layout_script_rendered_text(node.document_host(), Layout::Node::slot_id(&node)));
         return is_non_empty(rendered_text.utf16_view());
     }
 
@@ -293,7 +291,7 @@ public:
     }
 
     Layout::BegunRead const& read() const { return m_read; }
-    Layout::Viewport const* viewport() const { return m_scrolling_area.has_value() ? m_viewport : nullptr; }
+    Layout::Box const* viewport() const { return m_scrolling_area.has_value() ? m_viewport : nullptr; }
 
     enum class CheckAncestorOpacity {
         No,
@@ -377,7 +375,7 @@ private:
 
     GC::Ref<DOM::Document> m_document;
     Layout::ForcedReadScope m_read;
-    Layout::Viewport const* m_viewport { nullptr };
+    Layout::Box const* m_viewport { nullptr };
     Optional<CSSPixelRect> m_scrolling_area;
     CSSPixelPoint m_scroll_offset;
     mutable Optional<Layout::RustFFI::FfiViewportMapping> m_viewport_mapping;
@@ -588,8 +586,9 @@ void mark_paint_timing(DOM::Document& document)
         // NB: A text node whose layout node is gone has its new layout node noted once it gets one.
         if (!Layout::RustFFI::render_state_node_is_live(host, &checker.read(), slot))
             return true;
+        // NB: Generated text has no DOM node. It belongs to the element whose box contains it, like any other text.
         auto* text = as_if<DOM::Text>(dom_node_of_row(document, host, slot).ptr());
-        if (!text || !text->is_connected() || &text->document() != &document)
+        if (text && (!text->is_connected() || &text->document() != &document))
             return true;
 
         // OPTIMIZATION: Once an element is in the set of elements with rendered text, the text nodes it owns are never
@@ -602,7 +601,10 @@ void mark_paint_timing(DOM::Document& document)
         if (!checker.text_row_is_paintable(host, slot)) {
             // OPTIMIZATION: Text that is all white space and paints nothing, often in a box without fragments, is not
             //               looked at again until its data changes to something else.
-            return !is_non_empty(text->data().utf16_view());
+            if (text)
+                return !is_non_empty(text->data().utf16_view());
+            auto rendered_text = Utf16String::adopt_raw(Layout::RustFFI::layout_script_rendered_text(host, slot));
+            return !is_non_empty(rendered_text.utf16_view());
         }
 
         // https://w3c.github.io/paint-timing/#sec-modifications-dom
@@ -615,7 +617,7 @@ void mark_paint_timing(DOM::Document& document)
         // - Append text to element's set of owned text nodes.
         // NB: The set of owned text nodes is only read for the elements that are appended to paintedTextNodes below,
         //     in this frame, so only their text nodes are kept.
-        painted_text_nodes.ensure(*element).append(*text);
+        painted_text_nodes.ensure(*element).append(slot);
         return true;
     });
 

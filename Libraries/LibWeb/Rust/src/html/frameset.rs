@@ -23,7 +23,8 @@ use crate::css::style::boundary::StyleChange;
 use crate::css::style::bridge::FfiFrameSetBorder;
 use crate::css::style::bridge::FfiFrameSetDimension;
 use crate::css::style::bridge::FfiFrameSetDimensionUnit;
-use crate::dom::hooks;
+use crate::dom::element_steps::ChildrenChangeKind;
+use crate::dom::event_handlers;
 use crate::dom::node::Node;
 use crate::dom::node::NodeCell;
 use crate::dom::node_class::NodeClassId;
@@ -374,7 +375,15 @@ pub(crate) fn attribute_change_steps(
     // NB: These match the local name of the attribute, whatever its namespace.
     if body::WINDOW_EVENT_HANDLER_CONTENT_ATTRIBUTES.contains(&local_name) {
         let value = body::changed_attribute_value(main_thread, element, name, |value| value.raw());
-        hooks::event_handler_content_attribute_changed(main_thread, element, name, value);
+        // SAFETY: The name holds a reference to its local name for the call.
+        let local_name = unsafe { BorrowedString::from_raw(name.local_name().raw_identity()) };
+        event_handlers::element_event_handler_attribute_changed(
+            main_thread,
+            element,
+            event_handlers::EventHandlerContentAttributes::GlobalAndWindow,
+            &local_name,
+            value,
+        );
         return;
     }
     if name.namespace().is_some() {
@@ -396,7 +405,12 @@ pub(crate) fn attribute_change_steps(
 }
 
 /// The children changed steps of a frameset element.
-pub(crate) fn children_changed_steps(main_thread: &mut MainThread<'_>, element: NodeRef, _: Option<NodeRef>) {
+pub(crate) fn children_changed_steps(
+    main_thread: &mut MainThread<'_>,
+    element: NodeRef,
+    _: ChildrenChangeKind,
+    _: Option<NodeRef>,
+) {
     own_layout_data_changed(main_thread, element);
 
     // NB: A frameset that just arrived can have inherited something else. The steps do not say which child arrived, so

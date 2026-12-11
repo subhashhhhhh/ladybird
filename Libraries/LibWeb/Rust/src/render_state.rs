@@ -395,8 +395,12 @@ pub(crate) enum ArenaChange {
     ReinheritDisplayContentsText(crate::css::style::tree::StyleNodeID),
     /// The `::first-letter` boxes whose element containing the letter took another style take their style again.
     RefreshFirstLetterStyles,
-    /// A write to the document's style sheets.
-    Rule(crate::css::style::rule_writes::RuleWrite),
+    /// A write to the document's style sheets, with whether the engine's selectors may ask more of the host once the
+    /// engine has applied it than the host knew them to ask as it queued the write.
+    Rule {
+        write: crate::css::style::rule_writes::RuleWrite,
+        may_move_selectors: bool,
+    },
 }
 
 impl ArenaChange {
@@ -457,7 +461,7 @@ impl ArenaChange {
             Self::Paint(change) => change.apply(arena),
             Self::Style(change) => change.apply(state.engine_mut()),
             Self::Engine(write) => write.apply(state.engine_mut()),
-            Self::Rule(write) => write.apply(state.engine_mut()),
+            Self::Rule { write, .. } => write.apply(state.engine_mut()),
         }
     }
 
@@ -484,7 +488,7 @@ impl ArenaChange {
             Self::Style(_) => true,
             Self::Engine(_) if self.is_mint() => false,
             Self::Engine(_) => true,
-            Self::Rule(_) => true,
+            Self::Rule { .. } => true,
             Self::Layout(_)
             | Self::Paint(_)
             | Self::DetachForRemoval(_)
@@ -507,13 +511,19 @@ impl ArenaChange {
             | Self::ReinheritAnonymousDescendants(_)
             | Self::ReinheritDisplayContentsText(_)
             | Self::RefreshFirstLetterStyles
-            | Self::Rule(_) => (true, true),
+            | Self::Rule { .. } => (true, true),
         };
         Moves {
             rows: self.row_write(),
             engine_facts,
             arena_facts,
-            selectors: matches!(self, Self::Rule(_)),
+            selectors: matches!(
+                self,
+                Self::Rule {
+                    may_move_selectors: true,
+                    ..
+                }
+            ),
         }
     }
 
@@ -526,7 +536,7 @@ impl ArenaChange {
             Self::ReinheritAnonymousDescendants(_)
             | Self::ReinheritDisplayContentsText(_)
             | Self::RefreshFirstLetterStyles => RowWrite::NamedStyles,
-            Self::Style(_) | Self::Engine(_) | Self::Rule(_) => RowWrite::None,
+            Self::Style(_) | Self::Engine(_) | Self::Rule { .. } => RowWrite::None,
         }
     }
 }
@@ -607,7 +617,7 @@ struct Moves {
     engine_facts: bool,
     /// A fact of the arena (see [`ArenaFacts`]).
     arena_facts: bool,
-    /// The engine's selectors, which only a rule write compiles.
+    /// What the engine's selectors ask of the host, which only a rule write that publishes selectors adds to.
     selectors: bool,
 }
 
@@ -914,17 +924,10 @@ pub(crate) fn stack_has_room_for_render_job(tree_depth: u32) -> bool {
     const STACK_PER_TREE_LEVEL: usize = 16 * 1024;
     /// The stack a job on a render state takes beside its recursion through the tree, with room to spare.
     const STACK_BESIDE_RECURSION: usize = 1024 * 1024;
-    unsafe extern "C" {
-        safe fn web_current_thread_stack_base() -> usize;
-    }
-    thread_local! {
-        static STACK_BASE: Cell<usize> = const { Cell::new(0) };
-    }
-    let mut base = STACK_BASE.get();
-    if base == 0 {
-        base = web_current_thread_stack_base();
-        STACK_BASE.set(base);
-    }
+    // NB: Where the lowest address of the stack cannot be told, the job goes to the Render thread.
+    let Some(base) = ak::stack::lowest_address_of_this_thread() else {
+        return false;
+    };
     let here = 0u8;
     let free = std::ptr::from_ref(&here).addr().saturating_sub(base);
     usize::try_from(tree_depth)

@@ -34,6 +34,7 @@ use crate::dom::hooks;
 use crate::dom::hooks::InputStep;
 use crate::dom::node::NodeCell;
 use crate::dom::node_ref::NodeRef;
+use crate::html::date_time_fields;
 use crate::html::dates;
 use crate::html::dates::MAX_TIME_VALUE;
 use crate::html::dates::MS_PER_DAY;
@@ -790,8 +791,8 @@ pub(crate) fn suffering_from_bad_input(main_thread: &mut MainThread<'_>, input: 
         | INPUT_TYPE_STATE_WEEK
         | INPUT_TYPE_STATE_TIME
         | INPUT_TYPE_STATE_LOCAL_DATE_AND_TIME => {
-            if hooks::input_step(main_thread, input, InputStep::HasDateTimeFields, false) {
-                return hooks::input_step(main_thread, input, InputStep::DateTimeFieldsDescribeBadInput, false);
+            if date_time_fields::has_fields(input) {
+                return date_time_fields::describe_bad_input(input);
             }
             let relevant_value = text_control::relevant_value(main_thread, input);
             !relevant_value.is_empty() && !is_valid_value_string(type_state, &relevant_value.to_utf16())
@@ -1107,18 +1108,6 @@ pub(crate) fn set_value_as_date(
     // otherwise, run the algorithm to convert a Date object to a string, as defined for that state, on the new value,
     // and set the value of the element to the resulting string.
     set_value(main_thread, input, &convert_date_to_string(type_state, value))
-}
-
-/// What stepping the value of an input element did.
-#[repr(u8)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StepOutcome {
-    /// The value of the element is as it was.
-    NotStepped,
-    /// The value of the element changed.
-    Stepped,
-    /// A step threw.
-    Threw,
 }
 
 /// https://html.spec.whatwg.org/multipage/input.html#dom-input-stepup
@@ -1510,28 +1499,4 @@ pub unsafe extern "C" fn rust_html_input_value_as_number(input: &NodeCell) -> f6
     // SAFETY: The element is live.
     let input = unsafe { NodeRef::from_cell(input, &main_thread) };
     value_as_number(input)
-}
-
-/// Steps the value of `input`, an input element, down where `is_down` and up otherwise, `n` times, as the stepUp() and
-/// stepDown() methods do, with `user_interaction` as [`step_up_or_down`] has it, for C++.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_step_up_or_down(
-    input: &NodeCell,
-    is_down: bool,
-    n: i32,
-    user_interaction: bool,
-) -> StepOutcome {
-    // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: The element is live.
-    let input = unsafe { NodeRef::from_cell(input, &main_thread) };
-    match step_up_or_down(&mut main_thread, input, is_down, n, user_interaction) {
-        Ok(true) => StepOutcome::Stepped,
-        Ok(false) => StepOutcome::NotStepped,
-        Err(_) => StepOutcome::Threw,
-    }
 }

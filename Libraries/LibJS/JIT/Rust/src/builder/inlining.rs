@@ -158,6 +158,7 @@ fn can_inline(callee: &Function<'_>, virtual_arguments: bool, derived_construct:
                 | OpCode::EnterWithOwnEnvironments
                 | OpCode::CreateArguments
                 | OpCode::CreateRestParams
+                | OpCode::CallWithRestArguments
                 | OpCode::CallDirectEval
                 | OpCode::CallDirectEvalWithArgumentArray
                 | OpCode::Debugger
@@ -2484,18 +2485,21 @@ impl<'a, 'z> GraphBuilder<'a, 'z> {
         {
             self.embed_frame_fields(fields);
         }
-        if let Some(closure) = closure
-            && check_closure
-        {
-            self.embed(function.shared_data);
-            self.emit_checked(
-                Op::CheckClosure {
-                    shared_data: function.shared_data,
-                },
-                &[closure],
-                None,
-            );
-        }
+        // NB: The inlined callee reads its environments from the closure, so it takes the checked closure: nothing may
+        //     move those reads to where the check has not run (see "Refinements" in `Op`).
+        let closure = match closure {
+            Some(closure) if check_closure => {
+                self.embed(function.shared_data);
+                Some(self.emit_checked(
+                    Op::CheckClosure {
+                        shared_data: function.shared_data,
+                    },
+                    &[closure],
+                    None,
+                ))
+            }
+            closure => closure,
+        };
         let expected_callee = expected_callee.unwrap_or(function.function);
         self.embed(expected_callee);
         // NB: A callee folded to this function (a method from a prototype)

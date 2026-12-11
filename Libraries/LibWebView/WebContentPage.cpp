@@ -38,6 +38,10 @@
 #include <LibWebView/CanonicalWindow.h>
 #include <LibWebView/CaptureAuthorizer.h>
 #include <LibWebView/CookieJar.h>
+#include <LibWebView/ExtensionContentScripts.h>
+#include <LibWebView/ExtensionRegistry.h>
+#include <LibWebView/ExtensionTabs.h>
+#include <LibWebView/ExtensionWebRequests.h>
 #include <LibWebView/FileSystemStore.h>
 #include <LibWebView/GamepadManager.h>
 #include <LibWebView/IndexedDBRegistry.h>
@@ -764,6 +768,7 @@ void WebContentPage::release_presented_bitmap(i32 bitmap_id)
 }
 
 static void dismiss_passkey_prompt(WebContentPage&, AuthenticatorManager::CeremonyCancellation const&);
+static void forget_extension_message_receivers_of(WebContentPage&);
 
 void WebContentPage::close()
 {
@@ -776,6 +781,9 @@ void WebContentPage::close()
     }
     PictureInPictureManager::the().close_window(*this);
     NotificationManager::the().page_did_close(*this);
+    forget_extension_message_receivers_of(*this);
+    ExtensionContentScripts::page_did_close(*this);
+    ExtensionWebRequests::page_did_close(*this);
     // NB: What the user is being asked for a request of this page goes away with the page.
     // NB: A prompt that goes away can end its request, which takes the request out of the map.
     Vector<NonnullRefPtr<AuthenticatorManager::CeremonyCancellation>> cancellations;
@@ -858,6 +866,11 @@ void WebContentPage::did_request_navigation_of_navigable(Web::HTML::CrossProcess
     auto target = traversable().find(navigable_id);
     if (!target.has_value())
         return;
+    // NB: As for did_request_navigation_start().
+    if (target->navigation_with_id(navigation.navigation_id)) {
+        client().did_misbehave("did_request_navigation_of_navigable"sv, "navigation ID is taken"sv);
+        return;
+    }
 
     // https://html.spec.whatwg.org/multipage/browsing-the-web.html#navigate
     // NB: The page ran the steps up to 7 for a sourceDocument it hosts. The UI process runs those guarding navigable
@@ -1379,10 +1392,9 @@ void WebContentPage::did_complete_debugger_breakpoint_operation(u64 request_id, 
         view().did_complete_debugger_breakpoint_operation(request_id, move(error));
 }
 
-void WebContentPage::did_take_screenshot(Gfx::ShareableBitmap screenshot)
+void WebContentPage::did_cancel_screenshot(Compositing::ScreenshotRequestId request_id)
 {
-    if (displays_tab())
-        view().did_receive_screenshot({}, screenshot);
+    Application::the().web_content_did_cancel_screenshot(client(), request_id);
 }
 
 void WebContentPage::did_get_internal_page_info(WebView::PageInfoType type, Optional<Core::AnonymousBuffer> info)
@@ -1833,6 +1845,400 @@ void WebContentPage::did_request_file(ByteString path, i32 request_id)
         async_handle_file_return(file.error().code(), {}, request_id);
     else
         async_handle_file_return(0, file.release_value(), request_id);
+}
+
+// A process that hosts an extension's pages may load each of its files, and any other only the web-accessible files of
+// extensions. The response does not tell a file the process may not load from one that does not exist.
+void WebContentPage::did_request_extension_resource(URL::URL url, Optional<Web::HTML::CrossProcessId> client_document_id, i32 request_id)
+{
+    auto extension = Application::extension_registry().extension_for_url(url);
+    // FIXME: Let extensions run in private sessions once the user can allow them to.
+    if (!extension || client().is_private() == IsPrivate::Yes) {
+        async_handle_extension_resource_return(request_id, {}, {});
+        return;
+    }
+    auto access = client().hosted_extension() == extension ? ExtensionResourceAccess::All : ExtensionResourceAccess::WebAccessibleOnly;
+
+    // NB: The requester is the document that the process names, if this page hosts it or one was populated for this
+    //     page to host, with the origin that the Hub knows it by. A request that names no such document comes from no
+    //     one the Hub knows. A process can name any document that it hosts, which site isolation keeps to documents of
+    //     one site, so it can claim to be another document of that site, but never one of another site.
+    ExtensionResourceRequester requester;
+    if (client_document_id.has_value()) {
+        if (auto document = hosted_document_with_id(*client_document_id))
+            requester.origin = document->origin();
+    }
+    extension->read_resource_in_background(url.serialize_path(), access, requester, [page = NonnullRefPtr { *this }, request_id](Optional<ExtensionResource> resource) {
+        if (!page->is_open())
+            return;
+        if (!resource.has_value()) {
+            page->async_handle_extension_resource_return(request_id, {}, {});
+            return;
+        }
+        page->async_handle_extension_resource_return(request_id, move(resource->data), move(resource->response_headers));
+    });
+}
+
+// NB: Only the active documents of the extension's own origin, in the process that hosts its pages, get its API. A
+//     request that claims to come from any other document, or from one that is no longer active, gets an error, so that
+//     the promise of its call settles.
+void WebContentPage::did_send_extension_api_request(Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 request_id, String namespace_name, String function_name, String arguments_json)
+{
+    // NB: The Hub reads only what it has a function for, and no more of it than that function takes.
+    if (auto error = Extension::check_api_request(namespace_name, function_name, arguments_json.bytes().size()); error.has_value()) {
+        async_deliver_extension_api_response(document_id, content_script_extension_uuid, request_id, move(error), {});
+        return;
+    }
+
+    if (content_script_extension_uuid.has_value()) {
+        did_send_content_script_api_request(document_id, *content_script_extension_uuid, request_id, namespace_name, function_name, arguments_json);
+        return;
+    }
+
+    auto extension = client().hosted_extension();
+    CanonicalNavigable const* sender = nullptr;
+    for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
+        if (navigable.active_document().id() != document_id)
+            return IterationDecision::Continue;
+        if (extension && navigable.active_document().extension_uuid() == extension->uuid())
+            sender = &navigable;
+        return IterationDecision::Break;
+    });
+    if (!sender) {
+        async_deliver_extension_api_response(document_id, {}, request_id, "The document cannot use the API of the extension"_string, {});
+        return;
+    }
+
+    // NB: Extensions keep nothing from private sessions.
+    if (client().is_private() == IsPrivate::Yes && namespace_name.starts_with_bytes("storage."sv)) {
+        async_deliver_extension_api_response(document_id, {}, request_id, "Storage is not available in private browsing"_string, {});
+        return;
+    }
+
+    if (namespace_name == "tabs"sv) {
+        ExtensionTabs::handle_request(*this, *extension, *sender, document_id, request_id, function_name, arguments_json);
+        return;
+    }
+
+    auto answer = extension->handle_api_request(document_id, namespace_name, function_name, arguments_json);
+    if (namespace_name == "webRequest"sv)
+        ExtensionWebRequests::listeners_may_have_changed();
+    switch (answer.kind) {
+    case ExtensionAPIAnswer::Kind::Result:
+        async_deliver_extension_api_response(document_id, {}, request_id, {}, move(answer.value));
+        break;
+    case ExtensionAPIAnswer::Kind::Error:
+        async_deliver_extension_api_response(document_id, {}, request_id, move(answer.value), {});
+        break;
+    case ExtensionAPIAnswer::Kind::SendMessage: {
+        JsonObject message_sender;
+        message_sender.set("id"sv, extension->id());
+        message_sender.set("url"sv, sender->active_document_url().serialize());
+        send_extension_message(*extension, document_id, {}, message_sender, request_id, answer.value);
+        break;
+    }
+    case ExtensionAPIAnswer::Kind::StorageChanged:
+        fire_storage_changed(*extension, client().is_private(), answer.value);
+        async_deliver_extension_api_response(document_id, {}, request_id, {}, {});
+        break;
+    }
+}
+
+// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/Content_scripts#webextension_apis
+// NB: The process may be compromised, and claim to run the content scripts of any extension in any document. The Hub
+//     believes it only for an active document that this page hosts, in which the content scripts of the extension run,
+//     and runs only the functions of the API of content scripts for it. Any other request gets an error, so that the
+//     promise of its call settles.
+void WebContentPage::did_send_content_script_api_request(Web::HTML::CrossProcessId document_id, String const& extension_uuid, u64 request_id, String const& namespace_name, String const& function_name, String const& arguments_json)
+{
+    auto extension = Application::extension_registry().find_by_uuid(extension_uuid);
+    CanonicalNavigable const* sender = nullptr;
+    for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
+        if (navigable.active_document().id() != document_id)
+            return IterationDecision::Continue;
+        if (extension && ExtensionContentScripts::run_in(*extension, *this, navigable))
+            sender = &navigable;
+        return IterationDecision::Break;
+    });
+    if (!sender) {
+        async_deliver_extension_api_response(document_id, extension_uuid, request_id, "The content scripts of the document cannot use the API of the extension"_string, {});
+        return;
+    }
+
+    auto respond = [&](Optional<String> error, Optional<String> result_json) {
+        async_deliver_extension_api_response(document_id, extension_uuid, request_id, move(error), move(result_json));
+    };
+    // NB: storage.session holds what an extension keeps from the processes of web pages, where content scripts run.
+    auto is_content_script_function = (namespace_name == "runtime"sv && function_name == "sendMessage"sv) || namespace_name.is_one_of("storage.local"sv, "storage.sync"sv);
+    if (!is_content_script_function) {
+        respond(MUST(String::formatted("{}.{}() is not available to content scripts", namespace_name, function_name)), {});
+        return;
+    }
+
+    auto answer = extension->handle_api_request(document_id, namespace_name, function_name, arguments_json);
+    switch (answer.kind) {
+    case ExtensionAPIAnswer::Kind::Result:
+        respond({}, move(answer.value));
+        break;
+    case ExtensionAPIAnswer::Kind::Error:
+        respond(move(answer.value), {});
+        break;
+    case ExtensionAPIAnswer::Kind::SendMessage: {
+        // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/MessageSender
+        // NB: The Hub tells who sent the message from what it knows, never from what the process claims.
+        JsonObject message_sender;
+        message_sender.set("id"sv, extension->id());
+        message_sender.set("url"sv, sender->active_document_url().serialize());
+        message_sender.set("frameId"sv, sender->extension_frame_id());
+        if (auto tab = ExtensionTabs::tab_json_of_page(*extension, *this); tab.has_value())
+            message_sender.set("tab"sv, MUST(JsonValue::from_string(*tab)));
+        send_extension_message(*extension, document_id, extension_uuid, message_sender, request_id, answer.value);
+        break;
+    }
+    case ExtensionAPIAnswer::Kind::StorageChanged:
+        fire_storage_changed(*extension, IsPrivate::No, answer.value);
+        respond({}, {});
+        break;
+    }
+}
+
+// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/storage/onChanged
+// NB: The event fires in every page of the extension, the one that made the change too, and for the content scripts of
+//     the extension, before the call resolves. Nothing answers it.
+void WebContentPage::fire_storage_changed(Extension const& extension, IsPrivate is_private, String const& changes_json)
+{
+    if (changes_json.is_empty())
+        return;
+    for_each_extension_document(extension, is_private, [&](WebContentPage& page, Web::HTML::CrossProcessId id) {
+        page.async_deliver_extension_event(id, {}, 0, "storage.onChanged"_string, changes_json);
+    });
+    if (is_private == IsPrivate::Yes)
+        return;
+    // NB: The arguments are the changes and the name of the storage area, which the Hub made. Content scripts do not
+    //     get storage.session.
+    auto arguments = JsonValue::from_string(changes_json);
+    if (arguments.is_error() || !arguments.value().is_array() || arguments.value().as_array().size() != 2)
+        return;
+    if (auto const& area_name = arguments.value().as_array().at(1); !area_name.is_string() || area_name.as_string() == "session"sv)
+        return;
+    ExtensionContentScripts::for_each_document(extension, [&](WebContentPage& page, CanonicalNavigable const& navigable) {
+        page.async_deliver_extension_event(navigable.active_document().id(), extension.uuid(), 0, "storage.onChanged"_string, changes_json);
+    });
+}
+
+void WebContentPage::for_each_extension_document(Extension const& extension, IsPrivate is_private, Function<void(WebContentPage&, Web::HTML::CrossProcessId)> const& callback)
+{
+    WebContentClient::for_each_client([&](WebContentClient& client) {
+        if (!client.is_open() || client.is_private() != is_private || client.hosted_extension_uuid() != extension.uuid())
+            return IterationDecision::Continue;
+        client.for_each_page([&](WebContentPage& page) {
+            // NB: A page that is not open never answers.
+            if (!page.is_open())
+                return IterationDecision::Continue;
+            page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
+                auto const& document = navigable.active_document();
+                if (document.extension_uuid() == extension.uuid())
+                    callback(page, document.id());
+                return IterationDecision::Continue;
+            });
+            return IterationDecision::Continue;
+        });
+        return IterationDecision::Continue;
+    });
+}
+
+// A message that an extension page or a content script sent with runtime.sendMessage(), or an extension page with
+// tabs.sendMessage(), which waits for the answer of the documents it went to.
+struct PendingExtensionMessage {
+    RefPtr<WebContentPage> sender_page;
+    Web::HTML::CrossProcessId sender_document_id;
+    // The UUID of the extension whose content scripts sent the message, or none for an extension page.
+    Optional<String> sender_content_script_extension_uuid;
+    u64 request_id { 0 };
+    // The UUID of the extension whose content scripts the message went to, or none if it went to extension pages.
+    Optional<String> receiver_content_script_extension_uuid;
+    // The documents that did not answer yet, with the page of each.
+    HashMap<Web::HTML::CrossProcessId, RefPtr<WebContentPage>> awaited_documents;
+    bool has_receiver { false };
+};
+
+static HashMap<u64, PendingExtensionMessage>& pending_extension_messages()
+{
+    static NeverDestroyed<HashMap<u64, PendingExtensionMessage>> messages;
+    return *messages;
+}
+
+static void answer_extension_message(PendingExtensionMessage const& message, Optional<String> error, Optional<String> response_json)
+{
+    if (message.sender_page->is_open())
+        message.sender_page->async_deliver_extension_api_response(message.sender_document_id, message.sender_content_script_extension_uuid, message.request_id, move(error), move(response_json));
+}
+
+// NB: A document that kept a message waiting, but that another document answered, or whose sender went away, waits
+//     for nothing any more.
+static void retire_extension_message(u64 token, PendingExtensionMessage const& message)
+{
+    for (auto const& [document_id, page] : message.awaited_documents) {
+        if (page->is_open())
+            page->async_retire_extension_event(document_id, message.receiver_content_script_extension_uuid, token);
+    }
+}
+
+// Forgets the messages that the page sent, which the predicate picks, as nobody waits for their answers any more.
+static void forget_extension_messages_of_sender(WebContentPage const& page, Function<bool(PendingExtensionMessage const&)> const& predicate)
+{
+    pending_extension_messages().remove_all_matching([&](u64 token, auto const& message) {
+        if (message.sender_page != &page || !predicate(message))
+            return false;
+        retire_extension_message(token, message);
+        return true;
+    });
+}
+
+// NB: The documents of a page that closes answer none of the messages they got, so they count as documents without
+//     listeners. The messages that the page sent have nobody to answer any more.
+static void forget_extension_message_receivers_of(WebContentPage& page)
+{
+    forget_extension_messages_of_sender(page, [](auto const&) { return true; });
+    Vector<u64> answered_tokens;
+    for (auto& [token, message] : pending_extension_messages()) {
+        message.awaited_documents.remove_all_matching([&](auto const&, auto const& receiver) { return receiver == &page; });
+        if (message.awaited_documents.is_empty())
+            answered_tokens.append(token);
+    }
+    for (auto token : answered_tokens) {
+        auto message = pending_extension_messages().take(token).release_value();
+        Optional<String> no_receiver_error;
+        if (!message.has_receiver)
+            no_receiver_error = MUST(String::from_utf8(Extension::no_message_receiver_error));
+        answer_extension_message(message, move(no_receiver_error), {});
+    }
+}
+
+// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/sendMessage
+// NB: The message goes to the runtime.onMessage listeners of every other active document of the extension's origin.
+//     The first that answers decides the result.
+// Whether the page may have one more message wait for an answer, which it rejects for the sender if not.
+static bool may_send_one_more_extension_message(WebContentPage& page, Web::HTML::CrossProcessId sender_document_id, Optional<String> const& sender_content_script_extension_uuid, u64 request_id)
+{
+    // NB: A listener can keep a message waiting for as long as its page is open, so a page has only so many waiting.
+    static constexpr size_t max_pending_messages_per_page = 1024;
+    auto count_pending_messages_of_page = [&] {
+        size_t count = 0;
+        for (auto const& [token, message] : pending_extension_messages()) {
+            if (message.sender_page == &page)
+                ++count;
+        }
+        return count;
+    };
+    auto pending_messages_of_page = count_pending_messages_of_page();
+    if (pending_messages_of_page >= max_pending_messages_per_page) {
+        // NB: The messages of a document of the page that went away wait for nobody, so they make way first.
+        HashTable<Web::HTML::CrossProcessId> active_documents;
+        page.for_each_navigable_with_a_hosted_active_document([&](CanonicalNavigable const& navigable) {
+            active_documents.set(navigable.active_document().id());
+            return IterationDecision::Continue;
+        });
+        forget_extension_messages_of_sender(page, [&](auto const& message) { return !active_documents.contains(message.sender_document_id); });
+        pending_messages_of_page = count_pending_messages_of_page();
+    }
+    if (pending_messages_of_page >= max_pending_messages_per_page) {
+        page.async_deliver_extension_api_response(sender_document_id, sender_content_script_extension_uuid, request_id, "Too many messages are waiting for an answer"_string, {});
+        return false;
+    }
+    return true;
+}
+
+void WebContentPage::send_extension_message(Extension const& extension, Web::HTML::CrossProcessId sender_document_id, Optional<String> const& sender_content_script_extension_uuid, JsonObject const& sender, u64 request_id, String const& message_json)
+{
+    if (!may_send_one_more_extension_message(*this, sender_document_id, sender_content_script_extension_uuid, request_id))
+        return;
+
+    auto token = Extension::allocate_event_token();
+    auto arguments_json = MUST(String::formatted("[{},{}]", message_json, sender.serialized()));
+
+    PendingExtensionMessage message { this, sender_document_id, sender_content_script_extension_uuid, request_id, {}, {}, false };
+    for_each_extension_document(extension, client().is_private(), [&](WebContentPage& page, Web::HTML::CrossProcessId document_id) {
+        if (document_id == sender_document_id && !sender_content_script_extension_uuid.has_value())
+            return;
+        message.awaited_documents.set(document_id, page);
+        page.async_deliver_extension_event(document_id, {}, token, "runtime.onMessage"_string, arguments_json);
+    });
+
+    if (message.awaited_documents.is_empty()) {
+        answer_extension_message(message, MUST(String::from_utf8(Extension::no_message_receiver_error)), {});
+        return;
+    }
+    pending_extension_messages().set(token, move(message));
+}
+
+void WebContentPage::send_extension_message_to_content_scripts(Extension const& extension, Web::HTML::CrossProcessId sender_document_id, URL::URL const& sender_url, u64 request_id, CanonicalTraversable const& traversable, Optional<u64> frame_id, String const& message_json)
+{
+    if (!may_send_one_more_extension_message(*this, sender_document_id, {}, request_id))
+        return;
+
+    auto token = Extension::allocate_event_token();
+    JsonObject sender;
+    sender.set("id"sv, extension.id());
+    sender.set("url"sv, sender_url.serialize());
+    auto arguments_json = MUST(String::formatted("[{},{}]", message_json, sender.serialized()));
+
+    PendingExtensionMessage message { this, sender_document_id, {}, request_id, extension.uuid(), {}, false };
+    ExtensionContentScripts::for_each_document(extension, [&](WebContentPage& page, CanonicalNavigable const& navigable) {
+        if (&page.traversable() != &traversable || (frame_id.has_value() && navigable.extension_frame_id() != *frame_id))
+            return;
+        auto document_id = navigable.active_document().id();
+        message.awaited_documents.set(document_id, page);
+        page.async_deliver_extension_event(document_id, extension.uuid(), token, "runtime.onMessage"_string, arguments_json);
+    });
+
+    if (message.awaited_documents.is_empty()) {
+        answer_extension_message(message, MUST(String::from_utf8(Extension::no_message_receiver_error)), {});
+        return;
+    }
+    pending_extension_messages().set(token, move(message));
+}
+
+// NB: A document answers each event that it got once, from the page that the event went to.
+void WebContentPage::did_reply_to_extension_event(Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 token, bool has_listeners, bool has_response, Optional<String> response_json, Optional<String> error)
+{
+    if (!content_script_extension_uuid.has_value() && ExtensionWebRequests::did_reply_to_event(*this, document_id, token, has_response, response_json))
+        return;
+    auto it = pending_extension_messages().find(token);
+    if (it == pending_extension_messages().end())
+        return;
+    auto& message = it->value;
+    if (content_script_extension_uuid != message.receiver_content_script_extension_uuid)
+        return;
+    auto receiver = message.awaited_documents.get(document_id);
+    if (!receiver.has_value() || *receiver != this)
+        return;
+    message.awaited_documents.remove(document_id);
+    message.has_receiver |= has_listeners;
+
+    if (has_response) {
+        if (response_json.has_value()) {
+            if (auto response_error = Extension::message_response_error(*response_json); response_error.has_value()) {
+                response_json = {};
+                error = move(response_error);
+            }
+        }
+        answer_extension_message(message, move(error), move(response_json));
+        retire_extension_message(token, message);
+    } else if (message.awaited_documents.is_empty()) {
+        Optional<String> no_receiver_error;
+        if (!message.has_receiver)
+            no_receiver_error = MUST(String::from_utf8(Extension::no_message_receiver_error));
+        answer_extension_message(message, move(no_receiver_error), {});
+    } else {
+        return;
+    }
+    pending_extension_messages().remove(it);
+}
+
+void WebContentPage::did_inject_extension_content(Web::HTML::CrossProcessId document_id, u64 token, bool threw, Optional<String> result_json)
+{
+    ExtensionContentScripts::did_inject(*this, document_id, token, threw, move(result_json));
 }
 
 // NB: For a file input, Element Send Keys selects the files listed in its text. The page running the command may read
@@ -2722,7 +3128,7 @@ void WebContentPage::relay_finished_input_event(WebContentPage const& reporting_
     }
 }
 
-void WebContentPage::did_update_input_method_state(Optional<Web::DevicePixelRect> caret_rect, bool is_enabled, i32 cursor_position, i32 anchor_position, Utf16String text_before_cursor, Utf16String text_after_cursor)
+void WebContentPage::did_update_input_method_state(Optional<Web::DevicePixelRect> caret_rect, bool is_enabled, bool is_sensitive, i32 cursor_position, i32 anchor_position, Utf16String text_before_cursor, Utf16String text_after_cursor)
 {
 
     // The page hosting the tab's focused navigable describes its text input, in the viewport of its local root.
@@ -2732,7 +3138,7 @@ void WebContentPage::did_update_input_method_state(Optional<Web::DevicePixelRect
         return;
     if (caret_rect.has_value())
         caret_rect->translate_by(traversable.focused_navigable_host_offset());
-    view().set_input_method_state({}, { is_enabled, cursor_position, anchor_position, move(text_before_cursor), move(text_after_cursor), caret_rect });
+    view().set_input_method_state({}, { is_enabled, is_sensitive, cursor_position, anchor_position, move(text_before_cursor), move(text_after_cursor), caret_rect });
 }
 
 void WebContentPage::did_change_theme_color(Gfx::Color color)
@@ -2933,14 +3339,16 @@ void WebContentPage::request_history_operation(Web::HTML::CrossProcessId operati
         }
     }
     // A page reloads a navigable whose active document it hosts.
+    Optional<CanonicalTraversable::ReloadRequest> reload_request;
     if (auto* reload = parameters.get_pointer<Web::ReloadHistoryOperationParameters>()) {
-        auto navigable = hosted_navigable(reload->navigable_id);
-        if (!navigable.has_value() || !traversable().prepare_to_reload(*navigable, reload->entry, reload->navigation_api_state)) {
+        if (auto navigable = hosted_navigable(reload->navigable_id); navigable.has_value())
+            reload_request = traversable().prepare_to_reload(*navigable, reload->entry, reload->navigation_api_state);
+        if (!reload_request.has_value()) {
             async_complete_history_operation(operation_id, {}, {}, traversable().session_history().size());
             return;
         }
     }
-    traversable().enqueue_history_operation(operation_id, move(parameters), *this);
+    traversable().enqueue_history_operation(operation_id, move(parameters), *this, {}, move(reload_request));
 }
 
 void WebContentPage::revoke_history_operation(Web::HTML::CrossProcessId operation_id)
@@ -3353,6 +3761,12 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
         async_navigation_ended(navigable_id, navigation_id);
         return;
     }
+    // NB: The steps of a navigation that this page's process takes name it by its ID, so a navigation that the process
+    //     starts must not take the ID of one that the navigable has, as one that the browser's UI started.
+    if (target_navigable->navigation_with_id(navigation_id)) {
+        client().did_misbehave("did_request_navigation_start"sv, "navigation ID is taken"sv);
+        return;
+    }
     // NB: The Hub's record of the source document says whether it allows downloading, which its process does not.
     if (source.has_value())
         start_request->source_snapshot_params.allows_downloading = source->allows_downloading;
@@ -3362,6 +3776,13 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
         return;
     }
     if (start_request.has_value() && url.scheme() == "file"sv && !may_navigate_to_a_local_file(client())) {
+        async_navigation_ended(navigable_id, navigation_id);
+        return;
+    }
+    if (target_navigable->is_navigation_refused_by_extension_popup(url)) {
+        // NB: The page's process has already reported the start of the navigation to WebDriver BiDi.
+        if (auto* webdriver_bidi = WebDriverBiDi::the())
+            webdriver_bidi->navigation_failed(*target_navigable, { .id = navigation_id, .status = WebDriverBiDi::NavigationStatusType::Canceled, .url = url });
         async_navigation_ended(navigable_id, navigation_id);
         return;
     }
@@ -3377,7 +3798,7 @@ void WebContentPage::did_request_navigation_start(Web::HTML::CrossProcessId navi
         return;
     }
 
-    target_navigable->admit_navigation(start_request.release_value(), move(source), *this);
+    target_navigable->admit_navigation(start_request.release_value(), move(source), *this, StartedInBrowserUI::No);
 }
 
 // Navigate, step 25.1: checking if unloading is canceled for navigable's active document's inclusive descendant
@@ -3501,13 +3922,38 @@ NonnullRefPtr<NetworkLoader> WebContentPage::create_network_loader(MayReadLocalF
     return network_loader;
 }
 
-RefPtr<NavigationParamsCreation> WebContentPage::start_creating_navigation_params(CanonicalNavigable& navigable, Web::HTML::NavigationPopulationRequest const& request, OngoingNavigation expected_ongoing_navigation, Optional<SourceOfNavigation> const& given_source, AllowPOST allow_POST, MayReadLocalFile may_read_local_file, NavigationParamsCreation::CompletionSteps completion_steps)
+// A navigation the user starts in the browser's UI may load every file of every extension, a traversal to an entry
+// whose document was an extension's page every file of that extension, and a navigation that an extension's page starts
+// every file of that extension. The others may load only web-accessible files. The process that hosts the source
+// document hosts the pages of an extension only if site isolation put them there.
+static ExtensionNavigationAccess extension_navigation_access(WebContentClient const& requesting_client, StartedInBrowserUI started_in_browser_ui, Optional<WebContentPage::SourceOfNavigation> const& source, Optional<String> const& held_extension_uuid)
+{
+    using Scope = ExtensionNavigationAccess::Scope;
+    // FIXME: Let extensions run in private sessions once the user can allow them to.
+    if (requesting_client.is_private() == IsPrivate::Yes)
+        return { Scope::None, {}, {} };
+    if (started_in_browser_ui == StartedInBrowserUI::Yes)
+        return { Scope::EveryExtension, {}, {} };
+    ExtensionResourceRequester requester;
+    if (source.has_value())
+        requester.origin = source->client_context->origin;
+    if (held_extension_uuid.has_value())
+        return { Scope::OneExtension, *held_extension_uuid, move(requester) };
+    if (source.has_value()) {
+        if (auto const& extension_uuid = source->page->client().hosted_extension_uuid(); extension_uuid.has_value())
+            return { Scope::OneExtension, *extension_uuid, move(requester) };
+    }
+    return { Scope::WebAccessibleResources, {}, move(requester) };
+}
+
+RefPtr<NavigationParamsCreation> WebContentPage::start_creating_navigation_params(CanonicalNavigable& navigable, Web::HTML::NavigationPopulationRequest const& request, OngoingNavigation expected_ongoing_navigation, Optional<SourceOfNavigation> const& given_source, AllowPOST allow_POST, MayReadLocalFile may_read_local_file, StartedInBrowserUI started_in_browser_ui, Optional<String> const& held_extension_uuid, NavigationParamsCreation::CompletionSteps completion_steps)
 {
     auto const& fetch_client = request.source_snapshot_params.fetch_client;
     auto source = fetch_client.has_value() ? given_source : Optional<SourceOfNavigation> {};
 
     auto& session = client().session();
     auto network_loader = create_network_loader(may_read_local_file);
+    network_loader->set_extension_access(extension_navigation_access(client(), started_in_browser_ui, source, held_extension_uuid));
     NavigationParamsCreation::OtherProcessSteps other_process_steps;
     if (source.has_value()) {
         other_process_steps.report_source_violation = [source_page = source->page, environment_id = fetch_client->id](auto directive, u64 policy_index, URL::URL const& url) {
@@ -3577,8 +4023,9 @@ void WebContentPage::did_complete_navigation_unload_check(Web::HTML::CrossProces
     };
     NonnullRefPtr loader = NavigationLoader::create(move(population_request));
     ongoing_navigation->state = CanonicalNavigation::Populating { loader };
+    auto started_in_browser_ui = ongoing_navigation->started_in_browser_ui;
     // NB: Starting the navigation refused a file: URL to a process that may not navigate to local files.
-    auto started = loader->attempt_to_populate_the_history_entrys_document(*ongoing_navigation->history_entry, *navigable, *this, source, AllowPOST::Yes, MayReadLocalFile::Yes,
+    auto started = loader->attempt_to_populate_the_history_entrys_document(*ongoing_navigation->history_entry, *navigable, *this, source, AllowPOST::Yes, MayReadLocalFile::Yes, started_in_browser_ui,
         [weak_navigable = navigable->make_weak_ptr(), navigation_id, weak_loader = loader->make_weak_ptr()](RefPtr<WebContentPage> host) {
             if (!weak_navigable)
                 return;
@@ -3615,7 +4062,9 @@ void WebContentPage::did_complete_navigation_unload_check(Web::HTML::CrossProces
             // 5. Queue a global task on the navigation and traversal task source, given navigable's active window, to
             //    run these steps:
             // NB: The UI process ran the task's checks, and the page to host the document runs the rest.
-            host->async_populate_navigation(weak_loader->take_population());
+            auto population = weak_loader->take_population();
+            ExtensionContentScripts::add_to_population(*host, weak_loader->populated_document(), population);
+            host->async_populate_navigation(move(population));
         });
 
     // A navigation that fetches with a source document the UI process found no record of ends without its navigation
@@ -4056,6 +4505,19 @@ void WebContentPage::did_finish_loading(Web::HTML::CrossProcessId navigable_id, 
     }
 }
 
+void WebContentPage::did_change_preferred_size(Gfx::IntSize size)
+{
+    // NB: Only the page that shows the popup of an extension has a size to ask for, while it shows a page of the
+    //     extension.
+    auto* view = view_if_exists();
+    if (!view || !view->is_extension_popup() || &view->page() != this)
+        return;
+    if (!Application::the().extension_popup_may_show(view->view_id(), view->traversable().active_document_url()))
+        return;
+    if (view->on_preferred_size_change)
+        view->on_preferred_size_change(size);
+}
+
 void WebContentPage::did_change_title(Utf16String title)
 {
     if (auto process = WebView::Application::process_manager().find_child(client().child_id()); process.has_value())
@@ -4274,16 +4736,17 @@ void WebContentPage::did_request_prompt(Utf16String message, Utf16String default
         view().on_request_prompt(message, default_);
 }
 
-void WebContentPage::did_change_favicon(Gfx::ShareableBitmap favicon)
+void WebContentPage::did_change_favicon(Web::HTML::CrossProcessId document_id, Optional<URL::URL> icon_url, Gfx::ShareableBitmap favicon, Web::HTML::FaviconChangeCause cause)
 {
     if (!favicon.is_valid()) {
         dbgln("DidChangeFavicon: Received invalid favicon");
         return;
     }
 
-    if (displays_tab()) {
-        maybe_record_history_visit_for_current_load(view().url(), history_title(view().title(), view().url()), "favicon change"sv);
-        view().set_favicon({}, *favicon.bitmap());
+    if (displays_tab() && hosts_active_document_of(traversable()) && traversable().active_document().id() == document_id) {
+        if (cause == Web::HTML::FaviconChangeCause::Page)
+            maybe_record_history_visit_for_current_load(view().url(), history_title(view().title(), view().url()), "favicon change"sv);
+        view().set_favicon({}, *favicon.bitmap(), icon_url, cause);
     }
 }
 
@@ -4307,6 +4770,11 @@ Messages::WebContentClient::DidRequestNewWebViewResponse WebContentPage::did_req
     // chrome is asked for a view, so nothing is created for a traversable that never will be.
     auto current_navigable = hosted_navigable(current_navigable_id);
     if (!current_navigable.has_value())
+        return { {}, {}, {}, {}, {}, {}, {}, Web::HTML::VisibilityState::Hidden, {} };
+
+    // AD-HOC: The background page of a WebExtension has no window, and nothing would show one that it opens.
+    // FIXME: Open a tab through the browser UI instead, as tabs.create() does.
+    if (view().is_extension_background_page())
         return { {}, {}, {}, {}, {}, {}, {}, Web::HTML::VisibilityState::Hidden, {} };
 
     Optional<CanonicalNavigable&> picture_in_picture_navigable;
@@ -4389,10 +4857,16 @@ void WebContentPage::did_show_validation_message(Web::HTML::CrossProcessId local
         target->view.on_show_validation_message(target->view.to_widget_position(target->position), move(message));
 }
 
-void WebContentPage::did_request_select_dropdown(Web::HTML::CrossProcessId local_root_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)
+void WebContentPage::did_close_select_dropdown()
+{
+    if (auto* view = view_if_exists())
+        view->did_close_select_dropdown({}, *this);
+}
+
+void WebContentPage::did_request_select_dropdown(u64 request_id, Web::HTML::CrossProcessId local_root_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)
 {
     if (auto target = view_position(local_root_id, content_position); target.has_value())
-        target->view.did_request_select_dropdown({}, *this, target->position, minimum_width, move(items));
+        target->view.did_request_select_dropdown({}, *this, request_id, target->position, minimum_width, move(items));
 }
 
 void WebContentPage::did_request_primary_paste()

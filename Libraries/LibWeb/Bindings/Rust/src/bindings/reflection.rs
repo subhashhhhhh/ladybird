@@ -422,8 +422,8 @@ macro_rules! reflected_attributes {
         pub(crate) const REFLECTED_ATTRIBUTES: &[crate::bindings::reflection::ReflectedAttribute] = &[$($attribute),*];
 
         pub(crate) static REFLECTED_ATTRIBUTE_ACCESSORS: &[[libjs_rust::api::RawNativeFunctionPointer; 2]] = &[$([
-            libjs_rust::api::raw_native!(crate::bindings::reflection::reflected_getter::<$number>),
-            libjs_rust::api::raw_native!(crate::bindings::reflection::reflected_setter::<$number>),
+            crate::bindings::world_boundary::web_native!(crate::bindings::reflection::reflected_getter::<$number>),
+            crate::bindings::world_boundary::web_native!(crate::bindings::reflection::reflected_setter::<$number>),
         ]),*];
 
         const _: () = {
@@ -978,7 +978,8 @@ unsafe extern "C" fn create_frozen_element_array(
     let wrappers = MarkedVec::new(vm);
     for &element in elements {
         // SAFETY: The element is live, and an Element is a Bindings::GCAllocatedWrappable.
-        let wrapper = unsafe { wrap_wrappable(cx, NonNull::new(element).expect("LibWeb lends elements")) };
+        let wrapper =
+            unsafe { cx.with_brand(|cx| wrap_wrappable(cx, NonNull::new(element).expect("LibWeb lends elements"))) };
         wrappers.push(Value::from_object(wrapper));
     }
     let array = Array::create_from_list(vm, cx.realm(), &wrappers);
@@ -1056,7 +1057,9 @@ fn reflected_element_getter<const NUMBER: usize>(vm: &Vm) -> ThrowCompletionOr<V
         };
         // SAFETY: The element is live, which the object keeps alive, and an Element is a
         //         Bindings::GCAllocatedWrappable.
-        return Ok(Value::from_object(unsafe { wrap_wrappable(&cx, element) }));
+        return Ok(Value::from_object(unsafe {
+            cx.with_brand(|cx| wrap_wrappable(cx, element))
+        }));
     }
     // SAFETY: The object is live, which its wrapper keeps alive, the realm keeps its wrapper world alive, the content
     //         attribute is interned for as long as the program runs, and the call context outlives the call.

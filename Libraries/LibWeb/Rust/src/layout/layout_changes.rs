@@ -8,7 +8,7 @@
 //! a node by its slot or its identity and queues the change on the document's host; it does not reach the arena.
 
 use super::LayoutNodeArena;
-use super::math_formatting_context::FfiMathAttributeFacts;
+use super::math_formatting_context::MathAttributeFacts;
 use super::node_data::{NodeFlag, NodeSlotId};
 use super::svg_formatting_context::{FfiFloatPoint, FfiSvgAttributeFacts, FfiSvgTextPosition};
 use super::tree_mutation::{HostCalls, HostWorkDue, OwedHostWork};
@@ -104,7 +104,7 @@ pub(crate) enum LayoutChange {
     /// The parsed MathML attributes a MathML element published, which its layout reads.
     MathAttributeFacts {
         element: StyleNodeID,
-        facts: Box<FfiMathAttributeFacts>,
+        facts: Box<MathAttributeFacts>,
     },
     /// The resources an SVG graphics element's style names: its mask, clip path, fill and stroke.
     SvgStyleReferences {
@@ -662,18 +662,12 @@ pub extern "C" fn render_state_set_element_scroll_offset(host: &DocumentHost, el
 }
 
 /// Publishes the writing suggestion showing after the caret: `remainder` is what it would add at `offset` in the text
-/// node `text`. A zero `text` publishes that none shows.
-#[unsafe(no_mangle)]
-pub extern "C" fn render_state_set_writing_suggestion(
-    host: &DocumentHost,
-    text: u32,
-    offset: usize,
-    remainder: ak::Span<'_, u16>,
-) {
-    let suggestion = StyleNodeID::from_raw(text).map(|text| super::layout_node_arena::PublishedWritingSuggestion {
+/// node `text`. No `text` publishes that none shows.
+pub(crate) fn set_writing_suggestion(host: &DocumentHost, text: Option<StyleNodeID>, offset: usize, remainder: &[u16]) {
+    let suggestion = text.map(|text| super::layout_node_arena::PublishedWritingSuggestion {
         text,
         offset,
-        remainder: remainder.as_slice().to_vec(),
+        remainder: remainder.to_vec(),
     });
     queue(host, LayoutChange::SetWritingSuggestion(suggestion));
 }
@@ -696,32 +690,25 @@ pub extern "C" fn render_state_set_pseudo_element_scroll_offset(
     queue(host, change);
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn render_state_set_identity_in_focused_text_control(host: &DocumentHost, node: u32, value: bool) {
-    let Some(node) = StyleNodeID::from_raw(node) else {
-        return;
-    };
+/// Publishes whether the rows built for the node `node` sit in the user agent shadow tree of the focused text control.
+pub(crate) fn set_identity_in_focused_text_control(host: &DocumentHost, node: StyleNodeID, value: bool) {
     queue(host, LayoutChange::SetIdentityInFocusedTextControl { node, value });
 }
 
-/// Publishes what the SVG element `element` names parses to. A `<polyline>` or `<polygon>` passes its `points` list
-/// beside the facts, and a text positioning element passes its length lists.
-#[unsafe(no_mangle)]
-pub extern "C" fn render_state_set_svg_attribute_facts(
+/// Publishes what the attributes of the SVG element `element` parse to, with the points of a `<polyline>` or
+/// `<polygon>` and the length lists of a text positioning element beside them.
+pub(crate) fn set_svg_attribute_facts(
     host: &DocumentHost,
-    element: u32,
+    element: StyleNodeID,
     facts: FfiSvgAttributeFacts,
-    points: ak::Span<'_, FfiFloatPoint>,
-    text_positions: ak::Span<'_, FfiSvgTextPosition>,
+    points: Box<[FfiFloatPoint]>,
+    text_positions: Box<[FfiSvgTextPosition]>,
 ) {
-    let Some(element) = StyleNodeID::from_raw(element) else {
-        return;
-    };
     let change = LayoutChange::SvgAttributeFacts {
         element,
         facts: Box::new(facts),
-        points: points.as_slice().into(),
-        text_positions: text_positions.as_slice().into(),
+        points,
+        text_positions,
     };
     queue(host, change);
 }
@@ -741,11 +728,12 @@ pub extern "C" fn render_state_set_svg_style_references(
     let Some(element) = StyleNodeID::from_raw(element) else {
         return;
     };
-    let change = LayoutChange::SvgStyleReferences {
-        element,
-        references: [mask, clip_path, fill, stroke],
-    };
-    queue(host, change);
+    set_svg_style_references(host, element, [mask, clip_path, fill, stroke]);
+}
+
+/// Publishes the resources the `mask`, `clip-path`, `fill` and `stroke` of the style of the element `element` name.
+pub(crate) fn set_svg_style_references(host: &DocumentHost, element: StyleNodeID, references: [u32; 4]) {
+    queue(host, LayoutChange::SvgStyleReferences { element, references });
 }
 
 /// Publishes the clip paths the styles of an element's `::before` and `::after` name.
@@ -766,16 +754,8 @@ pub extern "C" fn render_state_set_pseudo_element_clip_path_references(
     queue(host, change);
 }
 
-/// Publishes the MathML attributes an element parsed, which the layout of its box reads.
-#[unsafe(no_mangle)]
-pub extern "C" fn render_state_set_math_attribute_facts(
-    host: &DocumentHost,
-    element: u32,
-    facts: FfiMathAttributeFacts,
-) {
-    let Some(element) = StyleNodeID::from_raw(element) else {
-        return;
-    };
+/// Publishes the MathML attributes of `element`, which the layout of its box reads.
+pub(crate) fn set_math_attribute_facts(host: &DocumentHost, element: StyleNodeID, facts: MathAttributeFacts) {
     queue(
         host,
         LayoutChange::MathAttributeFacts {

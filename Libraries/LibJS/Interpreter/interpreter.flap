@@ -2930,24 +2930,6 @@ handler StrictlyInequals(
     arith_feedback
 );
 
-handler GetCalleeAndThisFromEnvironment(
-    value_feedback: ValueFeedbackIndex,
-    callee: out Operand,
-    this_value: out Operand,
-    identifier: IdentifierTableIndex,
-    cache: EnvironmentCoordinate
-) {
-    let [environment, binding_index] =
-        walk_environment_chain(exec_ctx.lexical_environment, cache);
-    guard let value = load_initialized_binding(environment.binding_values, binding_index) else @cold {
-        call_slow_path(get_callee_and_this);
-    };
-    record_value_feedback(value_feedback, value);
-    store(callee, value);
-    store(this_value, Value<Undefined>);
-    dispatch_next;
-}
-
 handler DynamicGetCalleeAndThisFromEnvironment(
     value_feedback: ValueFeedbackIndex,
     callee: out Operand,
@@ -4500,14 +4482,17 @@ handler IteratorNextUnpack(
         call_slow_path(iterator_next_unpack);
     };
 
-    # In fast array mode, the iterator register holds the index of the next element as a number, and the next
-    # register holds the array (see get_iterator() in the runtime). Holes, iterations that are done and all other
-    # iterators take the slow path.
+    let exhausted = || {
+        store(dst_value, Value<Undefined>);
+        dispatch_next;
+    };
+    # NB: The done register holds a boolean.
+    branch_bits_set(load(iterator_done), 1, exhausted);
+
+    # In fast array mode, the iterator register holds the next index and the next register holds the array
+    # (see get_iterator() in the runtime). Holes and other iterators take the slow path.
     guard let Value<i32>(index) = load(iterator_object) else slow;
     guard index >= 0 else slow;
-    # NB: The done register holds a boolean.
-    let iteration_done = load(iterator_done);
-    branch_bits_set(iteration_done, 1, slow);
     guard let Value<Object>(array) = load(iterator_next) else slow;
     let flags = array.flags;
     guard flags has OBJECT_FLAG_HAS_MAGICAL_LENGTH else slow;
@@ -4545,7 +4530,7 @@ handler IteratorToArray(
     dst: out Operand,
     iterator_object: Operand,
     iterator_next_method: Operand,
-    iterator_done_property: inout Operand
+    iterator_done_property: Operand
 ) @cold = call_slow_path(iterator_to_array);
 
 handler CallConstruct(
@@ -4573,6 +4558,15 @@ handler CallWithArgumentArray(
     arguments: Operand
 ) @cold = call_slow_path(call_with_argument_array);
 
+handler CallWithRestArguments(
+    call_feedback: CallFeedbackIndex,
+    dst: out Operand,
+    callee: Operand,
+    this_value: Operand,
+    rest: Operand,
+    rest_index: u32
+) @cold = call_slow_path(call_with_rest_arguments);
+
 handler CallDirectEvalWithArgumentArray(
     call_feedback: CallFeedbackIndex,
     dst: out Operand,
@@ -4585,7 +4579,6 @@ handler CallConstructWithArgumentArray(
     call_feedback: CallFeedbackIndex,
     dst: out Operand,
     callee: Operand,
-    this_value: Operand,
     arguments: Operand
 ) @cold = call_slow_path(call_construct_with_argument_array);
 
@@ -4811,7 +4804,6 @@ handler GetTemplateObject(
 handler NewFunction(
     dst: out Operand,
     shared_function_data_index: u16,
-    lhs_name: Optional<IdentifierTableIndex>,
     home_object: Optional<Operand>
 ) @cold = call_slow_path(new_function);
 
@@ -4819,7 +4811,6 @@ handler NewFunction(
 handler NewFunctionWide(
     dst: out Operand,
     shared_function_data_index: u32,
-    lhs_name: Optional<IdentifierTableIndex>,
     home_object: Optional<Operand>
 ) @cold = call_slow_path(new_function_wide);
 

@@ -70,6 +70,7 @@
 #include <UI/Qt/PageCard.h>
 #include <UI/Qt/PictureInPictureWindow.h>
 #include <UI/Qt/PlainText.h>
+#include <UI/Qt/Popover.h>
 #include <UI/Qt/ProcessManagerWindow.h>
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/SessionStore.h>
@@ -101,6 +102,10 @@
 #if defined(AK_OS_LINUX)
 #    include <UI/Qt/DefaultBrowserLinux.h>
 #    include <UI/Qt/X11Window.h>
+#endif
+
+#if defined(AK_OS_WINDOWS)
+#    include <UI/Qt/DefaultBrowserWindows.h>
 #endif
 
 #if !defined(AK_OS_WINDOWS)
@@ -491,6 +496,14 @@ public:
 
 Application* Application::s_the = nullptr;
 
+#ifndef LADYBIRD_HUB_IN_OWN_PROCESS
+static void refresh_default_browser_when_activated(Qt::ApplicationState state)
+{
+    if (state == Qt::ApplicationActive)
+        Application::hub().default_browser().refresh();
+}
+#endif
+
 ErrorOr<NonnullOwnPtr<Application>> Application::create(Main::Arguments const& arguments)
 {
     auto application = adopt_own(*new Application);
@@ -511,6 +524,8 @@ ErrorOr<NonnullOwnPtr<Application>> Application::create(Main::Arguments const& a
     TRY(application->connect_to_hub(arguments));
 #else
     application->m_hub = TRY(Hub::Application::create(arguments, static_cast<Hub::ApplicationHost*>(application.ptr())));
+    if (hub().should_exit_after_profile_coordination())
+        return application;
     s_browser_has_started = true;
 
     // Headless mode has no UI to connect to the Hub.
@@ -529,6 +544,7 @@ ErrorOr<NonnullOwnPtr<Application>> Application::create(Main::Arguments const& a
     QObject::connect(&SystemAppearance::the(), &SystemAppearance::contrast_changed, [] {
         hub().platform_contrast_preference_changed();
     });
+    QObject::connect(qGuiApp, &QGuiApplication::applicationStateChanged, refresh_default_browser_when_activated);
 #endif
     return application;
 }
@@ -592,9 +608,9 @@ Hub::UIInfo Application::current_ui_info() const
 {
     QMessageBox dialog;
     dialog.setIcon(QMessageBox::Warning);
-    dialog.setText(QObject::tr("Ladybird is already running, but it is not responding."));
-    dialog.setInformativeText(QObject::tr("To open Ladybird with this profile, the Ladybird that is running must be closed first. What its pages have not saved will be lost."));
-    auto* close_button = dialog.addButton(QObject::tr("Close Ladybird"), QMessageBox::DestructiveRole);
+    dialog.setText(QObject::tr(BROWSER_NAME " is already running, but it is not responding."));
+    dialog.setInformativeText(QObject::tr("To open " BROWSER_NAME " with this profile, the " BROWSER_NAME " that is running must be closed first. What its pages have not saved will be lost."));
+    auto* close_button = dialog.addButton(QObject::tr("Close " BROWSER_NAME), QMessageBox::DestructiveRole);
     dialog.setDefaultButton(dialog.addButton(QMessageBox::Cancel));
     // NB: Nothing else of this launch is on the screen yet, so the question has to be where the user sees it.
     dialog.setWindowFlag(Qt::WindowStaysOnTopHint);
@@ -1191,6 +1207,15 @@ void Application::initialize_platform_actions(PageOptions const& options)
     }
 }
 
+OwnPtr<WebView::DefaultBrowser> Application::create_default_browser()
+{
+#if defined(AK_OS_WINDOWS)
+    return make<DefaultBrowserWindows>();
+#else
+    return {};
+#endif
+}
+
 void Application::will_create_event_loop(Main::Arguments& arguments)
 {
     Core::EventLoopManager::install(*new EventLoopManagerQt);
@@ -1658,7 +1683,7 @@ void Application::offer_to_restore_unexpectedly_closed_tabs()
     Vector<PageCard::Button> buttons;
     buttons.append({ "Not now", PageCard::ButtonRole::Secondary, {} });
     buttons.append({ "Restore tabs", PageCard::ButtonRole::Primary, AK::move(restore_tabs) });
-    window.show_page_card(BrowserWindow::PageCardSlot::RestoreSession, "Ladybird quit unexpectedly", question, AK::move(buttons));
+    window.show_page_card(BrowserWindow::PageCardSlot::RestoreSession, BROWSER_NAME " quit unexpectedly", question, AK::move(buttons));
 }
 
 void Application::open_startup_tabs(BrowserWindow& window, Vector<URL::URL> const& urls)
@@ -2049,17 +2074,21 @@ bool Application::confirm_stop_active_downloads(QWidget* parent)
     auto& downloader = RemoteDownloads::the();
 
     if (downloader.has_unresumable_downloads()) {
-        QMessageBox dialog(parent ? parent : active_window_if_any());
-        dialog.setWindowTitle("Ladybird");
-        dialog.setIcon(QMessageBox::Warning);
-        dialog.setText("Downloads are still in progress.");
-        dialog.setInformativeText("Quitting will cancel downloads that cannot be resumed.");
-        auto* quit_button = dialog.addButton("Quit and Cancel Downloads", QMessageBox::DestructiveRole);
-        dialog.addButton(QMessageBox::Cancel);
-        dialog.setDefaultButton(QMessageBox::Cancel);
-        dialog.exec();
+        QPointer<QMessageBox> dialog = new QMessageBox(parent ? parent : active_window_if_any());
+        dialog->setWindowTitle(BROWSER_NAME);
+        dialog->setIcon(QMessageBox::Warning);
+        dialog->setText("Downloads are still in progress.");
+        dialog->setInformativeText("Quitting will cancel downloads that cannot be resumed.");
+        auto* quit_button = dialog->addButton("Quit and Cancel Downloads", QMessageBox::DestructiveRole);
+        dialog->addButton(QMessageBox::Cancel);
+        dialog->setDefaultButton(QMessageBox::Cancel);
+        dialog->exec();
+        if (!dialog)
+            return false;
 
-        if (dialog.clickedButton() != quit_button)
+        auto wants_to_quit = dialog->clickedButton() == quit_button;
+        delete dialog;
+        if (!wants_to_quit)
             return false;
 
         downloader.cancel_unresumable_downloads();
@@ -2213,12 +2242,13 @@ Vector<BookmarkItem::Bookmark> Application::bookmarks_for_all_tabs_in_active_win
                 .url = view.url(),
                 .title = view.title().is_empty() ? Optional<String> {} : view.title().to_utf8(),
                 .favicon_hash = view.favicon_hash(),
+                .favicon_is_site_fallback = view.favicon_is_root(),
             });
             continue;
         }
 
         // A tab that hasn't loaded shows the title browsing history has for its page, or else its URL, which isn't a
-        // title worth keeping. The bookmark store fills in the favicon on a later visit.
+        // title worth keeping.
         auto url = tab.url();
         auto title = tab.title();
         auto has_title = !title.isEmpty() && title != qstring_from_ak_string(url.serialize());
@@ -2391,7 +2421,7 @@ static QMessageBox* create_message_box(QMessageBox::Icon icon, StringView text, 
 {
     auto* dialog = new QMessageBox(parent);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
-    dialog->setWindowTitle("Ladybird");
+    dialog->setWindowTitle(BROWSER_NAME);
     dialog->setIcon(icon);
     dialog->setTextFormat(Qt::PlainText);
     dialog->setText(qstring_from_ak_string(text));
@@ -2435,25 +2465,36 @@ void Application::show_openssl_mismatch_card(BrowserWindow& window)
 
     Vector<PageCard::Button> buttons;
     buttons.append({ "Dismiss", PageCard::ButtonRole::Primary, {} });
-    auto text = qformatted("Ladybird was built against OpenSSL {}, but your system's curl uses OpenSSL {}. Secure connections work without some of Ladybird's own checks until Ladybird is rebuilt.",
+    auto text = qformatted(BROWSER_NAME " was built against OpenSSL {}, but your system's curl uses OpenSSL {}. Secure connections work without some of " BROWSER_NAME "'s own checks until " BROWSER_NAME " is rebuilt.",
         mismatch.linked_openssl_version, mismatch.curl_openssl_version);
-    window.show_page_card(BrowserWindow::PageCardSlot::RebuildNeeded, "This build of Ladybird is out of date", text, move(buttons));
+    window.show_page_card(BrowserWindow::PageCardSlot::RebuildNeeded, "This build of " BROWSER_NAME " is out of date", text, move(buttons));
 }
 
 #if defined(LADYBIRD_HAS_UPDATE_CHECK)
-void Application::display_update_check_result(WebView::UpdateCheckResult::Kind kind, Optional<String> const& version, WebView::InstallMethod install_method, WebView::UpdateCheckTrigger trigger)
+void Application::display_update_check_result(WebView::UpdateCheckResult::Kind kind, Optional<String> const& version, Optional<URL::URL> const& release_notes, WebView::InstallMethod install_method, WebView::UpdateCheckTrigger trigger)
 {
     static constexpr auto current_version = BROWSER_VERSION ""sv;
 
+    // A check that the user asked for shows its result in a new window if no window is open. On macOS, the menu bar
+    // outlives the last window.
+    auto window_for_result = [this]() -> BrowserWindow& {
+        if (auto* window = active_window_if_any())
+            return *window;
+        return new_window({ Application::settings().new_tab_page_url() }, configuration_for_new_window());
+    };
+
     switch (kind) {
     case WebView::UpdateCheckResult::Kind::UpToDate:
-        create_message_box(QMessageBox::Information, MUST(String::formatted("Ladybird {} is the newest version.", current_version)), active_window_if_any())->open();
+        // An update that was offered earlier may have been withdrawn since.
+        if (m_update_offer.has_value() && m_update_offer->kind == UpdateOffer::Kind::UpdateAvailable)
+            set_update_offer({});
+        window_for_result().toolbar().show_update_check_result_popover(BROWSER_NAME " is up to date", qformatted("You're on {}, the newest version.", current_version), {});
         return;
     case WebView::UpdateCheckResult::Kind::DevelopmentBuild:
-        create_message_box(QMessageBox::Information, "Development builds of Ladybird do not check for updates."sv, active_window_if_any())->open();
+        window_for_result().toolbar().show_update_check_result_popover("This is a development build", "Development builds of " BROWSER_NAME " do not check for updates.", {});
         return;
     case WebView::UpdateCheckResult::Kind::Failed:
-        display_error_dialog("Ladybird could not check for updates. Check your internet connection, and try again."sv);
+        window_for_result().toolbar().show_update_check_result_popover(BROWSER_NAME " could not check for updates", "Check your internet connection, and try again.", MessagePopover::Action { "Try again", [] { HubConnection::the().async_check_for_updates(WebView::UpdateCheckTrigger::UserInitiated); } });
         return;
     case WebView::UpdateCheckResult::Kind::UpdateAvailable:
         break;
@@ -2462,54 +2503,20 @@ void Application::display_update_check_result(WebView::UpdateCheckResult::Kind k
     if (!version.has_value())
         return;
 
-    // Once the system has installed a newer Ladybird in place of this one, restarting is what updates it.
+    // Once the system has installed a newer Ladybird in place of this one, restarting is what updates it. Ladybird
+    // offered that as soon as it noticed, so an automatic check does not offer it again.
     if (m_installation_replaced) {
         if (trigger != WebView::UpdateCheckTrigger::Automatic)
             offer_restart_after_update();
         return;
     }
 
-    // A later automatic check finds the update again, but one that the user asked for answers now, in a new window if
-    // no window is open. On macOS, the menu bar outlives the last window.
-    auto* window = active_window_if_any();
-    if (!window && trigger == WebView::UpdateCheckTrigger::Automatic)
+    set_update_offer(UpdateOffer { .kind = UpdateOffer::Kind::UpdateAvailable, .version = *version, .release_notes = release_notes, .install_method = install_method, .is_debug = trigger == WebView::UpdateCheckTrigger::Debug });
+
+    // An automatic check does not open a window for its offer. Windows that open later show it on their update button.
+    if (trigger == WebView::UpdateCheckTrigger::Automatic && !active_window_if_any())
         return;
-    if (!window)
-        window = &new_window({ Application::settings().new_tab_page_url() }, configuration_for_new_window());
-
-    Vector<PageCard::Button> buttons;
-    // A version skipped for the debug action would also be skipped when it is offered for real.
-    buttons.append({ "Skip", PageCard::ButtonRole::Secondary, [version = *version, trigger] {
-                        if (trigger != WebView::UpdateCheckTrigger::Debug)
-                            HubConnection::the().async_skip_update_version(version);
-                    } });
-
-    auto text = qformatted("You have Ladybird {}.", current_version);
-    if (WebView::install_method_traits(install_method).repository.has_value()) {
-        text = qformatted("You have Ladybird {}. Update it with your system's software updater.", current_version);
-        buttons.append({ "Remind me later", PageCard::ButtonRole::Primary, {} });
-#    if defined(LADYBIRD_HAS_SPARKLE)
-    } else if (install_method == WebView::InstallMethod::MacOSApp) {
-        buttons.append({ "Remind me later", PageCard::ButtonRole::Secondary, {} });
-        buttons.append({ "Install update", PageCard::ButtonRole::Primary, [trigger] {
-                            auto* software_updater = Application::the().software_updater();
-                            if (!software_updater)
-                                return;
-                            if (trigger == WebView::UpdateCheckTrigger::Debug)
-                                software_updater->install_latest_version();
-                            else
-                                software_updater->install_update();
-                        } });
-#    endif
-    } else {
-        buttons.append({ "Remind me later", PageCard::ButtonRole::Secondary, {} });
-        buttons.append({ "View release", PageCard::ButtonRole::Primary, [url = WebView::release_page_url(*version)] {
-                            if (auto release_page = URL::Parser::basic_parse(url); release_page.has_value())
-                                Application::the().open_url_in_new_tab(*release_page, Web::HTML::ActivateTab::Yes, {}, WebView::IsPrivate::No);
-                        } });
-    }
-
-    window->show_page_card(BrowserWindow::PageCardSlot::Update, qformatted("Ladybird {} is available", *version), text, move(buttons));
+    show_update_popover(window_for_result());
 }
 #endif
 
@@ -2552,18 +2559,90 @@ void Application::watch_for_replaced_installation()
 void Application::offer_restart_after_update()
 {
     // Without the path of its executable, Ladybird could quit but not start again.
-    auto* window = active_window_if_any();
-    if (!window || m_restart_command.executable.is_empty())
+    if (m_restart_command.executable.is_empty())
         return;
 
-    Vector<PageCard::Button> buttons;
-    buttons.append({ "Not now", PageCard::ButtonRole::Secondary, {} });
-    buttons.append({ "Restart", PageCard::ButtonRole::Primary, [] { Application::the().restart(); } });
-    // A temporary profile is gone once Ladybird quits, and its windows and tabs with it. A session that could not be
-    // saved, as when its database would not open, is gone as well.
-    auto reopens = !m_profile_is_temporary && m_session_store && m_session_store->is_persistent();
-    auto text = reopens ? "Restart Ladybird to use the new version. Your windows and tabs will reopen, except private ones."_string : "Restart Ladybird to use the new version."_string;
-    window->show_page_card(BrowserWindow::PageCardSlot::Update, "Ladybird was updated", qstring_from_ak_string(text), move(buttons));
+    set_update_offer(UpdateOffer { .kind = UpdateOffer::Kind::RestartAfterUpdate, .version = {}, .release_notes = {}, .install_method = {}, .is_debug = false });
+    if (auto* window = active_window_if_any())
+        show_update_popover(*window);
+}
+
+Optional<QString> Application::update_button_label() const
+{
+    if (!m_update_offer.has_value())
+        return {};
+    return m_update_offer->kind == UpdateOffer::Kind::RestartAfterUpdate ? "Restart to update" : "Update";
+}
+
+// Every window shows the update button while there is an offer. A popover of an offer that changed would act on the old
+// one, so the windows close their update popovers.
+void Application::set_update_offer(Optional<UpdateOffer> offer)
+{
+    m_update_offer = move(offer);
+    auto label = update_button_label();
+    for (auto* widget : QApplication::topLevelWidgets()) {
+        if (auto* window = as_if<BrowserWindow>(widget))
+            window->toolbar().set_update_button_label(label);
+    }
+}
+
+void Application::show_update_popover(BrowserWindow& window)
+{
+    if (!m_update_offer.has_value())
+        return;
+    auto& toolbar = window.toolbar();
+
+    if (m_update_offer->kind == UpdateOffer::Kind::RestartAfterUpdate) {
+        // A temporary profile is gone once Ladybird quits, and its windows and tabs with it. A session that could not be
+        // saved, as when its database would not open, is gone as well.
+        auto reopens = !m_profile_is_temporary && m_session_store && m_session_store->is_persistent();
+        auto text = reopens ? "Restart " BROWSER_NAME " to use the new version. Your windows and tabs will reopen, except private ones."_string : "Restart " BROWSER_NAME " to use the new version."_string;
+        toolbar.show_update_popover(BROWSER_NAME " was updated", qstring_from_ak_string(text), {}, MessagePopover::Action { "Not now", {} }, { "Restart", [] { Application::the().restart(); } });
+        return;
+    }
+
+#if defined(LADYBIRD_HAS_UPDATE_CHECK)
+    static constexpr auto current_version = BROWSER_VERSION ""sv;
+    auto const& offer = *m_update_offer;
+    auto open_url = [](Optional<URL::URL> url) {
+        return [url = move(url)] {
+            if (url.has_value())
+                Application::the().open_url_in_new_tab(*url, Web::HTML::ActivateTab::Yes, {}, WebView::IsPrivate::No);
+        };
+    };
+
+    // The release page on GitHub holds the downloads of a release, and the release notes of one that names none of its own.
+    auto release_page = URL::Parser::basic_parse(WebView::release_page_url(offer.version));
+    Optional<MessagePopover::Action> release_notes = MessagePopover::Action { "Release notes", open_url(offer.release_notes.has_value() ? offer.release_notes : release_page) };
+    // A version skipped for the debug action would also be skipped when it is offered for real.
+    MessagePopover::Action skip { "Skip version", [version = offer.version, is_debug = offer.is_debug] {
+                                     if (!is_debug)
+                                         HubConnection::the().async_skip_update_version(version);
+                                     Application::the().set_update_offer({});
+                                 } };
+
+    auto text = qformatted("You're on {}.", current_version);
+    MessagePopover::Action primary { "Download", open_url(move(release_page)) };
+    if (WebView::install_method_traits(offer.install_method).repository.has_value()) {
+        text = qformatted("You're on {}. Your system's software updater installs it.", current_version);
+        primary = release_notes.release_value();
+    }
+#    if defined(LADYBIRD_HAS_SPARKLE)
+    if (offer.install_method == WebView::InstallMethod::MacOSApp) {
+        primary = { "Install update", [is_debug = offer.is_debug] {
+                       Application::the().set_update_offer({});
+                       auto* software_updater = Application::the().software_updater();
+                       if (!software_updater)
+                           return;
+                       if (is_debug)
+                           software_updater->install_latest_version();
+                       else
+                           software_updater->install_update();
+                   } };
+    }
+#    endif
+    toolbar.show_update_popover(qformatted(BROWSER_NAME " {} is available", offer.version), text, move(release_notes), move(skip), move(primary));
+#endif
 }
 
 void Application::restart()
@@ -2829,7 +2908,6 @@ static NonnullRefPtr<Application::BookmarkPromise> display_add_or_edit_bookmark_
     BookmarkDialog::Type dialog_type,
     Optional<URL::URL const&> current_url,
     Optional<String const&> current_title,
-    Optional<String> current_favicon_hash,
     Optional<String const&> selected_folder_id = {})
 {
     auto const& folders = Application::bookmark_store().root_items();
@@ -2837,7 +2915,7 @@ static NonnullRefPtr<Application::BookmarkPromise> display_add_or_edit_bookmark_
     auto* dialog = new BookmarkDialog(parent, dialog_type, current_url, current_title, selected_folder_id, folders);
     auto promise = Application::BookmarkPromise::construct();
 
-    QObject::connect(dialog, &QDialog::finished, [promise, current_favicon_hash = move(current_favicon_hash), dialog = QPointer { dialog }](auto result) mutable {
+    QObject::connect(dialog, &QDialog::finished, [promise, dialog = QPointer { dialog }](auto result) {
         if (result != QDialog::Accepted || !dialog) {
             promise->reject(Error::from_errno(ECANCELED));
             return;
@@ -2861,7 +2939,7 @@ static NonnullRefPtr<Application::BookmarkPromise> display_add_or_edit_bookmark_
             .data = BookmarkItem::Bookmark {
                 .url = url.release_value(),
                 .title = move(title),
-                .favicon_hash = move(current_favicon_hash),
+                .favicon_hash = {},
             },
             .target_folder_id = move(target_folder_id),
         });
@@ -2875,21 +2953,19 @@ NonnullRefPtr<Application::BookmarkPromise> Application::display_add_bookmark_di
 {
     Optional<URL::URL> current_url;
     Optional<String> current_title;
-    Optional<String> current_favicon_hash;
 
     if (auto* tab = active_tab(); tab && tab->is_loaded()) {
         auto const& view = tab->view();
         current_url = view.displayed_url();
         current_title = view.title().to_utf8();
-        current_favicon_hash = view.favicon_hash();
     }
 
-    return display_add_or_edit_bookmark_dialog(active_tab(), BookmarkDialog::Type::AddBookmark, current_url, current_title, current_favicon_hash, target_folder_id);
+    return display_add_or_edit_bookmark_dialog(active_tab(), BookmarkDialog::Type::AddBookmark, current_url, current_title, target_folder_id);
 }
 
 NonnullRefPtr<Application::BookmarkPromise> Application::display_edit_bookmark_dialog(BookmarkItem const& current_bookmark, Optional<String const&> parent_folder_id) const
 {
-    return display_add_or_edit_bookmark_dialog(active_tab(), BookmarkDialog::Type::EditBookmark, current_bookmark.bookmark().url, current_bookmark.bookmark().title, current_bookmark.bookmark().favicon_hash, parent_folder_id);
+    return display_add_or_edit_bookmark_dialog(active_tab(), BookmarkDialog::Type::EditBookmark, current_bookmark.bookmark().url, current_bookmark.bookmark().title, parent_folder_id);
 }
 
 static NonnullRefPtr<Application::BookmarkPromise> display_add_or_edit_bookmark_folder_dialog(

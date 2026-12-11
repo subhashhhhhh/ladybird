@@ -76,6 +76,9 @@ pub struct ExecutableSnapshot {
     pub frames_read_private_environment_from_function: bool,
     /// The same, for the variable environment, which is the function's `[[Environment]]`.
     pub frames_read_variable_environment_from_function: bool,
+    /// Whether the code makes no array for its rest parameter, which only its one `CallWithRestArguments` reads, to
+    /// pass the arguments of its frame on (see `ExecutableData::rest_parameter_is_only_forwarded` in the runtime).
+    pub rest_parameter_is_only_forwarded: bool,
     /// A copy of the assembled bytecode, exactly as the interpreter runs it.
     pub bytecode: List<u8>,
     /// The address of the executable's own bytecode on the main thread
@@ -1242,6 +1245,8 @@ pub struct RuntimeInfo {
     /// the frame of a raw native function that threw, and returns a slow
     /// path control word for the exception.
     pub raw_native_exception: u64,
+    /// How the raw native functions that code calls give it their completion.
+    pub raw_native_result: RawNativeResult,
     /// `ExecutionContext* libjs_jit_push_inlined_call_frames(VM*,
     /// ExecutionContext* frame, u32 site, u64 frame_pointer)`: pushes the
     /// frames of the inlined calls of the `SiteKind::Call` `site` of
@@ -1330,6 +1335,18 @@ pub struct RuntimeInfo {
     pub offsets: RuntimeOffsets,
     pub layout: RuntimeLayout,
     pub dynamic_calls: DynamicCallLayout,
+}
+
+/// How a raw native function gives its caller its `ThrowCompletionOr<Value>`: the value or the exception, and in the
+/// low byte of a second word whether it is an exception.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RawNativeResult {
+    /// The function takes the VM and returns the two words in the two return registers.
+    #[default]
+    Registers,
+    /// The function takes a pointer to the two words, which it fills in, and then the VM, by the C calling convention
+    /// of the host.
+    Memory,
 }
 
 /// What generic calls need to call any ECMAScript function the way the

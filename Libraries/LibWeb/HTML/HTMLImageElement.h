@@ -29,14 +29,19 @@ namespace Web::HTML {
 class HTMLImageElement;
 // What decode() in Rust reads of an img element and its current request.
 struct ImageDecodeFacts {
+    GC::Ptr<SharedResourceRequest> shared_resource_request;
     bool node_document_is_fully_active;
     bool has_lazy_load_resumption_steps;
-    bool has_shared_resource_request;
     u8 state;
     u32 serial;
 };
-extern "C" ImageDecodeFacts web_html_image_element_decode_facts(HTMLImageElement const&);
+extern "C" void web_html_image_element_decode_facts(HTMLImageElement const&, ImageDecodeFacts*);
 extern "C" void web_html_image_element_wait_for_lazy_load(HTMLImageElement&, GC::Cell*);
+// Defined in Bindings/Rust/src/html/html_image_element.rs.
+extern "C" u64 web_rust_html_image_queue_continuation(DOM::Node*, DOM::RustFFI::ImageCore const*, DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const*);
+extern "C" void web_html_image_element_when_fully_active(HTMLImageElement&, GC::Cell*, void (*steps)(void*));
+extern "C" void web_html_image_element_fetch(HTMLImageElement&, SharedResourceRequest&, FlatPtr selected_source, u8 flags, bool for_environment);
+extern "C" void web_html_image_element_defer_fetch(HTMLImageElement&, DOM::Document&, SharedResourceRequest&, FlatPtr selected_source, u8 flags, GC::Cell*, bool (*resume)(void*));
 
 class HTMLImageElement final
     : public HTMLElement
@@ -49,25 +54,8 @@ class HTMLImageElement final
 public:
     static double rust_image_step(DOM::Node*, DOM::RustFFI::ImageStep, size_t string, DOM::Node* other);
     static size_t rust_image_request_step(DOM::Node*, DOM::RustFFI::ImageRequestStep, void* request, size_t string, double number, DOM::Node* document);
-    static u64 rust_queue_image_continuation(DOM::Node*, DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const*);
 
     virtual ~HTMLImageElement() override;
-
-    virtual void attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
-    // NB: The local names that attribute_changed() acts on beyond those of HTMLElement. libweb_rust leaves out the call
-    //     for a name that neither it nor a base class acts on, see GC::CellConstructionHook in DOM/Node.h, so a name
-    //     the override starts to act on must be added here.
-    static constexpr auto own_attribute_change_step_names = to_array<StringView>({
-        "alt"sv,
-        "crossorigin"sv,
-        "decoding"sv,
-        "loading"sv,
-        "referrerpolicy"sv,
-        "sizes"sv,
-        "src"sv,
-        "srcset"sv,
-        "usemap"sv,
-    });
 
     Optional<Utf16String> alternative_text() const override
     {
@@ -139,8 +127,11 @@ public:
     virtual void visit_edges(Cell::Visitor&) override;
 
 private:
-    friend ImageDecodeFacts web_html_image_element_decode_facts(HTMLImageElement const&);
+    friend void web_html_image_element_decode_facts(HTMLImageElement const&, ImageDecodeFacts*);
     friend void web_html_image_element_wait_for_lazy_load(HTMLImageElement&, GC::Cell*);
+    friend void web_html_image_element_when_fully_active(HTMLImageElement&, GC::Cell*, void (*steps)(void*));
+    friend void web_html_image_element_fetch(HTMLImageElement&, SharedResourceRequest&, FlatPtr selected_source, u8 flags, bool for_environment);
+    friend void web_html_image_element_defer_fetch(HTMLImageElement&, DOM::Document&, SharedResourceRequest&, FlatPtr selected_source, u8 flags, GC::Cell*, bool (*resume)(void*));
 
     // What libweb_rust keeps of the current request, an initial one before the img element has its current request.
     DOM::RustFFI::ImageRequestFacts const& current_request() const;
@@ -172,15 +163,14 @@ private:
     virtual CSS::ElementBoxKind box_kind() const override;
 
     virtual void did_set_viewport_rect(CSSPixelRect const&) override;
+    virtual void did_evaluate_media_queries() override;
 
     enum class LazyLoadOutcome {
         Resumed,
         Superseded,
     };
     void settle_decodes_waiting_for_lazy_load(LazyLoadOutcome);
-    GC::Ref<GC::Function<void()>> continuation(DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const&);
-    u64 await_the_fetch(DOM::RustFFI::ImageContinuationState const&);
-    NonnullRefPtr<Fetch::Infrastructure::Request> create_image_fetch_request(DOM::RustFFI::ImageContinuation, DOM::RustFFI::ImageContinuationState const&);
+    NonnullRefPtr<Fetch::Infrastructure::Request> create_image_fetch_request(Utf16String const& selected_source, u8 flags, bool for_environment);
     CORSSettingAttribute cors_setting() const { return static_cast<CORSSettingAttribute>(m_image_core.cors_setting); }
     void update_image_document_zoom();
 
@@ -193,11 +183,11 @@ private:
     // ^Layout::ImageProvider
     virtual DOM::Element const* element_showing_image() const override { return this; }
 
+    DOM::RustFFI::ImageCore m_image_core {};
+
     Optional<DOM::DocumentLoadEventDelayer> m_load_event_delayer;
 
     GC::Ptr<DOM::DocumentObserver> m_document_observer;
-
-    DOM::RustFFI::ImageCore m_image_core {};
 
     // https://html.spec.whatwg.org/multipage/images.html#last-auto-sizes-width
     // NB: Parsing a sizes attribute records this through a const img, so it is mutable.
