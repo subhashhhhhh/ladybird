@@ -129,8 +129,10 @@ kinds() { bar_rows | cut -d'|' -f1 | sed -e 's/^history$/p/' -e 's/^bookmark$/p/
 
 P=""
 before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
-open -n -g "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO -ApplePersistenceIgnoreState YES -SpinneWindowSize 1200x800 \
-    --temporary-profile "$B/project/1f2e3d4c"
+# The bar's and the field's own log lines are kept: a list left on the old text (seen once in 48 tries on 2026-12-12)
+# is explained by them ("text changed: N, set by the app M, query Q").
+open -n -g --stderr "$WORK/app.log" "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO -ApplePersistenceIgnoreState YES -SpinneWindowSize 1200x800 \
+    -LadybirdLogCommandBar YES -LadybirdLogAddressField YES --temporary-profile "$B/project/1f2e3d4c"
 for _ in $(seq 1 80); do
     for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
     [[ -n "$P" ]] && break
@@ -219,7 +221,12 @@ for i in $(seq 1 12); do
         r="$("$D" "$P" labels command-bar-row 2>/dev/null)"
         if grep -qx 'Taylor Swift' <<<"$r" && ! grep -qi 'kilo' <<<"$r"; then ok=yes; break; fi
     done
-    if [[ $ok == no ]]; then stale=$((stale + 1)); first_stale="${first_stale:-try $i: field '$(bar_field)', rows 3 s later: $(shown)}"; fi
+    if [[ $ok == no ]]; then
+        stale=$((stale + 1)); first_stale="${first_stale:-try $i: field '$(bar_field)', rows 3 s later: $(shown)}"
+        # The app's log up to here, kept outside the work folder (the lines of the last seconds are the failing try's).
+        kept_log="${TMPDIR:-/tmp}/lad67-stale-$(date +%Y%m%d-%H%M%S)-try$i.log"
+        tail -n 400 "$WORK/app.log" >"$kept_log" 2>/dev/null && echo "       the app's log of the stale try is kept: $kept_log"
+    fi
 done
 if [[ $stale -eq 0 ]]; then pass "the-rows-are-the-new-texts-every-time (12 of 12)"; else fail "the-rows-are-the-new-texts-every-time" "the old text's rows stayed in $stale of 12 tries; $first_stale"; fi
 
