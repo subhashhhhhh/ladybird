@@ -370,6 +370,11 @@ struct BookmarksWindowView: View {
                             .accessibilityIdentifier("bookmarks-subtitle")
                     }
                     Spacer()
+                    // A bookmark by its address, into the folder shown: the same card as the right-click menu's.
+                    HeaderButton(symbol: "plus", title: "New Bookmark") {
+                        BrowserController.shared.frontWindow?.bookmarkEditor = BookmarkEditorRequest(kind: .addBookmark, folderID: folderID)
+                    }
+                    .accessibilityIdentifier("bookmarks-new-bookmark")
                     HeaderButton(symbol: "folder.badge.plus", title: "New Folder") {
                         folderID = LBBookmarks.addFolder(withTitle: "New Folder", inFolder: folderID)
                     }
