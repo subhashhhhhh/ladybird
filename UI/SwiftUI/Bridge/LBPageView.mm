@@ -7,6 +7,7 @@
 #include <AK/Time.h>
 #include <LibCore/ElapsedTimer.h>
 
+#import <Carbon/Carbon.h>
 #import <QuartzCore/QuartzCore.h>
 
 #include <LibWebView/StringConversionsMacOS.h>
@@ -258,6 +259,8 @@ static void log_windows(NSString* message)
     BOOL _keyRanACommand;
     BOOL _keyWasTakenByInputMethod;
     NSString* _lastCommand;
+    // While a password field of the page has the keyboard here (see -updateSecureInput).
+    BOOL _secureInput;
 }
 
 + (NSString*)keyLog
@@ -689,6 +692,7 @@ static void log_windows(NSString* message)
 - (void)detachFromTab
 {
     [self finishComposition];
+    [self setSecureInput:NO];
     [self invalidateAccessibilityElements];
     if (_tab.pageView == self)
         _tab.pageView = nil;
@@ -1066,6 +1070,7 @@ static void log_windows(NSString* message)
     if (!view)
         return;
     BOOL has_focus = self.window.isKeyWindow && self.window.firstResponder == self;
+    [self updateSecureInput];
     if (has_focus == _hasSystemFocus && !(again && has_focus))
         return;
     if (has_focus != _hasSystemFocus)
@@ -1204,6 +1209,31 @@ static void log_windows(NSString* message)
         [self.inputContext discardMarkedText];
     }
     [self.inputContext invalidateCharacterCoordinates];
+    [self updateSecureInput];
+}
+
+// A password field with the keyboard is typed into as the system's own password fields are (LAD-77): no other app sees
+// the keys, and only a plain keyboard layout types into it, so no input method is shown the password, suggests for it
+// or learns from it. Leaving the field, the page or the window puts both back as they were.
+- (void)updateSecureInput
+{
+    auto* view = _tab.engineView;
+    auto const* state = view ? &view->state().input_method_state : nullptr;
+    [self setSecureInput:state && state->is_enabled && state->is_sensitive && self.window.isKeyWindow && self.window.firstResponder == self];
+}
+
+- (void)setSecureInput:(BOOL)secure
+{
+    if (secure == _secureInput)
+        return;
+    _secureInput = secure;
+    // NB: The system counts these, so each on is matched by one off, here or as the view lets go of its tab.
+    if (secure)
+        EnableSecureEventInput();
+    else
+        DisableSecureEventInput();
+    self.inputContext.allowedInputSourceLocales = secure ? @[ NSAllRomanInputSourcesLocaleIdentifier ] : nil;
+    log_windows([NSString stringWithFormat:@"secure input %d", secure]);
 }
 
 // Commits the composition as it stands, as the page loses the keyboard.
