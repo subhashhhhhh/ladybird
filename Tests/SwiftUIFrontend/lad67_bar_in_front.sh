@@ -6,7 +6,8 @@
 #   2. The Escape key closes the bar and keeps the text: opened again, the text is back with its rows.
 #   3. A click outside the bar does the same.
 #   4. Text pasted over what was typed gets the pasted text's rows.
-#   5. A pointer resting where the list comes up holds no rows back.
+#   5. A pointer resting where the list comes up holds no rows back, nor does one moved over the rows when the text
+#      is replaced.
 #   6. Return on a typed address loads it.
 #   7. The Escape key closes the find bar and the Space forms.
 # The builder must not edit this file. If a check is wrong, message the tester.
@@ -252,6 +253,25 @@ if [[ -n "${rx:-}" ]]; then
         { grep -q "|$want|" <<<"$rows_now" && ! grep -q "|$other" <<<"$rows_now"; } || held+="['$text': $(paste -sd ';' - <<<"$rows_now" | cut -c1-220)] "
     done
     expect "a-resting-pointer-holds-no-rows" "$held" test -z "$held"
+    # The pointer moved over a row while the list is up, and left there: a replaced text still gets its own rows.
+    # (Until 2026-12-12 a hover between the edit and the omnibox's answer began a hold of the old rows under the new
+    # text, and the list stayed on the old text until the pointer left: lad67's stale list, 9 of 12, when the user's
+    # pointer lay over the test copy's list.)
+    read -r rx ry rw rh <<<"$("$D" "$P" nth command-bar-row 2 frame 2>/dev/null)"
+    mx=$((rx + rw / 2)); my=$((ry + rh / 2))
+    held=""; done_texts=""
+    for text in kilo taylor kilo taylor kilo taylor; do
+        "$X" move "$P" $((mx - 24)) "$my" 2>/dev/null; sleep 0.15
+        "$X" move "$P" $((mx + 6)) $((my + 2)) 2>/dev/null; sleep 0.15
+        "$X" move "$P" "$mx" "$my" 2>/dev/null; sleep 0.3
+        # Through accessibility for the first four, as lad67 does; by the keys for the last two.
+        if [[ $(grep -c . <<<"${done_texts:-}") -lt 4 ]]; then "$D" "$P" type command-bar-field "$text" >/dev/null 2>&1; settle; else retype "$text"; fi
+        done_texts+="$text"$'\n'
+        other=Taylor; want="Kilo page"; [[ $text == taylor ]] && { other=Kilo; want="Taylor Swift"; }
+        rows_now="$(bar_rows)"
+        { grep -q "|$want|" <<<"$rows_now" && ! grep -q "|$other" <<<"$rows_now"; } || held+="['$text': field '$(bar_field)', rows $(paste -sd ';' - <<<"$rows_now" | cut -c1-220)] "
+    done
+    expect "a-pointer-moved-over-the-rows-holds-no-old-texts-rows" "$held" test -z "$held"
     "$X" move "$P" "$cx" "$cy" 2>/dev/null
 else
     fail "a-resting-pointer-holds-no-rows" "no second row to rest the pointer on: $(shown)"
