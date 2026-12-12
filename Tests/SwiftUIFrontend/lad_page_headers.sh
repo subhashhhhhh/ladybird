@@ -274,6 +274,50 @@ downloads-wide 1920x1080 downloads downloads-page-clear
 downloads-narrow 760x600 downloads downloads-page-clear
 LEGS
 
+# ---------------------------------------------------------------------------------------------------------------------
+section "4. A bookmark's address keeps clear of its folder"
+
+# In a narrow window a long address ran into the Folder column ("discord.c…nvfjVJ4Svh" touching "Bookmarks", seen
+# 2026-12-12). Since aa3b240342 the address ends at least 14 points before the Folder column, whose head says where it
+# starts (bookmarks-column-folder). Read from a capture of our own window: in every row, those 14 points hold the
+# row's ground and nothing else.
+if ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
+    not_judged "an-address-ends-before-the-folder-column" "the Mac's screen is locked, and a window can't be captured then"
+elif show 760x600 NO bookmarks && until_ 20 has bookmarks-row; then
+    sleep 1.5
+    I="$WORK/imageprobe"; W="$WORK/winlist"
+    if [[ "$(count bookmarks-column-folder)" != 1 ]]; then
+        not_judged "an-address-ends-before-the-folder-column" "this build has no bookmarks-column-folder to say where the column starts (count '$(count bookmarks-column-folder)')"
+    elif ! xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/ImageProbe.swift" -o "$I" >"$WORK/build.log" 2>&1 || ! xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/WindowList.swift" -o "$W" >>"$WORK/build.log" 2>&1; then
+        fail "the-capture-tools-compile" "$(grep -m3 error "$WORK/build.log" | tr '\n' ' ')"
+    else
+        read -r wx wy ww _ <<<"$("$D" "$P" window-frame 2>/dev/null)"
+        read -r fx _ _ _ <<<"$(fr bookmarks-column-folder)"
+        wid="$("$W" "$P" 2>/dev/null | sort -k4,4nr | head -1 | cut -d' ' -f1)"
+        captured=no
+        for _ in 1 2 3 4 5 6; do [[ -n "$wid" ]] && screencapture -x -o -l"$wid" "$WORK/rows.png" 2>/dev/null && [[ -s "$WORK/rows.png" ]] && { captured=yes; break; }; sleep 0.5; done
+        if [[ $captured == no ]]; then
+            not_judged "an-address-ends-before-the-folder-column" "the window could not be captured in six tries"
+        else
+            read -r cw _ <<<"$("$I" "$WORK/rows.png" size 2>/dev/null)"; scale=$(((cw + ww / 2) / ww))
+            rows="$(count bookmarks-row)"; crowded=""; read_rows=0
+            for ((i = 1; i <= rows; i++)); do
+                read -r _ ry _ rh <<<"$("$D" "$P" nth bookmarks-row "$i" frame 2>/dev/null)"; [[ -n "${rh:-}" ]] || continue
+                # The row's middle, clear of the lines between rows.
+                band="$(IMAGEPROBE_REGION="$(((fx - 14 - wx) * scale)) $(((ry + 8 - wy) * scale)) $((14 * scale)) $(((rh - 16) * scale))" "$I" "$WORK/rows.png" common 2>/dev/null)"
+                read_rows=$((read_rows + 1))
+                [[ "$(cut -d' ' -f4 <<<"$band")" -ge 97 ]] || crowded+="[row $i '$("$D" "$P" labels bookmarks-row 2>/dev/null | sed -n "${i}p")': the 14 points before the column are $band (r g b, percent of one colour)] "
+            done
+            rm -f "$WORK/rows.png"
+            expect "the-rows-were-read" "rows $rows, read $read_rows; folder column starts at ${fx:-?}" test "$read_rows" -ge 3
+            expect "an-address-ends-before-the-folder-column" "$crowded" test -z "$crowded"
+        fi
+    fi
+    finish "$P"
+else
+    fail "the-bookmarks-page-shows-its-rows" "no bookmarks-row"; [[ -n "$P" ]] && finish "$P"
+fi
+
 sleep 2
 NEW_CRASHES="$(comm -13 <(echo "$CRASH_REPORTS_BEFORE") <(crash_reports) | paste -sd ' ' -)"
 expect "the-app-never-crashed" "new crash reports: $NEW_CRASHES" test -z "$NEW_CRASHES"
