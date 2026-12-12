@@ -25,6 +25,7 @@ def png(width, height, rgba):
 
 RED_ICON = png(16, 16, (255, 0, 0, 255))
 BLUE_ICON = png(16, 16, (0, 0, 255, 255))
+GREEN_ICON = png(16, 16, (0, 255, 0, 255))
 
 UNICODE_TITLE = "Ünïcødé 😀 &amp; &lt;tags&gt; ✓"
 
@@ -499,6 +500,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if path == "/blue.png":
             return self.send(200, BLUE_ICON, "image/png")
         if path == "/favicon.ico":
+            # Only the localhost name has a site icon (a green square), for lad_favicons' stand-in cases; 127.0.0.1 has
+            # none, which the tab suite relies on.
+            if self.headers.get("Host", "").startswith("localhost"):
+                return self.send(200, GREEN_ICON, "image/png")
             return self.send(404, "no default favicon", "text/plain")
         if path in ("/report", "/raf", "/event", "/ok"):
             return self.send(204, "", "text/plain")

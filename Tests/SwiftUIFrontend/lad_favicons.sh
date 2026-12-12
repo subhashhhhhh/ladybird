@@ -195,7 +195,7 @@ capture() {
     read -r cw _ <<<"$("$I" "$WORK/$1.png" size 2>/dev/null)"
     SCALE=$(((cw + ww / 2) / ww)); [[ $SCALE -ge 1 ]]
 }
-RED="255 0 0"; BLUE="0 0 255"
+RED="255 0 0"; BLUE="0 0 255"; GREEN="0 255 0"
 # square <capture> <rows' identifier> <row's label> <colour>: "w h" in points of that colour's box inside that row
 # ("" when the row shows none of it).
 square() {
@@ -210,9 +210,9 @@ square() {
 }
 # is_icon "<w h>": a 16-point icon, give or take its smoothed edge.
 is_icon() { local w h; read -r w h <<<"$1"; [[ -n "${h:-}" && $w -ge 13 && $w -le 17 && $h -ge 13 && $h -le 17 ]]; }
-# row_shows <check> <page's tab> <rows' identifier> <row's label> <red|blue|none>
+# row_shows <check> <page's tab> <rows' identifier> <row's label> <red|blue|green|none>
 row_shows() {
-    local name="$1" tab="$2" rows="$3" label="$4" want="$5" r b
+    local name="$1" tab="$2" rows="$3" label="$4" want="$5" r b g
     show_tab "$tab"
     if ! until_ 5 bash -c "'$D' $P labels $rows | grep -q -x -F -- '$label'"; then
         fail "$name" "no $rows row '$label'; rows: $("$D" "$P" labels "$rows" 2>/dev/null | paste -sd '|' -)"; return
@@ -221,21 +221,43 @@ row_shows() {
     for try in 1 2 3 4 5 6; do
         sleep 0.5
         if ! capture "$name"; then not_judged "$name" "the window could not be captured"; return; fi
-        r="$(square "$name" "$rows" "$label" "$RED")"; b="$(square "$name" "$rows" "$label" "$BLUE")"
-        case $want in
-            red) is_icon "$r" && [[ -z "$b" ]] && break ;;
-            blue) is_icon "$b" && [[ -z "$r" ]] && break ;;
-            none) [[ -z "$r" && -z "$b" ]] && break ;;
-        esac
+        r="$(square "$name" "$rows" "$label" "$RED")"; b="$(square "$name" "$rows" "$label" "$BLUE")"; g="$(square "$name" "$rows" "$label" "$GREEN")"
+        shows "$want" && break
     done
     rm -f "$WORK/$name.png"
-    local ok=no
-    case $want in
-        red) is_icon "$r" && [[ -z "$b" ]] && ok=yes ;;
-        blue) is_icon "$b" && [[ -z "$r" ]] && ok=yes ;;
-        none) [[ -z "$r" && -z "$b" ]] && ok=yes ;;
+    if shows "$want"; then pass "$name"; else fail "$name" "wanted $want; red box '${r:-none}', blue box '${b:-none}', green box '${g:-none}' (points) in the row '$label'"; fi
+}
+# shows <red|blue|green|none>: do the boxes just read (r, b, g of row_shows) show that icon and no other?
+shows() {
+    case $1 in
+        red) is_icon "$r" && [[ -z "$b$g" ]] ;;
+        blue) is_icon "$b" && [[ -z "$r$g" ]] ;;
+        green) is_icon "$g" && [[ -z "$r$b" ]] ;;
+        none) [[ -z "$r$b$g" ]] ;;
     esac
-    if [[ $ok == yes ]]; then pass "$name"; else fail "$name" "wanted $want; red box '${r:-none}', blue box '${b:-none}' (points) in the row '$label'"; fi
+}
+# show_page_tab: shows the tab that holds a web page (not Spinne's Bookmarks or History).
+show_page_tab() {
+    local n; n="$("$D" "$P" read-all tab-row 2>/dev/null | grep -n -v -x -e Bookmarks -e History | head -1 | cut -d: -f1)"
+    [[ -n "$n" ]] && "$D" "$P" nth tab-row "$n" press >/dev/null 2>&1; sleep 0.6
+}
+# edit_address <new address>: the shown page's bookmark, through the star's editor.
+edit_address() {
+    "$D" "$P" press bookmark-star >/dev/null 2>&1
+    until_ 3 has bookmark-editor || return 1
+    "$D" "$P" type bookmark-url-field "$1" >/dev/null 2>&1; sleep 0.3
+    "$D" "$P" press bookmark-done-button >/dev/null 2>&1
+    until_ 3 bash -c "! '$D' $P exists bookmark-editor"
+}
+# add_by_address <name> <address>: the Bookmarks page's New Bookmark button (93f9ea336f), whose card asks for both.
+add_by_address() {
+    show_tab "$BOOKMARKS_TAB"
+    "$D" "$P" press bookmarks-new-bookmark >/dev/null 2>&1
+    until_ 3 has bookmark-editor || return 1
+    "$D" "$P" type bookmark-name-field "$1" >/dev/null 2>&1; sleep 0.2
+    "$D" "$P" type bookmark-url-field "$2" >/dev/null 2>&1; sleep 0.3
+    "$D" "$P" press bookmark-done-button >/dev/null 2>&1
+    until_ 3 bash -c "! '$D' $P exists bookmark-editor"
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -279,62 +301,105 @@ echo "       (the page's tab is '$BOOKMARKS_TAB')"
 row_shows "the-bookmarks-page-shows-the-icon" "$BOOKMARKS_TAB" bookmarks-row "With favicon" red
 
 # ---------------------------------------------------------------------------------------------------------------------
-section "3. A bookmark whose address is edited"
+section "3. A bookmark whose address is edited takes the icon the browser has for the new page (LAD-78)"
 
-show_tab "With favicon"
-"$D" "$P" press bookmark-star >/dev/null 2>&1
-if until_ 3 has bookmark-editor; then
-    "$D" "$P" type bookmark-url-field "$BLUE_PAGE" >/dev/null 2>&1; sleep 0.3
-    "$D" "$P" press bookmark-done-button >/dev/null 2>&1
-    expect "the-address-is-edited" "bookmark urls: $(grep -o '"url": *"[^"]*"' "$(find "$PROFILE" -name Bookmarks.json | head -1)" | paste -sd ';' -)" \
-        until_ 3 is "$BLUE_PAGE" mark "$BLUE_PAGE" url
+# The other host name: the history knows nothing of it yet. Its site has an icon of its own, /favicon.ico, a green square.
+L="http://localhost:$PORT"
+show_page_tab
+if edit_address "$BLUE_PAGE"; then
+    expect "the-address-is-edited" "bookmark urls: $(grep -o '"url": *"[^"]*"' "$(find "$PROFILE" -name Bookmarks.json | head -1)" | paste -sd ';' -)" until_ 3 is "$BLUE_PAGE" mark "$BLUE_PAGE" url
     expect "the-old-address-is-no-bookmark" "url '$(mark "$RED_PAGE" url)'" test -z "$(mark "$RED_PAGE" url)"
-    expect "the-old-pages-icon-is-dropped" "faviconHash '$(mark "$BLUE_PAGE" faviconHash)' (red is '$RED_HASH')" test -z "$(mark "$BLUE_PAGE" faviconHash)"
-    row_shows "the-bookmarks-page-shows-no-icon-for-it-yet" "$BOOKMARKS_TAB" bookmarks-row "With favicon" none
-    show_tab "With favicon"
-    load_ "$BLUE_PAGE" "With blue favicon"
-    expect "seeing-the-new-page-gives-the-bookmark-its-icon" "faviconHash '$(mark "$BLUE_PAGE" faviconHash)', the page's '$BLUE_HASH'" until_ 6 is "$BLUE_HASH" mark "$BLUE_PAGE" faviconHash
-    row_shows "the-bookmarks-page-shows-the-new-icon" "$BOOKMARKS_TAB" bookmarks-row "With favicon" blue
+    expect "a-visited-pages-icon-is-taken-at-once" "faviconHash '$(mark "$BLUE_PAGE" faviconHash)', the page's '$BLUE_HASH' (the old page's is '$RED_HASH')" until_ 2 is "$BLUE_HASH" mark "$BLUE_PAGE" faviconHash
+    row_shows "the-bookmarks-page-shows-the-new-pages-icon" "$BOOKMARKS_TAB" bookmarks-row "With favicon" blue
     # A new name alone keeps the icon.
-    show_tab "With blue favicon"
+    show_page_tab
+    load_ "$BLUE_PAGE" "With blue favicon"
     "$D" "$P" press bookmark-star >/dev/null 2>&1; until_ 3 has bookmark-editor
     "$D" "$P" type bookmark-name-field "Blue mark" >/dev/null 2>&1; sleep 0.3
     "$D" "$P" press bookmark-done-button >/dev/null 2>&1
     expect "the-name-is-edited" "title '$(mark "$BLUE_PAGE" title)'" until_ 3 is "Blue mark" mark "$BLUE_PAGE" title
     expect "a-new-name-keeps-the-icon" "faviconHash '$(mark "$BLUE_PAGE" faviconHash)', was '$BLUE_HASH'" is "$BLUE_HASH" mark "$BLUE_PAGE" faviconHash
     row_shows "the-bookmarks-page-shows-it-under-the-new-name" "$BOOKMARKS_TAB" bookmarks-row "Blue mark" blue
+    # To a page never seen, on a site the history knows nothing of: no icon, until the page is seen.
+    show_page_tab
+    edit_address "$L/favicon.html"
+    expect "the-address-is-edited-to-a-page-never-seen" "url '$(mark "$L/favicon.html" url)'" until_ 3 is "$L/favicon.html" mark "$L/favicon.html" url
+    sleep 0.5
+    expect "a-page-never-seen-on-an-unknown-site-has-no-icon" "faviconHash '$(mark "$L/favicon.html" faviconHash)' (blue is '$BLUE_HASH')" test -z "$(mark "$L/favicon.html" faviconHash)"
+    row_shows "the-bookmarks-page-shows-no-icon-for-it-yet" "$BOOKMARKS_TAB" bookmarks-row "Blue mark" none
+    show_page_tab
+    load_ "$L/favicon.html" "With favicon"
+    expect "seeing-the-page-gives-the-bookmark-its-icon" "faviconHash '$(mark "$L/favicon.html" faviconHash)', the page's '$RED_HASH'" until_ 6 is "$RED_HASH" mark "$L/favicon.html" faviconHash
+    row_shows "the-bookmarks-page-shows-that-icon" "$BOOKMARKS_TAB" bookmarks-row "Blue mark" red
 else
-    fail "the-star-opens-the-editor-again" "no bookmark-editor; star help '$("$D" "$P" help bookmark-star 2>/dev/null)'"
+    fail "the-star-opens-the-editor-again" "no bookmark-editor, or it stayed; star help '$("$D" "$P" help bookmark-star 2>/dev/null)'"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------
-section "4. The history page shows the icons"
+section "4. A bookmark added by its address (LAD-78)"
+
+show_page_tab
+if add_by_address "Added red" "$RED_PAGE"; then
+    expect "the-bookmark-is-added" "url '$(mark "$RED_PAGE" url)', title '$(mark "$RED_PAGE" title)'" until_ 3 is "Added red" mark "$RED_PAGE" title
+    expect "a-visited-pages-icon-comes-with-it" "faviconHash '$(mark "$RED_PAGE" faviconHash)', the page's '$RED_HASH'" until_ 2 is "$RED_HASH" mark "$RED_PAGE" faviconHash
+    expect "its-own-icon-is-no-stand-in" "faviconIsSiteFallback '$(mark "$RED_PAGE" faviconIsSiteFallback)'" bash -c "[[ '$(mark "$RED_PAGE" faviconIsSiteFallback)' != True ]]"
+    row_shows "the-bookmarks-page-shows-its-icon" "$BOOKMARKS_TAB" bookmarks-row "Added red" red
+else
+    fail "add-bookmark-opens-and-closes" "the Bookmarks page's New Bookmark gave no editor, or it stayed"
+fi
+# The site's own icon stands in for a page never seen. The history learns it from a page of the site without an icon.
+show_page_tab
+load_ "$L/no-favicon.html" "Without favicon"
+expect "the-sites-icon-is-in-the-history" "favicon_hash of $L/no-favicon.html: '$(icon_of "$L/no-favicon.html")'" until_ 6 has_icon "$L/no-favicon.html"
+GREEN_HASH="$(icon_of "$L/no-favicon.html")"
+expect "it-is-a-third-icon" "site '$GREEN_HASH', red '$RED_HASH', blue '$BLUE_HASH'" test -n "$GREEN_HASH" -a "$GREEN_HASH" != "$RED_HASH" -a "$GREEN_HASH" != "$BLUE_HASH"
+if add_by_address "Added blue" "$L/favicon-blue.html"; then
+    expect "a-page-never-seen-takes-its-sites-icon" "faviconHash '$(mark "$L/favicon-blue.html" faviconHash)', the site's '$GREEN_HASH'" until_ 2 is "$GREEN_HASH" mark "$L/favicon-blue.html" faviconHash
+    expect "and-the-file-says-it-is-a-stand-in" "faviconIsSiteFallback '$(mark "$L/favicon-blue.html" faviconIsSiteFallback)'" is True mark "$L/favicon-blue.html" faviconIsSiteFallback
+    row_shows "the-bookmarks-page-shows-the-sites-icon" "$BOOKMARKS_TAB" bookmarks-row "Added blue" green
+    show_page_tab
+    load_ "$L/favicon-blue.html" "With blue favicon"
+    expect "seeing-the-page-puts-its-own-icon-in-the-stand-ins-place" "faviconHash '$(mark "$L/favicon-blue.html" faviconHash)', the page's '$BLUE_HASH', the site's '$GREEN_HASH'" until_ 6 is "$BLUE_HASH" mark "$L/favicon-blue.html" faviconHash
+    expect "and-it-is-no-stand-in-any-more" "faviconIsSiteFallback '$(mark "$L/favicon-blue.html" faviconIsSiteFallback)'" bash -c "[[ '$(mark "$L/favicon-blue.html" faviconIsSiteFallback)' != True ]]"
+    row_shows "the-bookmarks-page-shows-the-pages-own-icon" "$BOOKMARKS_TAB" bookmarks-row "Added blue" blue
+else
+    fail "add-bookmark-opens-and-closes-again" "the Bookmarks page's New Bookmark gave no editor, or it stayed"
+fi
+show_page_tab
+if add_by_address "Added nowhere" "http://nowhere.invalid/page.html"; then
+    expect "a-bookmark-to-an-unknown-site-is-added" "title '$(mark "http://nowhere.invalid/page.html" title)'" until_ 3 is "Added nowhere" mark "http://nowhere.invalid/page.html" title
+    expect "and-has-no-icon" "faviconHash '$(mark "http://nowhere.invalid/page.html" faviconHash)'" test -z "$(mark "http://nowhere.invalid/page.html" faviconHash)"
+    row_shows "the-bookmarks-page-shows-none-for-it" "$BOOKMARKS_TAB" bookmarks-row "Added nowhere" none
+else
+    fail "add-bookmark-opens-and-closes-a-third-time" "the Bookmarks page's New Bookmark gave no editor, or it stayed"
+fi
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "5. The history page shows the icons"
 
 "$D" "$P" menu History "Show All History" >/dev/null 2>&1
 expect "the-history-page-opens" "no native-page-history; tabs: $("$D" "$P" read-all tab-row | paste -sd '|' -)" until_ 5 has native-page-history
-HISTORY_TAB="$("$D" "$P" read-all tab-row 2>/dev/null | grep -i -m1 history)"
-echo "       (the page's tab is '$HISTORY_TAB'; rows: $("$D" "$P" labels history-row 2>/dev/null | paste -sd '|' -))"
+HISTORY_TAB="$("$D" "$P" read-all tab-row 2>/dev/null | grep -x -m1 History)"
+echo "       (rows: $("$D" "$P" labels history-row 2>/dev/null | paste -sd '|' -))"
 row_shows "a-history-row-shows-its-pages-icon" "$HISTORY_TAB" history-row "With favicon" red
 row_shows "another-shows-its-own" "$HISTORY_TAB" history-row "With blue favicon" blue
-if capture plain; then
-    echo "       (the row of the page without an icon: red '$(square plain history-row "Without favicon" "$RED")', blue '$(square plain history-row "Without favicon" "$BLUE")'; not judged: a site's last icon may stand in)"
-    rm -f "$WORK/plain.png"
-fi
 
 # ---------------------------------------------------------------------------------------------------------------------
-section "5. After a relaunch"
+section "6. After a relaunch"
 
 finish "$P"
 expect "quit-ends-the-app" "still running" bash -c "! kill -0 $P"
-expect "the-bookmark-kept-its-icon-on-disk" "faviconHash '$(mark "$BLUE_PAGE" faviconHash)', its picture's first bytes '$(picture_of "$BLUE_HASH")'" bash -c "[[ '$(mark "$BLUE_PAGE" faviconHash)' == '$BLUE_HASH' && '$(picture_of "$BLUE_HASH")' == 89504E47 ]]"
+expect "the-bookmarks-kept-their-icons-on-disk" "Added red '$(mark "$RED_PAGE" faviconHash)' (red '$RED_HASH'), Added blue '$(mark "$L/favicon-blue.html" faviconHash)' (blue '$BLUE_HASH'), its picture's first bytes '$(picture_of "$BLUE_HASH")'" \
+    bash -c "[[ '$(mark "$RED_PAGE" faviconHash)' == '$RED_HASH' && '$(mark "$L/favicon-blue.html" faviconHash)' == '$BLUE_HASH' && '$(picture_of "$BLUE_HASH")' == 89504E47 ]]"
 if launch "${ARGS[@]}" && until_ 20 has tab-row; then
     sleep 2
     "$D" "$P" menu Bookmarks "Show All Bookmarks" >/dev/null 2>&1
     expect "the-bookmarks-page-opens-again" "no native-page-bookmarks; tabs: $("$D" "$P" read-all tab-row | paste -sd '|' -)" until_ 5 has native-page-bookmarks
-    row_shows "the-bookmark-shows-its-icon-after-a-relaunch" "$("$D" "$P" read-all tab-row 2>/dev/null | grep -i -m1 bookmark)" bookmarks-row "Blue mark" blue
+    row_shows "a-bookmark-shows-its-icon-after-a-relaunch" Bookmarks bookmarks-row "Added blue" blue
+    row_shows "and-another-its-own" Bookmarks bookmarks-row "Added red" red
     "$D" "$P" menu History "Show All History" >/dev/null 2>&1
     expect "the-history-page-opens-again" "no native-page-history" until_ 5 has native-page-history
-    row_shows "the-history-shows-its-icons-after-a-relaunch" "$("$D" "$P" read-all tab-row 2>/dev/null | grep -i -m1 history)" history-row "With favicon" red
+    row_shows "the-history-shows-its-icons-after-a-relaunch" History history-row "With favicon" red
     expect "the-icons-are-still-in-the-store" "red '$(icon_of "$RED_PAGE")' was '$RED_HASH'; blue '$(icon_of "$BLUE_PAGE")' was '$BLUE_HASH'" \
         bash -c "[[ '$(icon_of "$RED_PAGE")' == '$RED_HASH' && '$(icon_of "$BLUE_PAGE")' == '$BLUE_HASH' ]]"
     finish "$P"

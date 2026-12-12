@@ -10,7 +10,11 @@
 # How it is read: the session names the process that holds secure input (ioreg, kCGSSessionSecureInputPID). Nothing
 # typed here is a real password; the pages are the suite's own.
 #
-# Section 1 runs in the background (the copy is never in front, so secure input must never come on).
+# It is behind a switch (dc08630d60): only a copy launched with -SpinneSecurePasswordInput YES does any of it; without
+# the argument a password field is typed into as before, and secure input never comes on, in front or not.
+#
+# Section 1 runs in the background (the copy is never in front, so secure input must never come on), with the
+# argument and without.
 # Sections 2 and 3 bring a test copy to the front and take the keyboard and the pointer: they need FOCUS_OK=1, given
 # the user's OK. Keys and clicks are posted only while the test copy is frontmost (InputPoster refuses otherwise).
 # Not checked: an input method (say Pinyin) giving way to a plain layout in the field; that would mean changing the
@@ -139,12 +143,14 @@ state() { echo "the session names '$(secure_pid)' (the copy is $P), title '$(tit
 on() { expect "$1" "$(sleep 2; state)" until_ 2 ours; }
 off() { expect "$1" "$(sleep 1; state)" until_ 1 nobodys; }
 
-# start <url>: a background copy with the page; sets P.
+# start <url> [more launch arguments]: a background copy with the page; sets P.
+SWITCH=(-SpinneSecurePasswordInput YES)
 start() {
+    local url="$1"; shift
     P=""
     local before; before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
     open -n -g --stderr "$WORK/app.launch.log" "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO -ApplePersistenceIgnoreState YES \
-        -SpinneWindowSize 1100x700 -LadybirdLogWindows YES --temporary-profile "$1"
+        -SpinneWindowSize 1100x700 -LadybirdLogWindows YES "$@" --temporary-profile "$url"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
         [[ -n "$P" ]] && break
@@ -166,14 +172,18 @@ pass "nobody-holds-secure-input-before"
 # ---------------------------------------------------------------------------------------------------------------------
 section "1. A copy that is not in front never takes it"
 
-if ! start "$B/pw.html?auto" || ! until_ 30 title_like "pw *"; then fail "the-app-shows-the-page" "title '$(title)'"; exit 1; fi
-expect "the-password-field-has-the-keyboard-by-script" "title '$(title)'" until_ 5 title_is "pw pass 0"
-taken=""
-for _ in $(seq 1 15); do [[ -n "$(secure_pid)" ]] && taken="$(secure_pid)"; sleep 0.2; done
-expect "a-background-copy-takes-no-secure-input" "the session named $taken (the copy is $P) while the copy was not in front; frontmost $("$X" frontmost 2>/dev/null)" test -z "$taken"
-quit_
-expect "the-copy-quits" "still running" bash -c "! kill -0 $P"
-off "and-nobody-holds-it-after-the-quit"
+for leg in switched-on switched-off; do
+    args=(); [[ $leg == switched-on ]] && args=("${SWITCH[@]}")
+    if ! start "$B/pw.html?auto" "${args[@]}" || ! until_ 30 title_like "pw *"; then fail "$leg-the-app-shows-the-page" "title '$(title)'"; exit 1; fi
+    expect "$leg-the-password-field-has-the-keyboard-by-script" "title '$(title)'" until_ 5 title_is "pw pass 0"
+    taken=""
+    for _ in $(seq 1 15); do [[ -n "$(secure_pid)" ]] && taken="$(secure_pid)"; sleep 0.2; done
+    expect "$leg-a-background-copy-takes-no-secure-input" "the session named $taken (the copy is $P) while the copy was not in front; frontmost $("$X" frontmost 2>/dev/null)" test -z "$taken"
+    expect "$leg-the-app-says-nothing-of-secure-input" "it said '$(said)'" bash -c "[[ '$(said)' != 'secure input 1' ]]"
+    quit_
+    expect "$leg-the-copy-quits" "still running" bash -c "! kill -0 $P"
+    off "$leg-and-nobody-holds-it-after-the-quit"
+done
 
 if [[ "${FOCUS_OK:-}" != 1 ]]; then
     echo
@@ -200,7 +210,21 @@ in_frame() { at 40 280; }
 # The app in front before us, to hand the front back to in the "another app" case.
 OTHER="$("$X" frontmost 2>/dev/null)"
 
-if ! start "$B/pw.html" || ! until_ 30 title_is "pw none 0"; then fail "the-app-shows-the-page-again" "title '$(title)'"; exit 1; fi
+# Without the switch, as the installed app is: a password field in front takes nothing, and typing arrives.
+if start "$B/pw.html" && until_ 30 title_is "pw none 0" && front; then
+    in_pass
+    expect "without-the-switch-a-click-gives-the-password-field-the-keyboard" "title '$(title)'" until_ 3 title_is "pw pass 0"
+    taken=""
+    for _ in $(seq 1 10); do [[ -n "$(secure_pid)" ]] && taken="$(secure_pid)"; sleep 0.2; done
+    expect "without-the-switch-a-password-field-takes-no-secure-input" "the session named $taken (the copy is $P)" test -z "$taken"
+    "$X" type "$P" "abc" 2>/dev/null
+    expect "without-the-switch-typing-arrives" "title '$(title)'" until_ 3 title_is "pw pass 3"
+    quit_
+else
+    fail "without-the-switch-the-copy-comes-to-the-front" "title '$(title)', frontmost $("$X" frontmost)"; [[ -n "$P" ]] && quit_
+fi
+
+if ! start "$B/pw.html" "${SWITCH[@]}" || ! until_ 30 title_is "pw none 0"; then fail "the-app-shows-the-page-again" "title '$(title)'"; exit 1; fi
 if ! front; then fail "the-test-copy-comes-to-the-front" "frontmost pid $("$X" frontmost), the copy is $P"; exit 1; fi
 pass "the-test-copy-comes-to-the-front"
 off "in-front-with-no-field-nobody-holds-it"
@@ -282,7 +306,7 @@ else
     fail "the-page-loads-for-the-quit" "title '$(title)'"; quit_
 fi
 
-if start "$B/pw.html" && until_ 30 title_is "pw none 0" && front; then
+if start "$B/pw.html" "${SWITCH[@]}" && until_ 30 title_is "pw none 0" && front; then
     in_pass; on "on-before-the-copy-is-killed"
     kill -9 "$P" 2>/dev/null
     until_ 5 bash -c "! kill -0 $P"
