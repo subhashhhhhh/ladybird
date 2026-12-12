@@ -24,6 +24,7 @@ def png(width, height, rgba):
 
 
 RED_ICON = png(16, 16, (255, 0, 0, 255))
+BLUE_ICON = png(16, 16, (0, 0, 255, 255))
 
 UNICODE_TITLE = "Ünïcødé 😀 &amp; &lt;tags&gt; ✓"
 
@@ -358,6 +359,7 @@ PAGES = {
     "/untitled.html": "<!DOCTYPE html><p>no title</p>",
     "/favicon.html": page("With favicon", "<p>icon</p>", "<link rel=icon href=/red.png>"),
     "/no-favicon.html": page("Without favicon", "<p>no icon</p>"),
+    "/favicon-blue.html": page("With blue favicon", "<p>blue icon</p>", "<link rel=icon href=/blue.png>"),
     "/js-title.html": page("Before", "<script>setTimeout(() => { document.title = 'After script'; }, 500)</script>"),
     "/push-state.html": page("Push state", "<script>setTimeout(() => history.pushState({}, '', '/pushed-by-script'), 500)</script>"),
     "/fragment.html": page("Fragment", "<script>setTimeout(() => { location.hash = 'moved'; }, 500)</script>"),
@@ -494,6 +496,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             log.write(self.path + "\n")
         if path == "/red.png":
             return self.send(200, RED_ICON, "image/png")
+        if path == "/blue.png":
+            return self.send(200, BLUE_ICON, "image/png")
         if path == "/favicon.ico":
             return self.send(404, "no default favicon", "text/plain")
         if path in ("/report", "/raf", "/event", "/ok"):
