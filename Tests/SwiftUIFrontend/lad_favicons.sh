@@ -195,7 +195,7 @@ capture() {
     read -r cw _ <<<"$("$I" "$WORK/$1.png" size 2>/dev/null)"
     SCALE=$(((cw + ww / 2) / ww)); [[ $SCALE -ge 1 ]]
 }
-RED="255 0 0"; BLUE="0 0 255"; GREEN="0 255 0"
+RED="255 0 0"; BLUE="0 0 255"; MAGENTA="255 0 255"
 # square <capture> <rows' identifier> <row's label> <colour>: "w h" in points of that colour's box inside that row
 # ("" when the row shows none of it).
 square() {
@@ -210,29 +210,33 @@ square() {
 }
 # is_icon "<w h>": a 16-point icon, give or take its smoothed edge.
 is_icon() { local w h; read -r w h <<<"$1"; [[ -n "${h:-}" && $w -ge 13 && $w -le 17 && $h -ge 13 && $h -le 17 ]]; }
-# row_shows <check> <page's tab> <rows' identifier> <row's label> <red|blue|green|none>
+# row_shows <check> <page's tab> <rows' identifier> <row's label> <red|blue|magenta|none>
 row_shows() {
     local name="$1" tab="$2" rows="$3" label="$4" want="$5" r b g
     show_tab "$tab"
     if ! until_ 5 bash -c "'$D' $P labels $rows | grep -q -x -F -- '$label'"; then
         fail "$name" "no $rows row '$label'; rows: $("$D" "$P" labels "$rows" 2>/dev/null | paste -sd '|' -)"; return
     fi
-    local try
-    for try in 1 2 3 4 5 6; do
+    # A capture can fail for a moment (a card just closed over the window): it is tried again, and the check is left
+    # unjudged only when no capture could be made at all.
+    local try captured=no
+    for try in 1 2 3 4 5 6 7 8; do
         sleep 0.5
-        if ! capture "$name"; then not_judged "$name" "the window could not be captured"; return; fi
-        r="$(square "$name" "$rows" "$label" "$RED")"; b="$(square "$name" "$rows" "$label" "$BLUE")"; g="$(square "$name" "$rows" "$label" "$GREEN")"
+        capture "$name" || continue
+        captured=yes
+        r="$(square "$name" "$rows" "$label" "$RED")"; b="$(square "$name" "$rows" "$label" "$BLUE")"; g="$(square "$name" "$rows" "$label" "$MAGENTA")"
         shows "$want" && break
     done
     rm -f "$WORK/$name.png"
-    if shows "$want"; then pass "$name"; else fail "$name" "wanted $want; red box '${r:-none}', blue box '${b:-none}', green box '${g:-none}' (points) in the row '$label'"; fi
+    if [[ $captured == no ]]; then not_judged "$name" "the window could not be captured in eight tries"; return; fi
+    if shows "$want"; then pass "$name"; else fail "$name" "wanted $want; red box '${r:-none}', blue box '${b:-none}', magenta box '${g:-none}' (points) in the row '$label'"; fi
 }
-# shows <red|blue|green|none>: do the boxes just read (r, b, g of row_shows) show that icon and no other?
+# shows <red|blue|magenta|none>: do the boxes just read (r, b, g of row_shows) show that icon and no other?
 shows() {
     case $1 in
         red) is_icon "$r" && [[ -z "$b$g" ]] ;;
         blue) is_icon "$b" && [[ -z "$r$g" ]] ;;
-        green) is_icon "$g" && [[ -z "$r$b" ]] ;;
+        magenta) is_icon "$g" && [[ -z "$r$b" ]] ;;
         none) [[ -z "$r$b$g" ]] ;;
     esac
 }
@@ -303,7 +307,7 @@ row_shows "the-bookmarks-page-shows-the-icon" "$BOOKMARKS_TAB" bookmarks-row "Wi
 # ---------------------------------------------------------------------------------------------------------------------
 section "3. A bookmark whose address is edited takes the icon the browser has for the new page (LAD-78)"
 
-# The other host name: the history knows nothing of it yet. Its site has an icon of its own, /favicon.ico, a green square.
+# The other host name: the history knows nothing of it yet. Its site has an icon of its own, /favicon.ico, a magenta square.
 L="http://localhost:$PORT"
 show_page_tab
 if edit_address "$BLUE_PAGE"; then
@@ -351,15 +355,15 @@ fi
 show_page_tab
 load_ "$L/no-favicon.html" "Without favicon"
 expect "the-sites-icon-is-in-the-history" "favicon_hash of $L/no-favicon.html: '$(icon_of "$L/no-favicon.html")'" until_ 6 has_icon "$L/no-favicon.html"
-GREEN_HASH="$(icon_of "$L/no-favicon.html")"
-expect "it-is-a-third-icon" "site '$GREEN_HASH', red '$RED_HASH', blue '$BLUE_HASH'" test -n "$GREEN_HASH" -a "$GREEN_HASH" != "$RED_HASH" -a "$GREEN_HASH" != "$BLUE_HASH"
+SITE_HASH="$(icon_of "$L/no-favicon.html")"
+expect "it-is-a-third-icon" "site '$SITE_HASH', red '$RED_HASH', blue '$BLUE_HASH'" test -n "$SITE_HASH" -a "$SITE_HASH" != "$RED_HASH" -a "$SITE_HASH" != "$BLUE_HASH"
 if add_by_address "Added blue" "$L/favicon-blue.html"; then
-    expect "a-page-never-seen-takes-its-sites-icon" "faviconHash '$(mark "$L/favicon-blue.html" faviconHash)', the site's '$GREEN_HASH'" until_ 2 is "$GREEN_HASH" mark "$L/favicon-blue.html" faviconHash
+    expect "a-page-never-seen-takes-its-sites-icon" "faviconHash '$(mark "$L/favicon-blue.html" faviconHash)', the site's '$SITE_HASH'" until_ 2 is "$SITE_HASH" mark "$L/favicon-blue.html" faviconHash
     expect "and-the-file-says-it-is-a-stand-in" "faviconIsSiteFallback '$(mark "$L/favicon-blue.html" faviconIsSiteFallback)'" is True mark "$L/favicon-blue.html" faviconIsSiteFallback
-    row_shows "the-bookmarks-page-shows-the-sites-icon" "$BOOKMARKS_TAB" bookmarks-row "Added blue" green
+    row_shows "the-bookmarks-page-shows-the-sites-icon" "$BOOKMARKS_TAB" bookmarks-row "Added blue" magenta
     show_page_tab
     load_ "$L/favicon-blue.html" "With blue favicon"
-    expect "seeing-the-page-puts-its-own-icon-in-the-stand-ins-place" "faviconHash '$(mark "$L/favicon-blue.html" faviconHash)', the page's '$BLUE_HASH', the site's '$GREEN_HASH'" until_ 6 is "$BLUE_HASH" mark "$L/favicon-blue.html" faviconHash
+    expect "seeing-the-page-puts-its-own-icon-in-the-stand-ins-place" "faviconHash '$(mark "$L/favicon-blue.html" faviconHash)', the page's '$BLUE_HASH', the site's '$SITE_HASH'" until_ 6 is "$BLUE_HASH" mark "$L/favicon-blue.html" faviconHash
     expect "and-it-is-no-stand-in-any-more" "faviconIsSiteFallback '$(mark "$L/favicon-blue.html" faviconIsSiteFallback)'" bash -c "[[ '$(mark "$L/favicon-blue.html" faviconIsSiteFallback)' != True ]]"
     row_shows "the-bookmarks-page-shows-the-pages-own-icon" "$BOOKMARKS_TAB" bookmarks-row "Added blue" blue
 else
