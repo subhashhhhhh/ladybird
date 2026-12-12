@@ -435,8 +435,8 @@ struct BookmarksWindowView: View {
                 HStack(spacing: 0) {
                     // NB: Over the names, which start after their icons.
                     Text("Name").padding(.leading, 26).frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Address").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Folder").frame(width: 130, alignment: .leading)
+                    Text("Address").frame(maxWidth: .infinity, alignment: .leading).accessibilityIdentifier("bookmarks-column-address")
+                    Text("Folder").frame(width: 130, alignment: .leading).accessibilityIdentifier("bookmarks-column-folder")
                 }
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(Spinne.ink3)
@@ -485,6 +485,8 @@ struct BookmarksWindowView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             Text(row.item.url.map { $0.absoluteString.replacingOccurrences(of: "https://", with: "") } ?? "")
                 .font(.system(size: 13)).foregroundStyle(Spinne.ink2).lineLimit(1).truncationMode(.middle)
+                // NB: A gap before the folder's name, which a long address in a narrow window ran into.
+                .padding(.trailing, 14)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text(row.folder).font(.system(size: 13)).foregroundStyle(Spinne.ink2).lineLimit(1).frame(width: 130, alignment: .leading)
         }
