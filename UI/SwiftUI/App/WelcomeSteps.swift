@@ -206,7 +206,7 @@ struct WelcomePinsGrid: View {
                     .padding(.horizontal, 10)
                     .frame(maxWidth: .infinity)
                     .frame(height: 116)
-                    .background(picked ? Spinne.tint : Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .background(picked ? Spinne.tint : SpinneColor.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(picked ? Spinne.brand : Spinne.rule, lineWidth: picked ? 1.5 : 1))
                     .overlay(alignment: .topTrailing) {
                         if picked {
@@ -277,7 +277,7 @@ struct WelcomeSearchChoices: View {
                         .font(.system(size: 17, weight: selected ? .semibold : .regular))
                         .padding(.horizontal, 18)
                         .frame(height: 52)
-                        .background(selected ? Spinne.tint : Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(selected ? Spinne.tint : SpinneColor.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Spinne.brand : Spinne.rule, lineWidth: selected ? 1.5 : 1))
                         .contentShape(Rectangle())
                 }
@@ -403,7 +403,7 @@ struct WelcomeCommandBarPicture: View {
         }
         .padding(.horizontal, 12)
         .frame(height: 60)
-        .background(selected ? Spinne.tint : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(selected ? Spinne.tint : SpinneColor.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
     private func key(_ key: String, _ label: String) -> some View {
@@ -573,13 +573,13 @@ struct WebDrawing: View {
                 web.move(to: at(0, fraction))
                 for index in 1...spokes { web.addLine(to: at(index % spokes, fraction)) }
             }
-            context.stroke(web, with: .color(Spinne.ink.opacity(0.55)), lineWidth: 1)
+            context.stroke(web, with: .style(Spinne.ink.opacity(0.55)), lineWidth: 1)
             if nodes {
                 for index in 0..<spokes {
                     let point = at(index, 1.06)
-                    context.fill(Path(ellipseIn: CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12)), with: .color(Spinne.ink))
+                    context.fill(Path(ellipseIn: CGRect(x: point.x - 6, y: point.y - 6, width: 12, height: 12)), with: .style(Spinne.ink))
                 }
-                context.fill(Path(ellipseIn: CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10)), with: .color(Spinne.ink))
+                context.fill(Path(ellipseIn: CGRect(x: center.x - 5, y: center.y - 5, width: 10, height: 10)), with: .style(Spinne.ink))
             }
         }
     }

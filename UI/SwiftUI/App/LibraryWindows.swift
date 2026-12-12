@@ -230,11 +230,11 @@ private struct LibraryListRow: View {
                     Text("\(count)").font(.system(size: 12)).monospacedDigit().opacity(0.75)
                 }
             }
-            .foregroundStyle(isSelected ? Color.white : Spinne.ink)
+            .foregroundStyle(isSelected ? SpinneColor.white : Spinne.ink)
             .padding(.leading, 10 + CGFloat(depth) * 16)
             .padding(.trailing, 10)
             .frame(height: 34)
-            .background(isSelected ? Spinne.brand : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(isSelected ? Spinne.brand : SpinneColor.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -439,7 +439,7 @@ struct BookmarksWindowView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 46)
-        .background(isSelected ? Spinne.tint : Color.clear)
+        .background(isSelected ? Spinne.tint : SpinneColor.clear)
         .contentShape(Rectangle())
         .onTapGesture(count: 2) { if let url = row.item.url { openInBrowser(url) } }
         .onTapGesture { selectedID = row.id }

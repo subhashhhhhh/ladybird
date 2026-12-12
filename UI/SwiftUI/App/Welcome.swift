@@ -766,10 +766,10 @@ private struct StepPill: View {
                     let angle = Double(spoke) / Double(spokes) * 2 * .pi - .pi / 2
                     path.move(to: center)
                     path.addLine(to: CGPoint(x: center.x + cos(angle) * size.width / 2, y: center.y + sin(angle) * size.height / 2))
-                    context.stroke(path, with: .color(Spinne.ink.opacity(spoke < shown ? 0.9 : 0.25)), lineWidth: 1.4)
+                    context.stroke(path, with: .style(Spinne.ink.opacity(spoke < shown ? 0.9 : 0.25)), lineWidth: 1.4)
                     path = Path()
                 }
-                context.fill(Path(ellipseIn: CGRect(x: center.x - 2.5, y: center.y - 2.5, width: 5, height: 5)), with: .color(Spinne.ink))
+                context.fill(Path(ellipseIn: CGRect(x: center.x - 2.5, y: center.y - 2.5, width: 5, height: 5)), with: .style(Spinne.ink))
             }
             .frame(width: 26, height: 26)
             Text(verbatim: name).font(.system(size: 16, weight: .semibold))
@@ -808,7 +808,7 @@ private struct WelcomeWeb: View {
                     if spoke == 0 { web.move(to: point) } else { web.addLine(to: point) }
                 }
             }
-            context.stroke(web, with: .color(Spinne.ink.opacity(0.07)), lineWidth: 1)
+            context.stroke(web, with: .style(Spinne.ink.opacity(0.07)), lineWidth: 1)
         }
         .allowsHitTesting(false)
     }
@@ -1033,7 +1033,7 @@ private struct YoursTiles: View {
             }
             .padding(14)
             .frame(width: 176, alignment: .leading)
-            .background(selected ? Spinne.tint : Color.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .background(selected ? Spinne.tint : SpinneColor.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(selected ? Spinne.brand : Spinne.rule, lineWidth: selected ? 1.5 : 1))
             .contentShape(Rectangle())
         }
@@ -1048,10 +1048,10 @@ private struct YoursTiles: View {
         Button(action: action) {
             Text(verbatim: title)
                 .font(.system(size: 16, weight: selected ? .semibold : .regular))
-                .foregroundStyle(selected ? Color.white : Spinne.ink2)
+                .foregroundStyle(selected ? SpinneColor.white : Spinne.ink2)
                 .frame(maxWidth: .infinity)
                 .frame(height: 42)
-                .background(selected ? Spinne.brand : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                .background(selected ? Spinne.brand : SpinneColor.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1091,7 +1091,7 @@ private struct BringSources: View {
                         }
                         .padding(.horizontal, 18)
                         .frame(height: 70)
-                        .background(selected ? Spinne.tint : Color.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(selected ? Spinne.tint : SpinneColor.white, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? Spinne.brand : Spinne.rule, lineWidth: selected ? 1.5 : 1))
                         .contentShape(Rectangle())
                     }
@@ -1125,7 +1125,7 @@ private struct BringCard: View {
                         var path = Path()
                         path.move(to: CGPoint(x: 0, y: size.height * 0.8))
                         path.addQuadCurve(to: CGPoint(x: size.width, y: size.height * 0.8), control: CGPoint(x: size.width / 2, y: -size.height * 0.4))
-                        context.stroke(path, with: .color(Spinne.ink.opacity(0.5)), style: StrokeStyle(lineWidth: 1.5, dash: [2, 4]))
+                        context.stroke(path, with: .style(Spinne.ink.opacity(0.5)), style: StrokeStyle(lineWidth: 1.5, dash: [2, 4]))
                     }
                     .frame(height: 60)
                     Spacer()
@@ -1225,7 +1225,7 @@ private struct LinksPicture: View {
                         let start = CGPoint(x: 230, y: top + rowHeight * (CGFloat(index) + 0.5))
                         path.move(to: start)
                         path.addQuadCurve(to: CGPoint(x: target.x - 70, y: target.y), control: CGPoint(x: (start.x + target.x) / 2, y: start.y))
-                        context.stroke(path, with: .color(Spinne.ink.opacity(0.55)), style: StrokeStyle(lineWidth: 1.5, dash: [2, 4]))
+                        context.stroke(path, with: .style(Spinne.ink.opacity(0.55)), style: StrokeStyle(lineWidth: 1.5, dash: [2, 4]))
                     }
                 }
                 ForEach(Array(Self.apps.enumerated()), id: \.offset) { index, app in

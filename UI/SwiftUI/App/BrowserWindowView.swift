@@ -185,6 +185,8 @@ struct BrowserWindowView: View {
                 WelcomeOverlay(window: window)
                     // NB: The whole window, the title bar's strip too, with only the traffic lights above it.
                     .ignoresSafeArea()
+                    // The welcome is Spinne's own, in its own lilac, whatever the first Space's colour.
+                    .environment(\.spinneTone, nil)
             }
         }
         // Moving a tab into another container reopens it there (LAD-54), so the user agrees first.
@@ -243,6 +245,9 @@ struct BrowserWindowView: View {
             // A closed window's pages must stop running, even if SwiftUI holds on to this view's state.
             window.windowDidClose()
         }
+        // Spinne's own pages and panels in the window are toned with its Space's colour, as the frame around them is.
+        // NB: Not a private window's, which is Spinne's own purple already.
+        .environment(\.spinneTone, window.isPrivate ? nil : SpinneTone(window.shownTheme.shownColors(dark: false)[1]))
     }
 
     // As the Qt frontend titles its windows, a private one says so.

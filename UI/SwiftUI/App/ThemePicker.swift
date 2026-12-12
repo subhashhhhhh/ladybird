@@ -452,7 +452,7 @@ struct ThemePicker: View {
                 } label: {
                     Image(systemName: choice.symbol)
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(appearance == choice ? Color.white : Spinne.ink.opacity(0.8))
+                        .foregroundStyle(appearance == choice ? SpinneColor.white : Spinne.ink.opacity(0.8))
                         .frame(width: 32, height: 32)
                         .background(appearance == choice ? Spinne.brand : Spinne.chip, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .contentShape(Rectangle())
@@ -529,7 +529,7 @@ private struct WebGrid: View {
                     web.addLine(to: at(index % spokes, fraction))
                 }
             }
-            context.stroke(web, with: .color(Spinne.ink.opacity(0.13)), lineWidth: 1)
+            context.stroke(web, with: .style(Spinne.ink.opacity(0.13)), lineWidth: 1)
         }
         .accessibilityHidden(true)
     }

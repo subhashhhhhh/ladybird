@@ -154,7 +154,7 @@ struct CommandBar: View {
                         .foregroundStyle(colorScheme == .dark ? AnyShapeStyle(.secondary) : AnyShapeStyle(Spinne.ink2))
                         .padding(.horizontal, 8)
                         .frame(height: 22)
-                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(colorScheme == .dark ? Color.white.opacity(0.15) : Spinne.rule))
+                        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(colorScheme == .dark ? AnyShapeStyle(Color.white.opacity(0.15)) : AnyShapeStyle(Spinne.rule)))
                         .accessibilityLabel(Text(verbatim: "Space: \(window.activeSpace.name)"))
                         .accessibilityIdentifier("command-bar-space-tag")
                 }
@@ -164,7 +164,7 @@ struct CommandBar: View {
             .contentShape(Rectangle())
             .onTapGesture { fieldIsFocused = true }
             .overlay(alignment: .bottom) {
-                Rectangle().fill(colorScheme == .dark ? Color.white.opacity(0.08) : Spinne.rule).frame(height: 1).accessibilityHidden(true)
+                Rectangle().fill(colorScheme == .dark ? AnyShapeStyle(Color.white.opacity(0.08)) : AnyShapeStyle(Spinne.rule)).frame(height: 1).accessibilityHidden(true)
             }
 
             if !rows.isEmpty {
@@ -248,9 +248,9 @@ struct CommandBar: View {
                 }
                 .padding(.horizontal, 18)
                 .frame(height: 40)
-                .background(colorScheme == .dark ? Color.white.opacity(0.04) : Spinne.paper2)
+                .background(colorScheme == .dark ? AnyShapeStyle(Color.white.opacity(0.04)) : AnyShapeStyle(Spinne.paper2))
                 .overlay(alignment: .top) {
-                    Rectangle().fill(colorScheme == .dark ? Color.white.opacity(0.08) : Spinne.rule).frame(height: 1)
+                    Rectangle().fill(colorScheme == .dark ? AnyShapeStyle(Color.white.opacity(0.08)) : AnyShapeStyle(Spinne.rule)).frame(height: 1)
                 }
             }
         }
@@ -1133,7 +1133,7 @@ private struct BarRowView: View {
                 .frame(width: 16, height: 16)
                 .foregroundStyle(titleColor.opacity(0.75))
                 .frame(width: 28, height: 28)
-                .background(isDark ? Color.white.opacity(0.06) : Spinne.paper2, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .background(isDark ? AnyShapeStyle(Color.white.opacity(0.06)) : AnyShapeStyle(Spinne.paper2), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 1) {
                 Text(verbatim: title)
                     .font(.system(size: 14, weight: .medium))
@@ -1163,7 +1163,7 @@ private struct BarRowView: View {
         .padding(.horizontal, 8)
         .frame(height: 44)
         // NB: No animation: the chosen row changes at once.
-        .background(isSelected ? (isDark ? Color.white.opacity(0.12) : Spinne.tint) : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(isSelected ? (isDark ? AnyShapeStyle(Color.white.opacity(0.12)) : AnyShapeStyle(Spinne.tint)) : AnyShapeStyle(Color.clear), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .transaction { $0.animation = nil }
         .contentShape(Rectangle())
         .onTapGesture(perform: action)
@@ -1177,10 +1177,10 @@ private struct BarRowView: View {
         .accessibilityIdentifier("command-bar-row")
     }
 
-    private var detailColor: Color { isDark ? .white.opacity(0.55) : Spinne.ink2 }
+    private var detailColor: AnyShapeStyle { isDark ? AnyShapeStyle(Color.white.opacity(0.55)) : AnyShapeStyle(Spinne.ink2) }
 
     // White in dark, as Ardia's titles; near black in light, the chosen row too.
-    private var titleColor: Color { isDark ? .white : Spinne.ink }
+    private var titleColor: AnyShapeStyle { isDark ? AnyShapeStyle(Color.white) : AnyShapeStyle(Spinne.ink) }
 
     private var kindDescription: String {
         switch kind {
@@ -1235,14 +1235,14 @@ private struct FootHint: View {
         HStack(spacing: 6) {
             Text(verbatim: key)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(isDark ? Color.white : Spinne.ink)
+                .foregroundStyle(isDark ? AnyShapeStyle(Color.white) : AnyShapeStyle(Spinne.ink))
                 .padding(.horizontal, 5)
                 .frame(minWidth: 20, minHeight: 20)
                 .background(isDark ? Color.white.opacity(0.1) : Color.white, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(isDark ? Color.white.opacity(0.15) : Spinne.rule))
+                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(isDark ? AnyShapeStyle(Color.white.opacity(0.15)) : AnyShapeStyle(Spinne.rule)))
             Text(verbatim: label)
                 .font(.system(size: 12))
-                .foregroundStyle(isDark ? Color.white.opacity(0.7) : Spinne.ink2)
+                .foregroundStyle(isDark ? AnyShapeStyle(Color.white.opacity(0.7)) : AnyShapeStyle(Spinne.ink2))
                 .lineLimit(1)
         }
     }

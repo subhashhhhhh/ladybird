@@ -106,14 +106,14 @@ struct SettingsWindowView: View {
                             Image(systemName: pane.symbol)
                                 .font(.system(size: 12, weight: .medium))
                                 .frame(width: 26, height: 26)
-                                .background(selected ? Color.white.opacity(0.16) : Spinne.tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                .background(selected ? SpinneColor.white.opacity(0.16) : Spinne.tint, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                             Text(pane.title).font(.system(size: 14, weight: selected ? .semibold : .regular))
                             Spacer()
                         }
-                        .foregroundStyle(selected ? Color.white : Spinne.ink)
+                        .foregroundStyle(selected ? SpinneColor.white : Spinne.ink)
                         .padding(.horizontal, 8)
                         .frame(height: 38)
-                        .background(selected ? Spinne.brand : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .background(selected ? Spinne.brand : SpinneColor.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -259,7 +259,7 @@ private struct Segments<Value: Hashable>: View {
                         .fixedSize()
                         .padding(.horizontal, 12)
                         .frame(height: 28)
-                        .background(selected ? Spinne.chip : Color.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                        .background(selected ? Spinne.chip : SpinneColor.clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                         .shadow(color: Color.black.opacity(selected ? 0.1 : 0), radius: 1, y: 0.5)
                         .contentShape(Rectangle())
                 }
