@@ -131,7 +131,7 @@ launch() {
     local before
     before="$(pgrep -f "$APP_EXE_PATTERN" | tr '\n' ' ')"
     FRONT_BEFORE="$(front_pid)"
-    open -n -g --stderr "$WORK/stderr.$(date +%s).$RANDOM.log" "$APP" --args -LadybirdSkipWelcome YES -LadybirdCompactMode NO -LadybirdSidebarOnRight NO \
+    open -n -g --stderr "$WORK/stderr.$(date +%s).$RANDOM.log" "$APP" --args ${WELCOME_ARGS:--LadybirdSkipWelcome YES} -LadybirdCompactMode NO -LadybirdSidebarOnRight NO \
         -ApplePersistenceIgnoreState YES ${SUITE_ARGS:-} "$@"
     for _ in $(seq 1 80); do
         for p in $(pgrep -f "$APP_EXE_PATTERN"); do [[ " $before " == *" $p "* ]] || P="$p"; done
@@ -758,6 +758,7 @@ else
     # A colour's leaning, by its channels. Captured grounds: Forest E7F6F1 and 00211A, Slate F0F2F5 and 171C22, lilac
     # F3F3FF and 1D1839. Light grounds of two Spaces are within the tolerance of each other, so the leaning tells them apart.
     green() { local c=($1); [[ ${#c[@]} -ge 3 ]] && (( c[1] - c[0] >= 8 && c[1] > c[2] )); }
+    lilac() { local c=($1); [[ ${#c[@]} -ge 3 ]] && (( c[2] - c[1] >= 8 && c[2] > c[0] )); }
     grey() { local c=($1) hi lo i; [[ ${#c[@]} -ge 3 ]] || return 1; hi=${c[0]}; lo=${c[0]}; for i in 1 2; do (( c[i] > hi )) && hi=${c[i]}; (( c[i] < lo )) && lo=${c[i]}; done; (( hi - lo <= 12 && c[1] - c[0] < 8 )); }
     settings_shows() { until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' 'index(\$4, \"Settings\") == 1')\" ]]"; }
     for mode in dark light; do
@@ -815,7 +816,35 @@ json.dump(j, open(sys.argv[1], "w")); print(n)' "$sidebar_json" 2>/dev/null)"
             fail "$n-settings-is-shown" "window titles after 30 s: $(titles)"
             [[ -n "$P" ]] && finish "$P"
         fi
-        # Not checked here: a private window's pages and the welcome keeping the palette's own lilac.
+        # A private window's page and the welcome keep the palette's own lilac, whatever the Space under them.
+        lilacs=("${LILAC_DARK_GROUNDS[@]}"); [[ $mode == light ]] && lilacs=("${LILAC_LIGHT_GROUNDS[@]}")
+        n="tone-$mode-private"
+        fresh
+        if launch $(mac $system) -SpinneAppearance "$mode" -SpinneShow settings:appearance --new-window --private --profile-path "$PROFILE" && settings_shows; then
+            sleep 1.5
+            c="$(tone "$n")"
+            expect "$n-window-is-private" "window titles: $(titles)" bash -c "[[ '$(titles)' == *Private* ]]"
+            expect "$n-windows-page-stays-lilac" "commonest colour $c, wanted one of ${lilacs[*]} within $TOL, blue over green by 8 or more" \
+                bash -c "$(declare -f lilac near_one_of); lilac '$c' && near_one_of '$c' $TOL ${lilacs[*]}"
+        else
+            fail "$n-settings-is-shown" "window titles after 30 s: $(titles)"
+        fi
+        [[ -n "$P" ]] && finish "$P"
+        n="tone-$mode-welcome"
+        fresh
+        # Every other launch here skips the welcome; this one asks for it.
+        if WELCOME_ARGS="-LadybirdShowWelcome YES -LadybirdWelcomeNeverAskDefault YES" launch $(mac $system) -SpinneAppearance "$mode" --profile-path "$PROFILE" && until_ 30 has welcome; then
+            sleep 2
+            big="$(wins | awk -F '\t' '{ split($2, f, " "); if (f[3] * f[4] > a) { a = f[3] * f[4]; id = $1 } } END { print id }')"
+            c=""; shot "$big" "$n" && c="$(common "$n" "30 8 40 12")"
+            echo "       (window titles: $(titles); the welcome's ground reads $c)"
+            # The welcome is light in Dark too (Welcome.swift gives it the light scheme): the light lilac both times.
+            expect "$n-stays-lilac" "commonest colour $c near the window's top, wanted one of ${LILAC_LIGHT_GROUNDS[*]} within $TOL, blue over green by 8 or more" \
+                bash -c "$(declare -f lilac near_one_of); lilac '$c' && near_one_of '$c' $TOL ${LILAC_LIGHT_GROUNDS[*]}"
+        else
+            fail "$n-is-shown" "no welcome after 30 s; window titles: $(titles)"
+        fi
+        [[ -n "$P" ]] && finish "$P"
     done
 fi
 fi # section
