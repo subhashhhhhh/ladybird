@@ -68,6 +68,13 @@ echo "  build: $BUILD_DIR"
 # ---------------------------------------------------------------------------------------------------------------------
 section "0. Setup"
 
+# A locked screen shows no window to capture ("could not create image from window"), so nothing here could be judged:
+# the suite does not run then (seen 2026-12-12, when the user had left and 73 checks failed for it).
+if ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
+    echo "NOT RUN: the Mac's screen is locked, and windows can't be captured while it is. Nothing was launched."
+    exit 3
+fi
+
 D="$WORK/axdriver"
 I="$WORK/imageprobe"
 W="$WORK/windowprobe"

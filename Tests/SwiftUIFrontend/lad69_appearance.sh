@@ -74,6 +74,13 @@ echo "  build: $BUILD_DIR"
 # ---------------------------------------------------------------------------------------------------------------------
 section "0. Setup"
 
+# A locked screen shows no window to capture ("could not create image from window"), so nothing here could be judged:
+# the suite does not run then (seen 2026-12-12, when the user had left and 73 checks failed for it).
+if ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
+    echo "NOT RUN: the Mac's screen is locked, and windows can't be captured while it is. Nothing was launched."
+    exit 3
+fi
+
 T="$SOURCE_DIR/Tests/SwiftUIFrontend"
 WL="$WORK/windowlist"
 IMG="$WORK/imageprobe"
@@ -195,9 +202,15 @@ near_one_of() {
     done
     return 1
 }
-# The palette's grounds (UI/SwiftUI/App/SpinneStyle.swift: paper, paper2, surface), Light and Dark.
-LIGHT_GROUNDS=(EEE8FA F5F2FC FFFFFF)
-DARK_GROUNDS=(171330 1D1839 272147)
+# The palette's grounds (UI/SwiftUI/App/SpinneStyle.swift: paper, paper2, surface), Light and Dark, in the tone of the
+# window's Space (since ba27e9009d, 2026-12-12: the palette keeps its lightness and takes the Space colour's hue).
+# A fresh profile's first Space is Forest. Lilac, the palette's own, stays for the welcome and a private window.
+LIGHT_GROUNDS=(DCF1E9 EBF7F3 FFFFFF)
+DARK_GROUNDS=(001E15 02251B 013024)
+LILAC_LIGHT_GROUNDS=(EEE8FA F5F2FC FFFFFF)
+LILAC_DARK_GROUNDS=(171330 1D1839 272147)
+SLATE_LIGHT_GROUNDS=(E8ECF0 F2F4F6 FFFFFF)
+SLATE_DARK_GROUNDS=(131920 191E26 222832)
 grounds() { if [[ "$1" == dark ]]; then echo "${DARK_GROUNDS[@]}"; else echo "${LIGHT_GROUNDS[@]}"; fi; }
 # Captures are in the display's colours, a little off the palette's: this far per channel is still the same colour.
 TOL=14
@@ -730,6 +743,81 @@ else
 fi
 defaults delete "$DEFAULTS_DOMAIN" SpinneAppearance 2>/dev/null
 
+fi # section
+
+# ---------------------------------------------------------------------------------------------------------------------
+section "8. Spinne's own pages take the tone of the window's Space"
+
+if want 8; then
+if [[ $AX_OK -eq 0 ]]; then
+    fail "accessibility-permission-for-the-tone" "the terminal running this suite needs Accessibility permission: the theme picker was not opened"
+else
+    has() { "$D" "$P" exists "$1" 2>/dev/null; }
+    # tone <name> [title]: the commonest colour ("r g b percent") of the page's place in the window with that title.
+    tone() { shot "$(win_like "${2:-Settings}")" "$1" && common "$1" "$PAGE_REGION"; }
+    # A colour's leaning, by its channels. Captured grounds: Forest E7F6F1 and 00211A, Slate F0F2F5 and 171C22, lilac
+    # F3F3FF and 1D1839. Light grounds of two Spaces are within the tolerance of each other, so the leaning tells them apart.
+    green() { local c=($1); [[ ${#c[@]} -ge 3 ]] && (( c[1] - c[0] >= 8 && c[1] > c[2] )); }
+    grey() { local c=($1) hi lo i; [[ ${#c[@]} -ge 3 ]] || return 1; hi=${c[0]}; lo=${c[0]}; for i in 1 2; do (( c[i] > hi )) && hi=${c[i]}; (( c[i] < lo )) && lo=${c[i]}; done; (( hi - lo <= 12 && c[1] - c[0] < 8 )); }
+    settings_shows() { until_ 30 bash -c "[[ -n \"\$('$WL' $P | awk -F '\t' 'index(\$4, \"Settings\") == 1')\" ]]"; }
+    for mode in dark light; do
+        system=Dark; forest=("${DARK_GROUNDS[@]}"); slate=("${SLATE_DARK_GROUNDS[@]}")
+        [[ $mode == light ]] && { system=Light; forest=("${LIGHT_GROUNDS[@]}"); slate=("${SLATE_LIGHT_GROUNDS[@]}"); }
+        n="tone-$mode"
+        fresh
+        if launch $(mac $system) -SpinneAppearance "$mode" -SpinneShow settings --profile-path "$PROFILE" && settings_shows; then
+            sleep 1.5
+            c="$(tone "$n-forest")"
+            expect "$n-a-forest-spaces-page-is-on-forests-ground" "commonest colour $c, wanted one of ${forest[*]} within $TOL" near_one_of "$c" "$TOL" "${forest[@]}"
+            expect "$n-and-it-leans-green" "commonest colour $c (green over red by 8 or more, and over blue)" green "$c"
+            # The picker, opened as the sidebar's menu does, and its eighth colour (a blue) picked in it. A window with
+            # the picker over it can't be captured, so the page is read at the next launch: it left Forest's green.
+            # (That the open page turns while the picker is up is not checked here.)
+            forest_c="$c"
+            "$D" "$P" nth sidebar-top-row 1 act "Edit Theme" >/dev/null 2>&1
+            if until_ 5 has theme-picker; then
+                "$D" "$P" nth theme-preset 8 press >/dev/null 2>&1
+            else
+                fail "$n-the-picker-opens" "no theme-picker after the sidebar's Edit Theme action"
+            fi
+            sleep 1.5
+            finish "$P" || fail "$n-quits" "still running 10 s after Quit"
+            if launch $(mac $system) -SpinneAppearance "$mode" -SpinneShow settings --profile-path "$PROFILE" && settings_shows; then
+                sleep 1.5
+                c="$(tone "$n-picked")"
+                expect "$n-a-colour-picked-in-the-picker-reaches-the-page" "commonest colour $c with the picker's eighth colour; it was $forest_c in Forest" \
+                    bash -c "$(declare -f green near_one_of); [[ -n '$c' ]] && ! green '$c' && ! near_one_of '$c' 6 \$(printf '%02X%02X%02X' $(cut -d' ' -f1-3 <<<"$forest_c"))"
+                finish "$P" || fail "$n-quits-with-the-picked-colour" "still running 10 s after Quit"
+            else
+                fail "$n-launches-with-the-picked-colour" "window titles: $(titles)"
+                [[ -n "$P" ]] && finish "$P"
+            fi
+            # The Space made Slate in the profile's own file (the picker's colours have no names): at the next launch the
+            # page is on Slate's ground, near grey.
+            sidebar_json="$(find "$PROFILE" -name Sidebar.json 2>/dev/null | head -1)"
+            seeded="$(python3 -I -c '
+import json, sys
+j = json.load(open(sys.argv[1])); n = 0
+for w in j["windows"].values():
+    for x in w["spaces"]: x["theme"] = "slate"; n += 1
+json.dump(j, open(sys.argv[1], "w")); print(n)' "$sidebar_json" 2>/dev/null)"
+            if [[ "${seeded:-0}" -ge 1 ]] && launch $(mac $system) -SpinneAppearance "$mode" -SpinneShow settings --profile-path "$PROFILE" && settings_shows; then
+                sleep 1.5
+                c="$(tone "$n-slate")"
+                expect "$n-a-slate-spaces-page-is-on-slates-ground" "commonest colour $c, wanted one of ${slate[*]} within $TOL" near_one_of "$c" "$TOL" "${slate[@]}"
+                expect "$n-and-it-is-grey-not-green" "commonest colour $c (channels within 12 of each other)" grey "$c"
+                finish "$P" || fail "$n-quits-again" "still running 10 s after Quit"
+            else
+                fail "$n-launches-again-as-slate" "spaces seeded in '$sidebar_json': '${seeded:-none}'; window titles: $(titles)"
+                [[ -n "$P" ]] && finish "$P"
+            fi
+        else
+            fail "$n-settings-is-shown" "window titles after 30 s: $(titles)"
+            [[ -n "$P" ]] && finish "$P"
+        fi
+        # Not checked here: a private window's pages and the welcome keeping the palette's own lilac.
+    done
+fi
 fi # section
 
 # ---------------------------------------------------------------------------------------------------------------------
