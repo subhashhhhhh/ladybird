@@ -1215,8 +1215,13 @@ static void log_windows(NSString* message)
 // A password field with the keyboard is typed into as the system's own password fields are (LAD-77): no other app sees
 // the keys, and only a plain keyboard layout types into it, so no input method is shown the password, suggests for it
 // or learns from it. Leaving the field, the page or the window puts both back as they were.
+// NB: Only with -SpinneSecurePasswordInput YES for now: it turns on in the front window alone, so it has yet to be
+//     proven there that it goes off at every leave. Left on, it would stop every app's key shortcuts until the quit.
 - (void)updateSecureInput
 {
+    static BOOL is_allowed = [NSUserDefaults.standardUserDefaults boolForKey:@"SpinneSecurePasswordInput"];
+    if (!is_allowed)
+        return;
     auto* view = _tab.engineView;
     auto const* state = view ? &view->state().input_method_state : nullptr;
     [self setSecureInput:state && state->is_enabled && state->is_sensitive && self.window.isKeyWindow && self.window.firstResponder == self];
