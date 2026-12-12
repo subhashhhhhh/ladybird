@@ -5,7 +5,10 @@
  */
 
 #include <LibURL/Parser.h>
+#include <LibWebView/FaviconStore.h>
+#include <LibWebView/HistoryStore.h>
 #include <LibWebView/StringConversionsMacOS.h>
+#include <LibWebView/URL.h>
 #include <UI/SwiftUI/Engine/BrowserData.h>
 #include <UI/SwiftUI/Engine/HubConnection.h>
 #include <UI/SwiftUI/Engine/View.h>
@@ -150,6 +153,44 @@ static Optional<String const&> folder_id(Optional<String> const& folder)
     return bookmarks && parsed.has_value() && bookmarks->is_bookmarked(*parsed);
 }
 
+struct CachedFavicon {
+    Optional<String> hash;
+    bool is_site_fallback { false };
+};
+
+// The icon the browser already has for an address a bookmark is given (LAD-78), as the Qt frontend's
+// load_cached_favicon(): the page's own from the history, or else the site's /favicon.ico as a stand-in, which the
+// page's own replaces once the page is seen.
+static CachedFavicon cached_favicon_for(URL::URL const& url)
+{
+    auto* data = Ladybird::BrowserData::the();
+    if (!data)
+        return {};
+    auto& history = data->history_store();
+    auto& favicons = data->favicon_store();
+
+    auto page_favicon = [&history](URL::URL const& page_url) -> Optional<ByteBuffer> {
+        if (auto entry = history.entry_for_url(page_url); entry.has_value() && !entry->favicon_root_site.has_value())
+            return move(entry->favicon_png);
+        return {};
+    };
+    auto favicon = page_favicon(url);
+    // NB: The history keeps a page with a name and password in its address without them.
+    if (!favicon.has_value() && url.includes_credentials())
+        favicon = page_favicon(WebView::favicon_page_url(url));
+    if (favicon.has_value()) {
+        if (auto hash = favicons.add_favicon(favicon.release_value()); hash.has_value())
+            return { move(hash), false };
+    }
+
+    if (auto site_favicon = history.root_favicon_for_url(url); site_favicon.has_value()) {
+        auto hash = favicons.add_favicon(site_favicon.release_value());
+        bool found = hash.has_value();
+        return { move(hash), found };
+    }
+    return {};
+}
+
 + (void)addBookmarkForTab:(LBTab*)tab title:(nullable NSString*)title inFolder:(nullable NSString*)folderID
 {
     auto* bookmarks = store();
@@ -174,7 +215,8 @@ static Optional<String const&> folder_id(Optional<String> const& folder)
     if (!bookmarks || !parsed.has_value())
         return;
     auto folder = optional_string(folderID);
-    bookmarks->add_bookmark(parsed.release_value(), optional_string(title), {}, folder_id(folder));
+    auto favicon = cached_favicon_for(*parsed);
+    bookmarks->add_bookmark(parsed.release_value(), optional_string(title), move(favicon.hash), folder_id(folder), favicon.is_site_fallback);
 }
 
 + (NSString*)addFolderWithTitle:(nullable NSString*)title inFolder:(nullable NSString*)folderID
@@ -192,9 +234,10 @@ static Optional<String const&> folder_id(Optional<String> const& folder)
     auto parsed = url_from_ns_url(url);
     if (!bookmarks || !parsed.has_value())
         return;
-    // NB: A bookmark keeps its favicon unless its address changes; then it has none until that page is seen, as from
-    //     the Qt frontend's bookmark popover.
-    bookmarks->edit_bookmark(StringView { identifier.UTF8String, strlen(identifier.UTF8String) }, parsed.release_value(), optional_string(title), {});
+    // NB: A bookmark keeps its favicon unless its address changes (the store sees to that); then it takes what the
+    //     browser has for the new address, or none until that page is seen.
+    auto favicon = cached_favicon_for(*parsed);
+    bookmarks->edit_bookmark(StringView { identifier.UTF8String, strlen(identifier.UTF8String) }, parsed.release_value(), optional_string(title), move(favicon.hash), favicon.is_site_fallback);
 }
 
 + (void)editFolder:(NSString*)identifier title:(nullable NSString*)title
