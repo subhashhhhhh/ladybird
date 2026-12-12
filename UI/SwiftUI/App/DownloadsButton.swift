@@ -175,14 +175,11 @@ struct DownloadsPageView: View {
         let active = all.filter { $0.status == .inProgress || $0.status == .paused }.count
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Downloads").font(.system(size: 28, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-                        Text(all.isEmpty ? "Nothing yet" : (active > 0 ? "\(active) in progress" : "\(all.count) \(all.count == 1 ? "file" : "files")"))
-                            .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
-                    }
-                    Spacer()
-                    let nothingToClear = all.allSatisfy { $0.status == .inProgress || $0.status == .paused }
+                let nothingToClear = all.allSatisfy { $0.status == .inProgress || $0.status == .paused }
+                PageHeader(title: "Downloads") {
+                    Text(all.isEmpty ? "Nothing yet" : (active > 0 ? "\(active) in progress" : "\(all.count) \(all.count == 1 ? "file" : "files")"))
+                        .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
+                } buttons: {
                     HeaderButton(symbol: "xmark.circle", title: "Clear List") { LBHub.clearInactiveDownloads(forPrivate: window.isPrivate) }
                         .disabled(nothingToClear)
                         .opacity(nothingToClear ? 0.5 : 1)

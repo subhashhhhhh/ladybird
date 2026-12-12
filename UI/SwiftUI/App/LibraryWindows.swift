@@ -276,18 +276,67 @@ struct HeaderButton: View {
     var isDestructive = false
     let action: () -> Void
 
+    @Environment(\.headerButtonsAreIcons) private var isIconOnly
+
     var body: some View {
         Button(action: action) {
-            Label(title, systemImage: symbol)
+            label
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(isDestructive ? Spinne.danger : Spinne.ink)
-                .padding(.horizontal, 12)
-                .frame(height: 32)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, isIconOnly ? 0 : 12)
+                .frame(width: isIconOnly ? 32 : nil, height: 32)
                 .background(Spinne.surface, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Spinne.rule))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .help(isIconOnly ? title : "")
+    }
+
+    // NB: The icon alone keeps the title as its name for assistive apps.
+    @ViewBuilder private var label: some View {
+        if isIconOnly {
+            Label(title, systemImage: symbol).labelStyle(.iconOnly)
+        } else {
+            Label(title, systemImage: symbol)
+        }
+    }
+}
+
+// The head of one of Spinne's pages: its title and the line under it, and its buttons at the other end. The title is
+// never broken or cut; where the page is too narrow for the buttons' names beside it, they are their icons alone.
+struct PageHeader<Subtitle: View, Buttons: View>: View {
+    let title: LocalizedStringKey
+    @ViewBuilder let subtitle: () -> Subtitle
+    @ViewBuilder let buttons: () -> Buttons
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(.system(size: 28, weight: .bold)).tracking(-0.4).lineLimit(1).fixedSize().accessibilityAddTraits(.isHeader)
+                    .accessibilityIdentifier("page-title")
+                subtitle().lineLimit(1)
+            }
+            .layoutPriority(1)
+            Spacer(minLength: 0)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { buttons() }
+                HStack(spacing: 8) { buttons() }.environment(\.headerButtonsAreIcons, true)
+            }
+        }
+    }
+}
+
+private struct HeaderButtonsAreIconsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+extension EnvironmentValues {
+    var headerButtonsAreIcons: Bool {
+        get { self[HeaderButtonsAreIconsKey.self] }
+        set { self[HeaderButtonsAreIconsKey.self] = newValue }
     }
 }
 
@@ -362,14 +411,11 @@ struct BookmarksWindowView: View {
             }
             }
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Bookmarks").font(.system(size: 28, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-                        Text("\(shownFolder?.displayTitle ?? "All") · \(rows.count) bookmark\(rows.count == 1 ? "" : "s")")
-                            .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
-                            .accessibilityIdentifier("bookmarks-subtitle")
-                    }
-                    Spacer()
+                PageHeader(title: "Bookmarks") {
+                    Text("\(shownFolder?.displayTitle ?? "All") · \(rows.count) bookmark\(rows.count == 1 ? "" : "s")")
+                        .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
+                        .accessibilityIdentifier("bookmarks-subtitle")
+                } buttons: {
                     // A bookmark by its address, into the folder shown: the same card as the right-click menu's.
                     HeaderButton(symbol: "plus", title: "New Bookmark") {
                         BrowserController.shared.frontWindow?.bookmarkEditor = BookmarkEditorRequest(kind: .addBookmark, folderID: folderID)
@@ -507,13 +553,10 @@ struct HistoryWindowView: View {
     var body: some View {
         HStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("History").font(.system(size: 28, weight: .bold)).tracking(-0.4).accessibilityAddTraits(.isHeader)
-                        Text(entries.isEmpty ? "Nothing yet" : "\(entries.count)\(entries.count == limit ? "+" : "") \(entries.count == 1 ? "page" : "pages")")
-                            .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
-                    }
-                    Spacer()
+                PageHeader(title: "History") {
+                    Text(entries.isEmpty ? "Nothing yet" : "\(entries.count)\(entries.count == limit ? "+" : "") \(entries.count == 1 ? "page" : "pages")")
+                        .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
+                } buttons: {
                     HeaderButton(symbol: "trash", title: "Clear Browsing Data…", isDestructive: true) {
                         openInBrowser(URL(string: "about:settings#clearBrowsingData")!)
                     }
