@@ -29,11 +29,6 @@
 #include <LibGfx/Cursor.h>
 #include <LibHTTP/Cache/Utilities.h>
 #include <LibHTTP/HSTS/ParsedHSTSPolicy.h>
-#include <LibMedia/Demuxer.h>
-#include <LibMedia/DemuxerRegistry.h>
-#include <LibMedia/IncrementallyPopulatedStream.h>
-#include <LibMediaClient/Client.h>
-#include <LibMediaCodecs/CodedFrame.h>
 #include <LibURL/Parser.h>
 #include <LibWeb/Animations/RecordHandles.h>
 #include <LibWeb/Bindings/Internals.h>
@@ -102,19 +97,19 @@
 #include <LibWeb/Infra/SerializedURL.h>
 #include <LibWeb/Internals/InternalGamepad.h>
 #include <LibWeb/Internals/Internals.h>
-#include <LibWeb/Layout/Box.h>
+#include <LibWeb/Layout/Node.h>
 #include <LibWeb/Layout/NodeArena.h>
 #include <LibWeb/Layout/TreeBuilderRustFFI.h>
 #include <LibWeb/Loader/ResourceLoader.h>
 #include <LibWeb/MediaCapture/EncodedVideoSource.h>
 #include <LibWeb/MediaCapture/MediaStreamTrack.h>
+#include <LibWeb/MediaClient/Client.h>
 #include <LibWeb/MediaSession/ActiveMediaSessionTracker.h>
 #include <LibWeb/MediaSession/MediaSession.h>
 #include <LibWeb/NotificationsAPI/Notification.h>
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Painting/BoxViews.h>
-#include <LibWeb/Painting/DocumentPaintState.h>
 #include <LibWeb/Painting/HitTestResult.h>
 #include <LibWeb/Painting/PaintingRustBridge.h>
 #include <LibWeb/Painting/Scrolling.h>
@@ -125,6 +120,7 @@
 #include <LibWeb/ServiceWorker/ServiceWorkerContainer.h>
 #include <LibWeb/Streams/ReadableStream.h>
 #include <LibWeb/StyleValueRustFFI.h>
+#include <LibWeb/WebAudio/AudioServerConnection.h>
 #include <LibWeb/WebDriver/Actions.h>
 #include <LibWeb/WebDriver/ElementReference.h>
 #include <LibWeb/WebDriver/InputState.h>
@@ -339,7 +335,7 @@ void Internals::send_mismatched_visual_context_tree_update_to_compositor()
     auto navigable = document.navigable();
     if (!navigable || !navigable->has_compositor_context())
         return;
-    if (!document.has_committed_viewport_box() || !document.paint_state().has_visual_context_tree(read))
+    if (!document.has_committed_viewport_box() || !Layout::RustFFI::render_state_has_visual_context_tree(document.layout_node_arena().host(), read))
         return;
 
     // Force a fresh, incompatible rebuild — so the tree is minted with a new structural epoch that the Compositor's installed
@@ -454,11 +450,6 @@ static void collect_garbage_from_the_outermost_event_loop_turn(MoveCells move_ce
     });
 }
 
-WebIDL::UnsignedLongLong Internals::discard_decoded_image_frames()
-{
-    return DOM::RustFFI::rust_bitmap_images_discard_all_discardable_frames();
-}
-
 void Internals::set_delay_before_decoding_images_smaller(WebIDL::UnsignedLong milliseconds)
 {
     DOM::RustFFI::rust_bitmap_images_set_delay_before_decoding_smaller_for_testing(true, milliseconds);
@@ -469,7 +460,7 @@ String Internals::decoded_image_frame_size(DOM::Element& element)
     auto* image = as_if<HTML::HTMLImageElement>(element);
     if (!image)
         return {};
-    auto frame = image->current_image_frame();
+    auto frame = HTML::shown_image_of(*image)->current_frame();
     if (!frame.has_value())
         return {};
     return MUST(String::formatted("{}x{}", frame->width(), frame->height()));
@@ -710,13 +701,14 @@ void Internals::send_text_through_ui_process(Utf16String const& text)
     }
 }
 
-void Internals::send_key_through_ui_process(Utf16String const& key_name)
+void Internals::send_key_through_ui_process(Utf16String const& key_name, WebIDL::UnsignedShort modifiers)
 {
     let_compositor_take_in_every_rendered_frame(window());
     for (auto type : { Web::KeyEvent::Type::KeyDown, Web::KeyEvent::Type::KeyUp }) {
         Web::KeyEvent event;
         event.type = type;
         event.key = UIEvents::key_code_from_string(key_name.utf16_view());
+        event.modifiers = static_cast<UIEvents::KeyModifier>(modifiers);
         page().client().page_did_request_key_event_for_testing(move(event));
     }
 }
@@ -724,6 +716,11 @@ void Internals::send_key_through_ui_process(Utf16String const& key_name)
 void Internals::grant_transient_activation()
 {
     window().notify_about_user_activation();
+}
+
+void Internals::set_blocks_pop_ups(bool blocks)
+{
+    page().set_should_block_pop_ups(blocks);
 }
 
 namespace {
@@ -959,8 +956,34 @@ static void for_each_select_picker_option(Vector<HTML::SelectItem> const& items,
                 for (auto const& option : group.items)
                     callback(option);
             },
+            [](HTML::DataListSuggestion const&) { },
             [](HTML::SelectItemSeparator const&) { });
     }
+}
+
+String Internals::data_list_suggestions()
+{
+    StringBuilder builder;
+    for (auto const& item : page().select_dropdown_items()) {
+        if (!item.has<HTML::DataListSuggestion>())
+            continue;
+        auto const& suggestion = item.get<HTML::DataListSuggestion>();
+        if (!builder.is_empty())
+            builder.append(", "sv);
+        if (suggestion.highlighted)
+            builder.append('*');
+        builder.append(suggestion.value);
+        if (!suggestion.label.is_empty())
+            builder.appendff(" ({})", suggestion.label);
+    }
+    return builder.to_string_without_validation();
+}
+
+void Internals::choose_data_list_suggestion(WebIDL::UnsignedLong index)
+{
+    auto const& items = page().select_dropdown_items();
+    if (index < items.size() && items[index].has<HTML::DataListSuggestion>())
+        page().select_dropdown_closed(page().select_dropdown_request_id(), items[index].get<HTML::DataListSuggestion>().id);
 }
 
 String Internals::select_picker_items()
@@ -975,6 +998,12 @@ String Internals::select_picker_items()
         builder.append(option.label);
     });
     return builder.to_string_without_validation();
+}
+
+GC::Ref<Geometry::DOMRect> Internals::last_select_picker_anchor()
+{
+    auto rect = page().last_select_dropdown_rect();
+    return Geometry::DOMRect::create(rect.x().to_double(), rect.y().to_double(), rect.width().to_double(), rect.height().to_double());
 }
 
 void Internals::choose_select_picker_item(Utf16String const& label)
@@ -997,6 +1026,11 @@ WebIDL::UnsignedLong Internals::select_picker_item_id(Utf16String const& label)
     return item_id;
 }
 
+WebIDL::UnsignedLongLong Internals::speculative_request_count()
+{
+    return ResourceLoader::speculative_requests_for_testing();
+}
+
 WebIDL::UnsignedLongLong Internals::select_picker_request_id()
 {
     return page().select_dropdown_request_id();
@@ -1007,7 +1041,7 @@ void Internals::complete_select_picker(WebIDL::UnsignedLongLong request_id, WebI
     page().select_dropdown_closed(request_id, item_id);
 }
 
-void Internals::send_key_at_position(HTML::HTMLElement& target, Utf16String const& position_key_name, Utf16String const& character, WebIDL::UnsignedShort modifiers)
+void Internals::send_key_at_position(HTML::HTMLElement& target, Utf16String const& position_key_name, Utf16String const& character, WebIDL::UnsignedShort modifiers, Utf16String const& unmodified_character)
 {
     auto physical_key = UIEvents::key_code_from_string(position_key_name.utf16_view());
     u32 code_point = 0;
@@ -1016,13 +1050,14 @@ void Internals::send_key_at_position(HTML::HTMLElement& target, Utf16String cons
         break;
     }
     auto key_code = UIEvents::code_point_to_key_code(code_point);
+    auto unmodified_key = unmodified_character.is_empty() ? UIEvents::KeyCode::Key_Invalid : UIEvents::code_point_to_key_code(unmodified_character.code_unit_at(0));
     // With Ctrl, a letter key types the control character for that letter, as the UI reports it.
     if ((modifiers & UIEvents::Mod_Ctrl) && is_ascii_alpha(code_point))
         code_point = to_ascii_uppercase(code_point) - '@';
     target.focus();
 
-    page().handle_keydown(key_code, modifiers, code_point, false, false, false, {}, false, {}, physical_key);
-    page().handle_keyup(key_code, modifiers, code_point, false, physical_key);
+    page().handle_keydown(key_code, modifiers, code_point, false, false, false, {}, false, {}, physical_key, unmodified_key);
+    page().handle_keyup(key_code, modifiers, code_point, false, physical_key, unmodified_key);
 }
 
 void Internals::paste(HTML::HTMLElement& target, Utf16String const& text)
@@ -1032,6 +1067,16 @@ void Internals::paste(HTML::HTMLElement& target, Utf16String const& text)
 
     if (auto navigable = page.hosted_focused_navigable())
         navigable->paste(text);
+}
+
+void Internals::copy_selection()
+{
+    page().client().page_did_request_copy_selection_for_testing();
+}
+
+void Internals::cut_selection()
+{
+    page().client().page_did_request_cut_selection_for_testing();
 }
 
 void Internals::paste_from_clipboard()
@@ -1666,40 +1711,6 @@ void Internals::update_layout_for_testing()
     window().associated_document().update_layout(DOM::UpdateLayoutReason::InternalsLayoutTest);
 }
 
-Utf16String Internals::take_layout_trace()
-{
-    // A script reads the render state, which waits for a frame in flight.
-    Layout::ForcedReadScope read { window().associated_document() };
-    StringBuilder builder;
-    Layout::RustFFI::render_state_take_layout_trace(window().associated_document().layout_node_arena().host(), read, &builder,
-        [](void* context, u8 const* bytes, size_t length) {
-            static_cast<StringBuilder*>(context)->append(StringView { bytes, length });
-        });
-    return Utf16String::from_utf8_without_validation(builder.string_view());
-}
-
-void Internals::begin_display_list_trace()
-{
-    auto& document = window().associated_document();
-    (void)document.paint_state().take_recording_traces();
-    Layout::RustFFI::render_state_set_recording_trace_enabled(document.layout_node_arena().host(), true);
-}
-
-Utf16String Internals::take_display_list_trace()
-{
-    auto& document = window().associated_document();
-    Layout::RustFFI::render_state_set_recording_trace_enabled(document.layout_node_arena().host(), false);
-    StringBuilder builder;
-    for (auto const& trace : document.paint_state().take_recording_traces())
-        builder.append(trace);
-    return Utf16String::from_utf8_without_validation(builder.string_view());
-}
-
-void Internals::begin_visual_context_trace()
-{
-    Layout::RustFFI::render_state_begin_visual_context_trace(window().associated_document().layout_node_arena().host());
-}
-
 Utf16String Internals::take_visual_context_trace()
 {
     auto& document = window().associated_document();
@@ -1732,7 +1743,7 @@ void Internals::update_visual_contexts_for_testing()
     auto& document = window().associated_document();
     Layout::ForcedReadScope read { document };
     document.update_layout(DOM::UpdateLayoutReason::Debugging);
-    Layout::RustFFI::render_state_prepare_paint_properties_for_testing(document.layout_node_arena().host(), read);
+    Layout::RustFFI::render_state_prepare_paint_properties(document.layout_node_arena().host(), read);
 }
 
 u64 Internals::describe_owners_of_visual_context_nodes()
@@ -1872,7 +1883,7 @@ namespace {
 
 // Plays the frames of a media file over and over, at the pace they were recorded at, to the tracks of a source.
 struct EncodedVideoFilePlayer final : public RefCounted<EncodedVideoFilePlayer> {
-    Vector<Media::CodedFrame> frames;
+    Vector<MediaClient::DemuxedVideoFrame> frames;
     size_t next_frame_index { 0 };
     // NB: The source's tracks keep the source alive, and it keeps the player alive.
     WeakPtr<MediaCapture::EncodedVideoSource> source;
@@ -1888,12 +1899,12 @@ struct EncodedVideoFilePlayer final : public RefCounted<EncodedVideoFilePlayer> 
         auto const& frame = frames[next_frame_index];
         next_frame_index = (next_frame_index + 1) % frames.size();
         strong_source->deliver({
-            .codec_id = frame.codec_id(),
-            .is_key_frame = frame.is_keyframe(),
+            .codec_id = frame.codec_id,
+            .is_key_frame = frame.is_keyframe,
             .captured_at = MonotonicTime::now(),
-            .data = frame.data(),
+            .data = frame.data.span(),
         });
-        timer->restart(frame.duration());
+        timer->restart(frame.duration);
     }
 };
 
@@ -1901,7 +1912,6 @@ struct EncodedVideoFilePlayer final : public RefCounted<EncodedVideoFilePlayer> 
 
 WebIDL::ExceptionOr<GC::Ref<MediaCapture::MediaStreamTrack>> Internals::create_encoded_video_track(ErrorOr<ByteBuffer> media)
 {
-    static constexpr size_t MAXIMUM_FRAME_COUNT = 1000;
     static constexpr AK::Duration DEFAULT_FRAME_DURATION = AK::Duration::from_milliseconds(33);
 
     auto invalid_media = [] {
@@ -1911,41 +1921,31 @@ WebIDL::ExceptionOr<GC::Ref<MediaCapture::MediaStreamTrack>> Internals::create_e
     if (media.is_error())
         return invalid_media();
 
-    auto demuxer_or_error = Media::create_demuxer(Media::IncrementallyPopulatedStream::create_from_buffer(media.release_value()));
-    if (demuxer_or_error.is_error())
+    auto client = MediaClient::Client::acquire();
+    if (client.is_error())
         return invalid_media();
-    auto demuxer = demuxer_or_error.release_value();
-    auto video_tracks = demuxer->get_tracks_for_type(Media::TrackType::Video);
-    if (video_tracks.is_error() || video_tracks.value().is_empty())
-        return invalid_media();
-    auto const& media_track = video_tracks.value().first();
-    if (demuxer->create_context_for_track(media_track).is_error())
+    auto frames = client.value()->demux_video_frames(media.value());
+    if (!frames.has_value())
         return invalid_media();
 
     auto player = adopt_ref(*new EncodedVideoFilePlayer);
-    while (player->frames.size() < MAXIMUM_FRAME_COUNT) {
-        auto frame = demuxer->get_next_sample_for_track(media_track);
-        if (frame.is_error()) {
-            if (frame.error().category() == Media::DecoderErrorCategory::EndOfStream)
-                break;
-            return invalid_media();
-        }
-        player->frames.append(frame.release_value());
-        if (player->frames.last().duration() <= AK::Duration::zero())
-            player->frames.last().set_duration(DEFAULT_FRAME_DURATION);
+    player->frames = frames.release_value();
+    for (auto& frame : player->frames) {
+        if (frame.duration <= AK::Duration::zero())
+            frame.duration = DEFAULT_FRAME_DURATION;
     }
-    if (player->frames.is_empty() || !player->frames.first().is_keyframe())
+    if (player->frames.is_empty() || !player->frames.first().is_keyframe)
         return invalid_media();
 
     // Whatever starts playing the track, or a clone of it, gets the frames from a key frame on.
     auto source = MediaCapture::EncodedVideoSource::create([player] {
-        while (!player->frames[player->next_frame_index].is_keyframe())
+        while (!player->frames[player->next_frame_index].is_keyframe)
             player->next_frame_index = (player->next_frame_index + 1) % player->frames.size();
     });
     player->source = source;
     auto track = MediaCapture::MediaStreamTrack::create(Bindings::MediaStreamTrackKind::Video, "Encoded video for testing"_utf16);
     track->set_encoded_video_source(source);
-    player->timer = Core::Timer::create_single_shot(player->frames.first().duration(), [player = player.ptr()] {
+    player->timer = Core::Timer::create_single_shot(player->frames.first().duration, [player = player.ptr()] {
         player->deliver_next_frame();
     });
     player->timer->start();
@@ -2908,6 +2908,180 @@ static GC::Ref<WebIDL::Promise> promise_for_extension_popup_answer(HTML::Window&
     return promise;
 }
 
+GC::Ref<WebIDL::Promise> Internals::load_test_extension(Utf16String const& name)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("load"_string, name.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::answer_next_extension_permission_prompt(Utf16String const& id, Utf16String const& answer)
+{
+    auto action = MUST(String::formatted("permission-{}", answer));
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing(action, id.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::unload_extension(Utf16String const& id)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("unload"_string, id.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::extension_uninstall_url(Utf16String const& id)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("uninstall-url"_string, id.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::forget_extension_and_load_again(Utf16String const& id)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("forget-and-load"_string, id.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::restart_extension_as_at_browser_start(Utf16String const& id)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("restart-at-start"_string, id.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::start_extension_background_page(Utf16String const& id)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("start-background"_string, id.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::extension_request_held_at_start()
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("wait-held"_string, {}, on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::no_extension_event_waits_for_request(Utf16String const& url)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("wait-no-event"_string, url.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::change_history_for_testing(Utf16String const& action, Utf16String const& json)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        auto action_string = action.to_utf8();
+        if (!action_string.is_one_of("history-visit"sv, "history-remove"sv, "bookmarks-set"sv, "sessions-close"sv)) {
+            on_answer->function()("Unknown action"_string);
+            return;
+        }
+        page().client().page_did_request_extension_change_for_testing(action_string, json.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::click_extension_action(Utf16String const& id)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("click-action"_string, id.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::extension_action_state(Utf16String const& id)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("action-state"_string, id.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::extension_background_page_loaded(Utf16String const& id)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("wait"_string, id.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::report_window_for_testing(Utf16String const& report)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("window-report"_string, report.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::window_request_for_testing()
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("window-request"_string, {}, on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::answer_window_request_for_testing(Utf16String const& answer)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("window-request-done"_string, answer.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::hold_tab_placement_for_testing()
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("tab-placement-hold"_string, {}, on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::release_tab_placement_for_testing(Utf16String const& tab_id)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("tab-placement-release"_string, tab_id.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::extension_menu_items_for_testing(Utf16String const& context)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("menu-items"_string, context.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::extension_menu_item_click_for_testing(u64 id, u32 modifiers)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("menu-click"_string, MUST(String::formatted("{} {}", id, modifiers)), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::before_unload_prompt_requested(Utf16String const& origin)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("beforeunload-prompted"_string, origin.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::hold_before_unload_prompts(Utf16String const& origin)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("beforeunload-hold"_string, origin.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::wait_for_before_unload_prompt(Utf16String const& origin)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing("beforeunload-wait"_string, origin.to_utf8(), on_answer);
+    });
+}
+
+GC::Ref<WebIDL::Promise> Internals::answer_before_unload_prompt(Utf16String const& origin, bool accept)
+{
+    return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
+        page().client().page_did_request_extension_change_for_testing(accept ? "beforeunload-accept"_string : "beforeunload-refuse"_string, origin.to_utf8(), on_answer);
+    });
+}
+
 GC::Ref<WebIDL::Promise> Internals::open_extension_popup(Utf16String const& extension_id)
 {
     return promise_for_extension_popup_answer(window(), [&](auto on_answer) {
@@ -3135,6 +3309,7 @@ void Internals::disconnect_audio_server()
 {
     if (auto connection = Audio::ClientConnection::acquire(); !connection.is_error())
         connection.value()->shutdown();
+    WebAudio::disconnect_audio_server();
 }
 
 static void inject_clock_tick_at_scroll_offset(DOM::Document& document, double frame_time_ms, Layout::RustFFI::FfiScrollOffset const* scroll_offset)
@@ -3514,16 +3689,6 @@ void Internals::request_full_layout_tree_update()
     window().associated_document().set_needs_full_layout_tree_update();
 }
 
-void Internals::force_parallel_layout()
-{
-    Layout::RustFFI::render_state_force_parallel_layout(window().associated_document().layout_node_arena().host());
-}
-
-void Internals::verify_reused_layouts()
-{
-    Layout::RustFFI::render_state_verify_reused_layouts(window().associated_document().layout_node_arena().host());
-}
-
 // The bytes of the objects script sees of an animation and of its associated effect, beside their records. Defined in
 // Bindings/Rust/src/animations/animation.rs.
 extern "C" size_t web_animation_object_memory_size(Animations::RustFFI::AnimationCell const*);
@@ -3683,11 +3848,6 @@ JsonObject Internals::style_engine_counters()
          })
         object.set(key, value);
     return object;
-}
-
-void Internals::panic_render_state_for_testing()
-{
-    Layout::RustFFI::render_state_panic_for_testing(window().associated_document().layout_node_arena().host());
 }
 
 Vector<String> Internals::style_self_check()
@@ -3850,18 +4010,22 @@ Utf16String Internals::style_engine_matched_rules()
     HashMap<CSS::StyleEngineRuleID, Utf16String> rule_names;
     HashMap<CSS::StyleEngineRuleID, Utf16String> rule_places;
     auto name_sheet = [&](CSS::StyleSheetState& source_sheet, StringView place) {
-        auto& sheet = source_sheet.shared_compiled_style_sheet() ? source_sheet.shared_compiled_style_sheet()->contents() : source_sheet;
-        for (size_t index = 0; index < sheet.css_rules()->length(); ++index)
-            collect_style_engine_rule_names(read, style_computer, *sheet.css_rules()->item(index), rule_names, rule_places, Utf16String::from_utf8(place));
+        NonnullRefPtr sheet = source_sheet;
+        u64 identity = 0;
+        u8 const* base_url = nullptr;
+        size_t base_url_length = 0;
+        CSS::Parser::ValueParserFFI::NativeRuleList const* rules = nullptr;
+        if (source_sheet.shares_compiled_style_sheet() && CSS::Parser::ValueParserFFI::rust_style_sheet_shared_compiled_contents(source_sheet.native_sheet().handle(), &identity, &base_url, &base_url_length, &rules))
+            sheet = CSS::StyleSheetState::create(CSS::RustRuleList { rules }, &document, CSS::RustMediaList {}, {});
+        for (size_t index = 0; index < sheet->css_rules()->length(); ++index)
+            collect_style_engine_rule_names(read, style_computer, *sheet->css_rules()->item(index), rule_names, rule_places, Utf16String::from_utf8(place));
     };
     document.style_scope().for_each_stylesheet(CSS::CascadeOrigin::User, [&](CSS::StyleSheetState& sheet) { name_sheet(sheet, "user"sv); });
     document.style_scope().for_each_stylesheet(CSS::CascadeOrigin::Author, [&](CSS::StyleSheetState& sheet) { name_sheet(sheet, "author"sv); });
-    for (auto& sheet : document.style_scope().style_sheets())
-        name_sheet(*sheet, "author"sv);
+    document.style_scope().for_each_css_style_sheet([&](CSS::StyleSheetState& sheet) { name_sheet(sheet, "author"sv); });
     document.for_each_shadow_root([&](DOM::ShadowRoot& shadow_root) {
         shadow_root.style_scope().for_each_stylesheet(CSS::CascadeOrigin::Author, [&](CSS::StyleSheetState& sheet) { name_sheet(sheet, "shadow"sv); });
-        for (auto& sheet : shadow_root.style_scope().style_sheets())
-            name_sheet(*sheet, "shadow"sv);
+        shadow_root.style_scope().for_each_css_style_sheet([&](CSS::StyleSheetState& sheet) { name_sheet(sheet, "shadow"sv); });
     });
 
     GC::RootVector<GC::Ref<DOM::Element>> elements;

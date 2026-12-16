@@ -2,14 +2,6 @@
 (async () => {
     const lines = [];
     const report = line => lines.push(line);
-    const describe = async promise => {
-        try {
-            return JSON.stringify(await promise);
-        } catch (error) {
-            return `error: ${error.message}`;
-        }
-    };
-
     // NB: The page that sends a message does not get it. The other pages of the extension that run tests at the same
     //     time do, so the page answers only its own messages. It leaves those to hold to the receiver below.
     const page = crypto.randomUUID();
@@ -18,7 +10,12 @@
     });
     const send = message => browser.runtime.sendMessage({ ...message, page });
 
-    report(`echo: ${await describe(send({ kind: "echo", value: { b: 1, a: [2, null] } }))}`);
+    // NB: The page is in a frame of the tab of the test, whose IDs differ from run to run.
+    const echoed = send({ kind: "echo", value: { b: 1, a: [2, null] } }).then(({ message, sender }) => ({
+        message,
+        sender: { ...sender, windowId: typeof sender.windowId, tab: typeof sender.tab, frameId: typeof sender.frameId },
+    }));
+    report(`echo: ${await describe(echoed)}`);
     report(`promise: ${await describe(send({ kind: "promise" }))}`);
     report(`later: ${await describe(send({ kind: "later" }))}`);
     report(`reject: ${await describe(send({ kind: "reject" }))}`);

@@ -10,9 +10,11 @@
 //! moment the user agent initiates it until it ends, which C++ also takes as the sign to suppress device input events.
 //! The event handler hit tests the pointer and computes the coordinates of the DND events; this runs the steps.
 
+use crate::bindings::world::on_main_thread;
 use core::cell::{Cell, RefCell};
 use core::ffi::c_void;
 use core::ptr::NonNull;
+use libweb_rust::dom::bindings::OnMainThread;
 use std::rc::Rc;
 
 use ak::{Utf16FlyString, Utf16String};
@@ -20,7 +22,6 @@ use libjs_rust::api::{EmbedderCell, EmbedderClass, EmbedderValue, Gc, Trace, Vm}
 use libweb_rust::dom::bindings as dom_bindings;
 use libweb_rust::dom::node_class::NodeClassId;
 use libweb_rust::html::drag_and_drop as dom_steps;
-use libwebcommon_rust::mime_sniff::resource::{SniffingContext, sniff};
 
 use super::drag_data_store::{DragDataStore, FileBytes, NativeDragImage, NativeFileBytes};
 use super::drag_event::DragEvent;
@@ -283,7 +284,7 @@ impl DragAndDropOperation {
             unsafe { web_bindings_dispatch_event(target.as_ptr(), event.as_ptr()) };
         }
 
-        drag_event.finish();
+        drag_event.finish(vm);
         drag_event
     }
 
@@ -321,9 +322,8 @@ impl DragAndDropOperation {
 
     /// Whether the node is a text control or an editing host or editable element, and the drag data store item list has
     /// an item with the drag data item type string "text/plain" and the drag data item kind text.
-    fn allow_text_drop(&self, node: DomNode) -> bool {
-        // SAFETY: The node is live, and the call is made on the main thread.
-        self.drag_data_store().has_text_item() && unsafe { dom_steps::is_text_drop_target(node.cell()) }
+    fn allow_text_drop(&self, cx: impl OnMainThread, node: DomNode) -> bool {
+        self.drag_data_store().has_text_item() && dom_steps::is_text_drop_target(cx, node.cell())
     }
 
     fn show_drag_feedback(&self, input: &DragAndDropInput) {
@@ -440,8 +440,10 @@ impl DragAndDropOperation {
                 // FIXME: Spec isue: Contrary to the spec, all browsers do not require the user script to cancel the
                 //        dragenter event. See: https://github.com/whatwg/html/issues/11608
                 let immediate_user_selection = self.immediate_user_selection.get().expect("it was set above");
-                // SAFETY: The node is live, and the call is made on the main thread.
-                let element = unsafe { dom_steps::inclusive_ancestor_element(immediate_user_selection.cell()) };
+                // SAFETY: The node is wrapped before anything calls into C++.
+                let element = unsafe {
+                    dom_steps::inclusive_ancestor_element(on_main_thread(vm), immediate_user_selection.cell())
+                };
                 self.current_target_element.set(element.map(dom_node_of_cell));
             }
 
@@ -465,7 +467,7 @@ impl DragAndDropOperation {
                     //    type attribute is in the Text state) or an editing host or editable element, and the drag
                     //    data store item list has an item with the drag data item type string "text/plain" and the drag
                     //    data item kind text.
-                    if self.allow_text_drop(current_target_element) {
+                    if self.allow_text_drop(on_main_thread(vm), current_target_element) {
                         // Set the current drag operation to either "copy" or "move", as appropriate given the platform
                         // conventions.
                         Utf16FlyString::from_utf8("copy")
@@ -523,7 +525,7 @@ impl DragAndDropOperation {
         let fire = |target: Option<DomNode>, name: &str| {
             self.fire_a_drag_and_drop_event(vm, document, target, name, input, None)
         };
-        let result = self.run_the_last_iteration(cancelled, fire);
+        let result = self.run_the_last_iteration(vm, cancelled, fire);
         self.reset();
         result
     }
@@ -531,6 +533,7 @@ impl DragAndDropOperation {
     /// Step 4 of the drag-and-drop processing model, which ends the operation.
     fn run_the_last_iteration(
         &self,
+        vm: &Vm,
         cancelled: Cancelled,
         fire: impl Fn(Option<DomNode>, &str) -> Ref<DragEvent>,
     ) -> DragAndDropResult {
@@ -590,7 +593,7 @@ impl DragAndDropOperation {
                 //    attribute is in the Text state) or an editing host or editable element, and the drag data store
                 //    item list has an item with the drag data item type string "text/plain" and the drag data item
                 //    kind text
-                if self.allow_text_drop(current_target) {
+                if self.allow_text_drop(on_main_thread(vm), current_target) {
                     // FIXME: Insert the actual data of the first item in the drag data store item list to have a drag
                     //        data item type string of "text/plain" and a drag data item kind that is text into the
                     //        text control or editing host or editable element in a manner consistent with
@@ -649,6 +652,7 @@ pub unsafe extern "C" fn web_html_start_drag_and_drop(
     file_count: usize,
 ) -> *mut c_void {
     let vm = document.vm();
+    let cx = on_main_thread(vm);
     // SAFETY: The caller passes `file_count` files, whose contents pass to the call.
     let files: Vec<DraggedFile<'_>> = (0..file_count)
         .map(|index| unsafe { core::ptr::read(files.add(index)) })
@@ -662,11 +666,14 @@ pub unsafe extern "C" fn web_html_start_drag_and_drop(
     //    Otherwise, the drag operation was invoked outside the user agent's purview. What is being dragged is defined by
     //    the document or application where the drag was started.
     let dragged_node = match dom_node(drag_target) {
-        // SAFETY: The node is live, and the call is made on the main thread.
-        Some(drag_target) => match unsafe { dom_steps::draggable_inclusive_ancestor(drag_target.cell()) } {
-            Some(element) => Some(dom_node_of_cell(element)),
-            None => return core::ptr::null_mut(),
-        },
+        Some(drag_target) => {
+            // SAFETY: Nothing calls into C++ before the element is wrapped.
+            let element = unsafe { dom_steps::draggable_inclusive_ancestor(cx, drag_target.cell()) };
+            match element {
+                Some(element) => Some(dom_node_of_cell(element)),
+                None => return core::ptr::null_mut(),
+            }
+        }
         None => None,
     };
 
@@ -707,16 +714,17 @@ pub unsafe extern "C" fn web_html_start_drag_and_drop(
     //        File
     //    The actual data
     //        The file's contents and name.
+    // AD-HOC: A dropped file's type is the one its name stands for, as for a file picked in a file input, and empty
+    //         rather than application/octet-stream when the name doesn't say, since sites check it against the name.
     for file in files {
-        let mime_type = sniff(file.contents.as_slice(), SniffingContext::None, "", None, false);
+        let mime_type = crate::file_system::entry::type_of_file_name(&String::from_utf16_lossy(
+            &file.name.to_utf16_string().to_utf16(),
+        ));
         drag_data_store.add_file_data(
-            Utf16FlyString::from_utf8(&format!(
-                "{}/{}",
-                mime_type.essence().type_,
-                mime_type.essence().subtype
-            )),
+            Utf16FlyString::from_utf8(&mime_type),
             FileBytes::Native(file.contents),
             file.name.to_utf16_string(),
+            None,
         );
     }
 
@@ -733,10 +741,7 @@ pub unsafe extern "C" fn web_html_start_drag_and_drop(
     {
         // 1. Let urls be « ».
         // 2. For each node in the list of dragged nodes:
-        // SAFETY: The node is live, and the call is made on the main thread.
-        let urls = source_node.map_or(Vec::new(), |node| unsafe {
-            dom_steps::urls_of_dragged_node(node.cell())
-        });
+        let urls = source_node.map_or(Vec::new(), |node| dom_steps::urls_of_dragged_node(cx, node.cell()));
 
         // 3. If urls is still empty, then return.
         if !urls.is_empty() {

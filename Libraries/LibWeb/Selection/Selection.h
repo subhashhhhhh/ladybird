@@ -50,12 +50,8 @@ public:
     GC::Ptr<DOM::Node> focus_node() const;
     unsigned focus_offset() const;
     bool is_collapsed() const;
-    void add_range(GC::Ref<DOM::Range>);
     void remove_all_ranges();
     WebIDL::ExceptionOr<void> collapse(GC::Ptr<DOM::Node>, unsigned offset);
-    WebIDL::ExceptionOr<void> collapse_to_start();
-    WebIDL::ExceptionOr<void> collapse_to_end();
-    WebIDL::ExceptionOr<void> extend(GC::Ref<DOM::Node>, unsigned offset);
     WebIDL::ExceptionOr<void> set_base_and_extent(GC::Ref<DOM::Node> anchor_node, unsigned anchor_offset, GC::Ref<DOM::Node> focus_node, unsigned focus_offset);
     WebIDL::ExceptionOr<void> select_all_children(GC::Ref<DOM::Node>);
     bool contains_node(GC::Ref<DOM::Node>, bool allow_partial_containment) const;
@@ -79,12 +75,6 @@ public:
 
     // Non-standard
     void scroll_focus_into_view();
-    void move_offset_to_next_character(bool collapse_selection);
-    void move_offset_to_previous_character(bool collapse_selection);
-    void move_offset_to_next_word(bool collapse_selection);
-    void move_offset_to_previous_word(bool collapse_selection);
-    void move_offset_to_next_line(bool collapse_selection);
-    void move_offset_to_previous_line(bool collapse_selection);
 };
 
 }

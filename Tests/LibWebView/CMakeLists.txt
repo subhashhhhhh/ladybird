@@ -13,6 +13,7 @@ if (BUILD_TESTING AND NOT WIN32)
         ladybird_python_test(test-stderr-gone.py ARGS $<TARGET_FILE:ladybird>)
         ladybird_python_test(test-user-agent-preset-reaches-child-frames.py ARGS $<TARGET_FILE:ladybird>)
         ladybird_python_test(test-webdriver-browser-crash-recovery.py ARGS $<TARGET_FILE:WebDriver>)
+        ladybird_python_test(test-webdriver-canvas-before-compositor.py ARGS $<TARGET_FILE:WebDriver>)
         ladybird_python_test(test-webdriver-compositor-dies-as-a-process-connects.py ARGS $<TARGET_FILE:WebDriver>)
         ladybird_python_test(test-webdriver-compositor-reconnect.py ARGS $<TARGET_FILE:WebDriver>)
         ladybird_python_test(test-webdriver-crash-report.py ARGS $<TARGET_FILE:WebDriver>)
@@ -89,6 +90,7 @@ set(TEST_SOURCES
     TestCanonicalBrowsingContextGroup.cpp
     TestCookieJar.cpp
     TestCrashReportDiagnostics.cpp
+    TestDNSSettings.cpp
     TestDownloadSegmentation.cpp
     TestDownloadStore.cpp
     TestExternalURLHandler.cpp
@@ -99,6 +101,7 @@ set(TEST_SOURCES
     TestHistoryStore.cpp
     TestHSTSStore.cpp
     TestIndexedDBStore.cpp
+    TestInternalPageInfo.cpp
     TestLingeringIndicator.cpp
     TestMediaSessionCoordinator.cpp
     TestNavigationLoader.cpp
@@ -203,6 +206,7 @@ if (NOT WIN32)
         TestNavigationFetch.cpp
         TestNavigationRequestServerClients.cpp
         TestNavigationStop.cpp
+        TestPasteShortcuts.cpp
         TestPictureInPictureUserActivation.cpp
         TestPictureInPictureWindowControls.cpp
         TestPictureInPictureWindowLifetime.cpp

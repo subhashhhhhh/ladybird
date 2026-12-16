@@ -130,6 +130,41 @@ impl FfiNodeIdentity {
     }
 }
 
+/// The kinds of nodes that are not boxes, one bit per kind, which C++ reads: Unset, BreakNode, GeneratedTextNode,
+/// InlineNode, Node, TextNode and WordBreakOpportunityNode.
+pub const NON_BOX_NODE_KINDS: u64 =
+    (1u64 << 0) | (1u64 << 4) | (1u64 << 8) | (1u64 << 10) | (1u64 << 15) | (1u64 << 35) | (1u64 << 40);
+
+const _: () = {
+    let kinds = [
+        NodeKind::Unset,
+        NodeKind::BreakNode,
+        NodeKind::GeneratedTextNode,
+        NodeKind::InlineNode,
+        NodeKind::Node,
+        NodeKind::TextNode,
+        NodeKind::WordBreakOpportunityNode,
+    ];
+    let mut mask = 0u64;
+    let mut index = 0;
+    while index < kinds.len() {
+        mask |= 1 << kinds[index] as u8;
+        index += 1;
+    }
+    assert!(mask == NON_BOX_NODE_KINDS);
+};
+
+/// The values of ‘overflow’ that make a box other than the viewport a scroll container, one bit per keyword, which C++
+/// reads: auto, hidden and scroll.
+pub const SCROLL_CONTAINER_OVERFLOW_KEYWORDS: u8 = (1 << 0) | (1 << 2) | (1 << 3);
+
+const _: () = {
+    use crate::css::css_enums::overflow;
+    assert!(
+        SCROLL_CONTAINER_OVERFLOW_KEYWORDS == (1 << overflow::AUTO) | (1 << overflow::HIDDEN) | (1 << overflow::SCROLL)
+    );
+};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum NodeKind {
@@ -170,6 +205,7 @@ pub enum NodeKind {
     FrameSetBox = 39,
     /// A `<wbr>`, which gives the line a soft wrap opportunity.
     WordBreakOpportunityNode = 40,
+    SVGMarkerBox = 41,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -238,6 +274,7 @@ impl NodeFlag {
 #[repr(u8)]
 pub(crate) enum ElementFact {
     IsHtmlSelectElement = 1 << 0,
+    IsDropDownSelectElement = 1 << 1,
 }
 
 /// Facts a node takes from its ancestors. They are derived when the node is attached or its

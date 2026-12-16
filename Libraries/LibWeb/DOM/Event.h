@@ -48,7 +48,6 @@ public:
     //     time stamp of the event.
     [[nodiscard]] static GC::Ref<Event> create(HTML::EnvironmentSettingsObject const& relevant_settings_object, Utf16FlyString const& event_name, EventInit const& event_init = {});
     [[nodiscard]] static GC::Ref<Event> create(Utf16FlyString const& event_name, HighResolutionTime::DOMHighResTimeStamp);
-    [[nodiscard]] static GC::Ref<Event> create_bubbling_composed(Utf16FlyString const& event_name, HighResolutionTime::DOMHighResTimeStamp);
     [[nodiscard]] static GC::Ref<Event> create(Utf16FlyString const& event_name, EventInit const& event_init, HighResolutionTime::DOMHighResTimeStamp);
     [[nodiscard]] static GC::Ref<Event> create_for_constructor(Utf16FlyString const& event_name, EventInit const& event_init, HighResolutionTime::DOMHighResTimeStamp);
 
@@ -76,20 +75,16 @@ public:
     void set_type(Utf16FlyString const& type) { m_type = type; }
 
     GC::Ptr<EventTarget> target() const { return m_event_core.target; }
-    void set_target(EventTarget* target) { m_event_core.target = target; }
 
     GC::Ptr<EventTarget> related_target() const { return m_event_core.related_target; }
     void set_related_target(GC::Ptr<EventTarget> related_target) { m_event_core.related_target = related_target; }
 
     bool cancelled() const { return m_event_core.canceled; }
-    void set_cancelled(bool cancelled) { m_event_core.canceled = cancelled; }
 
     void set_in_passive_listener(bool in_passive_listener) { m_event_core.in_passive_listener = in_passive_listener; }
 
     bool composed() const { return m_event_core.composed; }
     void set_composed(bool composed) { m_event_core.composed = composed; }
-
-    void set_initialized(bool initialized) { m_event_core.initialized = initialized; }
 
     void prevent_default() { set_cancelled_flag(); }
 

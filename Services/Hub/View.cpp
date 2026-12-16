@@ -7,6 +7,7 @@
 #include <Hub/Application.h>
 #include <Hub/ConnectionFromUI.h>
 #include <Hub/View.h>
+#include <LibWebView/PageHost.h>
 #include <LibWebView/PageTranslation.h>
 
 namespace Hub {
@@ -94,6 +95,13 @@ private:
     View& m_view;
 };
 
+// NB: The views of private windows may have a theme of their own, which is not that of the browser.
+static void take_browser_system_theme(View const& view, Core::AnonymousBuffer const& theme)
+{
+    if (view.is_private() == WebView::IsPrivate::No)
+        Application::the().set_browser_system_theme(theme);
+}
+
 View::View(InitialState initial_state)
     : ViewImplementation(initial_state.is_private)
     , m_system_theme(move(initial_state.system_theme))
@@ -114,7 +122,10 @@ View::View(InitialState initial_state)
         if (auto owner_view = find_view_by_id(*initial_state.owner_view_id); owner_view.has_value())
             set_owner_view(*owner_view);
     }
+    if (auto* page_host = initial_state.page_host_id.has_value() ? WebView::PageHost::find(*initial_state.page_host_id) : nullptr)
+        page_host->add_view(*this);
     set_page_background_color_to_system_canvas(m_websites_prefer_dark);
+    take_browser_system_theme(*this, m_system_theme);
 }
 
 ErrorOr<void> View::initialize(Optional<WebView::CanonicalTraversable&> traversable)
@@ -133,6 +144,8 @@ View::InitialState View::initial_state_for_related_view() const
         .system_theme = m_system_theme,
         .screen_rects = m_screen_rects,
         .owner_view_id = {},
+        // A page that this one opens most often shows in the same window. The UI moves it where it does not.
+        .page_host_id = page_host() ? Optional<u64> { page_host()->id() } : Optional<u64> {},
         .websites_prefer_dark = m_websites_prefer_dark,
         .is_tab = true,
     };
@@ -156,6 +169,7 @@ void View::set_system_theme(Core::AnonymousBuffer theme)
 {
     m_system_theme = move(theme);
     update_system_theme(m_system_theme);
+    take_browser_system_theme(*this, m_system_theme);
 }
 
 void View::set_screen_rects(ScreenRects screen_rects)
@@ -340,6 +354,18 @@ void View::forward_callbacks_to_ui(bool is_tab)
             }
             return view.handle();
         };
+    } else if (is_extension_popup()) {
+        // A page that the popup of an extension opens, by window.open() or a link, opens in a tab of the window of the
+        // tab that the popup is part of, as the popup goes away when the user leaves it.
+        on_new_web_view = [this](Web::HTML::ActivateTab, Web::HTML::WebViewHints, WebView::CanonicalTraversable& traversable) -> String {
+            // NB: Without a window to show it in, the page gets no view, which nothing could close.
+            auto* ui = ConnectionFromUI::the();
+            if (!ui || !owner_view_id().has_value())
+                return {};
+            auto& view = Application::the().create_view(initial_state_for_related_view(), traversable);
+            ui->async_view_open_new_view(*owner_view_id(), view.view_id(), view.current_state(), Web::HTML::ActivateTab::Yes, {});
+            return view.handle();
+        };
     }
 
     on_finish_handling_key_event = [this](Web::KeyEvent const& event) {
@@ -393,6 +419,13 @@ void View::forward_callbacks_to_ui(bool is_tab)
         if (auto* ui = ConnectionFromUI::the()) {
             push_state_to_ui();
             ui->async_view_activate_tab(view_id());
+        }
+    };
+
+    on_activate_tab_and_window = [this] {
+        if (auto* ui = ConnectionFromUI::the()) {
+            push_state_to_ui();
+            ui->async_view_activate_tab_and_window(view_id());
         }
     };
 
@@ -834,19 +867,18 @@ void View::did_accept_presented_backing_store(i32 bitmap_id, Gfx::IntRect damage
         ui->async_view_accept_presented_backing_store(view_id(), bitmap_id, damage_rect);
 }
 
-void View::did_create_remote_layer(Compositing::RemoteLayerHostHandle host_handle)
+// The UI goes on showing what it has of the view, its backing stores or the frame of the view shown before, until it
+// hears of a frame of the view shown in the remote layer.
+void View::did_change_how_page_host_shows_view()
 {
-    m_ui_hosts_remote_layer = host_handle.kind != Compositing::RemoteLayerHostKind::None;
-    m_ui_awaits_first_frame_in_remote_layer = m_ui_hosts_remote_layer;
-    if (auto* ui = ConnectionFromUI::the())
-        ui->async_view_set_remote_layer(view_id(), host_handle);
+    m_ui_awaits_first_frame_in_remote_layer = page_host() && page_host()->shows_in_remote_layer(*this);
 }
 
 // The UI shows the backing stores it was given, as when a page from another process comes to display the tab, until it
 // hears of a frame shown in the remote layer again.
 void View::did_install_backing_stores_in_ui()
 {
-    m_ui_awaits_first_frame_in_remote_layer = m_ui_hosts_remote_layer;
+    m_ui_awaits_first_frame_in_remote_layer = page_host() && page_host()->shows_in_remote_layer(*this);
 }
 
 void View::did_present_frame_in_remote_layer(Gfx::IntSize size, double device_pixel_ratio)
@@ -855,18 +887,6 @@ void View::did_present_frame_in_remote_layer(Gfx::IntSize size, double device_pi
         return;
     if (auto* ui = ConnectionFromUI::the())
         ui->async_view_did_present_frame_in_remote_layer(view_id(), size, device_pixel_ratio);
-}
-
-void View::did_hold_synchronized_resize_frame(u64 token)
-{
-    if (auto* ui = ConnectionFromUI::the())
-        ui->async_view_did_hold_synchronized_resize_frame(view_id(), token);
-}
-
-void View::did_commit_synchronized_resize(u64 token)
-{
-    if (auto* ui = ConnectionFromUI::the())
-        ui->async_view_did_commit_synchronized_resize(view_id(), token);
 }
 
 void View::prepare_page_for_navigable(WebView::WebContentPage& page)

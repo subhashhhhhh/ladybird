@@ -12,7 +12,7 @@ use crate::css::style::RecordDemand;
 use crate::css::style::RetainedState;
 use crate::css::style::bridge::{
     ElementBoxKind, FfiDemandedPseudoElement, FfiPseudoElementRecordDemand, answer_record_demand,
-    element_adjustment_fact,
+    element_adjustment_fact, element_construction_fact,
 };
 use crate::css::style::index::StyleAtomID;
 use crate::css::style::layout_style::{AnonymousStyleKind, AnonymousStyleOverrides, DerivedStyleRecord, LayoutStyle};
@@ -97,12 +97,19 @@ pub enum ElementLayoutKind {
     SvgMask,
     SvgClipPath,
     SvgPattern,
+    SvgMarker,
     Normal,
 }
 
 /// The display the box of `kind`, with construction flags `flags`, uses for `display`, the computed display of its
 /// element or pseudo-element.
 pub(crate) fn used_display_of_box(kind: NodeKind, flags: u32, display: FfiDisplay) -> FfiDisplay {
+    // https://svgwg.org/svg2-draft/painting.html#RenderingMarkers
+    // ‘marker’ elements are available for referencing even when the display property on the ‘marker’ element or any of
+    // its ancestors is set to none.
+    if kind == NodeKind::SVGMarkerBox {
+        return FfiDisplay::inline();
+    }
     use crate::css::css_enums::{display_inside, display_outside};
     let flow = |outside| FfiDisplay::outside_and_inside(outside, display_inside::FLOW, false);
     // https://drafts.csswg.org/css-content-3/#content-property
@@ -245,14 +252,17 @@ pub(crate) fn node_kind_for_element_box_kind(
 pub(crate) fn element_layout_kind(
     has_content_replacement: bool,
     element_type_facts: u32,
-    layout_svg_mask_or_clip_path: bool,
+    construction_facts: u32,
+    layout_svg_resource_with_forced_root: bool,
     layout_svg_pattern: bool,
 ) -> ElementLayoutKind {
     let has = |fact: u32| element_type_facts & fact != 0;
     if has_content_replacement {
         ElementLayoutKind::ContentReplacement
-    } else if layout_svg_mask_or_clip_path {
-        if has(element_adjustment_fact::IS_SVG_MASK_ELEMENT) {
+    } else if layout_svg_resource_with_forced_root {
+        if construction_facts & element_construction_fact::IS_SVG_MARKER_ELEMENT != 0 {
+            ElementLayoutKind::SvgMarker
+        } else if has(element_adjustment_fact::IS_SVG_MASK_ELEMENT) {
             ElementLayoutKind::SvgMask
         } else {
             assert!(has(element_adjustment_fact::IS_SVG_CLIP_PATH_ELEMENT));
@@ -830,26 +840,6 @@ pub struct PseudoElementFacts {
     pub marker_position_is_inside: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[repr(u8)]
-pub enum FfiGeneratedImageKind {
-    /// An `<image>` in the pseudo-element's `content` list.
-    ContentImage,
-    /// A marker box's `list-style-image`.
-    ListStyleImage,
-}
-
-/// The image a generated image box shows.
-#[derive(Clone, Copy)]
-#[repr(C)]
-pub struct FfiGeneratedImage {
-    pub kind: FfiGeneratedImageKind,
-    /// For `ContentImage`: the image's index in the `content` list.
-    pub content_index: usize,
-    /// For `ListStyleImage`: the marker box whose `list-style-image` it is.
-    pub marker: NodeSlotId,
-}
-
 /// Whether the pseudo-element `facts` describe gets a box, and of what sort; a `::marker` whose originating element's box
 /// is a list item box when `has_originating_list_box`.
 pub(crate) fn pseudo_element_decision(
@@ -900,6 +890,11 @@ pub(crate) fn pseudo_element_decision(
     // <content-replacement>.
     // Makes the element or pseudo-element a replaced element, filled with the specified <image>.
     let mut is_content_replacement = facts.has_content_replacement;
+
+    // AD-HOC: A single image replaces the pseudo-element, but outside positioning needs a marker box around the image.
+    if has_originating_list_box && !facts.marker_position_is_inside {
+        is_content_replacement = false;
+    }
 
     // INTEROP: Blink, WebKit, and Gecko keep generated images as children of pseudo-element boxes. Preserve that
     //          behavior for list items because our marker layout currently requires a ListItemBox.
@@ -1036,18 +1031,6 @@ fn create_generated_image(
     image: crate::layout::tree_plan::GeneratedImage,
     style_box: NodeSlotId,
 ) -> NodeSlotId {
-    let image = match image {
-        crate::layout::tree_plan::GeneratedImage::Content(content_index) => FfiGeneratedImage {
-            kind: FfiGeneratedImageKind::ContentImage,
-            content_index: content_index as usize,
-            marker: NodeSlotId::INVALID,
-        },
-        crate::layout::tree_plan::GeneratedImage::ListStyleImage => FfiGeneratedImage {
-            kind: FfiGeneratedImageKind::ListStyleImage,
-            content_index: 0,
-            marker: style_box,
-        },
-    };
     // https://drafts.csswg.org/css-content-3/#content-property
     // For <image>, this is an inline anonymous replaced element.
     let style_box_record = host.arena().node_style_record(style_box);
@@ -1063,14 +1046,8 @@ fn create_generated_image(
     host.arena_mut().stamp_anonymous_box(slot, NodeKind::ImageBox, derived);
     host.arena_mut()
         .set_node_generated_for(slot, generated_for_of(pseudo_element), Some(generator));
-    host.arena_mut().owe_image_resources(
-        slot,
-        OwedImageResources::GeneratedImage {
-            generator,
-            pseudo_element,
-            image,
-        },
-    );
+    host.arena_mut()
+        .owe_image_resources(slot, OwedImageResources::GeneratedImage { generator, image });
     slot
 }
 
@@ -1182,11 +1159,6 @@ pub extern "C" fn layout_box_can_show_style(
         ComputedValuesView::of_record_groups(style).display(),
     );
     node_kind_for_display(built_for) != Some(kind) || node_kind_for_display(style) == Some(kind)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn layout_node_kind_is_svg_box(kind: NodeKind) -> bool {
-    node_facts::kind_is_svg_box(kind)
 }
 
 fn node_is_inline_outside(host: &TreeBuilderHost<'_>, node: LayoutNode) -> bool {
@@ -1354,9 +1326,8 @@ impl<'a> TreeBuilderHost<'a> {
     /// rules style no `::selection` still holds one inherited from an ancestor's, which the
     /// published pseudo-element mask does not show.
     fn holds_highlight_style(&self, element: StyleNodeID) -> bool {
-        self.arena().with_style_store(|engine| {
-            crate::layout::tree_plan::planner::element_holds_highlight_style(engine, element)
-        })
+        self.arena()
+            .with_style_store(|engine| engine.publishes_highlight_style(element))
     }
 
     /// The row the document's viewport is built in, stamped out of its kind and the document's
@@ -2114,7 +2085,7 @@ fn fixup_tables_in_child_lists(
 
 #[cfg(test)]
 mod tests {
-    use crate::css::style::bridge::element_adjustment_fact;
+    use crate::css::style::bridge::{element_adjustment_fact, element_construction_fact};
     use crate::layout::node_data::NodeSlotId;
     use crate::layout::tree_builder::{
         CodePointCategoryFacts, ComputedContentType, ElementLayoutKind, FfiPseudoElement, PseudoElementDecision,
@@ -2394,18 +2365,25 @@ mod tests {
 
     #[test]
     fn specialized_element_layout_kinds() {
-        assert_eq!(element_layout_kind(false, 0, false, false), ElementLayoutKind::Normal);
         assert_eq!(
-            element_layout_kind(true, 0, false, false),
+            element_layout_kind(false, 0, 0, false, false),
+            ElementLayoutKind::Normal
+        );
+        assert_eq!(
+            element_layout_kind(true, 0, 0, false, false),
             ElementLayoutKind::ContentReplacement
         );
         assert_eq!(
-            element_layout_kind(false, element_adjustment_fact::IS_SVG_MASK_ELEMENT, true, false),
+            element_layout_kind(false, element_adjustment_fact::IS_SVG_MASK_ELEMENT, 0, true, false),
             ElementLayoutKind::SvgMask
         );
         assert_eq!(
-            element_layout_kind(false, element_adjustment_fact::IS_SVG_PATTERN_ELEMENT, false, true),
+            element_layout_kind(false, element_adjustment_fact::IS_SVG_PATTERN_ELEMENT, 0, false, true),
             ElementLayoutKind::SvgPattern
+        );
+        assert_eq!(
+            element_layout_kind(false, 0, element_construction_fact::IS_SVG_MARKER_ELEMENT, true, false),
+            ElementLayoutKind::SvgMarker
         );
     }
 

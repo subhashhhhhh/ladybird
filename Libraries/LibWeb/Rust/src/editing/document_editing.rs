@@ -140,6 +140,20 @@ pub(crate) fn ensure_editing(document: &NodeRef) -> &DocumentEditing {
     document.document_core().editing().ensure()
 }
 
+/// The host of the outermost user-agent shadow tree that `node` is in, or `node` itself where it is in none.
+pub(super) fn host_outside_user_agent_shadow_trees(node: NodeRef) -> NodeRef {
+    let mut current = node;
+    while current.root().is_user_agent_internal_shadow_root() {
+        current = current.root().host().expect("a shadow root has a host");
+    }
+    current
+}
+
+/// Notes in `scheduled` that a task is queued, and answers `task` where none was.
+pub(super) fn schedule_task(scheduled: &mut bool, task: u8) -> u8 {
+    if core::mem::replace(scheduled, true) { 0 } else { task }
+}
+
 /// Notes whether the spellchecker or the writing suggestions of `document` follow the caret.
 pub(crate) fn update_follows_caret(document: NodeRef) {
     let follows = editing_of(&document)
@@ -177,7 +191,7 @@ pub(crate) struct CaretTextPosition {
 
 /// Where the user's caret is in text: The focused text control's selection end, or else the selection's focus.
 pub(crate) fn caret_text_position(main_thread: &mut MainThread<'_>, document: NodeRef) -> Option<CaretTextPosition> {
-    let focused = focused_area(main_thread, document);
+    let focused = focused_area(document);
     if let Some(control) = focused
         && text_control::is_text_control(&control)
     {
@@ -192,7 +206,7 @@ pub(crate) fn caret_text_position(main_thread: &mut MainThread<'_>, document: No
     }
     let selection = selection_core::get_selection(document)?;
     let (focus_node, focus_offset) = selection.focus_point(main_thread)?;
-    if !spelling::is_text(focus_node) {
+    if !crate::editing::algorithms::is_text(focus_node) {
         return None;
     }
     Some(CaretTextPosition {
@@ -211,9 +225,7 @@ pub(crate) fn caret_text_position(main_thread: &mut MainThread<'_>, document: No
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_editing_run_task(document: &NodeCell, task: u8, services: u8) -> u8 {
     // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: The document is live.
-    let document = unsafe { NodeRef::from_cell(document, &main_thread) };
+    let (mut main_thread, document) = unsafe { main_thread_and_node(document) };
     let main_thread = &mut main_thread;
     let tasks = match task {
         EDITING_TASK_SPELL_TYPING_CHECK => spelling::run_typing_check(main_thread, document),
@@ -235,8 +247,8 @@ pub unsafe extern "C" fn rust_editing_run_task(document: &NodeCell, task: u8, se
 /// Tells the editing state of `document` that a user edit changed the text of the editable that contains `node`, given
 /// what `services` says of the services it uses, and answers the tasks it wants queued.
 pub(crate) fn did_user_edit(main_thread: &mut MainThread<'_>, document: NodeRef, node: NodeRef, services: u8) -> u8 {
-    let mut tasks = spelling::did_user_edit(main_thread, document, node, services);
-    tasks |= writing_suggestions::did_user_edit(main_thread, document, services);
+    let tasks = spelling::did_user_edit(main_thread, document, node, services)
+        | writing_suggestions::did_user_edit(main_thread, document, services);
     update_follows_caret(document);
     tasks
 }
@@ -250,9 +262,7 @@ pub(crate) fn did_user_edit(main_thread: &mut MainThread<'_>, document: NodeRef,
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_editing_did_user_edit(node: &NodeCell, services: u8) -> u8 {
     // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: The node is live.
-    let node = unsafe { NodeRef::from_cell(node, &main_thread) };
+    let (mut main_thread, node) = unsafe { main_thread_and_node(node) };
     did_user_edit(&mut main_thread, node.document(), node, services)
 }
 
@@ -265,9 +275,7 @@ pub unsafe extern "C" fn rust_editing_did_user_edit(node: &NodeCell, services: u
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_editing_did_focus(document: &NodeCell, node: Option<&NodeCell>, services: u8) -> u8 {
     // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: The nodes are live.
-    let document = unsafe { NodeRef::from_cell(document, &main_thread) };
+    let (mut main_thread, document) = unsafe { main_thread_and_node(document) };
     // SAFETY: The nodes are live.
     let node = node.map(|node| unsafe { NodeRef::from_cell(node, &main_thread) });
     let main_thread = &mut main_thread;
@@ -288,9 +296,7 @@ pub unsafe extern "C" fn rust_editing_did_focus(document: &NodeCell, node: Optio
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_editing_did_change_selection(document: &NodeCell) -> u8 {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The document is live.
-    let document = unsafe { NodeRef::from_cell(document, &main_thread) };
+    let (_, document) = unsafe { main_thread_and_node(document) };
     spelling::did_change_selection(document) | writing_suggestions::did_change_selection(document)
 }
 
@@ -303,9 +309,7 @@ pub unsafe extern "C" fn rust_editing_did_change_selection(document: &NodeCell) 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_editing_did_end_input_method_composition(document: &NodeCell, services: u8) -> u8 {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The document is live.
-    let document = unsafe { NodeRef::from_cell(document, &main_thread) };
+    let (_, document) = unsafe { main_thread_and_node(document) };
     let tasks = spelling::did_end_input_method_composition(document, services)
         | writing_suggestions::did_end_input_method_composition(document, services);
     update_follows_caret(document);

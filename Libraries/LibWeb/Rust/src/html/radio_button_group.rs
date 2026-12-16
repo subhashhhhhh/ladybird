@@ -18,7 +18,7 @@ use core::cell::RefCell;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
-use crate::dom::element::Element;
+use crate::dom::element::as_element;
 use crate::dom::element_core::INPUT_TYPE_STATE_CHECKBOX;
 use crate::dom::element_core::INPUT_TYPE_STATE_RADIO_BUTTON;
 use crate::dom::hooks;
@@ -132,10 +132,6 @@ fn groups_of<'a>(scope: NodeRef) -> &'a RadioButtonGroups {
         .and_then(|extras| extras.rarer())
         .and_then(|rarer| rarer.radio_button_groups.0.get())
         .expect("a scope that radio buttons are registered with has radio button groups")
-}
-
-fn as_element<'a>(main_thread: &'a MainThread<'_>, input: NodeRef) -> Element<'a> {
-    input.read(main_thread).as_element().expect("the node is an element")
 }
 
 pub(crate) fn is_checked(input: NodeRef) -> bool {
@@ -616,22 +612,8 @@ pub(crate) fn legacy_canceled_activation_behavior(main_thread: &mut MainThread<'
 
 unsafe fn input_entry(input: &NodeCell) -> (MainThread<'static>, NodeRef) {
     // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The element is live.
-    let input = unsafe { NodeRef::from_cell(input, &main_thread) };
+    let (main_thread, input) = unsafe { main_thread_and_node(input) };
     (main_thread, input)
-}
-
-/// Sets the checkedness of `input`, an input element, for C++.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_input_set_checkedness(input: &NodeCell, checked: bool) {
-    // SAFETY: Guaranteed by the caller.
-    let (mut main_thread, input) = unsafe { input_entry(input) };
-    set_checkedness(&mut main_thread, input, checked);
 }
 
 /// Registers `input`, an input element, with the radio button group it is in now, for C++.

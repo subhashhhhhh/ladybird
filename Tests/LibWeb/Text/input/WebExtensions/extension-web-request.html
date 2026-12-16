@@ -39,7 +39,7 @@
         println(`blocked while a listener waits: ${await describe(await echo("/blocked-while-pending", "not blocked"))}`);
         await echo("/target", "target");
         println(`redirected: ${await describe(await echo("/redirected", "not redirected"))}`);
-        println(`no host permission: ${await describe(await echo("/blocked-elsewhere", "not blocked", "localhost"))}`);
+        println(`no host permission: ${await describe(await echo("/blocked-elsewhere", "not blocked", "other.localhost"))}`);
 
         // A request that needs a CORS preflight is redirected, and not its preflight.
         for (const path of ["/preflighted/redirected", "/preflighted/target"]) {
@@ -57,6 +57,22 @@
         } catch (error) {
             println(`preflighted: ${error.name}`);
         }
+
+        // A listener sees each request for a response that the memory cache could hold, so the second one is canceled.
+        const cacheable = new URL(
+            await server.createEcho("GET", "/cancel-when-again", {
+                status: 200,
+                headers: {
+                    "Access-Control-Allow-Origin": "*",
+                    "Cache-Control": "max-age=500",
+                    "Content-Type": "text/plain",
+                },
+                body: "cacheable",
+            })
+        );
+        cacheable.hostname = "a.webrequest.localhost";
+        println(`cacheable: ${await describe(cacheable.href)}`);
+        println(`cacheable again: ${await describe(cacheable.href)}`);
 
         // A listener whose filter names only images blocks only images.
         const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>`;

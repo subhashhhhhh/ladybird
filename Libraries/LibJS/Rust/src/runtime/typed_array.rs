@@ -135,6 +135,13 @@ pub struct TypedArrayBaseStorage {
 pub static TYPED_ARRAY_BASE_METHODS: ObjectMethods = ObjectMethods {
     internal_prevent_extensions: TypedArrayBase::internal_prevent_extensions,
     internal_get_own_property: TypedArrayBase::internal_get_own_property,
+    // As in [[HasProperty]], avoid reading the element and possibly allocating a BigInt.
+    has_own_index: Some(|object, key| {
+        is_valid_integer_index(
+            as_typed_array(object),
+            CanonicalIndex::new(CanonicalIndexType::Index, key.as_number()),
+        )
+    }),
     internal_has_property: TypedArrayBase::internal_has_property,
     internal_define_own_property: TypedArrayBase::internal_define_own_property,
     internal_get: TypedArrayBase::internal_get,
@@ -145,7 +152,7 @@ pub static TYPED_ARRAY_BASE_METHODS: ObjectMethods = ObjectMethods {
     internal_set: TypedArrayBase::internal_set,
     internal_delete: TypedArrayBase::internal_delete,
     internal_own_property_keys: TypedArrayBase::internal_own_property_keys,
-    eligible_for_own_property_enumeration_fast_path: |_| false,
+    eligible_for_own_property_enumeration_fast_path: Some(|_| false),
     ..ORDINARY_OBJECT_METHODS
 };
 

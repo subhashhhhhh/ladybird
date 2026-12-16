@@ -37,7 +37,7 @@ pub struct ManifestError {
 }
 
 impl ManifestError {
-    fn new(key: impl Into<String>, message: impl Into<String>) -> Self {
+    pub(crate) fn new(key: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             key: key.into(),
             message: message.into(),
@@ -77,19 +77,15 @@ pub enum Background {
     },
 }
 
-impl Background {
-    pub fn is_persistent(&self) -> bool {
-        match self {
-            Self::Page { persistent, .. } | Self::Scripts { persistent, .. } => *persistent,
-        }
-    }
-}
-
-/// The toolbar button of an extension: browser_action in Manifest V2, and action in Manifest V3.
+/// The toolbar button of an extension: browser_action in Manifest V2, and action in Manifest V3. A page_action of
+/// Manifest V2 without a browser_action is the toolbar button too, which shows for the tabs that the extension shows it
+/// for.
 /// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/browser_action
 /// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/action
+/// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/page_action
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BrowserAction {
+    pub is_page_action: bool,
     pub default_icon: Option<Icon>,
     pub default_title: Option<String>,
     pub default_popup: Option<String>,
@@ -116,6 +112,17 @@ pub enum RunAt {
     DocumentIdle,
 }
 
+/// The world that the scripts of an entry of content_scripts run in: one of the extension's own, with the API of content
+/// scripts, or the page's own, with what the page has, and that the page can see and change.
+/// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/content_scripts#world
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum ContentScriptWorld {
+    #[default]
+    Isolated,
+    Main,
+}
+
 /// An entry of content_scripts, with the paths of its files as the manifest names them.
 /// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/content_scripts
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -127,6 +134,7 @@ pub struct ContentScriptEntry {
     pub js: Vec<String>,
     pub css: Vec<String>,
     pub run_at: RunAt,
+    pub world: ContentScriptWorld,
     pub all_frames: bool,
     pub match_about_blank: bool,
 }
@@ -149,6 +157,13 @@ pub struct OptionsUi {
 pub struct Permissions {
     pub api: Vec<String>,
     pub hosts: Vec<String>,
+}
+
+impl Permissions {
+    /// Whether the manifest asks for the API permission, such as "storage".
+    pub fn has(&self, permission: &str) -> bool {
+        self.api.iter().any(|name| name == permission)
+    }
 }
 
 /// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/browser_specific_settings
@@ -203,24 +218,29 @@ const SCRIPT_DIRECTIVES: &[&str] = &[
 /// Checks a custom `content_security_policy` of a Manifest V2 extension, or `content_security_policy.extension_pages`
 /// of a Manifest V3 one, and says what is wrong with it.
 ///
-/// The policy must have a `script-src` or `default-src` directive, `script-src` must allow 'self', and no directive
-/// that decides where scripts come from may allow anything but the extension's own files: only the keywords 'self',
-/// 'none', 'unsafe-eval' and 'wasm-unsafe-eval', and hash sources, are taken. Hosts, schemes such as `https:`,
-/// `data:` or `blob:`, `*`, nonces, 'unsafe-inline' and 'strict-dynamic' would let the extension run code that is not
-/// in its package, so a policy with any of them is not used. An `object-src` directive may allow only 'self' and
-/// 'none', and a policy with a control character or a comma is not used either.
+/// The policy must have a `script-src` or `default-src` directive, `script-src` must allow 'self', and the directives
+/// that decide where scripts come from may allow only the keywords 'self', 'none', 'unsafe-eval' and
+/// 'wasm-unsafe-eval', and hash sources. `*`, nonces, 'unsafe-inline', 'strict-dynamic', `data:` and other sources
+/// would let the extension run code that is not in its package, so a policy with any of them is not used. An
+/// `object-src` directive may allow only 'self' and 'none', and a policy with a control character or a comma is not
+/// used either.
+///
+/// INTEROP: A Manifest V2 policy may also name what other browsers take there: https hosts, http and https sources of
+///          localhost and 127.0.0.1, moz-extension hosts, and the schemes `blob:` and `filesystem:`. The base policy
+///          that such a policy runs together with still loads no script from any of those hosts.
 ///
 /// So the policy that the extension's pages run under never lets them run scripts or load plugin content from outside
 /// the extension's package: a custom policy without `script-src` or `object-src` gets the default directive for it.
 ///
-/// A Manifest V3 extension may not allow 'unsafe-eval' either.
+/// A Manifest V3 extension may not allow 'unsafe-eval', and none of the sources above either.
 pub fn check_content_security_policy(policy: &str, manifest_version: u64) -> std::result::Result<(), String> {
-    // NB: A comma separates policies, and a line break could end the header that carries the policy.
+    // NB: A comma separates policies, and a line break could end the header that carries the policy. CSP drops a
+    //     directive with a character that is not ASCII, so that the engine would not use what is checked here.
     if policy
         .chars()
-        .any(|character| character.is_control() || character == ',')
+        .any(|character| !character.is_ascii() || character.is_control() || character == ',')
     {
-        return Err("The policy must not have a control character or a comma".to_owned());
+        return Err("The policy must have only ASCII characters, and no control character or comma".to_owned());
     }
     let mut seen_directives: Vec<String> = Vec::new();
     let mut has_script_or_default_src = false;
@@ -262,6 +282,14 @@ pub fn check_content_security_policy(policy: &str, manifest_version: u64) -> std
                 }
                 "'none'" | "'unsafe-eval'" | "'wasm-unsafe-eval'" => {}
                 _ if is_hash_source(&lowercase) => {}
+                _ if manifest_version < 3 && is_other_manifest_v2_source(&lowercase) => {}
+                _ if manifest_version < 3 => {
+                    return Err(format!(
+                        "'{name}' must not allow '{source}': only 'self', 'none', 'unsafe-eval', \
+                         'wasm-unsafe-eval', hash sources, https hosts, localhost, moz-extension hosts, blob: and \
+                         filesystem: are allowed"
+                    ));
+                }
                 _ => {
                     return Err(format!(
                         "'{name}' must not allow '{source}': only 'self', 'none', 'unsafe-eval', \
@@ -281,6 +309,38 @@ pub fn check_content_security_policy(policy: &str, manifest_version: u64) -> std
         return Err("A 'script-src' or 'default-src' directive is required".to_owned());
     }
     Ok(())
+}
+
+// Whether a source that is not a keyword or hash is one that other browsers take in a Manifest V2 policy.
+fn is_other_manifest_v2_source(source: &str) -> bool {
+    if matches!(source, "blob:" | "filesystem:") {
+        return true;
+    }
+    let Some((scheme, rest)) = source.split_once("://") else {
+        return false;
+    };
+    let host = rest.split(['/', ':']).next().unwrap_or("");
+    let is_local = matches!(host, "localhost" | "127.0.0.1");
+    match scheme {
+        "http" => is_local,
+        // NB: Other browsers refuse a wildcard over a public suffix. Without the list here, a wildcard is taken only
+        //     over a host with at least two labels.
+        "https" => {
+            is_local
+                || match host.strip_prefix("*.") {
+                    Some(rest) => is_host_of_labels(rest) && rest.trim_end_matches('.').contains('.'),
+                    None => is_host_of_labels(host),
+                }
+        }
+        "moz-extension" => is_host_of_labels(host),
+        _ => false,
+    }
+}
+
+// Whether the host is non-empty labels without a wildcard, with at most one dot at its end.
+fn is_host_of_labels(host: &str) -> bool {
+    let host = host.strip_suffix('.').unwrap_or(host);
+    !host.is_empty() && host.split('.').all(|label| !label.is_empty() && !label.contains('*'))
 }
 
 fn is_hash_source(source: &str) -> bool {
@@ -306,6 +366,44 @@ fn with_default_directives(policy: &str) -> String {
         }
     }
     policy
+}
+
+/// The policy that the pages of a Manifest V2 extension with a custom policy run under besides it, so that, whatever
+/// hosts the custom policy names, they load scripts only from the extension's package and from the blob: URLs that its
+/// own pages create: remote hosts load nothing. It allows nothing else that the custom policy does not allow itself: it
+/// takes only the hash sources, `blob:`, 'unsafe-eval' and 'wasm-unsafe-eval' of the custom policy's directives that
+/// decide where scripts come from.
+/// AD-HOC: Other browsers' base policy also allows https://*, http://localhost:*, http://127.0.0.1:*, filesystem: and
+///         'unsafe-inline'.
+fn manifest_v2_base_content_security_policy(policy: &str) -> String {
+    let mut seen_directives: Vec<String> = Vec::new();
+    let mut base = "script-src 'self'".to_owned();
+    for directive in policy.split(';') {
+        let mut tokens = directive.split_ascii_whitespace();
+        let Some(name) = tokens.next() else {
+            continue;
+        };
+        let name = name.to_ascii_lowercase();
+        // As in CSP, only the first directive of a name counts.
+        if seen_directives.contains(&name) {
+            continue;
+        }
+        seen_directives.push(name.clone());
+        if !SCRIPT_DIRECTIVES.contains(&name.as_str()) {
+            continue;
+        }
+        for source in tokens {
+            let lowercase = source.to_ascii_lowercase();
+            let is_taken = is_hash_source(&lowercase)
+                || matches!(lowercase.as_str(), "blob:" | "'unsafe-eval'" | "'wasm-unsafe-eval'");
+            if is_taken && !base.split(' ').any(|taken| taken == source) {
+                base.push(' ');
+                base.push_str(source);
+            }
+        }
+    }
+    base.push(';');
+    base
 }
 
 /// The policy that the pages and workers of a Manifest V2 extension run under.
@@ -362,6 +460,8 @@ pub struct Manifest {
     pub content_scripts: Vec<ContentScriptEntry>,
     pub options_ui: Option<OptionsUi>,
     pub permissions: Permissions,
+    /// The host permissions that only content scripts give, which keep_approved_hosts() may take away again.
+    content_script_hosts: Vec<String>,
     pub optional_permissions: Permissions,
     pub web_accessible_resources: Vec<WebAccessibleResourcesEntry>,
     pub browser_specific_settings: BrowserSpecificSettings,
@@ -372,6 +472,8 @@ pub struct Manifest {
     // What `content_security_policy()` gives.
     extension_pages_content_security_policy: String,
     pub sidebar_action: Option<Value>,
+    /// The legacy user scripts of Manifest V2.
+    pub user_scripts: Option<UserScripts>,
     /// The keys of the manifest that are not modeled above, as the manifest has them.
     pub other_keys: Map<String, Value>,
     /// What the manifest has that is not used, such as a host permission that is not a valid match pattern.
@@ -389,6 +491,7 @@ const MODELED_KEYS: &[&str] = &[
     "icons",
     "background",
     "browser_action",
+    "page_action",
     "action",
     "commands",
     "content_scripts",
@@ -403,6 +506,7 @@ const MODELED_KEYS: &[&str] = &[
     "applications",
     "content_security_policy",
     "sidebar_action",
+    "user_scripts",
 ];
 
 /// Parses the text of a manifest.json into its JSON object, which is to be localized before it is read.
@@ -637,7 +741,7 @@ impl Manifest {
         // INTEROP: A key of the other manifest version is not used, with a warning, rather than make the manifest
         //          invalid.
         let keys_of_other_version: &[&str] = if manifest_version >= 3 {
-            &["browser_action", "applications"]
+            &["browser_action", "page_action", "applications", "user_scripts"]
         } else {
             &["action", "host_permissions", "optional_host_permissions"]
         };
@@ -680,6 +784,7 @@ impl Manifest {
             content_scripts: read_content_scripts(&reader, &mut warnings)?,
             options_ui: read_options_ui(&reader)?,
             permissions,
+            content_script_hosts: Vec::new(),
             optional_permissions,
             web_accessible_resources: read_web_accessible_resources(&reader, manifest_version)?,
             browser_specific_settings: read_browser_specific_settings(&reader)?,
@@ -687,6 +792,11 @@ impl Manifest {
             content_security_policy_error: None,
             extension_pages_content_security_policy: String::new(),
             sidebar_action: None,
+            user_scripts: if manifest_version >= 3 {
+                None
+            } else {
+                read_user_scripts(&reader)?
+            },
             other_keys: Map::new(),
             warnings,
         };
@@ -724,14 +834,20 @@ impl Manifest {
             };
             format!("{policy}, {BASE_CONTENT_SECURITY_POLICY_V3}")
         } else {
-            extension_pages_content_security_policy(&match &manifest.content_security_policy {
-                Some(policy) => with_default_directives(policy),
-                None => DEFAULT_CONTENT_SECURITY_POLICY.to_owned(),
-            })
+            match &manifest.content_security_policy {
+                // NB: The base policy applies as well, as a second policy of the same header.
+                Some(policy) => {
+                    let policy = extension_pages_content_security_policy(&with_default_directives(policy));
+                    let base = manifest_v2_base_content_security_policy(&policy);
+                    format!("{policy}, {base}")
+                }
+                None => extension_pages_content_security_policy(DEFAULT_CONTENT_SECURITY_POLICY),
+            }
         };
 
         manifest.drop_invalid_host_permissions();
         manifest.check_match_patterns()?;
+        manifest.grant_hosts_of_content_scripts();
 
         if let Some(sidebar_action) = reader.value("sidebar_action") {
             if !sidebar_action.is_object() {
@@ -799,6 +915,32 @@ impl Manifest {
                 .map_err(|error| ManifestError::new(format!("content_scripts[{index}]"), error.to_string()))?;
         }
         Ok(())
+    }
+
+    // INTEROP: In Manifest V3, the patterns that the content scripts match are host permissions too, as in other
+    //          browsers, which grant them with the host permissions at install. Manifest V2 grants only its permissions.
+    fn grant_hosts_of_content_scripts(&mut self) {
+        if self.manifest_version < 3 {
+            return;
+        }
+        for pattern in self.content_scripts.iter().flat_map(|entry| entry.matches.iter()) {
+            if !self.permissions.hosts.contains(pattern) {
+                self.permissions.hosts.push(pattern.clone());
+                self.content_script_hosts.push(pattern.clone());
+            }
+        }
+    }
+
+    /// Keeps of the hosts that only content scripts give those that the user approved as the extension was installed,
+    /// if the install recorded them. An install that recorded none was made before such hosts were granted, and the
+    /// user never approved them, so it keeps none.
+    pub fn keep_approved_hosts(&mut self, approved_hosts: Option<&[String]>) {
+        let content_script_hosts = std::mem::take(&mut self.content_script_hosts);
+        let is_approved = |host: &String| approved_hosts.is_some_and(|approved| approved.contains(host));
+        self.permissions
+            .hosts
+            .retain(|host| !content_script_hosts.contains(host) || is_approved(host));
+        self.content_script_hosts = content_script_hosts.into_iter().filter(is_approved).collect();
     }
 
     // INTEROP: A host permission that is not a valid match pattern is left out with a warning, as in other browsers,
@@ -913,10 +1055,17 @@ fn read_browser_action(reader: &Reader<'_>, manifest_version: u64) -> Result<Opt
     } else {
         "browser_action"
     };
-    let Some(action) = reader.object(key)? else {
+    let mut is_page_action = false;
+    let mut action = reader.object(key)?;
+    if action.is_none() && manifest_version < 3 {
+        action = reader.object("page_action")?;
+        is_page_action = action.is_some();
+    }
+    let Some(action) = action else {
         return Ok(None);
     };
     Ok(Some(BrowserAction {
+        is_page_action,
         default_icon: read_icon(&action, "default_icon")?,
         default_title: action.string("default_title")?,
         default_popup: action.string("default_popup")?,
@@ -975,22 +1124,16 @@ fn read_content_scripts(reader: &Reader<'_>, warnings: &mut Vec<String>) -> Resu
                     ));
                 }
             };
-            match entry.string("world")?.as_deref() {
-                None | Some("ISOLATED") => {}
-                // FIXME: Run the scripts of an entry that asks for the page's own world there, rather than leave it out.
-                Some("MAIN") => {
-                    warnings.push(format!(
-                        "{path}: Runs in the world of the page, which is not supported, so it is not used"
-                    ));
-                    continue;
-                }
+            let world = match entry.string("world")?.as_deref() {
+                None | Some("ISOLATED") => ContentScriptWorld::Isolated,
+                Some("MAIN") => ContentScriptWorld::Main,
                 Some(_) => {
                     return Err(ManifestError::new(
                         entry.key_path("world"),
                         "Expected \"ISOLATED\" or \"MAIN\"",
                     ));
                 }
-            }
+            };
             let content_script = ContentScriptEntry {
                 matches,
                 exclude_matches: entry.string_list("exclude_matches")?.unwrap_or_default(),
@@ -999,6 +1142,7 @@ fn read_content_scripts(reader: &Reader<'_>, warnings: &mut Vec<String>) -> Resu
                 js: entry.string_list("js")?.unwrap_or_default(),
                 css: entry.string_list("css")?.unwrap_or_default(),
                 run_at,
+                world,
                 all_frames: entry.boolean("all_frames")?.unwrap_or(false),
                 match_about_blank: entry.boolean("match_about_blank")?.unwrap_or(false),
             };
@@ -1013,9 +1157,25 @@ fn read_content_scripts(reader: &Reader<'_>, warnings: &mut Vec<String>) -> Resu
     Ok(content_scripts)
 }
 
-// NB: options_page names the page only if options_ui does not.
-// FIXME: Check that the path of the page names a file of the extension, as the path of the popup is, once there is an
-//        options page to open.
+// NB: options_page names the page only if options_ui does not. The Hub checks that the page is a file of the extension
+//     as it loads it, as it does for the popup.
+/// The user_scripts key of Manifest V2, whose api_script is a file of the extension that runs as a content script
+/// before the user scripts that the extension registers in a document.
+/// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/manifest.json/user_scripts
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct UserScripts {
+    pub api_script: Option<String>,
+}
+
+fn read_user_scripts(reader: &Reader<'_>) -> Result<Option<UserScripts>> {
+    let Some(user_scripts) = reader.object("user_scripts")? else {
+        return Ok(None);
+    };
+    Ok(Some(UserScripts {
+        api_script: user_scripts.string("api_script")?,
+    }))
+}
+
 fn read_options_ui(reader: &Reader<'_>) -> Result<Option<OptionsUi>> {
     let options_page = reader.string("options_page")?;
     let Some(options) = reader.object("options_ui")? else {
@@ -1309,23 +1469,24 @@ mod tests {
         assert_eq!(manifest.content_security_policy_error, None);
         assert_eq!(
             manifest.content_security_policy(),
-            "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; img-src *"
+            "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; img-src *, script-src 'self' 'wasm-unsafe-eval';"
         );
 
         // A custom policy without 'script-src' or 'object-src' gets the default directive for it.
         assert_eq!(
             policy_of("default-src 'self'").content_security_policy(),
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; object-src 'self', script-src 'self' \
+             'wasm-unsafe-eval';"
         );
         assert_eq!(
             policy_of("script-src 'self';").content_security_policy(),
-            "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+            "script-src 'self' 'wasm-unsafe-eval'; object-src 'self', script-src 'self' 'wasm-unsafe-eval';"
         );
 
         // 'unsafe-eval' allows WebAssembly too, and is kept only where the manifest asks for it.
         assert_eq!(
             policy_of("script-src 'self' 'unsafe-eval'; object-src 'self'").content_security_policy(),
-            "script-src 'self' 'unsafe-eval'; object-src 'self'"
+            "script-src 'self' 'unsafe-eval'; object-src 'self', script-src 'self' 'unsafe-eval';"
         );
         assert!(
             !policy_of("script-src 'self'")
@@ -1337,20 +1498,30 @@ mod tests {
     #[test]
     fn a_custom_policy_that_allows_code_from_elsewhere_is_not_used() {
         for policy in [
-            "script-src 'self' https://example.com; object-src 'self'",
-            "script-src 'self' http://localhost:8000",
             "script-src 'self' https:",
+            "script-src 'self' example.com",
+            "script-src 'self' http://example.com",
+            "script-src 'self' https://*",
+            "script-src 'self' https://*.com",
+            "script-src 'self' https://*.com.",
+            "script-src 'self' https://*..com",
+            "script-src 'self' https://a..example.com",
+            "script-src 'self' https://example.com..",
+            "script-src 'self' https://*.example.*",
+            "script-src 'self' https://\u{e9}.example; object-src 'self'",
+            "script-src 'self' 'unsafe-eval'; img-src https://\u{e9}.example",
+            "script-src https://\u{e9}.example; script-src 'self' 'unsafe-eval'",
+            "script-src 'self'; script-src 'self' 'unsafe-inline' https://\u{e9}.example",
+            "script-src 'self' \u{a0}'unsafe-eval'",
+            "script-src 'self' ftp://example.com",
+            "script-src 'self' moz-extension://*",
             "script-src 'self' *",
             "script-src 'self' data:",
-            "script-src 'self' blob:",
             "script-src 'self' 'unsafe-inline'",
             "script-src 'self' 'nonce-abc'",
             "script-src 'self' 'strict-dynamic'",
             "default-src *; script-src 'self'",
-            "script-src 'self'; worker-src https://example.com",
-            "script-src 'self'; script-src-elem https://example.com",
             "script-src 'self'; script-src-attr 'unsafe-inline'",
-            "script-src 'self'; child-src blob:",
             "script-src 'self'; object-src https://example.com",
             "script-src 'self'; object-src *",
             "script-src 'self'\r\nobject-src *",
@@ -1372,18 +1543,60 @@ mod tests {
             );
         }
         assert_eq!(
-            policy_of("script-src 'self' https://example.com")
+            policy_of("script-src 'self' http://example.com")
                 .content_security_policy_error
                 .as_deref(),
             Some(
-                "'script-src' must not allow 'https://example.com': only 'self', 'none', 'unsafe-eval', \
-                 'wasm-unsafe-eval' and hash sources are allowed"
+                "'script-src' must not allow 'http://example.com': only 'self', 'none', 'unsafe-eval', \
+                 'wasm-unsafe-eval', hash sources, https hosts, localhost, moz-extension hosts, blob: and filesystem: \
+                 are allowed"
             )
         );
 
         // Hash sources, and directives that do not decide where scripts come from, are taken.
         let manifest = policy_of("script-src 'self' 'sha256-abc='; style-src https://example.com");
         assert_eq!(manifest.content_security_policy_error, None);
+    }
+
+    #[test]
+    fn a_manifest_v2_policy_may_name_hosts_that_its_base_policy_still_blocks() {
+        for policy in [
+            "script-src 'self' 'unsafe-eval' https://example.com; object-src 'self'",
+            "script-src 'self' https://*.example.com:443/path",
+            "script-src 'self' http://localhost:8000 http://127.0.0.1 https://localhost",
+            "script-src 'self' moz-extension://abc blob: filesystem:",
+            "script-src 'self'; worker-src https://example.com; child-src blob:",
+            "script-src 'self' https://*.example.com. https://example.com.",
+        ] {
+            let manifest = policy_of(policy);
+            assert_eq!(manifest.content_security_policy_error, None, "{policy}");
+            let base = manifest
+                .content_security_policy()
+                .split(", ")
+                .nth(1)
+                .unwrap()
+                .to_owned();
+            assert!(
+                !base.contains("http") && !base.contains("moz-extension"),
+                "{policy}: {base}"
+            );
+        }
+
+        // The base policy grants only what the extension's own policy allows, and only once, as the engine reads it:
+        // CSP ignores a second directive of a name, and directive names in any case are the same.
+        assert_eq!(
+            policy_of(
+                "SCRIPT-SRC 'self' 'sha256-abc=' blob:; script-src 'self' 'unsafe-eval'; worker-src blob: 'sha256-abc='"
+            )
+            .content_security_policy(),
+            "SCRIPT-SRC 'self' 'sha256-abc=' blob: 'wasm-unsafe-eval'; script-src 'self' 'unsafe-eval'; worker-src \
+             blob: 'sha256-abc='; object-src 'self', script-src 'self' 'sha256-abc=' blob: 'wasm-unsafe-eval';"
+        );
+        assert_eq!(
+            policy_of("script-src 'self' 'unsafe-eval'; default-src 'wasm-unsafe-eval'").content_security_policy(),
+            "script-src 'self' 'unsafe-eval'; default-src 'wasm-unsafe-eval'; object-src 'self', script-src 'self' \
+             'unsafe-eval' 'wasm-unsafe-eval';"
+        );
     }
 
     #[test]
@@ -1490,7 +1703,7 @@ mod tests {
         );
         assert_eq!(
             manifest.content_security_policy(),
-            "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+            "script-src 'self' 'wasm-unsafe-eval'; object-src 'self', script-src 'self' 'wasm-unsafe-eval';"
         );
         assert_eq!(manifest.options_ui.as_ref().unwrap().page, "options.html");
         assert!(manifest.sidebar_action.is_some());
@@ -1574,6 +1787,43 @@ mod tests {
     }
 
     #[test]
+    fn the_hosts_of_content_scripts_are_granted() {
+        let entries = r#"[{ "matches": ["https://cs.example/*", "https://example.com/*"], "js": ["a.js"] },
+                          { "matches": ["https://cs.example/*"], "js": ["b.js"] }]"#;
+        let manifest = manifest_v3(&format!(
+            r#""host_permissions": ["https://example.com/*"], "content_scripts": {entries}"#
+        ))
+        .unwrap();
+        assert_eq!(
+            manifest.permissions.hosts,
+            ["https://example.com/*", "https://cs.example/*"]
+        );
+        let manifest = parse(&format!(
+            r#"{{ "manifest_version": 2, "name": "T", "version": "1", "content_scripts": {entries} }}"#
+        ))
+        .unwrap();
+        assert!(manifest.permissions.hosts.is_empty());
+    }
+
+    #[test]
+    fn only_approved_hosts_of_content_scripts_are_kept() {
+        let entries = r#"[{ "matches": ["https://cs.example/*", "https://other.example/*"], "js": ["a.js"] }]"#;
+        let manifest = manifest_v3(&format!(
+            r#""host_permissions": ["https://example.com/*"], "content_scripts": {entries}"#
+        ))
+        .unwrap();
+        let mut approved = manifest.clone();
+        approved.keep_approved_hosts(Some(&["https://cs.example/*".to_owned()]));
+        assert_eq!(
+            approved.permissions.hosts,
+            ["https://example.com/*", "https://cs.example/*"]
+        );
+        let mut unrecorded = manifest;
+        unrecorded.keep_approved_hosts(None);
+        assert_eq!(unrecorded.permissions.hosts, ["https://example.com/*"]);
+    }
+
+    #[test]
     fn the_toolbar_button_is_the_action_of_the_manifest_version() {
         let manifest = manifest_v3(
             r#""action": { "default_popup": "popup.html", "default_title": "Title", "default_icon": "icon.png" },
@@ -1592,6 +1842,27 @@ mod tests {
         .unwrap();
         assert_eq!(manifest.browser_action, None);
         assert_eq!(manifest.warnings, ["action: Is not used in Manifest V2"]);
+    }
+
+    #[test]
+    fn a_page_action_is_the_toolbar_button_without_a_browser_action() {
+        let page_action = |keys: &str| {
+            parse(&format!(
+                r#"{{ "manifest_version": 2, "name": "T", "version": "1", {keys} }}"#
+            ))
+            .unwrap()
+            .browser_action
+            .unwrap()
+        };
+        let action = page_action(r#""page_action": { "default_popup": "page.html" }"#);
+        assert!(action.is_page_action);
+        assert_eq!(action.default_popup.as_deref(), Some("page.html"));
+        let action = page_action(r#""page_action": {}, "browser_action": { "default_popup": "browser.html" }"#);
+        assert!(!action.is_page_action);
+        assert_eq!(action.default_popup.as_deref(), Some("browser.html"));
+        let manifest = manifest_v3(r#""page_action": {}"#).unwrap();
+        assert_eq!(manifest.browser_action, None);
+        assert_eq!(manifest.warnings, ["page_action: Is not used in Manifest V3"]);
     }
 
     #[test]
@@ -1729,7 +2000,7 @@ mod tests {
     }
 
     #[test]
-    fn content_scripts_for_the_world_of_the_page_are_left_out() {
+    fn content_scripts_name_their_world() {
         let manifest = manifest_v3(
             r#""content_scripts": [
                 { "matches": ["<all_urls>"], "js": ["isolated.js"], "world": "ISOLATED" },
@@ -1737,15 +2008,36 @@ mod tests {
             ]"#,
         )
         .unwrap();
-        assert_eq!(manifest.content_scripts.len(), 1);
-        assert_eq!(manifest.content_scripts[0].js, ["isolated.js"]);
-        assert_eq!(manifest.warnings.len(), 1);
+        assert_eq!(manifest.content_scripts.len(), 2);
+        assert_eq!(manifest.content_scripts[0].world, ContentScriptWorld::Isolated);
+        assert_eq!(manifest.content_scripts[1].world, ContentScriptWorld::Main);
+        assert!(manifest.warnings.is_empty());
         assert_eq!(
             manifest_v3(r#""content_scripts": [{ "matches": ["<all_urls>"], "js": ["a.js"], "world": "OTHER" }]"#)
                 .unwrap_err()
                 .key,
             "content_scripts[0].world"
         );
+    }
+
+    #[test]
+    fn user_scripts_are_of_manifest_v2_only() {
+        let manifest = parse(
+            r#"{ "manifest_version": 2, "name": "T", "version": "1", "user_scripts": { "api_script": "a.js" } }"#,
+        )
+        .unwrap();
+        assert_eq!(manifest.user_scripts.unwrap().api_script.as_deref(), Some("a.js"));
+        let manifest = parse(r#"{ "manifest_version": 2, "name": "T", "version": "1", "user_scripts": {} }"#).unwrap();
+        assert_eq!(manifest.user_scripts, Some(UserScripts { api_script: None }));
+        assert_eq!(
+            parse(r#"{ "manifest_version": 2, "name": "T", "version": "1", "user_scripts": { "api_script": 1 } }"#)
+                .unwrap_err()
+                .key,
+            "user_scripts.api_script"
+        );
+        let manifest = manifest_v3(r#""user_scripts": { "api_script": "a.js" }"#).unwrap();
+        assert_eq!(manifest.user_scripts, None);
+        assert_eq!(manifest.warnings, ["user_scripts: Is not used in Manifest V3"]);
     }
 
     #[test]

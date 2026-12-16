@@ -23,13 +23,16 @@ use crate::elastic_overscroll_controller::ElasticOverscrollController;
 use crate::frame_inputs::FrameInputs;
 use crate::host::{ContextTimer, Host, PendingFrame, PresentationId, WebContentClientId};
 use crate::input_event::is_keyboard_scroll_key;
-use crate::keyboard_scroll_controller::{KeyRelease, KeyStep, KeyboardScrollController};
+use crate::keyboard_scroll_controller::{
+    KeyRelease, KeyStep, KeyboardScrollController, page_step_for_scrollport_height,
+};
 use crate::overlays::{ContextOverlays, UIOverlays};
 use crate::scroll_fling_controller::ScrollFlingController;
 use crate::scroll_snap_controller::{ScrollSnapController, SnapScrollStart, StepDecision};
 use crate::scrollbar_controller::{Drag, ScrollbarController};
 use crate::scrollers_in_use::ScrollersInUse;
 use crate::wheel_gesture_routing::{ResolvedLatch, WheelGestureIdAllocator, WheelGestureRouting};
+use ak::time::{Duration, MonotonicTime};
 use libcompositing_rust::css_pixels::CssPixels;
 use libcompositing_rust::display_list::commands::{CanvasId, EffectNodeIndex};
 use libcompositing_rust::display_list::replay::layer_filter_cache_key;
@@ -43,7 +46,6 @@ use libcompositing_rust::ipc_types::{
 use libcompositing_rust::scrolling::smooth_scroll_animation::SmoothScrollAnimation;
 use libcompositing_rust::scrolling::wheel_gesture_identity::TouchpadGestureEnd;
 use libcompositing_rust::scrolling::*;
-use libcompositing_rust::time::{Duration, MonotonicTime};
 use libcompositing_rust::visual_context::{ClipNodeData, EffectNodeData};
 use libgfx_rust::{AffineTransform, FloatPoint, FloatSize, IntRect, IntSize, Orientation};
 use scroller_moves::{ScrollerMoveCause, VisualViewportMoveCause};
@@ -825,6 +827,24 @@ impl ContextState {
                 frame_time_nanoseconds: frame_time.nanoseconds(),
                 frame_interval_milliseconds,
                 scroll_offsets: self.scroll_offsets(),
+            },
+        );
+    }
+
+    pub fn post_worker_display_tick(&self) {
+        self.host.post_to_render_clock_of_web_content(
+            self.web_content_client_id,
+            render_clock_client::messages::WorkerDisplayTick {
+                context_id: self.context_id,
+            },
+        );
+    }
+
+    pub fn post_worker_display_tick_refused(&self) {
+        self.host.post_to_render_clock_of_web_content(
+            self.web_content_client_id,
+            render_clock_client::messages::WorkerDisplayTickRefused {
+                context_id: self.context_id,
             },
         );
     }

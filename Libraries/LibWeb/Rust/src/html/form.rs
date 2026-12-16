@@ -20,8 +20,9 @@ use std::time::Instant;
 use libgc_api::Trace;
 use libgc_api::WeakImpl;
 
+use crate::css::state_invalidation::invalidate_after_default_state_change;
 use crate::dom::attributes::set_an_attribute_value;
-use crate::dom::element::Element;
+use crate::dom::element::as_element;
 use crate::dom::element_core::FORM_CONSTRUCTING_ENTRY_LIST;
 use crate::dom::element_core::FORM_FIRING_SUBMISSION_EVENTS;
 use crate::dom::element_core::FORM_LOCKED_FOR_RESET;
@@ -82,6 +83,7 @@ use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::equals_ignoring_case;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::select;
+use crate::html::text_control;
 use crate::stage::MainThread;
 
 crate::stage::main_thread_ffi_entries!(without_host);
@@ -239,11 +241,6 @@ pub(super) fn set_planned_navigation(form: NodeRef, task_id: u64) {
     form_core(form).planned_navigation.set(task_id);
 }
 
-/// `element` as an element, to read its attributes, for as long as `main_thread` is borrowed.
-pub(super) fn as_element<'a>(main_thread: &'a MainThread<'_>, element: NodeRef) -> Element<'a> {
-    element.read(main_thread).as_element().expect("the node is an element")
-}
-
 /// Whether `element` is an input element whose type attribute is in the Image Button state.
 fn is_image_button(element: NodeRef) -> bool {
     element.class_id() == NodeClassId::HTMLInputElement
@@ -352,13 +349,8 @@ pub(crate) fn implicitly_submit_form(main_thread: &mut MainThread<'_>, form: Nod
     // button has activation behavior and is not disabled, must cause the user agent to fire a click event at that
     // default button.
     if let Some(default_button) = default_button(form) {
-        if hooks::form_step(
-            main_thread,
-            default_button,
-            FormStep::HasActivationBehavior,
-            None,
-            false,
-        ) && !is_disabled_form_control(main_thread, default_button)
+        if element_steps::activation_behavior_of(main_thread, default_button).is_some()
+            && !is_disabled_form_control(main_thread, default_button)
         {
             html_element::click(main_thread, default_button);
         }
@@ -562,7 +554,7 @@ pub(crate) fn submit_form(
     let form_document = form.document();
 
     // 4. If form document's active sandboxing flag set has its sandboxed forms browsing context flag set, then return.
-    if hooks::form_step(main_thread, form_document, FormStep::IsSandboxedForms, None, false) {
+    if hooks::form_step(main_thread, form_document, FormStep::IsSandboxedForms, None) {
         return;
     }
 
@@ -585,10 +577,15 @@ pub(crate) fn submit_form(
                 collect_submittable_elements(form, fields);
                 for index in 0..fields.len() {
                     let field = fields.get(index);
+                    // NB: Only input, select and textarea elements have a user validity flag.
+                    //     See https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#user-validity
                     if field.class_id() == NodeClassId::HTMLSelectElement {
                         select::set_user_validity(main_thread, field, true);
-                    } else {
-                        hooks::form_step(main_thread, field, FormStep::SetUserValidity, None, true);
+                    } else if matches!(
+                        field.class_id(),
+                        NodeClassId::HTMLInputElement | NodeClassId::HTMLTextAreaElement
+                    ) {
+                        text_control::set_user_validity(main_thread, field, true);
                     }
                 }
             });
@@ -611,7 +608,7 @@ pub(crate) fn submit_form(
         // 6. Let shouldContinue be the result of firing an event named submit at form using SubmitEvent, with the
         //    submitter attribute initialized to submitterButton, the bubbles attribute initialized to true, and the
         //    cancelable attribute initialized to true.
-        let should_continue = hooks::form_step(main_thread, form, FormStep::FireSubmitEvent, submitter_button, false);
+        let should_continue = hooks::form_step(main_thread, form, FormStep::FireSubmitEvent, submitter_button);
 
         // 7. Set form's firing submission events to false.
         set_flag(form, FORM_FIRING_SUBMISSION_EVENTS, false);
@@ -665,6 +662,10 @@ pub(crate) fn submit_form(
             Some(crate::html::input_extras::selected_coordinate_string(submitter))
         } else if is_submit_button(main_thread, submitter) {
             optional_value(main_thread, submitter)
+        } else if submitter == form {
+            // INTEROP: A form submitted from itself, as by its submit() method, closes the dialog with the empty string
+            //          as its result rather than null, as in other engines.
+            Some(ak::Utf16String::default())
         } else {
             None
         };
@@ -705,10 +706,7 @@ fn optional_value(main_thread: &mut MainThread<'_>, element: NodeRef) -> Option<
     if element.class_id() == NodeClassId::HTMLInputElement {
         return input_state::optional_value(main_thread, element);
     }
-    if let Some(form_value) = element_steps::form_value(element.class_id()) {
-        return form_value(main_thread, element);
-    }
-    hooks::form_string(main_thread, element, FormString::OptionalValue)
+    element_steps::form_value(element.class_id()).and_then(|form_value| form_value(main_thread, element))
 }
 
 /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-form-reset
@@ -865,7 +863,7 @@ fn interactively_validate_constraints(main_thread: &mut MainThread<'_>, form: No
             //      agents may report a script error.
             for index in 0..unhandled_invalid_controls.len() {
                 let control = unhandled_invalid_controls.get(index);
-                if hooks::form_step(main_thread, control, FormStep::ShowValidationMessage, None, false) {
+                if hooks::form_step(main_thread, control, FormStep::ShowValidationMessage, None) {
                     break;
                 }
             }
@@ -1253,14 +1251,8 @@ pub(crate) fn default_button_state_maybe_changed(
 ) {
     let core = form_core(form);
     let new_default_button = default_button(form);
-    let mut invalidate = |element: NodeRef, previous_state: bool| {
-        hooks::form_step(
-            main_thread,
-            element,
-            FormStep::InvalidateStyleAfterDefaultStateChange,
-            None,
-            previous_state,
-        );
+    let invalidate = |element: NodeRef, previous_state: bool| {
+        invalidate_after_default_state_change(main_thread, element, previous_state);
     };
 
     if !core.default_button_for_style_initialized.get() {

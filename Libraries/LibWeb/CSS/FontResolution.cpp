@@ -14,9 +14,7 @@
 #endif
 #include <LibWeb/CSS/ComputedStyleWorkingSet.h>
 #include <LibWeb/CSS/FontResolution.h>
-#include <LibWeb/CSS/StyleValues/CustomIdentStyleValue.h>
 #include <LibWeb/CSS/StyleValues/KeywordStyleValue.h>
-#include <LibWeb/CSS/StyleValues/StringStyleValue.h>
 #include <LibWeb/CSS/StyleValues/StyleValueList.h>
 #include <LibWeb/Platform/FontPlugin.h>
 #include <LibWeb/StyleEngineRustFFI.h>
@@ -405,7 +403,7 @@ static RequestedShapeFeatures shape_features_for(ComputedFontCacheKey const& key
     } else if (palette->is_custom_ident() && family_feature_values) {
         // <palette-identifier>: This value identifies a CSS-defined palette to use. If no applicable
         // @font-palette-values rule is present, this value behaves as normal.
-        if (auto values = family_feature_values->palettes.get(palette->as_custom_ident().custom_ident()); values.has_value()) {
+        if (auto values = family_feature_values->palettes.get(string_from_style_value(*palette)); values.has_value()) {
             features.palette.base = values->base_palette;
             features.palette.base_index = values->base_palette_index;
             features.palette.overrides = values->override_colors;
@@ -658,6 +656,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
 
     auto font_list = Gfx::FontCascadeListBuilder::create();
 
+    using FamilyKind = Gfx::FontCascadeListBuilder::FamilyKind;
     for (auto const& family : font_families) {
         auto other_font_list = with_font_size_adjust([&] {
             if (family.has<GenericFontFamily>())
@@ -666,7 +665,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
         });
 
         if (other_font_list)
-            font_list->extend(move(*other_font_list));
+            font_list->extend(move(*other_font_list), family.has<GenericFontFamily>() ? FamilyKind::Generic : FamilyKind::Named);
     }
 
     // NB: @font-feature-values can't apply to the default font since it's not loaded from CSS
@@ -683,7 +682,7 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
     if (font_list->is_empty()) {
         // NB: When no family in the list matches, use the same generic family as the initial value of font-family.
         if (auto fallback_font_list = with_font_size_adjust([&] { return find_generic_font(GenericFontFamily::Serif); }))
-            font_list->extend(move(*fallback_font_list));
+            font_list->extend(move(*fallback_font_list), FamilyKind::Generic);
     }
     if (font_list->is_empty()) {
         // This is needed to make sure we check default font before reaching to emojis.
@@ -711,6 +710,10 @@ NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_cascade(FontFaceSnapshot 
             .width = static_cast<u16>(font_width_bucket_from_percentage(font_width.value())),
             .slope = static_cast<u8>(slope),
             .shape_features = shape_features_for(key, nullptr).features,
+            .variations = move(variation),
+            .oblique_angle = synthesis_request.oblique_angle,
+            .allows_weight_synthesis = synthesis_request.allows_weight,
+            .allows_style_synthesis = synthesis_request.allows_style,
             .allows_small_caps_synthesis = synthesis_request.allows_small_caps,
         };
         font_list->set_system_fallback_request(move(request));
@@ -737,16 +740,6 @@ Vector<ComputedFontFamily> computed_font_families_from_style_value(StyleValue co
         }
     }
     return font_families;
-}
-
-NonnullRefPtr<Gfx::FontCascadeList const> resolve_font_for_style_values(FontComputer const& font_computer, ComputedFontCacheKey key)
-{
-    // Only font-variant-alternates reads the tree scope's @font-feature-values, and only a font-palette that names a
-    // palette reads its @font-palette-values, so every other request resolves once for all scopes.
-    auto const& palette = key.feature_values[to_underlying(FontResolutionFeatureInput::FontPalette)];
-    if (!key.feature_values[to_underlying(FontResolutionFeatureInput::FontVariantAlternates)] && !(palette && palette->is_custom_ident()))
-        key.font_feature_values_scope = {};
-    return font_computer.font_cascade_memo().resolve(font_computer.font_face_snapshot(), key, font_computer.font_feature_values_provider(key.font_feature_values_scope));
 }
 
 NonnullRefPtr<Gfx::FontCascadeList const> FontCascadeMemo::resolve(FontFaceSnapshot const& snapshot, ComputedFontCacheKey const& key, FontFeatureValuesProvider const& font_feature_values_for_family) const

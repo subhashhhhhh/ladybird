@@ -22,7 +22,6 @@
 #include <LibIPC/Limits.h>
 #include <LibIPC/Transport.h>
 #include <LibIPC/TransportHandle.h>
-#include <LibMediaClient/Client.h>
 #include <LibWeb/Compositor/RenderClock.h>
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/HTML/Canvas/PredefinedColorSpace.h>
@@ -30,6 +29,7 @@
 #include <LibWeb/HTML/HTMLCanvasElement.h>
 #include <LibWeb/HTML/LocalNavigable.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
+#include <LibWeb/MediaClient/Client.h>
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Platform/ImageCodecPlugin.h>
@@ -333,7 +333,7 @@ AnimatedImageState CompositorConnection::animated_image_state_for_testing(u64 fr
     return { .is_animating = response->is_animating(), .frame_index = response->frame_index(), .shown_frame_index = response->shown_frame_index(), .loops_completed = response->loops_completed() };
 }
 
-void CompositorConnection::add_video_sink(Media::VideoSinkHandle video_sink_handle, NonnullRefPtr<Compositing::VideoFramePresentationPage> presentation_page)
+void CompositorConnection::add_video_sink(Compositing::VideoSinkHandle video_sink_handle, NonnullRefPtr<Compositing::VideoFramePresentationPage> presentation_page)
 {
     if (!can_send_message_to_compositor())
         return;
@@ -341,14 +341,14 @@ void CompositorConnection::add_video_sink(Media::VideoSinkHandle video_sink_hand
     async_add_video_sink(video_sink_handle, move(presentation_page));
 }
 
-void CompositorConnection::remove_video_sink(Media::VideoSinkHandle video_sink_handle)
+void CompositorConnection::remove_video_sink(Compositing::VideoSinkHandle video_sink_handle)
 {
     if (!can_send_message_to_compositor())
         return;
     async_remove_video_sink(video_sink_handle);
 }
 
-void CompositorConnection::release_video_frame_hold(Media::VideoSinkHandle video_sink_handle, u64 generation)
+void CompositorConnection::release_video_frame_hold(Compositing::VideoSinkHandle video_sink_handle, u64 generation)
 {
     if (!can_send_message_to_compositor())
         return;
@@ -453,13 +453,13 @@ bool CompositorConnection::rasterize_last_recording(Layout::RustFFI::DocumentHos
     return did_rasterize(Layout::RustFFI::render_state_rasterize_last_recording(to_ffi_with_one_reference(), m_poster->to_ffi_with_one_reference(), token, &document_host, &read, target.ptr()));
 }
 
-bool CompositorConnection::rasterize_element(Layout::RustFFI::DocumentHost const& document_host, Layout::BegunRead const& read, Compositing::RustFFI::NodeSlotId viewport, Layout::RustFFI::FfiRecordingInputs const& inputs, Compositing::RustFFI::NodeSlotId element, Layout::RustFFI::FfiRecordingPublishCallbacks const& publish, Optional<CSSPixelSize> maximum_size, Optional<CSSPixelPoint> point_in_viewport, Layout::RustFFI::FfiElementRasterTarget const& target, CSSPixelSize& size, CSSPixelPoint& point_in_raster)
+bool CompositorConnection::rasterize_element(DOM::Document const& document, Layout::RustFFI::DocumentHost const& document_host, Layout::BegunRead const& read, Compositing::RustFFI::NodeSlotId viewport, Layout::RustFFI::FfiRecordingInputs const& inputs, ReadonlySpan<GC::Ref<DOM::Range>> text_fragment_ranges, Compositing::RustFFI::NodeSlotId element, Layout::RustFFI::FfiRecordingPublishCallbacks const& publish, Optional<CSSPixelSize> maximum_size, Optional<CSSPixelPoint> point_in_viewport, Layout::RustFFI::FfiElementRasterTarget const& target, CSSPixelSize& size, CSSPixelPoint& point_in_raster)
 {
     if (!can_send_message_to_compositor())
         return false;
 
     auto token = m_next_rasterization_token++;
-    return did_rasterize(Layout::RustFFI::render_state_rasterize_element(to_ffi_with_one_reference(), m_poster->to_ffi_with_one_reference(), token, &document_host, &read, viewport, inputs, element, publish, maximum_size.has_value() ? &*maximum_size : nullptr, point_in_viewport.has_value() ? &*point_in_viewport : nullptr, target, &size, &point_in_raster));
+    return did_rasterize(Layout::RustFFI::render_state_rasterize_element(to_ffi_with_one_reference(), m_poster->to_ffi_with_one_reference(), token, &document, &document_host, &read, viewport, inputs, text_fragment_ranges, element, publish, maximum_size.has_value() ? &*maximum_size : nullptr, point_in_viewport.has_value() ? &*point_in_viewport : nullptr, target, &size, &point_in_raster));
 }
 
 bool CompositorConnection::did_rasterize(Layout::RustFFI::RasterizationOutcome outcome)
@@ -476,7 +476,7 @@ bool CompositorConnection::did_rasterize(Layout::RustFFI::RasterizationOutcome o
     VERIFY_NOT_REACHED();
 }
 
-void CompositorConnection::bring_video_sink_up_to_date(Media::VideoSinkHandle video_sink_handle, Optional<MonotonicTime> deadline)
+void CompositorConnection::bring_video_sink_up_to_date(Compositing::VideoSinkHandle video_sink_handle, Optional<MonotonicTime> deadline)
 {
     if (!can_send_message_to_compositor())
         return;

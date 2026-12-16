@@ -13,6 +13,7 @@ use libjs_abi::ClassElementKind;
 
 use super::constant::AbstractOperationKind;
 use super::constant::WellKnownSymbolKind;
+use super::operand::IdentifierTableIndex;
 use super::source_map::{SourceMapEntries, SourceOffset};
 use crate::compile::SharedFunctionDescription;
 use crate::compile::utf16_string_memory_size;
@@ -65,6 +66,34 @@ pub struct PendingSharedFunctionData {
 // NB: Code has these bytes for every function it creates, until the code is linked for the last time.
 const _: () = assert!(size_of::<PendingSharedFunctionData>() == 40);
 
+/// A declarative environment's slots, in coordinate order. The same index serves the
+/// compiler (including lazy children) and runtime lookups by name.
+#[derive(Default, Debug)]
+pub struct EnvironmentLayout {
+    pub names: indexmap::IndexSet<ak::Utf16FlyString, foldhash::quality::RandomState>,
+    pub flags: smallvec::SmallVec<[u8; 8]>,
+    pub is_catch_environment: bool,
+}
+
+impl EnvironmentLayout {
+    pub(crate) fn add_binding(&mut self, name: ak::Utf16FlyString, flags: u8) -> usize {
+        let (index, inserted) = self.names.insert_full(name);
+        assert!(inserted);
+        self.flags.push(flags);
+        index
+    }
+
+    pub(crate) fn memory_size(&self) -> usize {
+        // IndexSet stores each name with its hash and keeps a separate table of
+        // indices. Estimate the latter from the set's capacity, since the table's
+        // bucket count and padding are private.
+        let capacity = self.names.capacity();
+        let entries = capacity * size_of::<(ak::Utf16FlyString, usize)>();
+        let indices = capacity * (size_of::<usize>() + size_of::<u8>());
+        size_of::<Self>() + entries + indices + if self.flags.spilled() { self.flags.capacity() } else { 0 }
+    }
+}
+
 /// Metadata computed from scope analysis for a SharedFunctionInstanceData.
 #[derive(Clone)]
 pub struct FunctionSfdMetadata {
@@ -73,9 +102,7 @@ pub struct FunctionSfdMetadata {
     pub uses_this: bool,
     pub this_value_needs_environment_resolution: bool,
     pub function_environment_needed: bool,
-    pub function_environment_bindings_count: u32,
-    pub var_environment_bindings_count: u32,
-    pub might_need_arguments: bool,
+    pub function_environment_layout: Option<Arc<EnvironmentLayout>>,
     pub contains_eval: bool,
 }
 
@@ -88,7 +115,14 @@ pub struct PrecompiledFunction {
 impl PrecompiledFunction {
     /// The bytes of this function's code, without the functions kept for its payloads.
     pub fn memory_size(&self) -> usize {
-        size_of::<Self>() + size_of_val(&*self.metadata.parameter_names) + self.executable.memory_size()
+        size_of::<Self>()
+            + size_of_val(&*self.metadata.parameter_names)
+            + self
+                .metadata
+                .function_environment_layout
+                .as_deref()
+                .map_or(0, EnvironmentLayout::memory_size)
+            + self.executable.memory_size()
     }
 
     /// This function again, sharing its code.
@@ -156,7 +190,6 @@ pub struct ExecutableCacheCounts {
     pub template_object: u32,
     pub object_shape: u32,
     pub object_property_iterator: u32,
-    pub environment_shape: u32,
     pub arith_feedback: u32,
     pub value_feedback: u32,
     pub call_feedback: u32,
@@ -239,9 +272,10 @@ struct RareExecutableData {
     /// Sorted by start offset. Where a class body makes the code strict, if the function is not.
     strict_ranges: Box<[StrictRange]>,
     string_table: Box<[ak::Utf16FlyString]>,
+    binding_names: Box<[IdentifierTableIndex]>,
     template_object_caches: u32,
     object_property_iterator_caches: u32,
-    environment_shape_caches: u32,
+    environment_layouts: BlockSlice<Option<Arc<EnvironmentLayout>>>,
 }
 
 /// The counts of the kinds of cache and feedback slots whose sites past the last slot index share it, so that each is
@@ -290,6 +324,10 @@ fn constant_memory_size(constant: &ConstantValue) -> usize {
 #[cfg(not(test))]
 unsafe impl crate::gc::lint_markers::HoldsNoCells for ExecutableData {}
 
+// SAFETY: It is a part of ExecutableData, which holds no cell.
+#[cfg(not(test))]
+unsafe impl crate::gc::lint_markers::HoldsNoCells for RareExecutableData {}
+
 impl ExecutableData {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -301,8 +339,10 @@ impl ExecutableData {
         number_of_arguments: u32,
         is_strict: bool,
         cache_counts: ExecutableCacheCounts,
+        environment_layouts: BlockSlice<Option<Arc<EnvironmentLayout>>>,
         identifier_table: BlockSlice<ak::Utf16FlyString>,
         string_table: Box<[ak::Utf16FlyString]>,
+        binding_names: Box<[IdentifierTableIndex]>,
         variable_names: BlockSlice<ak::Utf16FlyString>,
         local_variable_metadata: BlockSlice<LocalVariableMetadata>,
         property_key_table: BlockSlice<ak::Utf16FlyString>,
@@ -317,16 +357,18 @@ impl ExecutableData {
             exception_handlers,
             strict_ranges,
             string_table,
+            binding_names,
             template_object_caches: cache_counts.template_object,
             object_property_iterator_caches: cache_counts.object_property_iterator,
-            environment_shape_caches: cache_counts.environment_shape,
+            environment_layouts,
         };
         let has_rare_data = !rare_data.exception_handlers.is_empty()
             || !rare_data.strict_ranges.is_empty()
             || !rare_data.string_table.is_empty()
+            || !rare_data.binding_names.is_empty()
             || rare_data.template_object_caches != 0
             || rare_data.object_property_iterator_caches != 0
-            || rare_data.environment_shape_caches != 0;
+            || !rare_data.environment_layouts.is_empty();
         Self {
             bytecode,
             source_map,
@@ -369,7 +411,6 @@ impl ExecutableData {
             template_object: rare_data.map_or(0, |rare_data| rare_data.template_object_caches),
             object_shape: CacheSlotCounts::expand(counts.object_shape),
             object_property_iterator: rare_data.map_or(0, |rare_data| rare_data.object_property_iterator_caches),
-            environment_shape: rare_data.map_or(0, |rare_data| rare_data.environment_shape_caches),
             arith_feedback: CacheSlotCounts::expand(counts.arith_feedback),
             value_feedback: CacheSlotCounts::expand(counts.value_feedback),
             call_feedback: CacheSlotCounts::expand(counts.call_feedback),
@@ -391,10 +432,22 @@ impl ExecutableData {
             .map_or(&[], |rare_data| &rare_data.strict_ranges)
     }
 
+    pub fn environment_layouts(&self) -> &[Option<Arc<EnvironmentLayout>>] {
+        self.rare_data.as_deref().map_or(&[], |data| &data.environment_layouts)
+    }
+
     pub fn string_table(&self) -> &[ak::Utf16FlyString] {
         self.rare_data
             .as_deref()
             .map_or(&[], |rare_data| &rare_data.string_table)
+    }
+
+    /// The names of the bindings that instructions have the coordinates of, in the order of those instructions, if
+    /// bytecode gets dumped.
+    pub fn binding_names(&self) -> &[IdentifierTableIndex] {
+        self.rare_data
+            .as_deref()
+            .map_or(&[], |rare_data| &rare_data.binding_names)
     }
 
     /// The entries of the source map, with the lines and columns that they stand for, which get worked out when something
@@ -428,6 +481,14 @@ impl ExecutableData {
                     + size_of_val(&*rare_data.exception_handlers)
                     + size_of_val(&*rare_data.strict_ranges)
                     + size_of_val(&*rare_data.string_table)
+                    + size_of_val(&*rare_data.binding_names)
+                    + size_of_val(&*rare_data.environment_layouts)
+                    + rare_data
+                        .environment_layouts
+                        .iter()
+                        .flatten()
+                        .map(|layout| layout.memory_size())
+                        .sum::<usize>()
             })
             + size_of_val(&*self.source_map)
             + size_of_val(&*self.identifier_table)
@@ -455,6 +516,9 @@ impl ExecutableData {
         self.constants = BlockSlice::empty();
         self.shared_function_data = BlockSlice::empty();
         self.class_blueprints = BlockSlice::empty();
+        if let Some(data) = self.rare_data.as_mut() {
+            data.environment_layouts = BlockSlice::empty();
+        }
         self.link_tables = SliceBlock::empty();
     }
 }

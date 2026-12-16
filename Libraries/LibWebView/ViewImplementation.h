@@ -37,6 +37,7 @@
 #include <LibGfx/SharedImage.h>
 #include <LibGfx/SharedImageBuffer.h>
 #include <LibHTTP/Header.h>
+#include <LibIPC/BufferCopiedOnReceipt.h>
 #include <LibRequests/CacheState.h>
 #include <LibRequests/Forward.h>
 #include <LibRequests/NetworkError.h>
@@ -51,6 +52,7 @@
 #include <LibWebCommon/HTML/FaviconChangeCause.h>
 #include <LibWebCommon/HTML/FileFilter.h>
 #include <LibWebCommon/HTML/HistoryOperation.h>
+#include <LibWebCommon/HTML/InputMode.h>
 #include <LibWebCommon/HTML/MuteState.h>
 #include <LibWebCommon/HTML/NavigationParamsDescriptor.h>
 #include <LibWebCommon/HTML/PreparedNavigationDescriptor.h>
@@ -153,6 +155,9 @@ class WEBVIEW_API ViewImplementation
     friend class CanonicalTraversable;
 
 public:
+    // Tells the processes of the pages of the view whether speculative connections and lookups are made.
+    void network_prediction_changed();
+
     virtual ~ViewImplementation();
 
     static void for_each_view(Function<IterationDecision(ViewImplementation&)>);
@@ -294,9 +299,11 @@ public:
     // Whether a test turned on the disk cache for the navigations the UI process fetches for this view.
     bool disk_cache_enabled_for_navigations_for_testing() const { return m_disk_cache_enabled_for_navigations_for_testing; }
     void set_disk_cache_enabled_for_navigations_for_testing(bool enabled) { m_disk_cache_enabled_for_navigations_for_testing = enabled; }
-    // Whether the UI shows the view's frames in a remote layer, which the Compositor commits them into itself, rather
-    // than in backing stores the view receives.
-    void set_hosts_remote_layer(bool);
+    // The page host that the view belongs to, which shows the view's frames in its remote layer while it shows the view.
+    PageHost* page_host() const { return m_page_host; }
+    void set_page_host(Badge<PageHost>, PageHost* page_host) { m_page_host = page_host; }
+    // None for a view that has no page to display yet.
+    Optional<Web::CompositorContextId> compositor_context_id_of_display_page() const;
     // What the view shows, from the Compositor, scaled down to fit within the size given.
     void take_frame_snapshot(Function<void(Optional<Gfx::ShareableBitmap>)>);
     void update_ui_overlays();
@@ -307,17 +314,8 @@ public:
     void show_only_compositor_layers(Vector<u64> const& layer_ids);
     void show_all_compositor_layers();
     void reset_compositor_layer_raster_counts();
-    // The Compositor's remote layers went with its process, so the view asks the new one for another.
-    void recreate_remote_layer_after_compositor_reconnect(Badge<WebContentClient>);
-    static ViewImplementation* find_view_showing_remote_layer(u64 remote_layer_id);
-
-    // The UI shows a resize of the view along with the page's frame of the new size. A view without a remote layer
-    // has nothing to wait for, so it answers at once.
-    void begin_synchronized_resize(u64 token);
-    void await_synchronized_resize_frame(u64 token, Gfx::IntSize);
-    void commit_synchronized_resize(u64 token);
-    void synchronized_resize_frame_held(Badge<CompositorPresentationClient>, u64 token) { did_hold_synchronized_resize_frame(token); }
-    void synchronized_resize_committed(Badge<CompositorPresentationClient>, u64 token) { did_commit_synchronized_resize(token); }
+    // The view's page host has another remote layer, or started or stopped to show the view.
+    virtual void did_change_how_page_host_shows_view() { }
     void set_has_system_focus(bool);
 
     void load_from_browser_ui(URL::URL const&, Web::Bindings::NavigationHistoryBehavior = Web::Bindings::NavigationHistoryBehavior::Auto);
@@ -423,6 +421,8 @@ public:
     // Whether the page has yet to finish handling input that gives it user activation.
     bool is_delivering_user_activation_to(WebContentPage const&) const;
     bool take_paste_shortcut_handled_by(Badge<WebContentPage>, WebContentPage const&);
+    bool is_running_clipboard_command_on(WebContentPage const&) const;
+    void did_run_clipboard_command(Badge<WebContentPage>, WebContentPage const&);
 
     void did_insert_clipboard_item_written_by(URL::Origin, Web::Clipboard::SystemClipboardItem);
     bool is_clipboard_data_written_by(Web::Clipboard::SystemClipboardItem const&, URL::Origin const&) const;
@@ -502,14 +502,12 @@ public:
     void delete_indexed_database_record(String const& host, String const& name, DevTools::DevToolsDelegate::OnIndexedDBInspectionComplete);
 
     NonnullRefPtr<Core::Promise<ByteString>> selected_text();
-    NonnullRefPtr<Core::Promise<ByteString>> cut_selected_text();
     NonnullRefPtr<Core::Promise<Optional<String>>> selected_text_with_whitespace_collapsed();
     NonnullRefPtr<Core::Promise<Optional<DictionaryLookup>>> selected_text_for_dictionary_lookup();
     bool look_up_selected_text_at(Gfx::IntPoint widget_position);
-    void did_receive_selected_text(Badge<WebContentPage>, u64 request_id, ByteString selection);
-    void did_receive_selected_text_for_lookup(Badge<WebContentPage>, u64 request_id, Optional<DictionaryLookup> lookup);
+    void did_receive_selected_text(Badge<WebContentPage>, WebContentPage const& answering_page, u64 request_id, ByteString selection);
+    void did_receive_selected_text_for_lookup(Badge<WebContentPage>, WebContentPage const& answering_page, u64 request_id, Optional<DictionaryLookup> lookup);
     void did_select_word_for_dictionary_lookup(Badge<WebContentPage>, u64 request_id, bool selected);
-    void did_cut_selected_text(Badge<WebContentPage>, u64 request_id, ByteString selection);
     void select_all();
     void undo();
     void redo();
@@ -626,6 +624,8 @@ public:
     void file_picker_closed(Vector<Web::HTML::SelectedFile> selected_files);
     void select_dropdown_closed(u64 request_id, Optional<u32> const& selected_item_id);
 
+    void copy_selection();
+    void cut_selection();
     void paste_from_clipboard(Web::Clipboard::PasteMode);
 
     // Used by platform input methods to drive marked/preedit-text composition, and to query the on-screen caret
@@ -639,6 +639,8 @@ public:
         Utf16String text_before_cursor;
         Utf16String text_after_cursor;
         Optional<Web::DevicePixelRect> caret_rect;
+        // The kind of virtual keyboard the focused field asks for.
+        Web::HTML::InputMode input_mode { Web::HTML::InputMode::Text };
     };
 
     void set_marked_text_from_input_method(Utf16String const& text);
@@ -720,7 +722,7 @@ public:
     virtual void did_receive_screenshot(Badge<ViewImplementation>, Gfx::ShareableBitmap const&);
 
     NonnullRefPtr<Core::Promise<String>> request_internal_page_info(PageInfoType);
-    void did_receive_internal_page_info(Badge<WebContentPage>, PageInfoType, Optional<Core::AnonymousBuffer> const&);
+    void did_receive_internal_page_info(Badge<WebContentPage>, PageInfoType, Optional<IPC::BufferCopiedOnReceipt> const&);
 
     ErrorOr<LexicalPath> dump_gc_graph();
 
@@ -746,6 +748,8 @@ public:
     Function<void(Compositing::CompositorLayersDescription const&)> on_compositor_layers_change;
     Function<String(Web::HTML::ActivateTab, Web::HTML::WebViewHints, CanonicalTraversable&)> on_new_web_view;
     Function<void()> on_activate_tab;
+    // Makes the tab the current tab of its window, and brings the window to the front.
+    Function<void()> on_activate_tab_and_window;
     Function<void()> on_close;
     // The size in CSS pixels that the content of an extension's popup asks for, which nothing has checked.
     Function<void(Gfx::IntSize)> on_preferred_size_change;
@@ -848,7 +852,7 @@ public:
     Function<void(TabIndicator, bool visible)> on_tab_indicator_change;
     Function<void(Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles)> on_request_file_picker;
     Function<void(Gfx::IntPoint position, Utf16String const& message)> on_show_validation_message;
-    Function<void(u64 request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)> on_request_select_dropdown;
+    Function<void(u64 request_id, Gfx::IntRect select_rect, float item_font_size, Vector<Web::HTML::SelectItem> items)> on_request_select_dropdown;
     Function<void()> on_close_select_dropdown;
     Function<void(Web::KeyEvent const&)> on_finish_handling_key_event;
     Function<void(Web::MouseEvent const&, Web::EventResult)> on_finish_handling_mouse_event;
@@ -878,7 +882,7 @@ public:
     void did_request_writing_suggestion(Badge<WebContentPage>, WebContentPage& requesting_page, u64 request_id, Utf16String text, u32 caret_offset);
     void did_request_text_replacement(Badge<WebContentPage>, WebContentPage& requesting_page, u64 request_id, Utf16String text);
     void reset_spell_checking();
-    void did_request_link_context_menu(Badge<WebContentPage>, Gfx::IntPoint content_position, Web::HTML::PreparedNavigationDescriptor, Optional<u64> text_fragment_generation_id);
+    void did_request_link_context_menu(Badge<WebContentPage>, WebContentPage& requesting_page, Gfx::IntPoint content_position, Web::HTML::PreparedNavigationDescriptor, Optional<u64> text_fragment_generation_id);
     void did_generate_text_fragment_url(u64 request_id, Optional<URL::URL>);
     void did_request_image_context_menu(Badge<WebContentPage>, WebContentPage& requesting_page, Gfx::IntPoint content_position, Web::HTML::PreparedNavigationDescriptor, bool image_can_be_copied, Optional<Web::HTML::PreparedNavigationDescriptor> link_navigation, Optional<String> image_mime_type);
     void did_request_media_context_menu(Badge<WebContentPage>, WebContentPage& requesting_page, Gfx::IntPoint content_position, Web::MediaContextMenu, Optional<Web::HTML::PreparedNavigationDescriptor>);
@@ -887,7 +891,7 @@ public:
     void did_request_date_picker(Badge<WebContentPage>, WebContentPage& requesting_page, Utf16String input_type, Utf16String value, Utf16String minimum, Utf16String maximum);
     void did_request_file_picker(Badge<WebContentPage>, WebContentPage& requesting_page, Web::HTML::FileFilter const& accepted_file_types, Web::HTML::AllowMultipleFiles);
     void did_close_select_dropdown(Badge<WebContentPage>, WebContentPage&);
-    void did_request_select_dropdown(Badge<WebContentPage>, WebContentPage& requesting_page, u64 page_request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items);
+    void did_request_select_dropdown(Badge<WebContentPage>, WebContentPage& requesting_page, u64 page_request_id, Gfx::IntRect select_rect, float item_font_size, Vector<Web::HTML::SelectItem> items);
 
     // Something the UI shows about this view may have changed, like whether it can undo or show its source.
     virtual void did_change_state() { }
@@ -948,12 +952,7 @@ protected:
     virtual void insert_clipboard_item(Web::Clipboard::SystemClipboardItem);
 
     virtual void did_accept_presented_backing_store(i32, Gfx::IntRect) { }
-    // The view's remote layer was made, or made again. The ID is 0 when there is none, and frames arrive in backing
-    // stores instead.
-    virtual void did_create_remote_layer(Compositing::RemoteLayerHostHandle) { }
     virtual void did_present_frame_in_remote_layer(Gfx::IntSize, double device_pixel_ratio) { (void)device_pixel_ratio; }
-    virtual void did_hold_synchronized_resize_frame(u64 token) { (void)token; }
-    virtual void did_commit_synchronized_resize(u64 token) { (void)token; }
     // Lets the Compositor paint into a backing store again. A view whose frames something else still reads may wait
     // for that to finish first.
     virtual void release_backing_store(i32 bitmap_id);
@@ -1084,7 +1083,7 @@ protected:
     virtual void global_privacy_control_changed() override;
     virtual void config_variable_changed(ConfigVariableID) override;
 
-    void send_context_menu_request(ContextMenuRequest, Gfx::IntPoint content_position);
+    void send_context_menu_request(ContextMenuRequest, Gfx::IntPoint content_position, Optional<String> const& selected_text = {}, Optional<Web::PageId> selection_page = {});
     void handle_external_url(URL::URL, URL::Origin, bool has_transient_activation);
     void handle_external_url_from_user_input(URL::URL const&);
     void complete_external_url_request();
@@ -1099,9 +1098,7 @@ protected:
     NonnullOwnPtr<PageBackingStores> m_backing_stores { make<PageBackingStores>() };
     bool m_pinch_gesture_was_canceled { false };
     bool m_presents_from_cpu_memory { false };
-    bool m_hosts_remote_layer { false };
-    Optional<u64> m_remote_layer_id;
-    void update_remote_layer_fit();
+    PageHost* m_page_host { nullptr };
 
     // Set once an assistive technology asked for the page tree; every display page the view shows from then on gets
     // asked for its tree too.
@@ -1160,8 +1157,9 @@ protected:
     u64 m_next_selection_request_id { 1 };
     HashMap<u64, NonnullRefPtr<Core::Promise<ByteString>>> m_pending_selected_text_requests;
     HashMap<u64, NonnullRefPtr<Core::Promise<Optional<DictionaryLookup>>>> m_pending_selected_text_for_lookup_requests;
+    // The page that each request for the selected text went to, the only one that may answer it.
+    HashMap<u64, Web::PageId> m_selection_request_pages;
     HashMap<u64, NonnullRefPtr<Core::Promise<bool>>> m_pending_select_word_for_dictionary_lookup_requests;
-    HashMap<u64, NonnullRefPtr<Core::Promise<ByteString>>> m_pending_cut_selected_text_requests;
 
     void prepare_inspect_element(Gfx::IntPoint content_position);
     Optional<u64> m_inspect_element_hit_test_request_id;
@@ -1188,6 +1186,9 @@ protected:
         // Set while an answer of the compositor is still to come for a trip through it that WebContent already finished.
         bool expects_stale_compositor_answer { false };
 
+        // Set once a key event a page dropped went on to the page the focus had moved to meanwhile.
+        bool redirected_after_focus_moved { false };
+
         // A key event stays routed through the compositor until it forwards the event or hands it back. Later input
         // waits until then.
         bool awaits_compositor_dispatch() const { return routed_through_compositor && event.has<Web::KeyEvent>(); }
@@ -1199,6 +1200,14 @@ protected:
         Optional<MonotonicTime> paste_shortcut_time {};
     };
     Vector<PendingInputEvent> m_pending_input_events;
+
+    // The Copy and Cut commands that a page has yet to run, which may write the clipboard until it has.
+    struct ClipboardCommandInFlight {
+        NonnullRefPtr<WebContentPage> host;
+        MonotonicTime sent_at;
+    };
+    Vector<ClipboardCommandInFlight> m_clipboard_commands_in_flight;
+    void begin_clipboard_command(WebContentPage&);
 
     struct ClipboardWrite {
         URL::Origin writer;

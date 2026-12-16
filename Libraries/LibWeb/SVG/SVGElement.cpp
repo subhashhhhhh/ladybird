@@ -21,7 +21,6 @@
 #include <LibWeb/Layout/LayoutRustBridge.h>
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Painting/BoxViews.h>
-#include <LibWeb/SVG/AttributeParsing.h>
 #include <LibWeb/SVG/ParserRustFFI.h>
 #include <LibWeb/SVG/SVGClipPathElement.h>
 #include <LibWeb/SVG/SVGDescElement.h>
@@ -49,6 +48,7 @@ struct SVGElement::RareData final : DOM::Element::RareData {
         visitor.visit(corresponding_element);
     }
 
+    Array<Utf16FlyString, 3> referenced_marker_ids;
     GC::Ptr<SVGElement> corresponding_element;
 
     // https://svgwg.org/svg2-draft/struct.html#TermElementInstance
@@ -78,51 +78,6 @@ void SVGElement::set_corresponding_element(Badge<SVGUseElement>, SVGElement& cor
 SVGElement::SVGElement(DOM::RustMadePrefix prefix)
     : Element(prefix)
 {
-}
-
-// https://svgwg.org/svg2-draft/render.html#TermNeverRenderedElement
-static bool is_never_rendered_element(SVGElement const& element)
-{
-    // Any element type that is never directly rendered, regardless of context or display style value. It includes the
-    // following elements: ‘clipPath’, ‘defs’, ‘desc’, ‘linearGradient’, ‘marker’, ‘mask’, ‘metadata’, ‘pattern’,
-    // ‘radialGradient’, ‘script’, ‘style’ and ‘title’; it also includes a ‘symbol’ element that is not the instance root
-    // of a use-element shadow tree.
-    if (is<SVGSymbolElement>(element))
-        return !as<SVGSymbolElement>(element).is_direct_child_of_use_shadow_tree();
-
-    // https://drafts.csswg.org/filter-effects-1/#FilterElement
-    // filter elements are never rendered directly; their only usage is as something that can be referenced using the
-    // filter property.
-    return element.local_name().is_one_of(
-        TagNames::clipPath, TagNames::defs, TagNames::desc, TagNames::filter, TagNames::linearGradient,
-        TagNames::marker, TagNames::mask, TagNames::metadata, TagNames::pattern, TagNames::radialGradient,
-        TagNames::script, TagNames::style, TagNames::title);
-}
-
-// https://svgwg.org/svg2-draft/interact.html#Focus
-bool SVGElement::is_focusable() const
-{
-    // The following SVG elements are focusable in an interactive document. [...] For the purpose of the HTML focus
-    // model, interactive user agents must treat them as focusable areas whose tabindex focus flag should be set:
-    // - the document root element
-    if (document().document_element() == this)
-        return meets_focusable_area_rendering_requirements();
-
-    // - any directly rendered element with a valid integer ‘tabindex’ attribute
-    // NB: A never-rendered element and its descendants are never directly rendered.
-    if (is_in_never_rendered_subtree())
-        return false;
-    return Base::is_focusable();
-}
-
-bool SVGElement::is_in_never_rendered_subtree() const
-{
-    // NB: A use-element shadow tree is rendered where its host is, so the walk continues at the host.
-    for (auto element = this; element; element = as_if<SVGElement>(element->parent_or_shadow_host_element())) {
-        if (is_never_rendered_element(*element))
-            return true;
-    }
-    return false;
 }
 
 struct NamedPropertyID {
@@ -178,6 +133,9 @@ static ReadonlySpan<NamedPropertyID> attribute_style_properties()
         NamedPropertyID(CSS::PropertyID::Height, { SVG::TagNames::foreignObject, SVG::TagNames::image, SVG::TagNames::rect, SVG::TagNames::svg, SVG::TagNames::symbol, SVG::TagNames::use }),
         NamedPropertyID(CSS::PropertyID::ImageRendering),
         NamedPropertyID(CSS::PropertyID::LetterSpacing),
+        NamedPropertyID(CSS::PropertyID::MarkerEnd),
+        NamedPropertyID(CSS::PropertyID::MarkerMid),
+        NamedPropertyID(CSS::PropertyID::MarkerStart),
         NamedPropertyID(CSS::PropertyID::Mask),
         NamedPropertyID(CSS::PropertyID::MaskType),
         NamedPropertyID(CSS::PropertyID::Opacity),
@@ -305,12 +263,20 @@ struct PresentationAttributeValueKeyTraits : DefaultTraits<PresentationAttribute
 
 static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::Document const& document, CSS::PropertyID property_id, Utf16View value)
 {
-    CSS::Parser::ParsingParams parsing_context { document, CSS::Parser::ParsingMode::SVGPresentationAttribute };
-    // NB: <path>'s `d` presentational attribute is a special case - the attribute and the CSS properties
-    //     syntaxes differ with the attribute being a raw path string but the CSS property only accepting a
-    //     path() function. To account for this we wrap the attribute value in a path function before parsing.
+    auto svg_input = [&] {
+        return RustFFI::FfiUtf16View {
+            .latin1 = value.has_latin1_storage() ? value.latin1_span().data() : nullptr,
+            .utf16 = value.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(value.utf16_span().data()),
+            .length = value.length_in_code_units(),
+        };
+    };
+
+    // The d attribute is raw SVG path data. Avoid serializing and tokenizing it as a CSS path() function.
     if (property_id == CSS::PropertyID::D) {
-        return parse_css_value(parsing_context, Utf16String::formatted("path({})", CSS::serialize_a_string(value)), property_id);
+        auto const* parsed = RustFFI::rust_parse_svg_path_presentation_attribute(svg_input());
+        if (!parsed)
+            return {};
+        return CSS::StyleValue::adopt_rust_style_value_data(static_cast<CSS::StyleValueFFI::StyleValueData const*>(parsed));
     }
 
     // NB: The transform, gradientTransform, and patternTransform attributes use the SVG
@@ -320,12 +286,7 @@ static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::
     //     list, the shape the CSS parser produces for the transform property.
     if (property_id == CSS::PropertyID::Transform) {
         RustFFI::FfiSvgTransformMatrix matrix;
-        RustFFI::FfiUtf16View input {
-            .latin1 = value.has_latin1_storage() ? value.latin1_span().data() : nullptr,
-            .utf16 = value.has_latin1_storage() ? nullptr : reinterpret_cast<u16 const*>(value.utf16_span().data()),
-            .length = value.length_in_code_units(),
-        };
-        if (!RustFFI::rust_parse_svg_transform_matrix(input, &matrix))
+        if (!RustFFI::rust_parse_svg_transform_matrix(svg_input(), &matrix))
             return {};
         CSS::StyleValueVector matrix_parameters {
             CSS::NumberStyleValue::create(matrix.a),
@@ -335,11 +296,14 @@ static RefPtr<CSS::StyleValue const> parse_presentation_attribute_uncached(DOM::
             CSS::NumberStyleValue::create(matrix.e),
             CSS::NumberStyleValue::create(matrix.f),
         };
-        return CSS::StyleValueList::create(
-            CSS::StyleValueVector { CSS::TransformationStyleValue::create(CSS::PropertyID::Transform, CSS::TransformFunction::Matrix, move(matrix_parameters)) },
-            CSS::StyleValueList::Separator::Space);
+        Vector<CSS::StyleValueFFI::StyleValueData const*> pointers;
+        for (auto const& value : matrix_parameters)
+            pointers.append(CSS::StyleValueFFI::rust_style_value_retain(value->rust_style_value_data()));
+        auto matrix_function = CSS::StyleValue::adopt_rust_style_value_data(CSS::StyleValueFFI::rust_style_value_create_transformation(to_underlying(CSS::PropertyID::Transform), static_cast<u8>(to_underlying(CSS::TransformFunction::Matrix)), pointers.data(), pointers.size()));
+        return CSS::StyleValueList::create(CSS::StyleValueVector { matrix_function }, CSS::StyleValueList::Separator::Space);
     }
 
+    CSS::Parser::ParsingParams parsing_context { document, CSS::Parser::ParsingMode::SVGPresentationAttribute };
     return parse_css_value(parsing_context, value, property_id);
 }
 
@@ -472,9 +436,10 @@ void SVGElement::attribute_changed(Utf16FlyString const& local_name, Optional<Ut
     if (local_name.is_one_of(AttributeNames::viewBox, AttributeNames::preserveAspectRatio) && !namespace_.has_value())
         set_needs_layout_update(DOM::SetNeedsLayoutReason::SVGViewBoxChange);
 
-    // NB: The boxes that reference a <mask> or <clipPath> are laid out by its area and coordinate systems.
+    // NB: The boxes that reference a <mask>, <clipPath> or <marker> are laid out by its area and coordinate systems.
     if ((is<SVGMaskElement>(*this) && local_name.is_one_of(AttributeNames::maskUnits, AttributeNames::maskContentUnits, AttributeNames::x, AttributeNames::y, AttributeNames::width, AttributeNames::height))
-        || (is<SVGClipPathElement>(*this) && local_name == AttributeNames::clipPathUnits))
+        || (is<SVGClipPathElement>(*this) && local_name == AttributeNames::clipPathUnits)
+        || (is_svg_marker_element() && local_name.is_one_of(AttributeNames::markerWidth, AttributeNames::markerHeight, AttributeNames::markerUnits, AttributeNames::refX, AttributeNames::refY, AttributeNames::orient, AttributeNames::viewBox, AttributeNames::preserveAspectRatio)))
         mark_resource_box_referencing_elements_for_layout_update();
 
     if (old_value != value) {
@@ -495,9 +460,20 @@ bool SVGElement::describes_svg_paint_resource() const
     return false;
 }
 
+void SVGElement::set_referenced_marker_ids(Array<Utf16FlyString, 3> const& ids)
+{
+    if (!rare_data() && ids == Array<Utf16FlyString, 3> {})
+        return;
+    auto& previous = static_cast<RareData&>(ensure_rare_data()).referenced_marker_ids;
+    if (ids != previous) {
+        document().update_svg_marker_references({}, *this, previous, ids);
+        previous = ids;
+    }
+}
+
 bool SVGElement::is_resource_element() const
 {
-    return is_svg_gradient_element() || is_svg_pattern_element() || is_svg_clip_path_element() || is_svg_mask_element() || is_svg_filter_element();
+    return is_svg_marker_element() || is_svg_gradient_element() || is_svg_pattern_element() || is_svg_clip_path_element() || is_svg_mask_element() || is_svg_filter_element();
 }
 
 bool SVGElement::is_referenceable_in_display_none_subtree() const
@@ -602,6 +578,7 @@ void SVGElement::invalidate_element_instances(ElementInstancesToInvalidate eleme
 void SVGElement::removed_from(IsSubtreeRoot is_subtree_root, Node* old_ancestor, Node& old_root)
 {
     Base::removed_from(is_subtree_root, old_ancestor, old_root);
+    set_referenced_marker_ids({});
     note_svg_paint_resource_description_may_have_changed();
 
     auto is_use_element_shadow_root = [](Node& node) {

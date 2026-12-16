@@ -213,7 +213,18 @@ ErrorOr<void> Application::load_test_extensions()
     return {};
 }
 
-ErrorOr<void> Application::wait_for_test_extensions()
+Optional<ByteString> Application::test_extension_directory(StringView name) const
+{
+    // NB: A test names the extension, so only a plain name is taken, which names a directory in Extensions.
+    if (name.is_empty() || !all_of(name, [](char c) { return is_ascii_lower_alpha(c) || is_ascii_digit(c) || c == '-'; }))
+        return {};
+    auto path = LexicalPath::join(test_root_path, "Extensions"sv, name).string();
+    if (!FileSystem::is_directory(path))
+        return {};
+    return path;
+}
+
+ErrorOr<void> Application::wait_for_test_extensions(Function<bool()> const& should_stop)
 {
     // NB: The tests start once the background pages of the test extensions have loaded and added their listeners, so
     //     that no test sends them a message before they can answer it. Nothing else bounds this wait, so it gets the
@@ -229,9 +240,9 @@ ErrorOr<void> Application::wait_for_test_extensions()
         timed_out = true;
     });
     timer->start();
-    Core::EventLoop::current().spin_until([&] { return background_pages_loaded() || timed_out; });
+    Core::EventLoop::current().spin_until([&] { return background_pages_loaded() || timed_out || should_stop(); });
     timer->stop();
-    if (!background_pages_loaded())
+    if (!background_pages_loaded() && !should_stop())
         return Error::from_string_literal("Timed out waiting for the background pages of the test extensions to load");
     return {};
 }

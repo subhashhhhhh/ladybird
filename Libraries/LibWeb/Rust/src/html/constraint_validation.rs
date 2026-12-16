@@ -8,7 +8,7 @@
 //! https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#constraints
 //!
 //! An element keeps its custom validity error message, and a form-associated custom element its validity flags and its
-//! validation message, in its rarer extras. Input and textarea elements work out what they are suffering from in C++,
+//! validation message, in its rarer extras. Input elements work out whether they suffer from a pattern mismatch in C++,
 //! which the steps here reach through hooks::constraint_flags().
 
 use crate::dom::dispatch::{EVENT_INIT_CANCELABLE, INVALID, fire_an_event};
@@ -16,8 +16,15 @@ use core::cell::Cell;
 
 use libwebcommon_rust::infra::strings::normalize_newlines;
 
+use crate::dom::element::as_element;
 use crate::dom::element_core::INPUT_TYPE_STATE_BUTTON;
+use crate::dom::element_core::INPUT_TYPE_STATE_CHECKBOX;
+use crate::dom::element_core::INPUT_TYPE_STATE_EMAIL;
+use crate::dom::element_core::INPUT_TYPE_STATE_FILE_UPLOAD;
 use crate::dom::element_core::INPUT_TYPE_STATE_HIDDEN;
+use crate::dom::element_core::INPUT_TYPE_STATE_NUMBER;
+use crate::dom::element_core::INPUT_TYPE_STATE_RADIO_BUTTON;
+use crate::dom::element_core::INPUT_TYPE_STATE_RANGE;
 use crate::dom::element_core::INPUT_TYPE_STATE_RESET_BUTTON;
 use crate::dom::element_kind_facts::HTML_ELEMENT_IS_SUBMITTABLE;
 use crate::dom::element_kind_facts::ladybird_html_element_categories;
@@ -28,14 +35,19 @@ use crate::dom::node_class::NodeClassId;
 use crate::dom::node_ref::NodeRef;
 use crate::dom::rare_extras::ensure_rare_extras;
 use crate::dom::rare_extras::rare_extras;
+use crate::dom::strings::push_units;
 use crate::html::form_controls::is_disabled_form_control;
 use crate::html::form_controls::is_submit_button;
 use crate::html::form_owner::is_form_associated_custom_element;
 use crate::html::input;
 use crate::html::input_state;
+use crate::html::microsyntaxes::code_units;
+use crate::html::presentational_hints::attribute;
+use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::has_attribute;
 use crate::html::select;
 use crate::html::text_area;
+use crate::html::text_control::text_control_core;
 use crate::stage::MainThread;
 
 crate::stage::main_thread_ffi_entries!(without_host);
@@ -173,8 +185,11 @@ pub(crate) fn validity_flags(main_thread: &mut MainThread<'_>, element: NodeRef,
             // NB: libweb_rust works out the constraints of the value and checkedness of the element, which are cheap,
             //     before C++ works out the rest.
             let mut flags = input_state::validity_flags(main_thread, element, wanted);
-            if !(stop_at_first && flags != 0) && wanted & VALIDITY_VALUE_MISSING != 0 {
-                flags |= hooks::constraint_flags(main_thread, element, VALIDITY_VALUE_MISSING);
+            if !(stop_at_first && flags != 0)
+                && wanted & VALIDITY_VALUE_MISSING != 0
+                && input_state::file_upload_suffering_from_being_missing(main_thread, element)
+            {
+                flags |= VALIDITY_VALUE_MISSING;
             }
             if !(stop_at_first && flags != 0)
                 && wanted & VALIDITY_TYPE_MISMATCH != 0
@@ -247,10 +262,7 @@ pub(crate) fn is_candidate_for_constraint_validation(main_thread: &MainThread<'_
         ancestor = node.parent();
     }
 
-    let read = element
-        .read(main_thread)
-        .as_element()
-        .expect("a submittable element is an element");
+    let read = as_element(main_thread, element);
     match element.class_id() {
         NodeClassId::HTMLInputElement => {
             let type_state = element
@@ -313,9 +325,12 @@ fn is_invalid_candidate(main_thread: &mut MainThread<'_>, element: NodeRef) -> b
 pub(crate) fn validation_message(main_thread: &mut MainThread<'_>, element: NodeRef) -> ak::Utf16String {
     // 1. If this element is not a candidate for constraint validation or if this element satisfies its constraints,
     //    then return the empty string.
-    if !is_candidate_for_constraint_validation(main_thread, element) || satisfies_its_constraints(main_thread, element)
-    {
-        return ak::Utf16String::from_ascii(b"");
+    if !is_candidate_for_constraint_validation(main_thread, element) {
+        return ak::Utf16String::default();
+    }
+    let flags = validity_flags(main_thread, element, VALIDITY_ALL);
+    if flags == 0 {
+        return ak::Utf16String::default();
     }
 
     // 2. Return a suitably localized message that the user agent would show the user if this were the only form
@@ -325,16 +340,98 @@ pub(crate) fn validation_message(main_thread: &mut MainThread<'_>, element: Node
 
     // If the element is a candidate for constraint validation and is suffering from a custom error, then
     // the custom validity error message should be present in the return value.
-    if validity_flags(main_thread, element, VALIDITY_CUSTOM_ERROR) != 0 {
+    if flags & VALIDITY_CUSTOM_ERROR != 0 {
         return custom_validity_error_message(element).expect("an element suffering from a custom error has a message");
     }
 
-    if validity_flags(main_thread, element, VALIDITY_VALUE_MISSING) != 0 {
-        return ak::Utf16String::from_ascii(b"Complete this required field.");
+    let input_type = (element.class_id() == NodeClassId::HTMLInputElement).then(|| input_state::type_state(element));
+    if flags & VALIDITY_VALUE_MISSING != 0 {
+        return ak::Utf16String::from_ascii(match input_type {
+            Some(INPUT_TYPE_STATE_CHECKBOX) => b"Check this box to continue.",
+            Some(INPUT_TYPE_STATE_RADIO_BUTTON) => b"Choose an option in this group.",
+            Some(INPUT_TYPE_STATE_FILE_UPLOAD) => b"Choose a file to continue.",
+            _ if element.class_id() == NodeClassId::HTMLSelectElement => b"Choose an item from the list.",
+            _ => b"Complete this required field.",
+        });
     }
 
-    // FIXME: Return more specific localized messages
-    ak::Utf16String::from_ascii(b"Invalid form")
+    let read = as_element(main_thread, element);
+    if flags & VALIDITY_TYPE_MISMATCH != 0 {
+        return ak::Utf16String::from_ascii(match input_type {
+            Some(INPUT_TYPE_STATE_EMAIL) if has_attribute(read, "multiple") => {
+                b"Enter valid email addresses separated by commas."
+            }
+            Some(INPUT_TYPE_STATE_EMAIL) => b"Enter a valid email address.",
+            _ => b"Enter a complete URL.",
+        });
+    }
+
+    if flags & VALIDITY_PATTERN_MISMATCH != 0 {
+        let mut message: Vec<u16> = "Use the requested format.".encode_utf16().collect();
+        if let Some(title) = attribute_in_no_namespace(read, "title").filter(|title| !title.is_empty()) {
+            message.push(u16::from(b'\n'));
+            push_units(&mut message, title.units());
+        }
+        return ak::Utf16String::from_utf16(&message);
+    }
+
+    if flags & (VALIDITY_TOO_LONG | VALIDITY_TOO_SHORT) != 0 {
+        let (bound, name) = if flags & VALIDITY_TOO_LONG != 0 {
+            ("at most", "maxlength")
+        } else {
+            ("at least", "minlength")
+        };
+        let limit = input_state::non_negative_attribute(read, name);
+        let unit = if limit == 1 { "character" } else { "characters" };
+        let length = if element.class_id() == NodeClassId::HTMLTextAreaElement {
+            text_area::api_value_length(element)
+        } else {
+            text_control_core(&element).value().length_in_code_units()
+        };
+        return ak::Utf16String::from_utf8(&format!("Enter {bound} {limit} {unit}. You entered {length}."));
+    }
+
+    let underflow = flags & VALIDITY_RANGE_UNDERFLOW != 0;
+    let limit = match input_type {
+        Some(_) if underflow => input::minimum(main_thread, element),
+        Some(_) if flags & VALIDITY_RANGE_OVERFLOW != 0 => input::maximum(main_thread, element),
+        _ => None,
+    };
+    if let Some(limit) = limit {
+        let mut limit = input::display_value(main_thread, element, limit);
+        if limit.is_empty()
+            && let Some(bound) = attribute(as_element(main_thread, element), if underflow { "min" } else { "max" })
+        {
+            limit = String::from_utf16_lossy(&code_units(bound.units()));
+        }
+        let message = if matches!(input_type, Some(INPUT_TYPE_STATE_NUMBER | INPUT_TYPE_STATE_RANGE)) {
+            let bound = if underflow { "at least" } else { "at most" };
+            format!("Enter a value of {bound} {limit}.")
+        } else {
+            let bound = if underflow { "later" } else { "earlier" };
+            format!("Use {limit} or {bound}.")
+        };
+        return ak::Utf16String::from_utf8(&message);
+    }
+
+    if input_type.is_some() && flags & VALIDITY_STEP_MISMATCH != 0 {
+        let [lower, upper] = input::nearest_step_values(main_thread, element)
+            .map(|value| value.map(|value| input::display_value(main_thread, element, value)));
+        let suggestion = match (lower, upper) {
+            (Some(a), Some(b)) if a != b => Some(format!("{a} or {b}")),
+            (Some(value), _) | (_, Some(value)) => Some(value),
+            _ => None,
+        };
+        if let Some(suggestion) = suggestion {
+            return ak::Utf16String::from_utf8(&format!("This value is not allowed. Try {suggestion}."));
+        }
+    }
+
+    if flags & VALIDITY_BAD_INPUT != 0 && input_type == Some(INPUT_TYPE_STATE_NUMBER) {
+        ak::Utf16String::from_ascii(b"Enter a valid number.")
+    } else {
+        ak::Utf16String::from_ascii(b"Enter a complete, valid value.")
+    }
 }
 
 /// https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#check-validity-steps
@@ -363,7 +460,7 @@ pub(crate) fn report_validity_steps(main_thread: &mut MainThread<'_>, element: N
         //    element to the user's attention. User agents may report more than one constraint violation, if element
         //    suffers from multiple problems at once.
         if report {
-            hooks::form_step(main_thread, element, FormStep::ShowValidationMessage, None, false);
+            hooks::form_step(main_thread, element, FormStep::ShowValidationMessage, None);
         }
 
         // 3. Return false.
@@ -388,34 +485,6 @@ pub(crate) fn set_custom_validity(main_thread: &mut MainThread<'_>, element: Nod
     hooks::invalidate_style_after_validity_change(main_thread, element);
 }
 
-/// Whether `element`, a form-associated element, is a candidate for constraint validation, for C++.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_is_candidate_for_constraint_validation(element: &NodeCell) -> bool {
-    // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
-    // SAFETY: The element is live.
-    let element = unsafe { NodeRef::from_cell(element, &main_thread) };
-    is_candidate_for_constraint_validation(&main_thread, element)
-}
-
-/// Whether `element`, a form-associated element, satisfies its constraints, for C++.
-///
-/// # Safety
-///
-/// The element must be live, and the call must be made on the main thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_satisfies_its_constraints(element: &NodeCell) -> bool {
-    // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: The element is live.
-    let element = unsafe { NodeRef::from_cell(element, &main_thread) };
-    satisfies_its_constraints(&mut main_thread, element)
-}
-
 /// The validation message that C++ shows the user for `element`, which passes to the caller as a raw reference.
 ///
 /// # Safety
@@ -424,9 +493,7 @@ pub unsafe extern "C" fn rust_html_satisfies_its_constraints(element: &NodeCell)
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn rust_html_validation_message_to_show(element: &NodeCell) -> usize {
     // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: The element is live.
-    let element = unsafe { NodeRef::from_cell(element, &main_thread) };
+    let (mut main_thread, element) = unsafe { main_thread_and_node(element) };
     if is_form_associated_custom_element(element) {
         return face_validation_message(element).into_raw();
     }

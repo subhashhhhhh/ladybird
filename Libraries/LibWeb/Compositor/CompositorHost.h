@@ -18,13 +18,12 @@
 #include <LibCompositing/DisplayList/DisplayListResources.h>
 #include <LibCompositing/Types.h>
 #include <LibCompositing/Video/VideoFrameHold.h>
+#include <LibCompositing/Video/VideoSinkHandle.h>
 #include <LibGfx/Bitmap.h>
 #include <LibGfx/ColorSpace.h>
 #include <LibGfx/Point.h>
 #include <LibGfx/Rect.h>
 #include <LibGfx/Size.h>
-#include <LibMedia/Forward.h>
-#include <LibMedia/VideoSinkHandle.h>
 #include <LibWeb/Export.h>
 #include <LibWeb/Forward.h>
 #include <LibWebCommon/Page/InputTrace.h>
@@ -158,7 +157,7 @@ public:
     // Has the compositor draw the recording the document of the host took in last into the target, a bitmap as
     // rasterize_image() takes, the size of the document's viewport. Returns false if nothing was drawn.
     bool rasterize_last_recording(Layout::RustFFI::DocumentHost const&, Layout::BegunRead const&, NonnullRefPtr<Gfx::Bitmap> target) const;
-    bool rasterize_element(Layout::RustFFI::DocumentHost const&, Layout::BegunRead const&, Compositing::RustFFI::NodeSlotId viewport, Layout::RustFFI::FfiRecordingInputs const&, Compositing::RustFFI::NodeSlotId element, Layout::RustFFI::FfiRecordingPublishCallbacks const&, Optional<CSSPixelSize> maximum_size, Optional<CSSPixelPoint> point_in_viewport, Layout::RustFFI::FfiElementRasterTarget const&, CSSPixelSize& size, CSSPixelPoint& point_in_raster) const;
+    bool rasterize_element(DOM::Document const&, Layout::RustFFI::DocumentHost const&, Layout::BegunRead const&, Compositing::RustFFI::NodeSlotId viewport, Layout::RustFFI::FfiRecordingInputs const&, ReadonlySpan<GC::Ref<DOM::Range>> text_fragment_ranges, Compositing::RustFFI::NodeSlotId element, Layout::RustFFI::FfiRecordingPublishCallbacks const&, Optional<CSSPixelSize> maximum_size, Optional<CSSPixelPoint> point_in_viewport, Layout::RustFFI::FfiElementRasterTarget const&, CSSPixelSize& size, CSSPixelPoint& point_in_raster) const;
 
     void destroy_context(Web::CompositorContextId);
     void set_parent_context(Web::CompositorContextId, Optional<Web::CompositorContextId>);
@@ -174,9 +173,9 @@ public:
     void register_animated_images_with_new_compositor();
 
     // Returns whether a compositor heard of the sink, which one that connects later will not have.
-    [[nodiscard]] bool add_video_sink(Media::VideoSinkHandle, NonnullRefPtr<Compositing::VideoFramePresentationPage>);
-    void remove_video_sink(Media::VideoSinkHandle);
-    void bring_video_sink_up_to_date(Media::VideoSinkHandle, Optional<MonotonicTime> deadline);
+    [[nodiscard]] bool add_video_sink(Compositing::VideoSinkHandle, NonnullRefPtr<Compositing::VideoFramePresentationPage>);
+    void remove_video_sink(Compositing::VideoSinkHandle);
+    void bring_video_sink_up_to_date(Compositing::VideoSinkHandle, Optional<MonotonicTime> deadline);
     Compositing::VideoFrameHold::ReleaseThroughCompositor video_frame_hold_releaser_for_current_connection() const;
     void invalidate_wheel_event_listener_state(Web::CompositorContextId, u64 generation);
     void invalidate_keyboard_scroll_state(Web::CompositorContextId, u64 generation);
@@ -201,6 +200,8 @@ protected:
 
     // The connection to the compositor process, while there is one.
     virtual CompositorConnection* compositor_connection() const = 0;
+    // The first connection to the compositor process, waited for while there's never been one, or none if it's late.
+    virtual CompositorConnection* wait_for_first_compositor_connection() { return nullptr; }
     virtual void context_was_destroyed(Web::CompositorContextId) { }
 
 private:

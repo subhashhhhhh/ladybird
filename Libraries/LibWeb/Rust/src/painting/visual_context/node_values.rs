@@ -12,7 +12,7 @@ use crate::css::css_pixels::CssPixelRect;
 use crate::css::css_pixels::CssPixels;
 use crate::css::style_value::BorderRadiusPayload;
 use crate::css::style_value::StyleValueData;
-use crate::layout::node_data::NodeSlotId;
+use crate::layout::node_data::{NodeKind, NodeSlotId};
 use crate::layout::node_facts::{self, NodeShape};
 use crate::layout::used_transform::{TransformGeometry, transform_about_origin, transform_reference_box_of};
 use crate::painting::border_radii::BorderRadii;
@@ -167,8 +167,8 @@ pub(crate) fn compute_transform_against(
 
     let scale = pixel_ratio as f32;
     let device_origin = FloatPoint {
-        x: used.origin.x.to_float() * scale,
-        y: used.origin.y.to_float() * scale,
+        x: used.origin.x * scale,
+        y: used.origin.y * scale,
     };
     let matrix = scale_matrix_for_device_pixels(used.matrix, scale);
     let is_invertible = matrix.is_invertible();
@@ -469,8 +469,13 @@ fn overflow_property_applies(layout_arena: &impl PaintRead, slot: NodeSlotId) ->
     // Overflow properties apply to block containers, flex containers and grid containers.
     // FIXME: Ideally we would check whether overflow applies positively rather than listing exceptions. However,
     // not all elements that should support overflow are currently identifiable that way.
-    if layout_arena.node_kind_if_live(slot).is_some_and(node_painting::is_svg) {
-        return false;
+    if let Some(kind) = layout_arena.node_kind_if_live(slot)
+        && node_painting::is_svg(kind)
+    {
+        // https://svgwg.org/svg2-draft/painting.html#RenderingMarkers
+        // If the 'overflow' property on the 'marker' element indicates that the marker needs to be clipped to its SVG
+        // viewport, then an implicit clipping path is established at the bounds of the SVG viewport.
+        return kind == NodeKind::SVGMarkerBox;
     }
     let display = crate::painting::style_queries::display(layout_arena, slot);
     if node_painting::is_fragmented_inline(layout_arena, slot) {
@@ -860,10 +865,15 @@ pub(crate) struct ResolvedEffects {
 // https://www.w3.org/TR/compositing-1/#csscompositingrules
 // Everything in CSS that creates a stacking context must be considered an ‘isolated’ group.
 /// `paints_own_filter_layer` tells whether the box's own filter or backdrop-filter resolved to something it paints.
-fn stacking_context_needs_isolation(arena: &impl PaintRead, slot: NodeSlotId, paints_own_filter_layer: bool) -> bool {
+fn stacking_context_needs_isolation(
+    arena: &impl PaintRead,
+    slot: NodeSlotId,
+    establishes_stacking_context: bool,
+    paints_own_filter_layer: bool,
+) -> bool {
     // NB: The document root already paints inside the viewport's isolated group. A top layer element is a child of
     //     the viewport too, but it is not the root.
-    if style_queries::node_is_root_element(arena, slot) || !style_queries::establishes_stacking_context(arena, slot) {
+    if !establishes_stacking_context || style_queries::node_is_root_element(arena, slot) {
         return false;
     }
     // https://drafts.fxtf.org/filter-effects-2/#BackdropRoot
@@ -883,7 +893,11 @@ fn stacking_context_needs_isolation(arena: &impl PaintRead, slot: NodeSlotId, pa
         return true;
     }
     // NB: A group without blending descendants can paint directly into its backdrop.
-    let mut needs_isolation = false;
+    has_blending_descendants(arena, slot)
+}
+
+fn has_blending_descendants(arena: &impl PaintRead, slot: NodeSlotId) -> bool {
+    let mut found = false;
     arena.for_each_node_in_layout_subtree_in_pre_order_with_pruning(slot, |descendant| {
         if descendant == slot {
             return true;
@@ -892,11 +906,11 @@ fn stacking_context_needs_isolation(arena: &impl PaintRead, slot: NodeSlotId, pa
             .node_style_if_live(descendant)
             .is_some_and(|style| style.effects().mix_blend_mode != crate::css::css_enums::mix_blend_mode::NORMAL)
         {
-            needs_isolation = true;
+            found = true;
         }
-        !needs_isolation && !style_queries::establishes_stacking_context(arena, descendant)
+        !found && !style_queries::establishes_stacking_context(arena, descendant)
     });
-    needs_isolation
+    found
 }
 
 /// Whether a box below `root` has a backdrop-filter whose backdrop reaches up to `root`, past no Backdrop Root nearer to
@@ -927,10 +941,25 @@ pub(crate) fn resolve_effects_data(
     layout_arena: &impl PaintRead,
     slot: NodeSlotId,
     device_pixels_per_css_pixel: f64,
+    force_dark: bool,
+    establishes_stacking_context: bool,
 ) -> Option<ResolvedEffects> {
     use crate::css::css_enums::mix_blend_mode;
     let style = layout_arena.node_style_if_live(slot)?;
     let effects_values = style.effects();
+    // AD-HOC: Force-dark darkens a light backdrop but leaves photos as authored, so a darkening blend of a box with no
+    //         background color of its own (a photo multiplied onto a white tile, e.g.) would come out near black.
+    //         While force-dark applies, such a box composites normally, though still as a group of its own for the
+    //         blending inside it. A box with its own color is a tint, and keeps its blend mode.
+    let blend_darkens = matches!(
+        effects_values.mix_blend_mode,
+        mix_blend_mode::MULTIPLY | mix_blend_mode::DARKEN | mix_blend_mode::COLOR_BURN | mix_blend_mode::PLUS_DARKER
+    );
+    let mix_blend_mode = if force_dark && blend_darkens && libgfx_rust::Color(style.background_color()).alpha() == 0 {
+        mix_blend_mode::NORMAL
+    } else {
+        effects_values.mix_blend_mode
+    };
     let mut svg_filter_bounds = None;
     let filter = if crate::painting::css_filter::contains_url(&effects_values.filter) {
         let resolved_svg_filter = published_svg_filter(
@@ -955,7 +984,13 @@ pub(crate) fn resolve_effects_data(
             .map(std::sync::Arc::new)
     };
     let backdrop_filter = compute_backdrop_filter_data(layout_arena, slot, style, device_pixels_per_css_pixel);
-    let isolation = stacking_context_needs_isolation(layout_arena, slot, filter.is_some() || backdrop_filter.is_some());
+    let isolation = stacking_context_needs_isolation(
+        layout_arena,
+        slot,
+        establishes_stacking_context,
+        filter.is_some() || backdrop_filter.is_some(),
+    ) || (mix_blend_mode != effects_values.mix_blend_mode
+        && has_blending_descendants(layout_arena, slot));
     let keeps_effects_node_for_later_values = layout_arena
         .node_has_compositor_animation_frame(slot, crate::layout::node_data::CompositorAnimationFrameKind::Opacity)
         || style_queries::will_change_promotes_effects_node(style);
@@ -963,7 +998,7 @@ pub(crate) fn resolve_effects_data(
         && filter.is_none()
         && backdrop_filter.is_none()
         && effects_values.opacity == 1.0
-        && effects_values.mix_blend_mode == mix_blend_mode::NORMAL
+        && mix_blend_mode == mix_blend_mode::NORMAL
         && !keeps_effects_node_for_later_values
     {
         return Some(ResolvedEffects {
@@ -974,7 +1009,7 @@ pub(crate) fn resolve_effects_data(
     let effects = EffectsData {
         isolation,
         opacity: effects_values.opacity,
-        blend_mode: mix_blend_mode_to_compositing_and_blending_operator(effects_values.mix_blend_mode),
+        blend_mode: mix_blend_mode_to_compositing_and_blending_operator(mix_blend_mode),
         filter,
         backdrop_filter,
     };
@@ -1037,7 +1072,11 @@ pub(super) struct MaskLayerPresenceEntry {
 
 /// The masks of the box at `slot`, outermost first. Gathering the facts of a box is the one place that asks: what
 /// records the content of the masks and what hit tests the box read the answer from there.
-pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotId) -> Vec<MaskLayerPresenceEntry> {
+pub(super) fn mask_layer_presence(
+    layout_arena: &impl PaintRead,
+    slot: NodeSlotId,
+    establishes_stacking_context: bool,
+) -> Vec<MaskLayerPresenceEntry> {
     use super::MaskLayerOrigin;
     let mut layers = Vec::new();
     if let Some(style) = layout_arena.node_style_if_live(slot)
@@ -1045,7 +1084,7 @@ pub(super) fn mask_layer_presence(layout_arena: &impl PaintRead, slot: NodeSlotI
         && layout_arena
             .node_kind_if_live(slot)
             .is_some_and(node_facts::kind_is_box)
-        && style_queries::establishes_stacking_context(layout_arena, slot)
+        && establishes_stacking_context
     {
         let mut area = paintable_geometry::absolute_border_box_rect(layout_arena, slot);
         // NB: mask-border-outset can extend the mask border image area beyond the border box.
@@ -1158,8 +1197,12 @@ fn used_overflow(
         // NOTE: The behavior described in this paragraph is equivalent to changing 'overflow-x: visible' into
         // 'overflow-x: clip' and 'overflow-y: visible' into 'overflow-y: clip' at used value time, while leaving
         // other values of 'overflow-x' and 'overflow-y' unchanged.
-        overflow_x = overflow::CLIP;
-        overflow_y = overflow::CLIP;
+        if overflow_x == overflow::VISIBLE {
+            overflow_x = overflow::CLIP;
+        }
+        if overflow_y == overflow::VISIBLE {
+            overflow_y = overflow::CLIP;
+        }
     }
     (overflow_x, overflow_y)
 }
@@ -1200,20 +1243,51 @@ pub(crate) fn overflow_clip_ranges(layout_arena: &impl PaintRead, slot: NodeSlot
     })
 }
 
+const OVERFLOW_CLIP_EXTENT_LIMIT: i32 = crate::css::css_pixels::MAX_INTEGER_VALUE / 2;
+
 /// The rect a box's overflow clips its content to, unbounded along an axis it does not clip.
 pub(crate) fn overflow_clip_rect(layout_arena: &impl PaintRead, slot: NodeSlotId) -> Option<CssPixelRect> {
     let ranges = overflow_clip_ranges(layout_arena, slot)?;
     // NB: An axis that is not clipped must extend into negative coordinates too, since content can be laid out above or
     //     to the left of the origin (e.g. inside a scroll container with flex-direction: column-reverse). Half the
     //     range on each side keeps the rect's size from saturating.
-    let extent_limit = CssPixels::from_integer(crate::css::css_pixels::MAX_INTEGER_VALUE as i64 / 2);
+    let extent_limit = CssPixels::from_integer(i64::from(OVERFLOW_CLIP_EXTENT_LIMIT));
     let (left, right) = ranges.horizontal.unwrap_or((-extent_limit, extent_limit));
     let (top, bottom) = ranges.vertical.unwrap_or((-extent_limit, extent_limit));
     Some(CssPixelRect::new(left, top, right - left, bottom - top))
 }
 
-pub(crate) fn compute_clip_data(layout_arena: &impl PaintRead, slot: NodeSlotId, pixel_ratio: f64) -> Option<ClipData> {
+fn svg_marker_clip_rect(layout_arena: &impl PaintRead, slot: NodeSlotId, scale: f32) -> Option<libgfx_rust::FloatRect> {
+    fn clip_axis(range: ClipExtent, box_start: CssPixels, box_size: CssPixels, viewport_size: f32) -> (f32, f32) {
+        let Some((start, end)) = range else {
+            let limit = OVERFLOW_CLIP_EXTENT_LIMIT as f32;
+            return (-limit, 2.0 * limit);
+        };
+
+        // NB: Scaling a marker by the stroke width magnifies any rounding error. Measure the clip relative to
+        //     the rounded content box and apply the adjustment to the original viewport.
+        let offset = start - box_start;
+        let clip_size = end - start;
+        let size_adjustment = clip_size - box_size;
+        (offset.to_float(), viewport_size + size_adjustment.to_float())
+    }
+
+    let ranges = overflow_clip_ranges(layout_arena, slot)?;
+    let content = paintable_geometry::absolute_rect(layout_arena, slot);
+    let viewport = paintable_geometry::svg_marker_viewport(layout_arena, slot);
+    let (x, width) = clip_axis(ranges.horizontal, content.x, content.width, viewport.width);
+    let (y, height) = clip_axis(ranges.vertical, content.y, content.height, viewport.height);
+    Some(libgfx_rust::FloatRect::new(
+        x * scale,
+        y * scale,
+        width * scale,
+        height * scale,
+    ))
+}
+
+pub(crate) fn overflow_clip(layout_arena: &impl PaintRead, slot: NodeSlotId) -> Option<(CssPixelRect, BorderRadii)> {
     let clip_rect = overflow_clip_rect(layout_arena, slot)?;
+    let kind = layout_arena.node_kind_if_live(slot);
     let style = layout_arena.node_style_if_live(slot)?;
 
     // https://drafts.csswg.org/css-overflow-3/#corner-clipping
@@ -1230,15 +1304,27 @@ pub(crate) fn compute_clip_data(layout_arena: &impl PaintRead, slot: NodeSlotId,
     //        (see https://drafts.csswg.org/css-overflow-4/#valdef-overflow-clip-margin-length-0 )
     // INTEROP: A single-line text field clips its contents to its padding box without rounding the corners, so that
     //         text selected at the edge of a short field with rounded corners keeps its square highlight.
-    let is_text_input = layout_arena.node_kind_if_live(slot) == Some(crate::layout::node_data::NodeKind::TextInputBox);
-    let radii = if overflow_clips_both_axes(layout_arena, slot) && !is_text_input {
+    // NB: A marker's overflow clip follows its rectangular SVG viewport.
+    let has_rectangular_clip = matches!(kind, Some(NodeKind::TextInputBox | NodeKind::SVGMarkerBox));
+    let radii = if !has_rectangular_clip && overflow_clips_both_axes(layout_arena, slot) {
         padding_edge_border_radii(style, layout_arena, slot)
     } else {
         BorderRadii::default()
     };
+    Some((clip_rect, radii))
+}
+
+pub(crate) fn compute_clip_data(layout_arena: &impl PaintRead, slot: NodeSlotId, pixel_ratio: f64) -> Option<ClipData> {
     let converter = DevicePixelConverter::new(pixel_ratio);
+    let (rect, radii) = if layout_arena.node_kind_if_live(slot) == Some(NodeKind::SVGMarkerBox) {
+        let rect = svg_marker_clip_rect(layout_arena, slot, pixel_ratio as f32)?;
+        (rect, BorderRadii::default())
+    } else {
+        let (clip_rect, radii) = overflow_clip(layout_arena, slot)?;
+        (converter.rounded_device_rect(clip_rect).to_float(), radii)
+    };
     Some(ClipData {
-        rect: converter.rounded_device_rect(clip_rect).to_float(),
+        rect,
         corner_radii: radii.as_corners(&converter),
         mode: super::ClipMode::Intersect,
     })

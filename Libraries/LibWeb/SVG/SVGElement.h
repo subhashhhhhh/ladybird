@@ -20,16 +20,10 @@ namespace Web::SVG {
 
 class WEB_API AK_COMPACT_EMPTY_BASES SVGElement
     : public DOM::Element
-    , public HTML::GlobalEventHandlers
     , public HTML::HTMLOrSVGOrMathMLElement<SVGElement> {
     WEB_WRAPPABLE(SVGElement, DOM::Element);
 
 public:
-    // ^EventTarget
-    virtual bool is_focusable() const override;
-
-    bool is_in_never_rendered_subtree() const;
-
     GC::Ptr<SVGElement const> corresponding_element() const;
     void set_corresponding_element(Badge<SVGUseElement>, SVGElement&);
     GC::Ptr<SVGSVGElement> owner_svg_element();
@@ -46,6 +40,7 @@ public:
     void publish_svg_attribute_facts();
 
     bool is_resource_element() const;
+    void set_referenced_marker_ids(Array<Utf16FlyString, 3> const&);
     bool is_referenceable_in_display_none_subtree() const;
 
     virtual bool is_presentational_hint(Utf16FlyString const&) const final override;

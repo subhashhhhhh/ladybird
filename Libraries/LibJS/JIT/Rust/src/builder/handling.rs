@@ -100,7 +100,6 @@ pub fn handling(opcode: OpCode) -> Handling {
         | O::JumpTrue
         | O::JumpFalse
         | O::JumpLoop
-        | O::JumpIfLoop
         | O::JumpTrueLoop
         | O::JumpFalseLoop
         | O::JumpNullish
@@ -253,20 +252,18 @@ pub fn handling(opcode: OpCode) -> Handling {
         O::GetById | O::PutById => EXPANDED,
 
         // Bindings at static environment coordinates.
-        O::GetBinding
-        | O::GetInitializedBinding
-        | O::SetLexicalBinding
-        | O::SetVariableBinding
+        O::GetInitializedBinding
+        | O::GetImmutableBinding
         | O::InitializeLexicalBinding
-        | O::InitializeVariableBinding
-        // Bindings that environments of a shape get next.
-        | O::CreateVariable => EXPANDED,
+        | O::SetInitializedBinding
+        | O::SetVariableBinding => Handling::Native,
+        O::GetBinding | O::SetLexicalBinding => EXPANDED,
 
         // Global variables through the interpreter's global variable caches.
         O::GetGlobal | O::SetGlobal => EXPANDED,
 
-        // The next key of a for-in loop over a cached key snapshot.
-        O::ObjectPropertyIteratorNext => EXPANDED,
+        // A for-in loop over a cached key snapshot.
+        O::GetObjectPropertyIterator | O::ObjectPropertyIteratorNext => EXPANDED,
 
         // Iteration over arrays.
         O::GetIterator | O::IteratorStep | O::IteratorNextUnpack => EXPANDED,
@@ -301,7 +298,6 @@ pub fn handling(opcode: OpCode) -> Handling {
         | O::DynamicGetBinding
         | O::DynamicGetInitializedBinding
         | O::DynamicInitializeLexicalBinding
-        | O::DynamicInitializeVariableBinding
         | O::DynamicSetLexicalBinding
         | O::DynamicSetVariableBinding
         | O::ResolveBinding
@@ -309,10 +305,8 @@ pub fn handling(opcode: OpCode) -> Handling {
         | O::ResolveSuperBase
         | O::GetResolvedBinding
         | O::SetResolvedBinding
-        | O::TypeofBinding
         | O::DynamicTypeofBinding
         | O::TypeofGlobal
-        | O::VerifyEnvironmentCoordinate
         | O::HasPrivateId
         | O::SetFunctionName
         | O::NewArrayWithLength
@@ -330,10 +324,8 @@ pub fn handling(opcode: OpCode) -> Handling {
         | O::PutBySpread
         | O::GetLengthWithThis
         | O::GetMethod
-        | O::GetObjectPropertyIterator
         | O::SetVariableBindingOfBlockFunction
         | O::IteratorToArray
-        | O::CacheObjectShape
         | O::InitObjectLiteralProperty
         | O::NewRegExp
         | O::InstanceOf
@@ -341,8 +333,6 @@ pub fn handling(opcode: OpCode) -> Handling {
         | O::AddPrivateName
         | O::CreateAsyncFromSyncIterator
         | O::CreateDataPropertyOrThrow
-        | O::CreateImmutableBinding
-        | O::CreateMutableBinding
         | O::DeleteById
         | O::DeleteByValue
         | O::DeleteVariable

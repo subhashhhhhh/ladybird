@@ -4,18 +4,27 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+#include <AK/JsonArray.h>
+#include <AK/JsonObject.h>
 #include <AK/JsonValue.h>
 #include <LibCore/Process.h>
 #include <LibGamepad/SDLGamepadSource.h>
+#include <LibWebView/AutocompleteService.h>
 #include <LibWebView/CaptureAuthorizer.h>
 #include <LibWebView/CrashReportOutbox.h>
+#include <LibWebView/NotificationBackend.h>
 #include <UI/Qt/Application.h>
 #include <UI/Qt/Bookmarks.h>
+#include <UI/Qt/ExtensionInstall.h>
+#include <UI/Qt/ExtensionPopover.h>
 #include <UI/Qt/HubConnection.h>
 #include <UI/Qt/RemoteDownloads.h>
 #include <UI/Qt/RemoteView.h>
+#include <UI/Qt/SessionStore.h>
+#include <UI/Qt/StringUtils.h>
 #include <UI/Qt/Tab.h>
 #include <UI/Qt/WebUIPage.h>
+#include <UI/Qt/WindowToolbar.h>
 
 namespace Ladybird {
 
@@ -62,11 +71,8 @@ void HubConnection::die()
 
 void HubConnection::crash_reports_changed()
 {
-#ifdef LADYBIRD_HUB_IN_OWN_PROCESS
-    // NB: The Hub has an outbox of its own, and it is that one that saw the change. In one process there is only the one,
-    //     which has told its observers already, and telling them again here would have the Hub send this once more.
+    // NB: The Hub has an outbox of its own, and it is that one that saw the change.
     WebView::CrashReportOutbox::the().reports_changed();
-#endif
 }
 
 u64 HubConnection::fetch_search_suggestions(String engine_name, String query, WebView::IsPrivate is_private, Function<void(RequestResponse)> on_response)
@@ -149,10 +155,10 @@ void HubConnection::view_clear_backing_stores(u64 view_id)
         view->did_clear_backing_stores();
 }
 
-void HubConnection::view_set_remote_layer(u64 view_id, Compositing::RemoteLayerHostHandle host_handle)
+void HubConnection::page_host_set_remote_layer(u64 page_host_id, Compositing::RemoteLayerHostHandle host_handle)
 {
-    if (auto* view = RemoteView::find(view_id))
-        view->did_set_remote_layer(host_handle);
+    if (auto* page_host = PageHost::find(page_host_id))
+        page_host->did_set_remote_layer(host_handle);
 }
 
 void HubConnection::view_did_present_frame_in_remote_layer(u64 view_id, Gfx::IntSize size, double device_pixel_ratio)
@@ -389,14 +395,91 @@ void HubConnection::app_open_urls_in_new_tabs(Vector<URL::URL> urls)
     Application::the().open_urls_in_new_tabs(urls);
 }
 
-void HubConnection::app_activate_or_open_tab_with_url(URL::URL url)
-{
-    Application::the().activate_or_open_tab_with_url(url);
-}
-
 void HubConnection::app_open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate is_private, Web::HTML::ActivateTab activate_tab)
 {
     Application::the().open_view_in_new_tab(view_id, source_view_id, is_private, activate_tab);
+}
+
+void HubConnection::window_request(WebView::WindowRequest request)
+{
+    Application::the().do_window_request(request, [this, request_id = request.id](Optional<String> error, Optional<u64> window_key) {
+        async_window_request_done(request_id, move(error), window_key);
+    });
+}
+
+void HubConnection::extension_history_search(WebView::ExtensionHistorySearch search)
+{
+    auto search_id = search.id;
+    auto answer = [search_id](Vector<WebView::HistoryEntry> entries) {
+        Vector<WebView::ExtensionHistoryPage> pages;
+        pages.ensure_capacity(entries.size());
+        for (auto& entry : entries)
+            pages.unchecked_append({ .url = move(entry.url), .title = move(entry.title), .visit_count = entry.visit_count, .last_visit_time = entry.last_visited_time });
+        HubConnection::the().async_extension_history_search_done(search_id, pages);
+    };
+    // NB: Without a database connection of its own, the omnibox thread does not see the history of the UI's store.
+    Application::the().autocomplete_service().search_history(search, [search = search, answer = move(answer)](auto entries) mutable {
+        if (!entries.has_value())
+            entries = Application::history_store().list_entries(search.text, 0, search.max_results, { .visited_since = search.visited_since, .visited_until = search.visited_until, .with_favicons = false, .match_each_word = true });
+        answer(entries.release_value());
+    });
+}
+
+// NB: Extensions get only the closed tabs of windows that are not private, and only those that were closed alone, as
+//     the sessions API gives no closed windows.
+void HubConnection::extension_sessions_request(u64 request_id, bool restore, Optional<u64> closed_tab_id)
+{
+    static constexpr size_t max_closed_tabs = 25;
+    auto& session = Application::session_store(WebView::IsPrivate::No);
+    // NB: The whole list is read, so that the closed windows do not use up the tabs that are listed or restored.
+    auto is_wanted = [&](RecentlyClosedSessionUnit const& unit) {
+        if (unit.was_window || unit.tab_count != 1)
+            return false;
+        return !restore || !closed_tab_id.has_value() || static_cast<u64>(unit.id) == *closed_tab_id;
+    };
+    Vector<RecentlyClosedSessionUnit> closed_tabs;
+    for (auto& unit : session.recently_closed_units(NumericLimits<size_t>::max())) {
+        if (!is_wanted(unit))
+            continue;
+        closed_tabs.append(move(unit));
+        if (closed_tabs.size() == (restore ? 1 : max_closed_tabs))
+            break;
+    }
+    if (!restore) {
+        JsonArray array;
+        for (auto const& unit : closed_tabs) {
+            JsonObject object;
+            object.set("id"sv, static_cast<u64>(unit.id));
+            object.set("url"sv, unit.active_url.serialize());
+            object.set("closedAt"sv, unit.closed_at.milliseconds_since_epoch());
+            if (unit.source_tab_index.has_value() && *unit.source_tab_index >= 0)
+                object.set("index"sv, *unit.source_tab_index);
+            object.set("pinned"sv, unit.pinned);
+            array.must_append(move(object));
+        }
+        async_extension_closed_tabs_read(request_id, array.serialized());
+        return;
+    }
+    if (closed_tabs.is_empty()) {
+        async_extension_closed_tab_restored(request_id, "Could not restore object using sessionId."_string, 0);
+        return;
+    }
+    // NB: As in other browsers, the tab opens in the window it was closed from, or else in the active window.
+    auto* window = Application::the().non_private_window_if_any();
+    if (auto* active_window = Application::the().active_window_if_any(); active_window && active_window->is_private() == WebView::IsPrivate::No)
+        window = active_window;
+    auto* tab = Application::the().reopen_recently_closed_tab(window, closed_tabs.first().id, Application::ReopenClosedWindow::InNewWindow);
+    if (!tab) {
+        async_extension_closed_tab_restored(request_id, "The tab could not be reopened"_string, 0);
+        return;
+    }
+    async_extension_closed_tab_restored(request_id, {}, tab->view().view_id());
+}
+
+// NB: Extensions see no favicons of bookmarks, so the items go without them.
+void HubConnection::extension_bookmarks_read(u64 request_id)
+{
+    async_extension_bookmarks_read(request_id, Application::bookmark_store().serialize_items().serialized());
 }
 
 void HubConnection::app_display_error_dialog(String message)
@@ -471,21 +554,71 @@ void HubConnection::pip_close(u64 view_id)
     Application::the().close_picture_in_picture_window(view_id);
 }
 
-// FIXME: Show the toolbar buttons of extensions, and their popups.
-void HubConnection::extension_actions_changed(Vector<Hub::ExtensionAction>)
+void HubConnection::extension_actions_changed(Vector<Hub::ExtensionAction> actions, bool has_loaded_extensions)
 {
+    set_extension_actions(move(actions), has_loaded_extensions);
+    for (auto* widget : QApplication::topLevelWidgets()) {
+        if (auto* window = as_if<BrowserWindow>(widget))
+            window->toolbar().update_extensions_button();
+    }
 }
 
-void HubConnection::extension_popup_open(u64, u64, String, Gfx::IntSize)
+// The popup shows in the window of the tab that it is part of, while that window shows the tab. Otherwise, the user has
+// moved on before it opened, so it closes.
+void HubConnection::extension_popup_open(u64 view_id, u64 owner_view_id, String extension_id, Gfx::IntSize size)
 {
+    auto* owner_view = RemoteView::find(owner_view_id);
+    auto* window = Application::the().window_of_view(owner_view_id);
+    auto* tab = window ? window->current_tab() : nullptr;
+    if (!owner_view || !tab || !tab->is_loaded() || &tab->view() != owner_view) {
+        async_extension_popup_dismissed(view_id);
+        return;
+    }
+
+    // NB: The header names the extension as the Hub knows it, never as its page calls itself.
+    auto extension_name = qstring_from_ak_string(extension_id);
+    for (auto const& action : extension_actions()) {
+        if (action.extension_id == extension_id)
+            extension_name = qstring_from_ak_string(action.display_name);
+    }
+    window->toolbar().show_extension_popup(*owner_view, view_id, extension_id, extension_name, size);
 }
 
-void HubConnection::extension_popup_resize(u64, Gfx::IntSize)
+void HubConnection::extension_popup_resize(u64 view_id, Gfx::IntSize size)
 {
+    if (auto* popover = ExtensionPopover::find(view_id))
+        popover->set_page_size(size);
 }
 
-void HubConnection::extension_popup_close(u64)
+void HubConnection::extension_popup_close(u64 view_id)
 {
+    if (auto* popover = ExtensionPopover::find(view_id))
+        popover->close();
+}
+
+void HubConnection::extension_install_prompt(Hub::ExtensionInstallPrompt prompt)
+{
+    show_extension_install_prompt(prompt);
+}
+
+void HubConnection::extension_permission_prompt(Hub::ExtensionPermissionPrompt prompt)
+{
+    show_extension_permission_prompt(prompt);
+}
+
+void HubConnection::extension_permission_prompt_close(u64 request_id)
+{
+    close_extension_permission_prompt(request_id);
+}
+
+void HubConnection::extension_notice(String title, String text)
+{
+    show_extension_notice(title, text);
+}
+
+void HubConnection::choose_extension_to_install()
+{
+    Ladybird::choose_extension_to_install();
 }
 
 void HubConnection::media_session_update(Optional<Web::MediaSession::MediaSessionState> state)
@@ -909,6 +1042,11 @@ void HubConnection::settings_changed(ByteString settings_json, u64 last_applied_
     Application::settings().replace_with_json(settings.value(), WebView::Settings::PersistChange::No);
 }
 
+void HubConnection::private_host_settings_forgotten()
+{
+    Application::settings().forget_private_host_settings();
+}
+
 void HubConnection::view_request_context_menu(u64 view_id, WebView::ContextMenuRequest request)
 {
     if (auto* view = RemoteView::find(view_id))
@@ -966,7 +1104,7 @@ void HubConnection::view_state_changed(u64 view_id, Hub::ViewState state)
         if (url_changed)
             view->update_bookmark_action();
         // NB: The application actions follow the active view only, and background tabs change state often.
-        if (auto* tab = Application::the().active_tab(); tab && tab->is_loaded() && &tab->view() == view)
+        if (Application::the().active_view() == view)
             Application::the().update_actions_for_active_view();
     }
 }
@@ -991,6 +1129,12 @@ void HubConnection::view_activate_tab(u64 view_id)
 {
     if (auto* view = RemoteView::find(view_id); view && view->on_activate_tab)
         view->on_activate_tab();
+}
+
+void HubConnection::view_activate_tab_and_window(u64 view_id)
+{
+    if (auto* view = RemoteView::find(view_id); view && view->on_activate_tab_and_window)
+        view->on_activate_tab_and_window();
 }
 
 void HubConnection::view_discard(u64 view_id)
@@ -1252,10 +1396,10 @@ void HubConnection::view_close_select_dropdown(u64 view_id)
         view->on_close_select_dropdown();
 }
 
-void HubConnection::view_request_select_dropdown(u64 view_id, u64 request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)
+void HubConnection::view_request_select_dropdown(u64 view_id, u64 request_id, Gfx::IntRect select_rect, float item_font_size, Vector<Web::HTML::SelectItem> items)
 {
     if (auto* view = RemoteView::find(view_id); view && view->on_request_select_dropdown)
-        view->on_request_select_dropdown(request_id, move(content_position), move(minimum_width), move(items));
+        view->on_request_select_dropdown(request_id, select_rect, item_font_size, move(items));
 }
 
 void HubConnection::view_picture_in_picture_control_activated(u64 view_id, Compositing::PictureInPictureControl control)

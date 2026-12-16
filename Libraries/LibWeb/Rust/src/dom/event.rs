@@ -18,9 +18,11 @@ use core::ptr::NonNull;
 
 use libgc_api::Trace;
 
+use super::direct_getters::{Field, FieldKind};
 use super::event_target::EventTargetMember;
 use super::event_target::EventTargetRef;
 use super::node_ref::NodeRef;
+use super::raw_buffer::reallocate;
 use crate::stage::MainThread;
 
 /// Where DOM::Event embeds its core, in bytes from the start of the event's cell, which Event.cpp asserts.
@@ -35,6 +37,20 @@ pub const EVENT_TOUCH_TARGET_LIST_OFFSET: usize = 88;
 pub const EVENT_TIME_STAMP_OFFSET: usize = 112;
 /// Where DOM::Event keeps the GC::Member that names its target, in bytes from the start of the event's cell.
 pub const EVENT_TARGET_MEMBER_OFFSET: usize = EVENT_CORE_OFFSET + offset_of!(EventCore, target);
+
+impl super::direct_getters::Fields {
+    pub const UI_EVENT_DETAIL: Field = Field::new(UI_EVENT_DETAIL_OFFSET, FieldKind::Int32);
+    pub const EVENT_CURRENT_TARGET: Field =
+        super::direct_getters::member(EVENT_CORE_OFFSET + offset_of!(EventCore, current_target));
+    pub const EVENT_EVENT_PHASE: Field =
+        Field::new(EVENT_CORE_OFFSET + offset_of!(EventCore, event_phase), FieldKind::Uint8);
+    pub const EVENT_CANCEL_BUBBLE: Field = Field::flag(EVENT_CORE_OFFSET + offset_of!(EventCore, stop_propagation), 1);
+    pub const EVENT_BUBBLES: Field = Field::flag(EVENT_CORE_OFFSET + offset_of!(EventCore, bubbles), 1);
+    pub const EVENT_CANCELABLE: Field = Field::flag(EVENT_CORE_OFFSET + offset_of!(EventCore, cancelable), 1);
+    pub const EVENT_DEFAULT_PREVENTED: Field = Field::flag(EVENT_CORE_OFFSET + offset_of!(EventCore, canceled), 1);
+    pub const EVENT_COMPOSED: Field = Field::flag(EVENT_CORE_OFFSET + offset_of!(EventCore, composed), 1);
+    pub const EVENT_IS_TRUSTED: Field = Field::flag(EVENT_CORE_OFFSET + offset_of!(EventCore, is_trusted), 1);
+}
 
 /// Where UIEvents::UIEvent keeps its detail, in bytes from the start of the event's cell, which UIEvent.cpp asserts.
 pub const UI_EVENT_DETAIL_OFFSET: usize = 128;
@@ -286,28 +302,6 @@ impl EventPath {
         self.items.set(core::ptr::null_mut());
         self.touch_targets.set(core::ptr::null_mut());
     }
-}
-
-/// Moves `old_count` values of `T` at `buffer`, allocated for that many, or null where it is 0, to a new buffer for
-/// `new_count`.
-///
-/// # Safety
-///
-/// `buffer` must have been allocated by the global allocator with the layout of `old_count` values of `T`, or be null
-/// where `old_count` is 0, and `new_count` must be greater than `old_count`.
-unsafe fn reallocate<T>(buffer: *mut T, old_count: usize, new_count: usize) -> *mut T {
-    let new_layout = Layout::array::<T>(new_count).expect("an event path buffer fits in memory");
-    // SAFETY: Guaranteed by the caller.
-    let new_buffer = unsafe {
-        match old_count {
-            0 => std::alloc::alloc(new_layout),
-            _ => std::alloc::realloc(buffer.cast(), Layout::array::<T>(old_count).unwrap(), new_layout.size()),
-        }
-    };
-    if new_buffer.is_null() {
-        std::alloc::handle_alloc_error(new_layout);
-    }
-    new_buffer.cast()
 }
 
 /// The state of an event that dispatch reads and writes, which C++ embeds in DOM::Event as its only storage of it.

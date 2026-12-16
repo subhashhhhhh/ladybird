@@ -13,7 +13,7 @@ use std::rc::Rc;
 use ak::Utf16String;
 use libcompositing_rust::css_pixels::{CssPixelRect, FfiCssPixelPoint, FfiCssPixelRect};
 use libjs_rust::api::Vm;
-use libweb_rust::{NativeMediaList, NativeRule, NativeRuleList};
+use libweb_rust::{NativeMediaList, NativeRule, NativeRuleList, NativeStyleSheet};
 
 use super::css_container_rule::CSSContainerRule;
 use super::css_counter_style_rule::CSSCounterStyleRule;
@@ -50,9 +50,9 @@ use super::style_property_map::StylePropertyMap;
 use super::style_property_map_read_only::StylePropertyMapReadOnly;
 use super::style_sheet_list::StyleSheetList;
 use super::visual_viewport::VisualViewport;
-use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class};
+use crate::bindings::cpp_cell::{CppCell, LentCppCell, cpp_class, vm_of_cell};
 use crate::bindings::environment_settings_object::CppEnvironmentSettingsObject;
-use crate::bindings::interface::{InterfaceCell, Ref, allocate, cell_into_abi};
+use crate::bindings::interface::{InterfaceCell, Ref, allocate, cell_from_abi, cell_into_abi};
 
 /// A new MediaList that shares the media queries of `media`.
 #[unsafe(no_mangle)]
@@ -255,11 +255,9 @@ pub unsafe extern "C" fn web_highlight_registry_for_each_highlight_in_stacking_o
 
 /// A new StylePropertyMap of the declaration.
 #[unsafe(no_mangle)]
-pub extern "C" fn web_style_property_map_create(
-    declaration: &LentCppCell<cpp_class::CSSStyleDeclaration>,
-) -> *mut c_void {
-    let vm = declaration.vm();
-    let declaration = CppCell::from_lent(declaration);
+pub unsafe extern "C" fn web_style_property_map_create(declaration: *mut c_void) -> *mut c_void {
+    // SAFETY: LibWeb passes the live cell of the object that owns a CSSStyleProperties.
+    let (vm, declaration) = unsafe { (vm_of_cell(declaration), cell_from_abi(declaration)) };
     cell_into_abi(StylePropertyMap::create(vm, declaration))
 }
 
@@ -479,12 +477,28 @@ pub extern "C" fn web_css_style_rule_set_selector_text(rule: &InterfaceCell, tex
     rule.replace_selectors(&text);
 }
 
-/// A new CSSStyleSheet for the cell that holds the state of the sheet.
+/// A new CSSStyleSheet for the cell that holds the state of the sheet, and its native sheet.
+///
+/// # Safety
+///
+/// `native` must point to the live native sheet of the state.
 #[unsafe(no_mangle)]
-pub extern "C" fn web_css_style_sheet_create(state: &LentCppCell<cpp_class::StyleSheetStateCell>) -> *mut c_void {
+#[cfg_attr(
+    ladybird_gc_lints,
+    expect(
+        gc_container_on_stack,
+        reason = "the CSS::StyleSheetState of the sheet traces the nodes it holds"
+    )
+)]
+pub unsafe extern "C" fn web_css_style_sheet_create(
+    state: &LentCppCell<cpp_class::StyleSheetStateCell>,
+    native: *const NativeStyleSheet,
+) -> *mut c_void {
     let vm = state.vm();
     let state = CppCell::from_lent(state);
-    cell_into_abi(CSSStyleSheet::create(vm, state))
+    // SAFETY: Guaranteed by the caller.
+    let native = unsafe { NativeStyleSheet::retained_from_raw(native) };
+    cell_into_abi(CSSStyleSheet::create(vm, state, native))
 }
 
 /// The cell that holds the state of the sheet.
@@ -494,20 +508,12 @@ pub extern "C" fn web_css_style_sheet_state(sheet: &InterfaceCell) -> *mut c_voi
     sheet.state_cell().as_ptr()
 }
 
-/// A new StyleSheetList of the sheets of `scope`, which belongs to `node`.
-///
-/// # Safety
-///
-/// `scope` must be the live StyleScope owned by the Document or ShadowRoot `node`, which keeps it alive for as long
-/// as the StyleSheetList holds `node`.
+/// A new StyleSheetList of the sheets of `node`, a Document or ShadowRoot.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn web_css_style_sheet_list_create(
-    scope: *mut c_void,
-    node: &LentCppCell<cpp_class::Node>,
-) -> *mut c_void {
+pub extern "C" fn web_css_style_sheet_list_create(node: &LentCppCell<cpp_class::Node>) -> *mut c_void {
     let vm = node.vm();
     let node = CppCell::from_lent(node);
-    cell_into_abi(allocate(vm, |_| StyleSheetList::new(scope, node)))
+    cell_into_abi(allocate(vm, |_| StyleSheetList::new(node)))
 }
 
 /// A new VisualViewport of the document.
@@ -533,39 +539,34 @@ pub extern "C" fn web_visual_viewport_offset(viewport: &InterfaceCell) -> FfiCss
     viewport.object::<VisualViewport>().offset().into()
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn web_visual_viewport_offset_left(viewport: &InterfaceCell) -> f64 {
-    viewport.object::<VisualViewport>().offset_left_value()
+/// A metric of a VisualViewport that C++ reads, see [`web_visual_viewport_metric`].
+/// NB: Laid out as VisualViewportMetric in CSS/VisualViewport.cpp.
+#[repr(u8)]
+#[derive(Clone, Copy)]
+#[expect(dead_code, reason = "C++ constructs the variants")]
+pub enum VisualViewportMetric {
+    OffsetLeft,
+    OffsetTop,
+    PageLeft,
+    PageTop,
+    Width,
+    Height,
+    Scale,
 }
 
+/// The value of `metric` of the viewport.
 #[unsafe(no_mangle)]
-pub extern "C" fn web_visual_viewport_offset_top(viewport: &InterfaceCell) -> f64 {
-    viewport.object::<VisualViewport>().offset_top_value()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_visual_viewport_page_left(viewport: &InterfaceCell) -> f64 {
-    viewport.object::<VisualViewport>().page_left_value()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_visual_viewport_page_top(viewport: &InterfaceCell) -> f64 {
-    viewport.object::<VisualViewport>().page_top_value()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_visual_viewport_width(viewport: &InterfaceCell) -> f64 {
-    viewport.object::<VisualViewport>().width_value()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_visual_viewport_height(viewport: &InterfaceCell) -> f64 {
-    viewport.object::<VisualViewport>().height_value()
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn web_visual_viewport_scale(viewport: &InterfaceCell) -> f64 {
-    viewport.object::<VisualViewport>().scale_value()
+pub extern "C" fn web_visual_viewport_metric(viewport: &InterfaceCell, metric: VisualViewportMetric) -> f64 {
+    let viewport = viewport.object::<VisualViewport>();
+    match metric {
+        VisualViewportMetric::OffsetLeft => viewport.offset_left_value(),
+        VisualViewportMetric::OffsetTop => viewport.offset_top_value(),
+        VisualViewportMetric::PageLeft => viewport.page_left_value(),
+        VisualViewportMetric::PageTop => viewport.page_top_value(),
+        VisualViewportMetric::Width => viewport.width_value(),
+        VisualViewportMetric::Height => viewport.height_value(),
+        VisualViewportMetric::Scale => viewport.scale_value(),
+    }
 }
 
 #[unsafe(no_mangle)]

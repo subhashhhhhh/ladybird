@@ -8,6 +8,10 @@
 //! https://dom.spec.whatwg.org/#concept-node-insert
 
 use super::adopt::adopt;
+use super::element::CustomElementState;
+use super::element::custom_element_state;
+use super::element::is_custom;
+use super::element_core::ELEMENT_USES_DOCUMENT_GLOBAL_CUSTOM_ELEMENT_REGISTRY;
 use super::hooks;
 use super::hooks::DomInserter;
 use super::hooks::Inserter;
@@ -20,7 +24,6 @@ use super::links::SubtreeRoots;
 use super::mutation_observers::queue_a_tree_mutation_record;
 use super::node::NodeCell;
 use super::node_class::NODE_CLASS_HAS_POST_CONNECTION_STEPS;
-use super::node_class::NodeClassId;
 use super::node_core::NodeType;
 use super::node_ref::NodeRef;
 use super::node_ref::RawNullableNodeRef;
@@ -33,8 +36,15 @@ use super::steps::ConnectingSubtreeFacts;
 use super::steps::connecting_element_insertion_steps_do_nothing;
 use super::steps::connecting_text_insertion_steps_do_nothing;
 use super::steps::insertion_steps_do_nothing;
+use super::steps::note_connected_auto_directionality;
 use super::tree::for_each_shadow_including_inclusive_descendant;
+use super::tree::shadow_including_inclusive_descendants;
 use super::tree_version::bump_dom_tree_version;
+use crate::editing::algorithms::is_li;
+use crate::html::custom_element_algorithms::try_to_upgrade;
+use crate::html::custom_element_reactions::enqueue_a_custom_element_callback_reaction;
+use crate::html::custom_element_registry::LifecycleCallback;
+use crate::html::custom_element_registry::look_up_a_custom_element_registry;
 use crate::stage::MainThread;
 
 crate::stage::main_thread_ffi_entries!(without_host);
@@ -116,7 +126,7 @@ pub(crate) fn with_nodes_to_insert<R>(
 pub(crate) fn push_children(node: NodeRef, list: &mut RootedNodes<'_>) {
     // OPTIMIZATION: The node keeps no count of its children, so a cheap walk over them counts them, which lets the list
     //               grow once instead of again and again as they are pushed.
-    list.reserve(core::iter::successors(node.first_child(), |child| child.next_sibling()).count());
+    list.reserve(node.children().count());
     let mut child = node.first_child();
     while let Some(current) = child {
         list.push(current);
@@ -244,11 +254,11 @@ fn insert_nodes<I: Inserter>(
             // 1. For each shadow-including inclusive descendant inclusiveDescendant of node, in shadow-including tree
             //    order: append inclusiveDescendant to staticNodeList.
             // NB: By now, only nodes whose class has post-connection steps await their connection steps.
-            for_each_shadow_including_inclusive_descendant(node, &mut |inclusive_descendant| {
+            for inclusive_descendant in shadow_including_inclusive_descendants(node) {
                 if inclusive_descendant.core().take_awaits_connection_steps() {
                     static_node_list.push(inclusive_descendant);
                 }
-            });
+            }
         }
 
         // 12. For each node of staticNodeList: if node is connected, then run the post-connection steps with node.
@@ -259,7 +269,7 @@ fn insert_nodes<I: Inserter>(
 
     // NB: Only an inserted li element can make the insertion renumber a list. The parser's insertions leave the list
     //     numbering alone, see InsertionKind::Parser.
-    if I::KIND == InsertionKind::Dom && nodes.iter().any(|&node| is_html_li_element(node)) {
+    if I::KIND == InsertionKind::Dom && nodes.iter().any(|&node| is_li(node)) {
         hooks::schedule_list_item_renumbering(main_thread, nodes);
     }
 
@@ -395,10 +405,10 @@ fn document_allows_child(parent: NodeRef, node: NodeRef) -> bool {
     }
 }
 
-/// Whether `node` is an li element in the HTML namespace.
 #[inline(always)]
-fn is_html_li_element(node: NodeRef) -> bool {
-    node.class_id().is_a(NodeClassId::HTMLLIElement)
+fn connecting_steps_do_nothing(node: NodeRef, facts: &ConnectingSubtreeFacts, is_subtree_root: bool) -> bool {
+    (!is_subtree_root && connecting_text_insertion_steps_do_nothing(node, facts))
+        || connecting_element_insertion_steps_do_nothing(node, facts, is_subtree_root)
 }
 
 /// Step 7.7 of inserting nodes: the walk over the shadow-including inclusive descendants of `node`, which has just
@@ -433,21 +443,38 @@ fn run_insertion_steps_for_subtree<I: Inserter>(
     //     the tree's map of elements by ID, see id_map.rs. Both happen for all of its nodes before any insertion steps
     //     run, since those can ask about nodes that come later in the subtree.
     let connects = node.parent().is_some_and(|parent| parent.is_connected());
-    if connects {
-        let (old_root, root) = (node.pointer(), node.core().root());
-        for_each_shadow_including_inclusive_descendant(node, &mut |inclusive_descendant| {
-            // NB: The nodes below node take its root here where linking left them their old one, see
-            //     subtree_roots_for_insertion().
-            links::settle_root(inclusive_descendant, old_root, root);
-            inclusive_descendant.core().set_connected_by_insertion();
-            id_map::element_connected(main_thread, inclusive_descendant);
-        });
-    }
-    // OPTIMIZATION: What the tests for a subtree that connects inside the scope read that is the same for every node of
-    //               the subtree is read once, and again after each call into C++, which can change it.
+    // What the tests for nodes that connect inside the scope read in common, refreshed
+    // after each call into C++, which can change it.
     let in_scope = connects && in_subtree_insertion_scope;
     let mut facts = in_scope
         .then(|| ConnectingSubtreeFacts::of(node, content_blocker_has_cosmetic_rules, subtree_root_waits_to_arrive));
+    if connects {
+        let (old_root, root) = (node.pointer(), node.core().root());
+        for descendant in shadow_including_inclusive_descendants(node) {
+            // NB: The nodes below node take its root here where linking left them their old one, see
+            //     subtree_roots_for_insertion().
+            links::settle_root(descendant, old_root, root);
+            // OPTIMIZATION: Until we encounter a node with steps to run, we can finish
+            //               connecting plain elements and text here. They have no IDs to
+            //               register and no auto directionality to note. An element with
+            //               dir=auto that comes later cannot be an ancestor of this text.
+            if let Some(prefix) = &facts {
+                if connecting_steps_do_nothing(descendant, prefix, descendant == node) {
+                    descendant.core().set_is_connected(true);
+                    continue;
+                }
+                // The first node still awaiting its steps failed the test above. The
+                // walk below will refresh the facts after it runs those steps.
+                facts = None;
+            }
+            descendant.core().set_connected_by_insertion();
+            id_map::element_connected(main_thread, descendant);
+            note_connected_auto_directionality(main_thread, descendant);
+        }
+        if facts.is_some() {
+            return;
+        }
+    }
     for_each_shadow_including_inclusive_descendant(node, &mut |inclusive_descendant| {
         let has_post_connection_steps =
             inclusive_descendant.class_id().steps() & NODE_CLASS_HAS_POST_CONNECTION_STEPS != 0;
@@ -478,12 +505,15 @@ fn run_insertion_steps_for_subtree<I: Inserter>(
         //               node of the walk, so the facts say whether it waits to arrive before anything calls into C++.
         let is_subtree_root = inclusive_descendant == node;
         if let Some(facts) = &facts
-            && ((!is_subtree_root && connecting_text_insertion_steps_do_nothing(inclusive_descendant, facts))
-                || connecting_element_insertion_steps_do_nothing(inclusive_descendant, facts, is_subtree_root))
+            && connecting_steps_do_nothing(inclusive_descendant, facts, is_subtree_root)
         {
             return;
         }
         hooks::run_insertion_steps::<I>(main_thread, inclusive_descendant);
+        // NB: The parser's insertions leave out the custom element steps, see InsertionKind::Parser.
+        if matches!(I::KIND, InsertionKind::Dom) && inclusive_descendant.is_connected() {
+            run_custom_element_steps_of_insertion(main_thread, inclusive_descendant);
+        }
         if in_scope {
             facts = Some(ConnectingSubtreeFacts::of(
                 node,
@@ -496,6 +526,66 @@ fn run_insertion_steps_for_subtree<I: Inserter>(
             *any_node_has_post_connection_steps = true;
         }
     });
+}
+
+/// Steps 7.7.1 and 7.7.2 of inserting nodes, for `inclusive_descendant`, which is connected.
+/// https://dom.spec.whatwg.org/#concept-node-insert
+///
+/// Runs no script, and leaves the tree as it is.
+fn run_custom_element_steps_of_insertion(main_thread: &mut MainThread<'_>, inclusive_descendant: NodeRef) {
+    // 1. If inclusiveDescendant is connected, inclusiveDescendant is an element, and inclusiveDescendant’s custom
+    //    element registry is non-null:
+    // INTEROP: Already-custom elements still receive connectedCallback after adoption into a document with
+    //          no registry, as in Chromium and Firefox. Their definition supplies the callback independently of
+    //          the registry available to upgrade new elements.
+    if let Some(core) = inclusive_descendant.element_core() {
+        // OPTIMIZATION: An uncustomized element is not custom and tries no upgrade, and the registry of an element that
+        //               uses its document's effective global custom element registry is not scoped, so such an element,
+        //               which most are, has nothing to do here, and its registry is not looked up.
+        //               connecting_element_insertion_steps_do_nothing() in steps.rs relies on this.
+        let uses_document_global_registry = core.flags() & ELEMENT_USES_DOCUMENT_GLOBAL_CUSTOM_ELEMENT_REGISTRY != 0;
+        if uses_document_global_registry
+            && custom_element_state(inclusive_descendant) == CustomElementState::Uncustomized
+        {
+            return;
+        }
+
+        let registry = look_up_a_custom_element_registry(inclusive_descendant);
+        // 1. If inclusiveDescendant’s custom element registry’s is scoped is true, then append inclusiveDescendant’s
+        //    node document to inclusiveDescendant’s custom element registry’s scoped document set.
+        // OPTIMIZATION: The registry of an element that uses its document's effective global custom element registry is
+        //               a global custom element registry, which is not scoped, so it is not asked.
+        if let Some(registry) = registry
+            && !uses_document_global_registry
+            && registry.is_scoped()
+        {
+            registry.append_scoped_document(inclusive_descendant.document());
+        }
+
+        // 2. If inclusiveDescendant is custom, then enqueue a custom element callback reaction with
+        //    inclusiveDescendant, callback name "connectedCallback", and « ».
+        if is_custom(inclusive_descendant) {
+            enqueue_a_custom_element_callback_reaction(
+                main_thread,
+                inclusive_descendant,
+                LifecycleCallback::ConnectedCallback,
+            );
+        }
+        // 3. Otherwise, try to upgrade inclusiveDescendant.
+        else if registry.is_some() {
+            try_to_upgrade(main_thread, inclusive_descendant);
+        }
+    }
+    // 2. Otherwise, if inclusiveDescendant is connected, inclusiveDescendant is a shadow root, inclusiveDescendant’s
+    //    custom element registry is non-null, and inclusiveDescendant’s custom element registry’s is scoped is true,
+    //    then append inclusiveDescendant’s node document to inclusiveDescendant’s custom element registry’s scoped
+    //    document set.
+    else if inclusive_descendant.is_shadow_root()
+        && let Some(registry) = look_up_a_custom_element_registry(inclusive_descendant)
+        && registry.is_scoped()
+    {
+        registry.append_scoped_document(inclusive_descendant.document());
+    }
 }
 
 /// Inserts `node` into `parent` before `child`, for DOM::Node. `list` holds the nodes of step 1.
@@ -558,9 +648,7 @@ pub unsafe extern "C" fn rust_dom_run_insertion_steps(
     any_node_has_post_connection_steps: &mut bool,
 ) {
     // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: The node is live.
-    let node = unsafe { NodeRef::from_cell(node, &main_thread) };
+    let (mut main_thread, node) = unsafe { main_thread_and_node(node) };
     run_insertion_steps_for_subtree::<DomInserter>(
         &mut main_thread,
         node,

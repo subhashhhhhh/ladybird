@@ -18,6 +18,7 @@
 //! IDL attributes are of that world: they are in an event handler map of the target for that world, apart from the
 //! main world's, which content attributes set.
 
+use crate::stage::OnMainThread;
 use core::cell::Cell;
 use core::cell::UnsafeCell;
 use core::ffi::c_void;
@@ -335,7 +336,7 @@ fn is_window_event_handler(name: &BorrowedString) -> bool {
     )
 }
 
-fn is_one_of(string: &BorrowedString, strings: &[&str]) -> bool {
+pub(super) fn is_one_of(string: &BorrowedString, strings: &[&str]) -> bool {
     strings.iter().any(|ascii| units_equal_ascii(string.units(), ascii))
 }
 
@@ -385,7 +386,6 @@ pub enum WindowOfDocument {
 
 /// The event target whose event handler an event handler IDL attribute gets and sets, given the object it is on, as
 /// the Rust bindings name them.
-#[repr(u8)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum EventHandlerOwner {
     /// The object itself.
@@ -666,7 +666,7 @@ fn set_other_world_event_handler_attribute(
 /// interface mixin.
 /// https://html.spec.whatwg.org/multipage/webappapis.html#globaleventhandlers
 /// https://html.spec.whatwg.org/multipage/webappapis.html#windoweventhandlers
-const EVENT_HANDLER_CONTENT_ATTRIBUTES: [(&str, &str); 119] = [
+const EVENT_HANDLER_CONTENT_ATTRIBUTES: [(&str, &str); 120] = [
     ("onabort", "abort"),
     ("onanimationcancel", "animationcancel"),
     ("onanimationend", "animationend"),
@@ -724,6 +724,7 @@ const EVENT_HANDLER_CONTENT_ATTRIBUTES: [(&str, &str); 119] = [
     ("onmouseout", "mouseout"),
     ("onmouseover", "mouseover"),
     ("onmouseup", "mouseup"),
+    ("onmousewheel", "mousewheel"),
     ("onpaste", "paste"),
     ("onpause", "pause"),
     ("onplay", "play"),
@@ -788,7 +789,7 @@ const EVENT_HANDLER_CONTENT_ATTRIBUTES: [(&str, &str); 119] = [
     ("onunload", "unload"),
 ];
 
-const GLOBAL_EVENT_HANDLER_COUNT: usize = 99;
+const GLOBAL_EVENT_HANDLER_COUNT: usize = 100;
 
 /// The event handler content attributes that an element has.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -901,18 +902,16 @@ fn erase_all_event_listeners_and_handlers(main_thread: &mut MainThread<'_>, even
 ///
 /// # Safety
 ///
-/// The object, and the world if given, must be live, the caller must hold a reference to the name, and the call must be
-/// made on the main thread.
+/// The world, if given, must be live, and the caller must hold a reference to the name.
 pub unsafe fn event_handler_attribute(
+    cx: impl OnMainThread,
     object: &super::event_target::EventTargetCell,
     name: usize,
     owner: EventHandlerOwner,
     world: Option<NonNull<c_void>>,
 ) -> CurrentEventHandlerValue {
-    // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: The object is live.
-    let object = unsafe { EventTargetRef::from_cell(object, &main_thread) };
+    let mut main_thread = MainThread::of(cx);
+    let object = crate::dom::bindings::event_target(cx, object);
     let Some(this) = event_handler_owner(&mut main_thread, object, name, owner) else {
         return CurrentEventHandlerValue::Null;
     };
@@ -938,19 +937,17 @@ pub unsafe fn event_handler_attribute(
 ///
 /// # Safety
 ///
-/// The object, the value and the world if given must be live, the caller must hold a reference to the name, and the
-/// call must be made on the main thread.
+/// The value and the world, if given, must be live, and the caller must hold a reference to the name.
 pub unsafe fn set_event_handler_attribute_of(
+    cx: impl OnMainThread,
     object: &super::event_target::EventTargetCell,
     name: usize,
     owner: EventHandlerOwner,
     world: Option<NonNull<c_void>>,
     value: Option<NonNull<c_void>>,
 ) {
-    // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: The object is live.
-    let object = unsafe { EventTargetRef::from_cell(object, &main_thread) };
+    let mut main_thread = MainThread::of(cx);
+    let object = crate::dom::bindings::event_target(cx, object);
     let Some(this) = event_handler_owner(&mut main_thread, object, name, owner) else {
         return;
     };
@@ -966,13 +963,13 @@ pub unsafe fn set_event_handler_attribute_of(
 ///
 /// # Safety
 ///
-/// The event, and the world if given, must be live, and the call must be made on the main thread.
+/// The event, and the world if given, must be live.
 pub unsafe fn current_event_handler_for_event(
+    cx: impl OnMainThread,
     event: &super::event::EventCell,
     world: Option<NonNull<c_void>>,
 ) -> CurrentEventHandlerValue {
-    // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
+    let main_thread = MainThread::of(cx);
     // SAFETY: The event is live.
     let event = unsafe { super::event::EventRef::from_cell(event, &main_thread) };
     // SAFETY: The event is live, which keeps its current target alive.
@@ -1038,9 +1035,7 @@ pub unsafe extern "C" fn rust_dom_element_event_handler_attribute_changed(
     has_value: bool,
 ) {
     // SAFETY: Guaranteed by the caller.
-    let mut main_thread = unsafe { main_thread() };
-    // SAFETY: The element is live.
-    let element = unsafe { NodeRef::from_cell(element, &main_thread) };
+    let (mut main_thread, element) = unsafe { main_thread_and_node(element) };
     // SAFETY: The caller holds a reference to the local name.
     let local_name = unsafe { BorrowedString::from_raw(local_name) };
     element_event_handler_attribute_changed(

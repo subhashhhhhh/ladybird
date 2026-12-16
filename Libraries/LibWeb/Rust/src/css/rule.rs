@@ -38,7 +38,7 @@ use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-mod compilation;
+pub(crate) mod compilation;
 pub mod cssom;
 mod function;
 pub(crate) use function::CompiledFunction;
@@ -539,7 +539,7 @@ impl NativeRule {
 }
 
 impl NativeRuleList {
-    fn shared_contents(&self) -> Option<Arc<ParsedStyleSheet>> {
+    pub(crate) fn shared_contents(&self) -> Option<Arc<ParsedStyleSheet>> {
         if self.rules.borrow().is_some() || !self.exposed_rules.borrow().is_empty() {
             return None;
         }
@@ -860,20 +860,25 @@ impl NativeNamespaceContext {
     }
 }
 
+impl NativeRuleList {
+    pub(crate) fn namespace_context(&self) -> Option<Arc<NativeNamespaceContext>> {
+        let (mut prefixes, mut uris) = (Vec::new(), Vec::new());
+        self.for_each_namespace(|namespace| {
+            prefixes.push(namespace.prefix.clone());
+            uris.push(namespace.uri.clone());
+        });
+        (!prefixes.is_empty()).then(|| {
+            Arc::new(NativeNamespaceContext {
+                prefixes: prefixes.into(),
+                uris: uris.into(),
+            })
+        })
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn rust_rule_list_namespace_context(list: &NativeRuleList) -> *const NativeNamespaceContext {
-    let (mut prefixes, mut uris) = (Vec::new(), Vec::new());
-    list.for_each_namespace(|namespace| {
-        prefixes.push(namespace.prefix.clone());
-        uris.push(namespace.uri.clone());
-    });
-    if prefixes.is_empty() {
-        return std::ptr::null();
-    }
-    Arc::into_raw(Arc::new(NativeNamespaceContext {
-        prefixes: prefixes.into(),
-        uris: uris.into(),
-    }))
+    list.namespace_context().map_or(std::ptr::null(), Arc::into_raw)
 }
 
 /// # Safety
@@ -931,8 +936,8 @@ pub extern "C" fn rust_rule_nesting_parent_kind(rule: &NativeRule) -> StyleNesti
     rule.nesting_parent_kind()
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_containing_function(rule: &NativeRule) -> *const NativeRule {
+/// The function rule `rule` is, or is inside, or null.
+pub(crate) fn containing_function(rule: &NativeRule) -> *const NativeRule {
     if rule.rule_type == NativeRuleType::Function {
         return rule;
     }
@@ -1053,8 +1058,7 @@ pub extern "C" fn rust_rule_type(rule: &NativeRule) -> NativeRuleType {
 }
 
 /// Whether the rule is a style rule that holds no rule.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_is_style_rule_without_child_rules(rule: &NativeRule) -> bool {
+pub(crate) fn is_style_rule_without_child_rules(rule: &NativeRule) -> bool {
     rule.rule_type == NativeRuleType::Style && rule.children.get().is_none_or(|children| children.len() == 0)
 }
 
@@ -1242,8 +1246,7 @@ pub extern "C" fn rust_rule_list_at(list: &NativeRuleList, index: usize) -> *con
     Rc::as_ptr(&list.rule_at(index))
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_rule_list_identity_at(list: &NativeRuleList, index: usize) -> u64 {
+pub(crate) fn rule_list_identity_at(list: &NativeRuleList, index: usize) -> u64 {
     if let Some(rules) = list.rules.borrow().as_ref() {
         return rules[index].identity;
     }

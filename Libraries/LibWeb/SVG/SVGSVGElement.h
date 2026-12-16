@@ -33,25 +33,10 @@ public:
     //         corresponding presentation attributes but other browsers reflect the attribute values instead - see
     //         https://github.com/w3c/svgwg/issues/1153
 
-    float current_scale() const;
-    void set_current_scale(float);
-
     GC::Ref<Geometry::DOMPointReadOnly> current_translate() const;
 
     GC::Ref<DOM::NodeList> get_intersection_list() const;
     GC::Ref<DOM::NodeList> get_enclosure_list() const;
-    bool check_intersection() const;
-    bool check_enclosure() const;
-
-    void deselect_all() const;
-
-    void pause_animations();
-    void unpause_animations();
-    bool animations_paused();
-    float get_current_time();
-    void set_current_time(float seconds);
-
-    GC::Ptr<SMILTimeContainer> time_container() const { return m_time_container; }
 
     // The width/height attributes parsed as the CSS width/height properties, when that yields a
     // plain <length> - the only case the natural size negotiation can use.
@@ -77,7 +62,6 @@ private:
     virtual void children_changed(ChildrenChangedMetadata const&) override;
 
     void update_fallback_view_box_for_svg_as_image();
-    void create_time_container_if_outermost();
 
     Optional<Layout::RustFFI::FfiSvgViewBox> m_fallback_view_box_for_svg_as_image;
 
@@ -88,8 +72,6 @@ private:
 
     GC::Ptr<SVGViewElement> m_active_view_element;
     Optional<Layout::RustFFI::FfiSvgViewBox> m_view_specification_view_box;
-
-    GC::Ptr<SMILTimeContainer> m_time_container;
 };
 
 }

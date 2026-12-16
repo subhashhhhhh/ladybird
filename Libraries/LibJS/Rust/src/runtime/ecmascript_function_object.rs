@@ -11,13 +11,13 @@ use core::ptr::NonNull;
 use ak::{Utf16FlyString, Utf16String};
 use libgc_api::Trace;
 
+use crate::bytecode::dump_options::should_dump_bytecode;
 use crate::bytecode::executable::Executable;
 use crate::gc::class::{Extends, GcCell, cast_ref, define_cell};
 use crate::gc::defer_gc::{DeferGc, Deferred};
 use crate::gc::gc_ref_cell::GcRefCell;
 use crate::gc::root::MarkedVec;
 use crate::gc::visitor::Visitor;
-use crate::interpreter::run::should_dump_bytecode;
 use crate::interpreter::vm::Vm;
 use crate::layout::cell::Gc;
 use crate::layout::environment::{Environment, PrivateEnvironment};
@@ -93,12 +93,12 @@ pub static ECMASCRIPT_FUNCTION_OBJECT_METHODS: ObjectMethods = ObjectMethods {
         *property_key != vm.names.prototype && *property_key != vm.names.length && *property_key != vm.names.name
     },
     // NB: The non-enumerable lazy properties shadow enumerable ones of the prototype chain.
-    eligible_for_own_property_enumeration_fast_path: |object| {
+    eligible_for_own_property_enumeration_fast_path: Some(|object| {
         !as_ecmascript_function(object).has_flag(
             ecmascript_function_flags::HAS_LAZY_LENGTH_AND_NAME
                 | ecmascript_function_flags::MAY_NEED_LAZY_PROTOTYPE_INSTANTIATION,
         )
-    },
+    }),
     internal_own_property_keys: EcmascriptFunctionObject::internal_own_property_keys,
     internal_call: Some(EcmascriptFunctionObject::internal_call),
     internal_construct: Some(EcmascriptFunctionObject::internal_construct),
@@ -638,7 +638,7 @@ impl EcmascriptFunctionObject {
         shared_data.set_executable(Some(rust_executable));
         rust_executable.set_name(self.name());
         if should_dump_bytecode() {
-            rust_executable.dump();
+            rust_executable.dump(Some(&shared_data));
         }
         Ok(rust_executable)
     }
@@ -646,11 +646,19 @@ impl EcmascriptFunctionObject {
     fn get_stack_frame_info(object: &Object, vm: &Vm, stack_frame_info: &mut StackFrameInfo) -> ThrowCompletionOr<()> {
         let function = as_ecmascript_function(object);
         let executable = function.compiled_executable(vm)?;
-        stack_frame_info.registers_and_locals_count = executable.registers_and_locals_count();
-        stack_frame_info.constant_count =
-            u32::try_from(executable.constants().len()).expect("the constant count fits in u32");
-        stack_frame_info.argument_count = stack_frame_info.argument_count.max(function.formal_parameter_count());
+        *stack_frame_info = function.frame_info_for_executable(&executable, stack_frame_info.argument_count as usize);
         Ok(())
+    }
+
+    #[inline]
+    pub(crate) fn frame_info_for_executable(&self, executable: &Executable, argument_count: usize) -> StackFrameInfo {
+        StackFrameInfo {
+            registers_and_locals_count: executable.registers_and_locals_count(),
+            constant_count: u32::try_from(executable.constants().len()).expect("the constant count fits in u32"),
+            argument_count: u32::try_from(argument_count)
+                .expect("the argument count fits in u32")
+                .max(self.formal_parameter_count()),
+        }
     }
 
     // 10.2.1 [[Call]] ( thisArgument, argumentsList ), https://tc39.es/ecma262/#sec-ecmascript-function-objects-call-thisargument-argumentslist
@@ -858,13 +866,6 @@ impl EcmascriptFunctionObject {
             // 7. Let localEnv be NewFunctionEnvironment(F, newTarget).
             // NB: Or what the function's code needs of one.
             let local_environment = new_call_environment(vm, self.as_ecmascript_function_gc(), new_target);
-            let shared_data = self.shared_data();
-            let function_environment_bindings_count = shared_data.function_environment_bindings_count();
-            local_environment.set_environment_shape_cache(
-                shared_data.function_environment_shape_cache(),
-                function_environment_bindings_count,
-            );
-            local_environment.ensure_capacity(function_environment_bindings_count);
 
             // 8. Set the LexicalEnvironment of calleeContext to localEnv.
             callee_context.lexical_environment.set(Some(local_environment.upcast()));
@@ -971,13 +972,6 @@ impl EcmascriptFunctionObject {
             return self.environment();
         }
         let local_environment = new_call_environment(vm, self.as_ecmascript_function_gc(), new_target);
-        let shared_data = self.shared_data();
-        let function_environment_bindings_count = shared_data.function_environment_bindings_count();
-        local_environment.set_environment_shape_cache(
-            shared_data.function_environment_shape_cache(),
-            function_environment_bindings_count,
-        );
-        local_environment.ensure_capacity(function_environment_bindings_count);
         Some(local_environment.upcast())
     }
 

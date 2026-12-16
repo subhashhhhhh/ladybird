@@ -13,7 +13,6 @@
 #include <AK/Utf16FlyString.h>
 #include <AK/Utf16String.h>
 #include <AK/Utf16StringBuilder.h>
-#include <LibAudio/OutputSession.h>
 #include <LibAudio/RecordStream.h>
 #include <LibCamera/CaptureStream.h>
 #include <LibCore/Process.h>
@@ -25,10 +24,6 @@
 #include <LibGfx/ShareableBitmap.h>
 #include <LibHTTP/Cookie/ParsedCookie.h>
 #include <LibIPC/TransportHandle.h>
-#include <LibJS/Console.h>
-#include <LibJS/Runtime/ConsoleObject.h>
-#include <LibMedia/Sinks/AudioOutputFactory.h>
-#include <LibMediaClient/RemotePlaybackManager.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
 #include <LibWeb/CSS/StyleScope.h>
 #include <LibWeb/CSS/StyleSheetIdentifier.h>
@@ -63,7 +58,9 @@
 #include <LibWeb/HighResolutionTime/TimeOrigin.h>
 #include <LibWeb/Infra/SerializedURL.h>
 #include <LibWeb/InvalidateDisplayList.h>
-#include <LibWeb/Layout/Box.h>
+#include <LibWeb/Layout/Node.h>
+#include <LibWeb/Layout/NodeArena.h>
+#include <LibWeb/MediaClient/RemotePlaybackManager.h>
 #include <LibWeb/Painting/BoxViews.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
 #include <LibWeb/PointerLock/PointerLock.h>
@@ -365,6 +362,16 @@ void PageClient::request_focusing_steps_for_remote_navigable(Web::HTML::RemoteNa
     client().async_did_request_focusing_steps_for_navigable(m_id, navigable.id(), focus_trigger);
 }
 
+void PageClient::request_sequential_focus_navigation_in_remote_navigable(Web::HTML::RemoteNavigable& navigable, bool forward)
+{
+    client().async_did_request_sequential_focus_navigation_into_navigable(m_id, navigable.id(), forward);
+}
+
+void PageClient::request_sequential_focus_navigation_in_remote_parent(Web::HTML::LocalNavigable& navigable, bool forward)
+{
+    client().async_did_request_sequential_focus_navigation_out_of_navigable(m_id, navigable.id(), forward);
+}
+
 void PageClient::request_window_focus_of_remote_navigable(Web::HTML::RemoteNavigable& navigable)
 {
     client().async_did_request_window_focus_of_navigable(m_id, navigable.id());
@@ -509,6 +516,11 @@ void PageClient::page_did_set_opener_browsing_context(Web::HTML::CrossProcessId 
     client().async_did_set_opener_browsing_context(m_id, navigable_id, opener_navigable_id);
 }
 
+void PageClient::page_did_dispatch_dom_content_loaded(Web::HTML::CrossProcessId navigable_id, Web::DOM::Document const& document)
+{
+    client().async_did_dispatch_dom_content_loaded(m_id, navigable_id, document.id());
+}
+
 void PageClient::page_did_completely_finish_loading(Web::HTML::CrossProcessId navigable_id, Web::DOM::Document const& document)
 {
     client().async_did_completely_finish_loading(m_id, navigable_id, document.id());
@@ -582,11 +594,6 @@ void PageClient::set_preferred_motion(Web::CSS::PreferredMotion motion)
     page().invalidate_style_for_preference_change();
 }
 
-void PageClient::set_is_scripting_enabled(bool is_scripting_enabled)
-{
-    page().set_is_scripting_enabled(is_scripting_enabled);
-}
-
 void PageClient::set_window_position(Web::DevicePixelPoint position)
 {
     page().set_window_position(position);
@@ -610,17 +617,23 @@ void PageClient::compositor_process_lost()
     request_rendering_opportunity_if_needed();
 }
 
-void PageClient::compositor_process_reconnected()
+void PageClient::compositor_process_reconnected(bool replaced_another_connection)
 {
     // Drop canvas commands recorded for the previous Compositor process: the
     // new process allocates canvas ids from scratch, so flushing stale
-    // segments could target the wrong canvas.
-    if (auto* compositor_host = m_owner.compositor_host())
-        compositor_host->discard_canvas_2d_stream();
+    // segments could target the wrong canvas. Without a previous process, every
+    // canvas with backing storage has it in this one.
+    if (replaced_another_connection) {
+        if (auto* compositor_host = m_owner.compositor_host())
+            compositor_host->discard_canvas_2d_stream();
+    }
 
     for (auto const& navigable : page().local_roots())
         navigable->repaint_after_compositor_process_reconnect();
-    page().notify_all_canvas_elements_of_lost_backing_storage();
+    if (replaced_another_connection)
+        page().notify_all_canvas_elements_of_lost_backing_storage();
+    else
+        page().restore_lost_webgl_contexts();
     page().prepare_canvas_contexts_for_compositing();
     page().restore_all_media_element_video_sinks();
     m_compositor_rendering_opportunity_outstanding = false;
@@ -666,6 +679,11 @@ void PageClient::did_handle_input_event(Web::PageId page_id, Web::InputEvent con
 void PageClient::report_finished_handling_input_event(Web::PageId page_id, u64 event_id, Web::EventResult event_was_handled)
 {
     client().async_did_finish_handling_input_event(page_id, event_id, event_was_handled);
+}
+
+void PageClient::forward_hover_to_remote_navigable(Web::HTML::CrossProcessId frame_id, Optional<Web::CSSPixelPoint> position, Web::CSSPixelPoint screen_position, u32 buttons, u32 modifiers)
+{
+    client().async_did_forward_hover_to_child_frame(m_id, frame_id, position, screen_position, buttons, modifiers);
 }
 
 void PageClient::forward_mouse_event_to_remote_navigable(Web::PageId page_id, Web::HTML::CrossProcessId navigable_id, Web::MouseEvent event)
@@ -772,6 +790,7 @@ bool PageClient::hosted_documents_are_hidden() const
 
 void PageClient::set_zoom_level(double zoom_level)
 {
+    auto previous_device_pixels_per_css_pixel = device_pixels_per_css_pixel();
     auto zoom_level_changed = m_zoom_level != zoom_level;
     m_zoom_level = zoom_level;
     if (m_pending_browser_zoom == zoom_level)
@@ -779,8 +798,11 @@ void PageClient::set_zoom_level(double zoom_level)
     // A local root another page's document embeds is sized by that page again at the new zoom level.
     if (page().has_local_traversable())
         page().local_traversable()->set_viewport_size(page().device_to_css_size(m_viewport_size), Web::InvalidateDisplayList::PaintCommandsAndHitTestList);
-    if (zoom_level_changed)
+    if (zoom_level_changed) {
+        for (auto const& navigable : page().hosted_navigables())
+            navigable->event_handler().did_change_browser_zoom(previous_device_pixels_per_css_pixel);
         device_pixels_per_css_pixel_did_change();
+    }
 }
 
 void PageClient::request_frame()
@@ -1004,9 +1026,9 @@ void PageClient::will_begin_rendering_update()
     m_granted_rendering_opportunity_cadence.clear();
 }
 
-// The popup of an extension is as big as its content, which the browser keeps within its limits.
-// FIXME: The content is laid out in the popup's viewport, and fills it at least, so the popup can only grow. Lay it out
-//        at the largest size of a popup to find what it needs.
+// The popup of an extension is as big as its content, which the browser keeps within its limits: as wide as the
+// content's max-content width, and as tall as the content is at the width the popup has. A popup that takes a new width
+// thus lays out again, and then asks for the height at that width.
 void PageClient::report_preferred_size_if_changed()
 {
     if (!page().is_extension_popup() || !page().has_local_traversable())
@@ -1015,18 +1037,16 @@ void PageClient::report_preferred_size_if_changed()
     if (!document)
         return;
 
-    Web::Layout::ForcedReadScope read { *document };
     document->update_layout(Web::DOM::UpdateLayoutReason::ExtensionPopupPreferredSize);
-    auto const* layout_node = document->layout_node(read);
-    if (!layout_node || !Web::Painting::has_committed_box(*layout_node))
+    auto const* arena = document->layout_node_arena_if_created();
+    auto size_of_content = arena ? arena->size_of_content() : Optional<Web::CSSPixelSize> {};
+    if (!size_of_content.has_value())
         return;
-    auto scrolling_area = Web::Painting::scrollable_overflow_rect(*layout_node);
-    if (!scrolling_area.has_value())
-        return;
+
     // NB: The browser keeps a popup within 800x600 CSS pixels, so nothing larger is worth asking for. Clamping first also
-    //     keeps rounding up from overflowing on a huge scrolling area.
+    //     keeps rounding up from overflowing on a huge size.
     auto clamped = [](Web::CSSPixels length, int maximum) { return ceil(clamp(length, Web::CSSPixels(0), Web::CSSPixels(maximum))).to_int(); };
-    Gfx::IntSize size { clamped(scrolling_area->width(), 800), clamped(scrolling_area->height(), 600) };
+    Gfx::IntSize size { clamped(size_of_content->width(), 800), clamped(size_of_content->height(), 600) };
     if (m_last_reported_preferred_size == size)
         return;
     m_last_reported_preferred_size = size;
@@ -1422,10 +1442,10 @@ Optional<URL::URL> PageClient::generate_text_fragment_url(u64 generation_id)
     return document->generate_text_fragment_url(**range, document->url());
 }
 
-void PageClient::page_did_request_context_menu(Web::HTML::CrossProcessId local_root_id, Web::CSSPixelPoint content_position, Web::ContextMenuForInputEventsTarget for_input_events_target, Optional<Utf16String> misspelled_word, GC::Ptr<Web::DOM::Range> selected_text_range)
+void PageClient::page_did_request_context_menu(Web::HTML::CrossProcessId local_root_id, Web::HTML::CrossProcessId navigable_id, Web::CSSPixelPoint content_position, Web::ContextMenuForInputEventsTarget for_input_events_target, Optional<Utf16String> misspelled_word, GC::Ptr<Web::DOM::Range> selected_text_range)
 {
     auto text_fragment_generation_id = prepare_text_fragment_generation(selected_text_range);
-    client().async_did_request_context_menu(m_id, local_root_id, page().css_to_device_point(content_position).to_type<int>(), for_input_events_target, move(misspelled_word), text_fragment_generation_id);
+    client().async_did_request_context_menu(m_id, local_root_id, navigable_id, page().css_to_device_point(content_position).to_type<int>(), for_input_events_target, move(misspelled_word), text_fragment_generation_id);
 }
 
 void PageClient::page_did_request_spelling_menu_action_for_testing(Web::SpellingMenuActionForTesting action, u32 guess_index)
@@ -1433,20 +1453,20 @@ void PageClient::page_did_request_spelling_menu_action_for_testing(Web::Spelling
     client().async_did_request_spelling_menu_action_for_testing(m_id, action, guess_index);
 }
 
-void PageClient::page_did_request_link_context_menu(Web::HTML::CrossProcessId local_root_id, Web::CSSPixelPoint content_position, Web::HTML::PreparedNavigationDescriptor navigation, ByteString const& target, unsigned modifiers, GC::Ptr<Web::DOM::Range> selected_text_range)
+void PageClient::page_did_request_link_context_menu(Web::HTML::CrossProcessId local_root_id, Web::HTML::CrossProcessId navigable_id, Web::CSSPixelPoint content_position, Web::HTML::PreparedNavigationDescriptor navigation, ByteString const& target, unsigned modifiers, GC::Ptr<Web::DOM::Range> selected_text_range)
 {
     auto text_fragment_generation_id = prepare_text_fragment_generation(selected_text_range);
-    client().async_did_request_link_context_menu(m_id, local_root_id, page().css_to_device_point(content_position).to_type<int>(), move(navigation), target, modifiers, text_fragment_generation_id);
+    client().async_did_request_link_context_menu(m_id, local_root_id, navigable_id, page().css_to_device_point(content_position).to_type<int>(), move(navigation), target, modifiers, text_fragment_generation_id);
 }
 
-void PageClient::page_did_request_image_context_menu(Web::HTML::CrossProcessId local_root_id, Web::CSSPixelPoint content_position, Web::HTML::PreparedNavigationDescriptor navigation, ByteString const& target, unsigned modifiers, bool image_can_be_copied, Optional<Web::HTML::PreparedNavigationDescriptor> link_navigation, Optional<String> image_mime_type)
+void PageClient::page_did_request_image_context_menu(Web::HTML::CrossProcessId local_root_id, Web::HTML::CrossProcessId navigable_id, Web::CSSPixelPoint content_position, Web::HTML::PreparedNavigationDescriptor navigation, ByteString const& target, unsigned modifiers, bool image_can_be_copied, Optional<Web::HTML::PreparedNavigationDescriptor> link_navigation, Optional<String> image_mime_type)
 {
-    client().async_did_request_image_context_menu(m_id, local_root_id, page().css_to_device_point(content_position).to_type<int>(), move(navigation), target, modifiers, image_can_be_copied, move(link_navigation), move(image_mime_type));
+    client().async_did_request_image_context_menu(m_id, local_root_id, navigable_id, page().css_to_device_point(content_position).to_type<int>(), move(navigation), target, modifiers, image_can_be_copied, move(link_navigation), move(image_mime_type));
 }
 
-void PageClient::page_did_request_media_context_menu(Web::HTML::CrossProcessId local_root_id, Web::CSSPixelPoint content_position, ByteString const& target, unsigned modifiers, Web::Page::MediaContextMenu const& menu, Optional<Web::HTML::PreparedNavigationDescriptor> navigation)
+void PageClient::page_did_request_media_context_menu(Web::HTML::CrossProcessId local_root_id, Web::HTML::CrossProcessId navigable_id, Web::CSSPixelPoint content_position, ByteString const& target, unsigned modifiers, Web::Page::MediaContextMenu const& menu, Optional<Web::HTML::PreparedNavigationDescriptor> navigation)
 {
-    client().async_did_request_media_context_menu(m_id, local_root_id, page().css_to_device_point(content_position).to_type<int>(), target, modifiers, menu, move(navigation));
+    client().async_did_request_media_context_menu(m_id, local_root_id, navigable_id, page().css_to_device_point(content_position).to_type<int>(), target, modifiers, menu, move(navigation));
 }
 
 void PageClient::set_geolocation_emulated_position(WebView::GeolocationPositionData const& position, Optional<u16> error_code)
@@ -1564,6 +1584,13 @@ void PageClient::page_did_request_extension_popup_state_change_for_testing(Strin
     auto request_id = ++m_next_extension_popup_request_id_for_testing;
     m_pending_extension_popup_answers_for_testing.set(request_id, on_answer);
     client().async_did_request_extension_popup_state_change_for_testing(m_id, request_id, state);
+}
+
+void PageClient::page_did_request_extension_change_for_testing(String const& action, String const& argument, GC::Ref<GC::Function<void(String)>> on_answer)
+{
+    auto request_id = ++m_next_extension_popup_request_id_for_testing;
+    m_pending_extension_popup_answers_for_testing.set(request_id, on_answer);
+    client().async_did_request_extension_change_for_testing(m_id, request_id, action, argument);
 }
 
 void PageClient::did_answer_extension_popup_request_for_testing(u64 request_id, String const& answer)
@@ -2435,14 +2462,19 @@ void PageClient::request_file(Web::FileRequest file_request)
     client().request_file(m_id, move(file_request));
 }
 
-void PageClient::request_extension_resource(URL::URL const& url, Optional<Web::HTML::CrossProcessId> client_document_id, ExtensionResourceCallback on_complete)
+void PageClient::request_extension_resource(URL::URL const& url, StringView method, Optional<Web::HTML::CrossProcessId> client_document_id, Optional<URL::URL> const& document_url, Optional<URL::URL> const& url_that_redirected, StringView web_request_type, ExtensionResourceCallback on_complete)
 {
-    client().request_extension_resource(m_id, url, client_document_id, move(on_complete));
+    client().request_extension_resource(m_id, url, method, client_document_id, document_url, url_that_redirected, web_request_type, move(on_complete));
 }
 
 void PageClient::page_did_send_extension_api_request(Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 request_id, String namespace_name, String function_name, String arguments_json)
 {
     client().async_did_send_extension_api_request(m_id, document_id, move(content_script_extension_uuid), request_id, move(namespace_name), move(function_name), move(arguments_json));
+}
+
+void PageClient::page_did_control_extension_response_filter(Web::HTML::CrossProcessId document_id, u64 filter_id, u8 command, u64 argument, ReadonlyBytes data)
+{
+    client().async_did_control_extension_response_filter(m_id, document_id, filter_id, command, argument, data);
 }
 
 void PageClient::page_did_reply_to_extension_event(Web::HTML::CrossProcessId document_id, Optional<String> content_script_extension_uuid, u64 token, bool has_listeners, bool has_response, Optional<String> response_json, Optional<String> error)
@@ -2519,9 +2551,9 @@ void PageClient::page_did_close_select_dropdown()
     client().async_did_close_select_dropdown(m_id);
 }
 
-void PageClient::page_did_request_select_dropdown(u64 request_id, Web::HTML::CrossProcessId local_root_id, Web::CSSPixelPoint content_position, Web::CSSPixels minimum_width, Vector<Web::HTML::SelectItem> items)
+void PageClient::page_did_request_select_dropdown(u64 request_id, Web::HTML::CrossProcessId local_root_id, Web::DevicePixelRect select_rect, Web::CSSPixels item_font_size, Vector<Web::HTML::SelectItem> items)
 {
-    client().async_did_request_select_dropdown(m_id, request_id, local_root_id, page().css_to_device_point(content_position).to_type<int>(), minimum_width * device_pixels_per_css_pixel(), items);
+    client().async_did_request_select_dropdown(m_id, request_id, local_root_id, select_rect.to_type<int>(), static_cast<float>(item_font_size * device_pixels_per_css_pixel()), items);
 }
 
 void PageClient::page_did_change_theme_color(Gfx::Color color)
@@ -2547,6 +2579,16 @@ void PageClient::page_did_request_clipboard_entries_for_paste(u64 request_id)
 void PageClient::page_did_request_clipboard_entries(u64 request_id, Web::HTML::CrossProcessId reading_document_id)
 {
     client().async_did_request_clipboard_entries(m_id, request_id, reading_document_id);
+}
+
+void PageClient::page_did_request_copy_selection_for_testing()
+{
+    client().async_did_request_copy_selection_for_testing(m_id);
+}
+
+void PageClient::page_did_request_cut_selection_for_testing()
+{
+    client().async_did_request_cut_selection_for_testing(m_id);
 }
 
 void PageClient::page_did_request_paste_from_clipboard_for_testing()
@@ -2624,17 +2666,17 @@ static Audio::PlaybackGroupId audio_playback_group(Web::PageId page_id)
     return Audio::PlaybackGroupId { page_id.value() };
 }
 
-NonnullRefPtr<Media::AudioOutputFactory> PageClient::create_audio_output_factory()
+Audio::PlaybackGroupId PageClient::audio_context_playback_group()
 {
-    return Media::AudioOutputFactory::create(Audio::OutputSession::create(audio_playback_group(m_id)));
+    return audio_playback_group(m_id);
 }
 
-NonnullOwnPtr<MediaClient::RemotePlaybackManager> PageClient::create_media_playback_manager(Media::PlaybackMode mode)
+MediaClient::OwnedRemotePlaybackManager PageClient::create_media_playback_manager(MediaClient::PlaybackMode mode)
 {
-    return MediaClient::RemotePlaybackManager::create(audio_playback_group(m_id), mode);
+    return MediaClient::OwnedRemotePlaybackManager::create(audio_playback_group(m_id), mode);
 }
 
-void PageClient::rebind_media_playback_manager(MediaClient::RemotePlaybackManager& playback_manager)
+void PageClient::rebind_media_playback_manager(MediaClient::RemotePlaybackManager const& playback_manager)
 {
     playback_manager.set_audio_group(audio_playback_group(m_id));
 }
@@ -2752,9 +2794,9 @@ Web::PageClient::StartedWorkerAgent PageClient::start_worker_agent(Web::HTML::Wo
     return { response->agent_id(), response->is_hosted_in_caller_process() };
 }
 
-RefPtr<Web::HTML::DedicatedWorkerThreadLink> PageClient::start_dedicated_worker(Web::HTML::WorkerAgentStartRequest&& request)
+RefPtr<Web::HTML::DedicatedWorkerThreadLink> PageClient::start_dedicated_worker(Web::HTML::WorkerAgentStartRequest&& request, Optional<Web::CompositorContextId> display_tick_context_id)
 {
-    auto started_thread = WebWorker::start_dedicated_worker_thread(request.owner_token);
+    auto started_thread = WebWorker::start_dedicated_worker_thread(request.owner_token, display_tick_context_id);
     if (started_thread.is_error()) {
         dbgln("Unable to start a dedicated worker: {}", started_thread.error());
         return {};
@@ -3122,9 +3164,9 @@ Vector<Web::CSS::StyleSheetIdentifier> PageClient::list_style_sheets() const
 
     auto document = page().local_traversable()->active_document();
     if (document) {
-        for (auto& sheet : document->style_scope().style_sheets()) {
+        document->style_scope().for_each_css_style_sheet([&](auto& sheet) {
             gather_style_sheets(results, sheet);
-        }
+        });
     }
 
     // User style

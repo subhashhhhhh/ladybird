@@ -80,6 +80,7 @@ public:
     RefPtr<WebContentPage> const& page_to_populate() const { return m_page_to_populate; }
     RefPtr<CanonicalDocument> take_populated_document();
     CanonicalDocument const* populated_document() const { return m_populated_document; }
+    CanonicalDocument* populated_document() { return m_populated_document; }
     // Whether the completed population left historyEntry's document null.
     bool creates_no_document() const { return !m_document_content.has_value(); }
     void cancel();
@@ -120,6 +121,8 @@ public:
     Web::HTML::NavigationPopulationRequest const& request() const { return m_request; }
     NavigationPopulationResult const& result() const;
     Web::HTML::HistoryEntryUpdates const& history_entry_updates() const { return result().history_entry_updates; }
+    // The URL that the response came from after redirects, once it has one.
+    Optional<URL::URL> response_url() const { return m_result.has_value() ? m_result->history_entry_updates.url : Optional<URL::URL> {}; }
     Web::HTML::NavigationPopulation take_population();
     // A host that refused the population before adopting its response body leaves the response's end to the loader.
     void did_refuse_handoff_before_adopting_response_body();

@@ -17,8 +17,10 @@
 #include <UI/Qt/BrowserWindow.h>
 #include <UI/Qt/ChromeLayout.h>
 #include <UI/Qt/ChromeStyle.h>
+#include <UI/Qt/ContextMenus.h>
 #include <UI/Qt/DownloadPresentation.h>
 #include <UI/Qt/ElidedLabel.h>
+#include <UI/Qt/ExtensionPopover.h>
 #include <UI/Qt/FeedbackPopover.h>
 #include <UI/Qt/Icon.h>
 #include <UI/Qt/LadybirdButton.h>
@@ -42,6 +44,7 @@
 #include <UI/Qt/WindowToolbar.h>
 
 #include <QApplication>
+#include <QCursor>
 #include <QDynamicPropertyChangeEvent>
 #include <QFont>
 #include <QFontMetrics>
@@ -49,19 +52,24 @@
 #include <QGraphicsOpacityEffect>
 #include <QHBoxLayout>
 #include <QIcon>
+#include <QKeyEvent>
 #include <QMenu>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPixmap>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
+#include <QScreen>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QStyleOptionToolButton>
 #include <QStylePainter>
 #include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QVariantAnimation>
+#include <QWidgetAction>
 #include <QWindow>
 
 namespace Ladybird {
@@ -858,6 +866,7 @@ static constexpr int toolbar_right_margin(bool has_custom_window_controls)
 }
 static constexpr int DOWNLOADS_POPOVER_WIDTH = 380;
 static constexpr size_t DOWNLOADS_POPOVER_FULLY_VISIBLE_ROWS = 3;
+static constexpr int DOWNLOAD_LINK_CLICK_GRACE_PERIOD_MS = 1000;
 
 // A small page with the file's extension on it.
 class DownloadFileIcon final : public QWidget {
@@ -963,8 +972,8 @@ public:
                 row.on_cancel_download(row.m_download_id);
         });
         m_retry_button = make_action(ChromeIcon::Reload, "Retry", [](DownloadRow& row) {
-            if (row.on_resume_download)
-                row.on_resume_download(row.m_download_id);
+            if (row.on_retry_download)
+                row.on_retry_download(row.m_download_id);
         });
 #if defined(AK_OS_MACOS)
         auto show_in_folder_name = "Show in Finder";
@@ -1023,7 +1032,7 @@ public:
 
         set_visible(*m_pause_button, download.can_resume && is_active);
         set_visible(*m_cancel_button, is_active);
-        set_visible(*m_retry_button, failed && download.can_resume);
+        set_visible(*m_retry_button, download.can_retry);
         set_visible(*m_show_in_folder_button, download.status == WebView::FileDownloader::DownloadStatus::Completed);
 
         return geometry_changed;
@@ -1032,6 +1041,7 @@ public:
     Function<void(u64)> on_cancel_download;
     Function<void(u64)> on_pause_download;
     Function<void(u64)> on_resume_download;
+    Function<void(u64)> on_retry_download;
     Function<void(u64)> on_show_in_folder;
 
 private:
@@ -1052,8 +1062,12 @@ public:
     AK_ALLOC_WITH_KMALLOC;
 
     explicit DownloadsPopover(QWidget* parent)
-        : Popover(parent)
+        : Popover(parent, Qt::ToolTip)
     {
+        m_close_timer.setSingleShot(true);
+        m_close_timer.setInterval(DOWNLOAD_LINK_CLICK_GRACE_PERIOD_MS);
+        QObject::connect(&m_close_timer, &QTimer::timeout, this, &QWidget::close);
+
         card().setObjectName("LadybirdDownloadsPopover");
         card().setFixedWidth(DOWNLOADS_POPOVER_WIDTH);
 
@@ -1122,6 +1136,9 @@ public:
         setStyleSheet(ChromeStyle::downloads_popover_style_sheet(palette));
     }
 
+    void defer_close() { m_close_timer.start(); }
+    void cancel_deferred_close() { m_close_timer.stop(); }
+
     bool set_downloads(ReadonlySpan<WebView::FileDownloader::Download> downloads)
     {
         bool geometry_changed = false;
@@ -1155,6 +1172,11 @@ public:
         return geometry_changed;
     }
 
+    void scroll_to_top()
+    {
+        m_scroll_area->verticalScrollBar()->setValue(0);
+    }
+
     // The list grows with its downloads up to three of them. Past that, it scrolls with half of the next one in view.
     void fit_rows_in_view(int max_card_height)
     {
@@ -1175,11 +1197,54 @@ public:
     Function<void(u64)> on_cancel_download;
     Function<void(u64)> on_pause_download;
     Function<void(u64)> on_resume_download;
+    Function<void(u64)> on_retry_download;
     Function<void(u64)> on_show_in_folder;
     Function<void()> on_clear_finished;
     Function<void()> on_open_all_downloads;
+    Function<void()> on_window_geometry_change;
+    Function<void(QPoint global_position)> on_press_outside;
 
 private:
+    virtual void showEvent(QShowEvent* event) override
+    {
+        Popover::showEvent(event);
+        qApp->installEventFilter(this);
+    }
+
+    virtual void hideEvent(QHideEvent* event) override
+    {
+        qApp->removeEventFilter(this);
+        cancel_deferred_close();
+        Popover::hideEvent(event);
+    }
+
+    virtual bool eventFilter(QObject* watched, QEvent* event) override
+    {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+            if (auto* widget = qobject_cast<QWidget*>(watched); widget && widget->window() != this && on_press_outside)
+                on_press_outside(static_cast<QMouseEvent*>(event)->globalPosition().toPoint());
+            break;
+        case QEvent::KeyPress:
+            if (static_cast<QKeyEvent*>(event)->key() == Qt::Key_Escape)
+                close();
+            break;
+        case QEvent::Move:
+        case QEvent::Resize:
+            if (watched == parentWidget()->window() && on_window_geometry_change)
+                on_window_geometry_change();
+            break;
+        case QEvent::WindowDeactivate:
+        case QEvent::Hide:
+            if (watched == parentWidget()->window())
+                close_immediately();
+            break;
+        default:
+            break;
+        }
+        return Popover::eventFilter(watched, event);
+    }
+
     bool rows_match(Vector<WebView::FileDownloader::Download const*> const& downloads) const
     {
         if (m_download_rows.size() != downloads.size())
@@ -1212,6 +1277,10 @@ private:
                 if (on_resume_download)
                     on_resume_download(id);
             };
+            row->on_retry_download = [this](u64 id) {
+                if (on_retry_download)
+                    on_retry_download(id);
+            };
             row->on_show_in_folder = [this](u64 id) {
                 if (on_show_in_folder)
                     on_show_in_folder(id);
@@ -1231,6 +1300,7 @@ private:
         m_download_rows.clear();
     }
 
+    QTimer m_close_timer;
     QPushButton* m_clear_button { nullptr };
     QLabel* m_empty_label { nullptr };
     QScrollArea* m_scroll_area { nullptr };
@@ -1263,8 +1333,11 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
 
     m_downloads_button = new DownloadsButton(m_toolbar);
     QObject::connect(m_downloads_button, &QToolButton::clicked, this, [this] {
-        // NB: The button only stays checked while the list is open, which showing it sees to.
-        m_downloads_button->setChecked(m_downloads_popover && m_downloads_popover->isVisible());
+        if (m_downloads_popover && m_downloads_popover->isVisible()) {
+            m_downloads_popover->close();
+            return;
+        }
+        m_downloads_button->setChecked(false);
         show_downloads_popover();
     });
 
@@ -1276,6 +1349,36 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
             show_feedback_popover();
         });
     }
+
+    m_extensions_button = new ToolbarButton(m_toolbar);
+    m_extensions_button->setObjectName("LadybirdExtensionsButton");
+    m_extensions_button->setToolTip("Extensions");
+    m_extensions_button->setAccessibleName("Extensions");
+    // NB: The button stays checked while the popup of an extension is open.
+    m_extensions_button->setCheckable(true);
+    m_extensions_button->setAutoRaise(true);
+    m_extensions_button->setFocusPolicy(Qt::NoFocus);
+    m_extensions_button->setIconSize({ TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE });
+    m_extensions_button->setFixedSize(TOOLBAR_BUTTON_SIZE);
+    m_extensions_button->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+    m_extensions_button->hide();
+    m_extensions_menu = new QMenu(m_extensions_button);
+    QObject::connect(m_extensions_button, &QToolButton::clicked, this, [this] {
+        // NB: The button is checked only while it is what the open popup hangs from, and a click then closes that.
+        auto anchors_open_popup = m_extension_popover && m_extension_popover->isVisible() && &extension_popup_anchor() == m_extensions_button;
+        m_extensions_button->setChecked(anchors_open_popup);
+        if (anchors_open_popup) {
+            m_extension_popover->close();
+            return;
+        }
+        show_extensions_menu();
+    });
+
+    m_extension_buttons_bar = new QWidget(m_toolbar);
+    auto* extension_buttons_layout = new QHBoxLayout(m_extension_buttons_bar);
+    extension_buttons_layout->setContentsMargins(0, 0, 0, 0);
+    extension_buttons_layout->setSpacing(TOOLBAR_SPACING);
+    m_extension_buttons_bar->hide();
 
     m_update_button = new QPushButton(m_toolbar);
     m_update_button->setObjectName("LadybirdUpdateButton");
@@ -1418,6 +1521,7 @@ WindowToolbar::WindowToolbar(WebView::IsPrivate is_private, QWidget* parent)
     update_chrome_style();
     set_window_controls_visible(false);
     update_feedback_button();
+    update_extensions_button();
     config_variable_changed(WebView::ConfigVariableID::ShowFeedbackButton);
 }
 
@@ -1493,6 +1597,8 @@ void WindowToolbar::lay_out_as_row()
     toolbar_layout->addWidget(m_navigation_buttons, 0, Qt::AlignVCenter);
     m_navigation_buttons->show();
     toolbar_layout->addWidget(&field_slot(), 1);
+    toolbar_layout->addWidget(m_extension_buttons_bar, 0, Qt::AlignVCenter);
+    toolbar_layout->addWidget(m_extensions_button, 0, Qt::AlignVCenter);
     toolbar_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
     if (m_feedback_button)
         toolbar_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
@@ -1532,6 +1638,8 @@ void WindowToolbar::lay_out_in_sidebar()
     m_window_controls_separator->hide();
 
     auto* footer_layout = static_cast<QBoxLayout*>(m_sidebar_footer->layout());
+    footer_layout->addWidget(m_extension_buttons_bar, 0, Qt::AlignVCenter);
+    footer_layout->addWidget(m_extensions_button, 0, Qt::AlignVCenter);
     footer_layout->addWidget(m_downloads_button, 0, Qt::AlignVCenter);
     if (m_feedback_button)
         footer_layout->addWidget(m_feedback_button, 0, Qt::AlignVCenter);
@@ -1820,6 +1928,9 @@ void WindowToolbar::bind(Tab* tab)
 {
     if (m_tab)
         QObject::disconnect(m_tab, nullptr, this, nullptr);
+    // The popup of an extension is part of the tab that it opened for, so it closes as another tab is shown.
+    if (m_extension_popover && m_tab != tab)
+        m_extension_popover->close();
     m_tab = tab;
 
     // A tab that hasn't loaded has no page yet, so it is shown once it has one.
@@ -1831,9 +1942,12 @@ void WindowToolbar::bind(Tab* tab)
         m_reload_button->show_loading_at_once(false);
         if (tab)
             QObject::connect(tab, &Tab::loaded, this, [this, tab] { show_tab(*tab); }, Qt::SingleShotConnection);
+        update_extensions_button();
         return;
     }
     show_tab(*tab);
+    // NB: The toolbar buttons of extensions show what they show for the tab.
+    update_extensions_button();
 }
 
 void WindowToolbar::show_tab(Tab& tab)
@@ -2110,6 +2224,8 @@ void WindowToolbar::update_chrome_style()
         m_downloads_popover->update_chrome_style(palette());
     if (m_feedback_popover)
         m_feedback_popover->update_chrome_style(palette());
+    if (m_extension_popover)
+        m_extension_popover->update_chrome_style(palette());
     update_update_button_corner();
     if (m_update_popover)
         m_update_popover->update_chrome_style(palette());
@@ -2127,6 +2243,9 @@ void WindowToolbar::recreate_icons()
     m_downloads_button->setIcon(create_chrome_icon(ChromeIcon::Download, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
     if (m_feedback_button)
         m_feedback_button->setIcon(create_chrome_icon(ChromeIcon::Feedback, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
+    m_extensions_button->setIcon(create_chrome_icon(ChromeIcon::Extensions, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE));
+    // NB: The button of an extension without an icon shows the extensions icon.
+    update_extensions_button();
     update_window_control_icons();
 }
 
@@ -2178,6 +2297,300 @@ void WindowToolbar::update_feedback_button()
         m_feedback_popover->set_crash_report_count(crash_report_count);
         fit_feedback_popover();
     }
+}
+
+// Each extension with a toolbar button that the user did not take off the toolbar has a button of its own. The
+// extensions button, which shows while any extension is loaded, has a menu of the others.
+void WindowToolbar::update_extensions_button()
+{
+    auto const& actions = extension_actions();
+    m_extensions_button->setVisible(has_loaded_extensions());
+    auto tab_id = m_tab && m_tab->is_loaded() ? Optional<u64> { m_tab->view().view_id() } : Optional<u64> {};
+    // NB: A page action that the extension hides for the tab takes its button, and the popup that it anchors, away.
+    if (m_extension_popover && m_extension_popover_extension_id.has_value()) {
+        auto still_there = any_of(actions, [&](auto const& action) {
+            return action.extension_id == *m_extension_popover_extension_id && (!action.is_page_action || extension_action_state(action, tab_id).enabled);
+        });
+        if (!still_there)
+            m_extension_popover->close();
+    }
+
+    // FIXME: Let the user allow an extension to run in private windows. Until then, none does, so the buttons of a
+    //        private window are disabled.
+    auto in_private_window = m_is_private == WebView::IsPrivate::Yes;
+    auto activity = ChromeStyle::window_activity(*this);
+    update_extensions_menu_rows(tab_id);
+    Vector<Hub::ExtensionAction const*> pinned;
+    for (auto const& action : actions) {
+        // NB: A page action shows only for the tabs that the extension shows it for, and a disabled browser action
+        //     shows greyed out.
+        if (action.pinned && (!action.is_page_action || extension_action_state(action, tab_id).enabled))
+            pinned.append(&action);
+    }
+    auto show_state = [&](QToolButton& button, Hub::ExtensionAction const& action) {
+        auto const& state = extension_action_state(action, tab_id);
+        auto icon = icon_of_extension_action(state);
+        if (icon.isNull())
+            icon = create_chrome_icon(ChromeIcon::Extensions, Theme::chrome_palette(*this), activity, TOOLBAR_ICON_SIZE);
+        // NB: A button that the extension disabled for the tab shows so, but stays enabled for its context menu.
+        if (!state.enabled)
+            icon = QIcon(icon.pixmap(TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE, QIcon::Disabled));
+        button.setIcon(icon_with_extension_badge(icon, state, TOOLBAR_ICON_SIZE, palette()));
+        button.setToolTip(qstring_from_ak_string(state.title));
+        button.setAccessibleName(qstring_from_ak_string(action.display_name));
+        // NB: The button stays checked while the popup of its extension is open.
+        button.setChecked(m_extension_popover && m_extension_popover->isVisible() && m_extension_popover_extension_id == action.extension_id);
+        button.setEnabled(!in_private_window);
+    };
+
+    // NB: The buttons that are there already show what changed, so that a button that the user presses is not replaced
+    //     under the pointer. Only a change in which buttons there are, or in their order, makes them again.
+    auto has_same_buttons = m_extension_buttons.size() == pinned.size();
+    for (size_t i = 0; has_same_buttons && i < pinned.size(); ++i)
+        has_same_buttons = m_extension_buttons[i]->property("extensionId").toString() == qstring_from_ak_string(pinned[i]->extension_id);
+    if (has_same_buttons) {
+        for (size_t i = 0; i < pinned.size(); ++i)
+            show_state(*m_extension_buttons[i], *pinned[i]);
+        m_extension_buttons_bar->setVisible(!m_extension_buttons.is_empty());
+        return;
+    }
+
+    for (auto* button : m_extension_buttons)
+        button->deleteLater();
+    m_extension_buttons.clear();
+
+    auto* bar_layout = static_cast<QHBoxLayout*>(m_extension_buttons_bar->layout());
+    for (auto const* pinned_action : pinned) {
+        auto const& action = *pinned_action;
+        auto* button = new ToolbarButton(m_extension_buttons_bar);
+        button->setCheckable(true);
+        button->setAutoRaise(true);
+        button->setFocusPolicy(Qt::NoFocus);
+        button->setIconSize({ TOOLBAR_ICON_SIZE, TOOLBAR_ICON_SIZE });
+        button->set_size(TOOLBAR_BUTTON_SIZE);
+        button->setAttribute(Qt::WA_LayoutUsesWidgetRect);
+        // FIXME: Give the toolbar button of an extension a keyboard shortcut.
+        button->setProperty("extensionId", qstring_from_ak_string(action.extension_id));
+        show_state(*button, action);
+        QObject::connect(button, &QToolButton::clicked, this, [this, button, extension_id = action.extension_id] {
+            // NB: The Hub decides what the click does: it opens the popup that is in effect for the tab, or tells the
+            //     extension of the click.
+            auto is_open = m_extension_popover && m_extension_popover->isVisible() && m_extension_popover_extension_id == extension_id;
+            button->setChecked(is_open);
+            if (is_open) {
+                m_extension_popover->close();
+                return;
+            }
+            click_extension_action(extension_id);
+        });
+        button->setContextMenuPolicy(Qt::CustomContextMenu);
+        QObject::connect(button, &QToolButton::customContextMenuRequested, this, [this, extension_id = action.extension_id](QPoint const&) {
+            show_extension_button_menu(extension_id);
+        });
+        bar_layout->addWidget(button, 0, Qt::AlignVCenter);
+        m_extension_buttons.append(button);
+    }
+    m_extension_buttons_bar->setVisible(!m_extension_buttons.is_empty());
+}
+
+void WindowToolbar::click_extension_action(String const& extension_id)
+{
+    if (m_tab && m_tab->is_loaded())
+        HubConnection::the().async_extension_action_clicked(m_tab->view().view_id(), extension_id);
+}
+
+void WindowToolbar::open_extensions_page()
+{
+    browser_window().new_tab_from_url(URL::URL::about("extensions"sv), Web::HTML::ActivateTab::Yes, BrowserWindow::TabLocation::after_current_tab());
+}
+
+// NB: The menu belongs to the toolbar, as the buttons are made again whenever an extension changes, as when its icon is
+//     decoded, and its actions name the extension by its ID.
+void WindowToolbar::show_extension_button_menu(String const& extension_id)
+{
+    auto* menu = new QMenu(this);
+    menu->setAttribute(Qt::WA_DeleteOnClose);
+    QObject::connect(menu->addAction("Remove from Toolbar"), &QAction::triggered, this, [extension_id] {
+        HubConnection::the().async_set_extension_pinned(extension_id, false);
+    });
+    QObject::connect(menu->addAction("Manage Extensions"), &QAction::triggered, this, [this] {
+        open_extensions_page();
+    });
+    // NB: As in other browsers, the browser has its own entry for the options page, so extensions do not add one. No
+    //     extension runs in private windows yet, so there is none there.
+    auto has_options_page = any_of(extension_actions(), [&](auto const& action) {
+        return action.extension_id == extension_id && action.has_options_page;
+    });
+    if (has_options_page && m_is_private == WebView::IsPrivate::No && m_tab && m_tab->is_loaded()) {
+        QObject::connect(menu->addAction("Options"), &QAction::triggered, this, [this, extension_id] {
+            if (m_tab && m_tab->is_loaded())
+                HubConnection::the().async_open_extension_options_page(m_tab->view().view_id(), extension_id);
+        });
+    }
+    // NB: The items that the extension made for the menu of its button come after those of the browser, in the menu
+    //     itself, as other browsers show them.
+    if (m_tab && m_tab->is_loaded()) {
+        auto view_id = m_tab->view().view_id();
+        for (auto const& extension_menu : HubConnection::the().extension_button_menu_items(view_id, extension_id)) {
+            menu->addSeparator();
+            add_extension_menu_items(*menu, view_id, extension_menu.items);
+        }
+    }
+    menu->popup(QCursor::pos());
+}
+
+static void show_extension_menu_row_state(QToolButton& open_button, Hub::ExtensionActionState const& state, bool can_open)
+{
+    open_button.setIcon(icon_of_extension_action(state));
+    open_button.setToolTip(qstring_from_ak_string(state.title));
+    open_button.setEnabled(can_open);
+}
+
+// A row of the extensions menu: the extension, which a click on runs as one on its toolbar button, and a button that puts
+// it in the toolbar.
+static QWidgetAction* extension_menu_row(QMenu& menu, Hub::ExtensionAction const& action, Hub::ExtensionActionState const& state, bool can_open, Function<void()> on_open, Function<void()> on_pin)
+{
+    auto* row_action = new QWidgetAction(&menu);
+    auto* row = new QWidget(&menu);
+    auto* layout = new QHBoxLayout(row);
+    layout->setContentsMargins(4, 0, 4, 0);
+    layout->setSpacing(2);
+
+    auto* open_button = new QToolButton(row);
+    open_button->setAutoRaise(true);
+    open_button->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    open_button->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    open_button->setObjectName("extensionMenuOpenButton");
+    // NB: A button takes '&' as the start of a shortcut, so the name escapes it to show as written.
+    open_button->setText(escape_ampersands(qstring_from_ak_string(action.display_name)));
+    show_extension_menu_row_state(*open_button, state, can_open);
+    QObject::connect(open_button, &QToolButton::clicked, &menu, [&menu, on_open = move(on_open)] {
+        menu.close();
+        on_open();
+    });
+    layout->addWidget(open_button, 1);
+
+    auto* pin_button = new QToolButton(row);
+    pin_button->setAutoRaise(true);
+    pin_button->setText("Pin");
+    pin_button->setToolTip("Pin to Toolbar");
+    pin_button->setAccessibleName(QString("Pin %1 to Toolbar").arg(qstring_from_ak_string(action.display_name)));
+    QObject::connect(pin_button, &QToolButton::clicked, &menu, [&menu, on_pin = move(on_pin)] {
+        menu.close();
+        on_pin();
+    });
+    layout->addWidget(pin_button);
+
+    row_action->setDefaultWidget(row);
+    row_action->setProperty("extensionId", qstring_from_ak_string(action.extension_id));
+    return row_action;
+}
+
+// NB: The rows of the menu while it is open show what changed, but stay the rows they were until it opens again.
+void WindowToolbar::update_extensions_menu_rows(Optional<u64> tab_id)
+{
+    if (!m_extensions_menu->isVisible())
+        return;
+    auto in_private_window = m_is_private == WebView::IsPrivate::Yes;
+    for (auto* menu_action : m_extensions_menu->actions()) {
+        auto* row_action = qobject_cast<QWidgetAction*>(menu_action);
+        if (!row_action)
+            continue;
+        auto extension_id = row_action->property("extensionId").toString();
+        auto* open_button = row_action->defaultWidget()->findChild<QToolButton*>("extensionMenuOpenButton");
+        if (!open_button)
+            continue;
+        for (auto const& action : extension_actions()) {
+            if (qstring_from_ak_string(action.extension_id) != extension_id)
+                continue;
+            auto const& state = extension_action_state(action, tab_id);
+            show_extension_menu_row_state(*open_button, state, state.enabled && !in_private_window);
+        }
+    }
+}
+
+void WindowToolbar::show_extensions_menu()
+{
+    m_extensions_menu->clear();
+    auto in_private_window = m_is_private == WebView::IsPrivate::Yes;
+    if (in_private_window) {
+        auto* note = m_extensions_menu->addAction("Extensions are off in private windows");
+        note->setEnabled(false);
+        m_extensions_menu->addSeparator();
+    }
+    bool has_rows = false;
+    auto tab_id = m_tab && m_tab->is_loaded() ? Optional<u64> { m_tab->view().view_id() } : Optional<u64> {};
+    for (auto const& action : extension_actions()) {
+        if (action.pinned)
+            continue;
+        auto const& state = extension_action_state(action, tab_id);
+        if (action.is_page_action && !state.enabled)
+            continue;
+        auto can_open = state.enabled && !in_private_window;
+        auto open = [this, extension_id = action.extension_id] { click_extension_action(extension_id); };
+        auto pin = [extension_id = action.extension_id] { HubConnection::the().async_set_extension_pinned(extension_id, true); };
+        m_extensions_menu->addAction(extension_menu_row(*m_extensions_menu, action, state, can_open, AK::move(open), AK::move(pin)));
+        has_rows = true;
+    }
+    if (has_rows)
+        m_extensions_menu->addSeparator();
+    QObject::connect(m_extensions_menu->addAction("Manage Extensions"), &QAction::triggered, this, [this] {
+        open_extensions_page();
+    });
+
+    auto below = m_arrangement == ToolbarArrangement::Row;
+    auto position = m_extensions_button->mapToGlobal(below ? m_extensions_button->rect().bottomLeft() : m_extensions_button->rect().topLeft());
+    if (!below)
+        position.ry() -= m_extensions_menu->sizeHint().height();
+    m_extensions_menu->popup(position);
+}
+
+// The popup hangs from the button of its extension, or from the extensions button for one that is not in the toolbar.
+QToolButton& WindowToolbar::extension_popup_anchor() const
+{
+    if (m_extension_popover_extension_id.has_value()) {
+        auto id = qstring_from_ak_string(*m_extension_popover_extension_id);
+        for (auto* button : m_extension_buttons) {
+            if (button->property("extensionId").toString() == id)
+                return *button;
+        }
+    }
+    return *m_extensions_button;
+}
+
+// NB: The popup opens only for the tab that the window shows, as the user opened it there.
+void WindowToolbar::show_extension_popup(RemoteView const& owner_view, u64 view_id, String const& extension_id, QString const& extension_name, Gfx::IntSize page_size)
+{
+    if (m_extension_popover)
+        m_extension_popover->close_immediately();
+
+    auto* popover = new ExtensionPopover(this, owner_view, view_id, extension_name);
+    m_extension_popover = popover;
+    m_extension_popover_extension_id = extension_id;
+    popover->on_visibility_change = [this, popover](bool visible) {
+        if (m_extension_popover != popover)
+            return;
+        extension_popup_anchor().setChecked(visible);
+    };
+    popover->on_size_change = [this, popover] {
+        if (popover->isVisible())
+            move_popover_to_button(*popover, extension_popup_anchor());
+    };
+    // NB: The card is sized for the screen that move_popover_to_button() keeps it on.
+    popover->room_for_card = [this, popover] {
+        auto& anchor = extension_popup_anchor();
+        auto* screen = m_arrangement == ToolbarArrangement::Sidebar ? screen_for_popover_above(anchor) : screen_for_popover_below(anchor);
+        // NB: The corner of the button may be off every screen, but the button itself is on one.
+        if (!screen)
+            screen = anchor.screen();
+        auto width = screen ? screen->availableGeometry().width() : NumericLimits<int>::max();
+        return QSize { width, room_for_popover_at_button(*popover, anchor) };
+    };
+    popover->set_page_size(page_size);
+    popover->update_chrome_style(palette());
+    popover->show();
+    move_popover_to_button(*popover, extension_popup_anchor());
+    popover->raise();
 }
 
 void WindowToolbar::fit_feedback_popover()
@@ -2252,6 +2665,9 @@ void WindowToolbar::show_downloads_popover()
             RemoteDownloads::the().resume_download(id);
             update_downloads_popover();
         };
+        m_downloads_popover->on_retry_download = [](u64 id) {
+            RemoteDownloads::the().retry_download(id);
+        };
         m_downloads_popover->on_show_in_folder = [](u64 id) {
             if (auto download = RemoteDownloads::the().download(id); download.has_value())
                 RemoteDownloads::the().show_in_folder(id);
@@ -2264,6 +2680,23 @@ void WindowToolbar::show_downloads_popover()
             if (m_downloads_popover)
                 m_downloads_popover->close();
             Application::the().open_downloads_action()->trigger();
+        };
+        m_downloads_popover->on_window_geometry_change = [this] {
+            position_downloads_popover();
+        };
+        m_downloads_popover->on_press_outside = [this](QPoint global_position) {
+            // The downloads button opens and closes the popover itself.
+            if (m_downloads_button->rect().contains(m_downloads_button->mapFromGlobal(global_position)))
+                return;
+
+            if (m_tab && m_tab->is_pointer_over_link()) {
+                auto& view = m_tab->view();
+                if (view.rect().contains(view.mapFromGlobal(global_position))) {
+                    m_downloads_popover->defer_close();
+                    return;
+                }
+            }
+            m_downloads_popover->close();
         };
     }
 
@@ -2397,11 +2830,16 @@ void WindowToolbar::download_added(WebView::FileDownloader::Download const& down
     if (download.is_private != m_is_private)
         return;
     update_downloads_button();
-    if (browser_window().isActiveWindow()) {
+
+    if (m_downloads_popover)
+        m_downloads_popover->cancel_deferred_close();
+    if (browser_window().isActiveWindow())
         show_downloads_popover();
-        return;
-    }
-    update_downloads_popover();
+    else
+        update_downloads_popover();
+
+    if (m_downloads_popover)
+        m_downloads_popover->scroll_to_top();
 }
 
 void WindowToolbar::download_updated(WebView::FileDownloader::Download const& download)

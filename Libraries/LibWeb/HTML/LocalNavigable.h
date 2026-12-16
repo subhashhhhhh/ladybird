@@ -278,7 +278,8 @@ public:
 
     Utf16String selected_text() const;
     Utf16String selected_html_for_clipboard() const;
-    Utf16String cut_selected_text() const;
+    void copy_selection();
+    void cut_selection();
     void select_all();
     void paste(Utf16View);
     void paste_from_clipboard(Vector<Clipboard::SystemClipboardItem>);
@@ -357,7 +358,12 @@ public:
             record_rendering_invalidation();
     }
     bool needs_to_record_display_list() const { return m_needs_to_record_display_list; }
-    void set_needs_to_record_display_list() { m_needs_to_record_display_list = true; }
+    void set_needs_to_record_display_list()
+    {
+        m_needs_to_record_display_list = true;
+        invalidate_cached_background_darkness();
+    }
+    void invalidate_cached_background_darkness() { m_cached_document_is_already_dark = {}; }
     void repaint_after_compositor_process_reconnect();
 
     [[nodiscard]] bool has_inclusive_ancestor_with_visibility_hidden() const;
@@ -480,7 +486,7 @@ private:
     Compositor::SealedPresentation seal_presentation(Layout::BegunRead const&, DOM::Document&, PaintConfig const&, bool records_display_list);
     void finish_recording_in_flight(RecordingInFlight&, Layout::RustFFI::FfiRecordingLanding, bool presented_other_scroll_offsets);
 
-    Optional<CSSPixelPoint> to_local_root_viewport_position(CSSPixelPoint);
+    Optional<CSSPixelRect> to_local_root_viewport_rect(CSSPixelRect);
 
     // A navigation the UI process is to continue: it checks unloading, then creates the navigation params.
     struct NavigationParkedForPopulation {
@@ -617,7 +623,7 @@ private:
     void replace_input_method_marked_text(Utf16View text);
     bool apply_input_method_commit_replacement(Utf16View text, i32 replacement_start, i32 replacement_length);
     bool dispatch_composition_event(Utf16FlyString const& event_name, Utf16View data);
-    bool dispatch_input_method_replacement_events(DOM::Document&, InputEventsTarget const* target, Utf16View text);
+    bool dispatch_input_method_replacement_events(DOM::Document&, DOM::Node const* target, Utf16View text);
     void end_input_method_composition(Optional<Utf16View> final_text);
     void forget_input_method_composition_session();
     GC::Ptr<DOM::Node> m_input_method_composition_node;
@@ -677,6 +683,7 @@ private:
 
     bool m_should_show_line_box_borders { false };
     bool m_force_dark_enabled { false };
+    mutable Optional<bool> m_cached_document_is_already_dark;
     bool m_force_dark_default { false };
     HashMap<String, bool> m_force_dark_per_host;
     i32 m_force_dark_foreground_threshold { default_force_dark_foreground_threshold };
@@ -849,6 +856,6 @@ bool navigation_must_be_a_replace(URL::URL const& url, DOM::Document const& docu
 void finalize_a_cross_document_navigation(GC::Ref<LocalNavigable>, UserNavigationInvolvement, RefPtr<SessionHistoryEntry>, GC::Ptr<PendingDocument> pending_document, Utf16String navigation_id, bool is_javascript_url = false);
 
 WEB_API void check_if_unloading_is_canceled(Page&, Vector<GC::Root<LocalNavigable>> navigables_that_need_before_unload, GC::Ptr<LocalTraversableNavigable> owner, GC::Ptr<LocalTraversableNavigable> traversable, RefPtr<SessionHistoryEntry> target_entry, Optional<UserNavigationInvolvement> user_involvement_for_navigate_events, UnloadPromptShown, GC::Ref<GC::Function<void(CheckIfUnloadingIsCanceledResult, UnloadPromptShown)>> callback);
-void perform_url_and_history_update_steps(DOM::Document& document, URL::URL new_url, Optional<StorageSerializationRecord> = {}, HistoryHandlingBehavior history_handling = HistoryHandlingBehavior::Replace);
+void perform_url_and_history_update_steps(DOM::Document& document, URL::URL new_url, Optional<StorageSerializationRecord> = {}, HistoryHandlingBehavior history_handling = HistoryHandlingBehavior::Replace, SameDocumentNavigationKind = SameDocumentNavigationKind::URLAndHistoryUpdate);
 
 }

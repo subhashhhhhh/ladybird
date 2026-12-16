@@ -11,6 +11,7 @@ set(16x16_ICONS
     page-certificate.svg
     page-crashes.svg
     page-downloads.svg
+    page-extensions.svg
     page-history.svg
     page-info.svg
     page-licenses.svg
@@ -35,6 +36,9 @@ set(INTERNAL_RESOURCES
     WebCompat.json
 )
 list(TRANSFORM INTERNAL_RESOURCES PREPEND "${LADYBIRD_SOURCE_DIR}/Base/res/ladybird/")
+if (NOTO_EMOJI_FONT)
+    list(APPEND INTERNAL_RESOURCES "${NOTO_EMOJI_FONT}")
+endif()
 
 set(ABOUT_PAGES
     about.html
@@ -42,6 +46,7 @@ set(ABOUT_PAGES
     certificate.html
     crashes.html
     downloads.html
+    extensions.html
     history.html
     licenses.html
     logomark-bright.svg

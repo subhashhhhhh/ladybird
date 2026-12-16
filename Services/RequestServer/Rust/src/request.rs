@@ -12,6 +12,7 @@ use std::net::IpAddr;
 use std::rc::{Rc, Weak};
 use std::time::{Duration, Instant};
 
+use ak::time::UnixDateTime;
 use libhttp_rust::cache::{
     CacheMode, RevalidationAttributes, TEST_CACHE_REVALIDATION_STATUS_HEADER, TEST_CACHE_STATUS_HEADER,
     can_freshen_stored_response, compute_current_time_offset_for_testing,
@@ -27,10 +28,11 @@ use libhttp_rust::hsts;
 use libhttp_rust::http::normalize_header_value;
 use libhttp_rust::proxy::Proxy;
 use libhttp_rust::status::reason_phrase_for_code;
-use libhttp_rust::time::{Duration as HttpDuration, UnixDateTime as HttpTime};
 use libipc_rust::wire::{ByteString, Decoder, Encoder, Utf8String};
 use liburl_rust::Url;
 use liburl_rust::url::{ExcludeFragment, HostKind};
+use libwebcommon_rust::fetch::authentication::first_challenge;
+use libwebcommon_rust::fetch::request_body::RequestBody;
 use tokio::io::Interest;
 
 use crate::aia::{AiaCollector, explain_system_verifier_refusal};
@@ -43,13 +45,14 @@ use crate::curl_sys::*;
 use crate::debug::{CURL_DEBUG, REQUESTSERVER_DEBUG, REQUESTSERVER_WIRE_DEBUG};
 use crate::dns::Resolver;
 use crate::ipc_types::{
-    AK_Duration, HTTP_Cookie_IncludeCredentials, HTTP_Cookie_ParsedCookie, HTTP_Cookie_PartitionContext,
-    HTTP_Cookie_SameSite, HTTP_Cookie_SameSiteContext, HTTP_Cookie_SameSiteStatus, HTTP_HSTS_ParsedHSTSPolicy,
-    HTTP_Header, HTTP_NetworkIsolationKey, RequestServer_CacheLevel, Requests_ALPNHttpVersion, Requests_CacheState,
+    HTTP_Cookie_IncludeCredentials, HTTP_Cookie_ParsedCookie, HTTP_Cookie_PartitionContext, HTTP_Cookie_SameSite,
+    HTTP_Cookie_SameSiteContext, HTTP_Cookie_SameSiteStatus, HTTP_HSTS_ParsedHSTSPolicy, HTTP_Header,
+    HTTP_NetworkIsolationKey, RequestServer_CacheLevel, Requests_ALPNHttpVersion, Requests_CacheState,
     Requests_ExportedRequest, Requests_ExportedRequestBody, Requests_NetworkError, Requests_RequestTimingInfo, URL_URL,
-    UnixDateTime, file_to_send, request_client, request_server_control_client,
+    file_to_send, request_client, request_server_control_client,
 };
 use crate::pipe::{self, PipeEnd, Received, UnwatchedPipeEnd};
+use crate::response_body_filter::{self, FilterFailure, ResponseBodyFilter};
 use crate::server::{Server, Transfer};
 use crate::tls;
 use crate::wire_log::{self, LifecycleEvent, WireStats};
@@ -150,6 +153,8 @@ enum ResponseStorageContinuation {
     UnpauseTransfer,
     /// The response comes from the cache, which only the webRequest listeners of extensions wait for.
     ReadCache,
+    /// The request is sent again with the credentials that the UI process supplied for its 401 response.
+    RetryWithSuppliedCredentials,
 }
 
 struct PendingResponseStorage {
@@ -330,24 +335,31 @@ async fn watch_pipe_for_request(
 
 /// Reads the start of a response body from the file that holds it.
 fn read_body_file_prefix(body_file: &CacheEntryBodyFile) -> std::io::Result<Vec<u8>> {
-    let mut prefix = vec![0; body_file.size.min(MAXIMUM_RESPONSE_BODY_PREFIX_SIZE as u64) as usize];
+    read_body_file_range(body_file, 0, MAXIMUM_RESPONSE_BODY_PREFIX_SIZE)
+}
+
+/// Reads up to `byte_count` bytes of a response body, from `start` on, from the file that holds it.
+fn read_body_file_range(body_file: &CacheEntryBodyFile, start: u64, byte_count: usize) -> std::io::Result<Vec<u8>> {
+    let byte_count = body_file.size.saturating_sub(start).min(byte_count as u64) as usize;
+    let mut bytes = vec![0; byte_count];
+    let offset = body_file.offset + start;
     #[cfg(unix)]
-    std::os::unix::fs::FileExt::read_exact_at(&body_file.file, &mut prefix, body_file.offset)?;
+    std::os::unix::fs::FileExt::read_exact_at(&body_file.file, &mut bytes, offset)?;
     #[cfg(windows)]
     {
         let mut byte_count = 0;
-        while byte_count < prefix.len() {
+        while byte_count < bytes.len() {
             match std::os::windows::fs::FileExt::seek_read(
                 &body_file.file,
-                &mut prefix[byte_count..],
-                body_file.offset + byte_count as u64,
+                &mut bytes[byte_count..],
+                offset + byte_count as u64,
             )? {
                 0 => return Err(std::io::ErrorKind::UnexpectedEof.into()),
                 bytes_read => byte_count += bytes_read,
             }
         }
     }
-    Ok(prefix)
+    Ok(bytes)
 }
 
 /// The pipe that a response body goes to its client through.
@@ -384,6 +396,9 @@ pub struct Request {
     web_request_state: WebRequestState,
     /// What the UI process names the request with for the webRequest listeners of extensions, or 0.
     web_request_extension_id: u64,
+    /// Whether the UI process learned how the request finished, or reports it itself, as for a request that a listener
+    /// canceled.
+    web_request_finish_reported: bool,
     web_request_send_headers_state: WebRequestState,
     web_request_headers_state: WebRequestHeadersState,
     // NB: A webRequest listener changes what goes out on the wire and what the client sees, never what RequestServer
@@ -399,10 +414,16 @@ pub struct Request {
     /// The headers of the response that the client sees in place of those that arrived, as a webRequest listener gave
     /// them.
     web_request_client_headers: Option<HeaderList>,
-    /// The URL that a webRequest listener redirects the request to.
-    web_request_redirect: Option<Vec<u8>>,
+    /// Where a webRequest listener redirects the request to.
+    web_request_redirect: Option<WebRequestRedirect>,
+    /// The If-None-Match and If-Modified-Since headers that the disk cache added to the request to revalidate the
+    /// stored response. They belong to the cache, and leave the request when it stops revalidating.
+    cache_validator_headers: Vec<Header>,
     cookie_request_id: Option<u64>,
     appended_cookie_header: bool,
+    /// The Set-Cookie and Strict-Transport-Security headers of a 304 that freshened the stored response, which the
+    /// stored response that the client sees carries, as the cache keeps no such headers.
+    not_modified_storage_headers: Vec<Header>,
 
     response_storage_state: ResponseStorageState,
     response_storage_request_id: Option<u64>,
@@ -423,7 +444,7 @@ pub struct Request {
     started_waiting_for_cache_at: Option<Instant>,
     /// The file holding the body of a cached response, which the client reads directly.
     transferred_body_file: Option<CacheEntryBodyFile>,
-    request_start_time: HttpTime,
+    request_start_time: UnixDateTime,
 
     export: Option<Export>,
     import: Option<Import>,
@@ -480,8 +501,13 @@ pub struct Request {
     network_error: Option<Requests_NetworkError>,
     timing_info: Option<Requests_RequestTimingInfo>,
 
-    content_decoding_disabled: bool,
     address_selection_hint: Option<u32>,
+    /// The credentials that the UI process supplied for a 401 response, which the request is sent with once more. A
+    /// request is sent with supplied credentials at most once.
+    supplied_credentials: Option<SuppliedCredentials>,
+    /// Whether the UI process answered a 401 response with credentials. It stays set when the credentials are dropped,
+    /// so that no other answer is taken and no response is stored in the cache.
+    was_answered_with_supplied_credentials: bool,
 
     transfer_lease: Option<TransferLeaseKey>,
     /// Keeps the client whose multi handle runs the transfer alive after the request moved to another client.
@@ -497,6 +523,15 @@ pub struct Request {
 
     /// Statistics for wire-activity logging, if that is enabled.
     wire_stats: Option<Box<WireStats>>,
+
+    /// The filter that the UI process asked for, until the response body starts.
+    requested_response_body_filter_id: Option<u64>,
+    /// The filter that the response body goes through. The client gets what it writes.
+    response_body_filter: Option<ResponseBodyFilter>,
+    response_body_was_filtered: bool,
+    is_transfer_paused_for_filter: bool,
+    /// The stored body of a filtered response from the cache, and how much of it was read.
+    filtered_cache_body: Option<(CacheEntryBodyFile, u64)>,
 }
 
 pub use crate::ipc_types::RequestServer_RequestType as RequestType;
@@ -522,14 +557,71 @@ pub struct FetchParameters {
     pub web_request: Option<WebRequestHints>,
 }
 
+/// Where a webRequest listener redirects a request to: a URL, or a data: URL, whose MIME type and body answer the
+/// request in place of the network.
+enum WebRequestRedirect {
+    Url(Vec<u8>),
+    Data { content_type: Vec<u8>, body: Vec<u8> },
+}
+
 /// What the UI process decided for a request that waits for the webRequest listeners of extensions.
 pub struct WebRequestDecision {
     pub web_request_id: u64,
     pub cancel: bool,
     pub redirect_url: Option<URL_URL>,
+    /// The body and the MIME type that answer a request that is redirected to a data: URL.
+    pub response_body: Option<Vec<u8>>,
+    pub response_content_type: Vec<u8>,
     /// The headers that replace those of the request, before it starts, or of its response.
     pub headers: Option<Vec<HTTP_Header>>,
     pub extension_request_id: u64,
+    /// The filter that the response body is to go through.
+    pub response_body_filter_id: Option<u64>,
+    /// The credentials to send the request with once more, in answer to a 401 response.
+    pub supplied_credentials: Option<SuppliedCredentials>,
+}
+
+/// The longest user name and password that the UI process may supply.
+const MAXIMUM_SUPPLIED_CREDENTIAL_LENGTH: usize = 4 * 1024;
+
+/// A user name and a password that the UI process supplied for a request. They are secrets: never logged, never sent to
+/// a client, and this copy is zeroed as it goes. NB: Zeroing is best effort: the IPC buffers and the copies of libcurl
+/// are not.
+pub struct SuppliedCredentials {
+    username: Vec<u8>,
+    password: Vec<u8>,
+}
+
+impl SuppliedCredentials {
+    /// The credentials, if they are short enough and libcurl can take them.
+    pub fn new(username: Vec<u8>, password: Vec<u8>) -> Option<Self> {
+        let credentials = Self { username, password };
+        let is_valid = |bytes: &[u8]| bytes.len() <= MAXIMUM_SUPPLIED_CREDENTIAL_LENGTH && !bytes.contains(&0);
+        (is_valid(&credentials.username) && is_valid(&credentials.password)).then_some(credentials)
+    }
+}
+
+impl Drop for SuppliedCredentials {
+    fn drop(&mut self) {
+        for byte in self.username.iter_mut().chain(self.password.iter_mut()) {
+            // SAFETY: The byte is valid to write.
+            unsafe { std::ptr::write_volatile(byte, 0) };
+        }
+    }
+}
+
+impl WebRequestDecision {
+    fn redirect(&mut self) -> Option<WebRequestRedirect> {
+        if let Some(body) = self.response_body.take() {
+            return Some(WebRequestRedirect::Data {
+                content_type: std::mem::take(&mut self.response_content_type),
+                body,
+            });
+        }
+        self.redirect_url
+            .take()
+            .map(|redirect_url| WebRequestRedirect::Url(redirect_url.serialized.0))
+    }
 }
 
 /// The events of requests that the UI process wants to be asked about, as their webRequest listeners exist.
@@ -538,6 +630,26 @@ pub struct WebRequestInterception {
     pub before_request: bool,
     pub before_send_headers: bool,
     pub headers_received: bool,
+    pub finished: bool,
+}
+
+/// The value of the one Cookie header that goes out for all Cookie headers of the list.
+fn cookie_header_value(headers: &HeaderList) -> Vec<u8> {
+    let mut value = Vec::new();
+    for header in headers
+        .headers()
+        .iter()
+        .filter(|header| header.name.eq_ignore_ascii_case(b"Cookie"))
+    {
+        if header.value.is_empty() {
+            continue;
+        }
+        if !value.is_empty() {
+            value.extend_from_slice(b"; ");
+        }
+        value.extend_from_slice(&header.value);
+    }
+    value
 }
 
 /// What a client tells of a request that the webRequest listeners of extensions may see.
@@ -545,6 +657,12 @@ pub struct WebRequestHints {
     /// The type of the request, as the webRequest API names it.
     pub resource_type: Vec<u8>,
     pub document_url: Option<URL_URL>,
+    /// The ID of the document that asks, which the UI process looks up in the page that the client is for.
+    pub document_id: Option<(u64, u64)>,
+    /// The random ID that the request keeps across its redirects, or 0.
+    pub chain_id: u64,
+    /// Whether a 401 response may be answered with credentials, by the rules of Fetch, as the client says.
+    pub allows_http_authentication: bool,
 }
 
 /// Whether the UI process decided what the webRequest listeners of extensions make of a request.
@@ -650,34 +768,6 @@ pub fn curl_code_to_network_error(code: c_int) -> Requests_NetworkError {
     }
 }
 
-/// <https://everything.curl.dev/internals/content-encoding.html#supported-content-encodings>
-fn curl_supports_content_encoding(encoding: &[u8]) -> bool {
-    let is_one_of = |names: &[&[u8]]| names.iter().any(|name| encoding.eq_ignore_ascii_case(name));
-
-    if is_one_of(&[b"identity", b"none"]) {
-        return true;
-    }
-
-    let features = curl::version_info().features;
-    if features & CURL_VERSION_LIBZ != 0 && is_one_of(&[b"deflate", b"gzip", b"x-gzip"]) {
-        return true;
-    }
-    if features & CURL_VERSION_BROTLI != 0 && is_one_of(&[b"br"]) {
-        return true;
-    }
-    features & CURL_VERSION_ZSTD != 0 && is_one_of(&[b"zstd"])
-}
-
-fn response_has_unsupported_content_encoding(headers: &HeaderList) -> bool {
-    let Some(content_encoding) = headers.get(b"Content-Encoding") else {
-        return false;
-    };
-    content_encoding
-        .split(|&byte| byte == b',')
-        .map(normalize_header_value)
-        .any(|encoding| !encoding.is_empty() && !curl_supports_content_encoding(encoding))
-}
-
 fn to_wire_headers(headers: &HeaderList) -> Vec<HTTP_Header> {
     headers
         .headers()
@@ -695,6 +785,19 @@ fn from_wire_headers(headers: Vec<HTTP_Header>) -> HeaderList {
         .map(|header| Header::new(header.name.0, header.value.0))
         .collect::<Vec<_>>()
         .into()
+}
+
+/// Removes, for each of these headers, the first header that has its name and its value.
+fn remove_headers(headers: &mut HeaderList, to_remove: &[Header]) {
+    for removed in to_remove {
+        let mut is_removed = false;
+        headers.delete_all_matching(|header| {
+            let matches =
+                !is_removed && header.name.eq_ignore_ascii_case(&removed.name) && header.value == removed.value;
+            is_removed |= matches;
+            matches
+        });
+    }
 }
 
 /// The same-site context of a request that carries no page's cookies.
@@ -722,8 +825,8 @@ pub fn to_wire_cookie(cookie: ParsedCookie) -> HTTP_Cookie_ParsedCookie {
     HTTP_Cookie_ParsedCookie {
         name: Utf8String::from(cookie.name),
         value: Utf8String::from(cookie.value),
-        expiry_time_from_expires_attribute: cookie.expiry_time_from_expires_attribute.map(UnixDateTime),
-        expiry_time_from_max_age_attribute: cookie.expiry_time_from_max_age_attribute.map(UnixDateTime),
+        expiry_time_from_expires_attribute: cookie.expiry_time_from_expires_attribute,
+        expiry_time_from_max_age_attribute: cookie.expiry_time_from_max_age_attribute,
         domain: cookie.domain.map(Utf8String::from),
         path: cookie.path.map(Utf8String::from),
         secure_attribute_present: cookie.secure_attribute_present,
@@ -837,6 +940,18 @@ unsafe extern "C" fn on_data_received(buffer: *mut c_char, size: usize, count: u
         return CURL_WRITEFUNC_PAUSE;
     }
 
+    // NB: This pauses a response that is being stored too, as what arrives has to wait for the filter, or what the
+    //     filter writes for the client, somewhere.
+    if request
+        .response_body_filter
+        .as_ref()
+        .is_some_and(|filter| !filter.wants_input())
+        || (request.response_body_filter.is_some() && !request.response_body_filter_output_has_room())
+    {
+        request.is_transfer_paused_for_filter = true;
+        return CURL_WRITEFUNC_PAUSE;
+    }
+
     if matches!(request.kind, RequestType::Fetch | RequestType::BackgroundRevalidation)
         && let Some(wire_stats) = &mut request.wire_stats
     {
@@ -850,8 +965,15 @@ unsafe extern "C" fn on_data_received(buffer: *mut c_char, size: usize, count: u
         return total_size;
     }
 
-    request.keep_response_body_prefix(bytes);
-    request.response_buffer.write(bytes);
+    if let Some(filter) = &mut request.response_body_filter {
+        if filter.take_input(bytes) {
+            request.pump_response_body_filter();
+            return total_size;
+        }
+        request.give_up_response_body_filter();
+    }
+
+    request.write_response_body(bytes);
 
     if let Err(error) = request.write_queued_bytes_without_blocking() {
         ak::warnln!(
@@ -917,6 +1039,7 @@ impl Request {
                 web_request: parameters.web_request,
                 web_request_state: WebRequestState::NotAsked,
                 web_request_extension_id: 0,
+                web_request_finish_reported: false,
                 web_request_send_headers_state: WebRequestState::NotAsked,
                 web_request_headers_state: WebRequestHeadersState::NotAsked,
                 web_request_sent_headers: None,
@@ -924,6 +1047,8 @@ impl Request {
                 web_request_redirect: None,
                 cookie_request_id: None,
                 appended_cookie_header: false,
+                not_modified_storage_headers: Vec::new(),
+                cache_validator_headers: Vec::new(),
                 response_storage_state: ResponseStorageState::NotStarted,
                 response_storage_request_id: None,
                 response_storage_continuation: None,
@@ -944,7 +1069,7 @@ impl Request {
                 wait_for_cache_timer: None,
                 started_waiting_for_cache_at: None,
                 transferred_body_file: None,
-                request_start_time: HttpTime::now(),
+                request_start_time: UnixDateTime::now(),
                 export: None,
                 import: None,
                 performance_origin: parameters.originating_page_id.map(|page_id| (client.id, page_id)),
@@ -986,8 +1111,9 @@ impl Request {
                 bytes_transferred_to_client: 0,
                 network_error: None,
                 timing_info: None,
-                content_decoding_disabled: false,
                 address_selection_hint: parameters.address_selection_hint,
+                supplied_credentials: None,
+                was_answered_with_supplied_credentials: false,
                 transfer_lease: parameters.transfer_lease,
                 network_connection_keep_alive: None,
                 response_body_prefix: Vec::new(),
@@ -995,6 +1121,11 @@ impl Request {
                 response_body_state: ResponseBodyState::Arriving,
                 response_body_prefix_reads: Vec::new(),
                 wire_stats: WireStats::create_if_enabled(),
+                requested_response_body_filter_id: None,
+                response_body_filter: None,
+                response_body_was_filtered: false,
+                is_transfer_paused_for_filter: false,
+                filtered_cache_body: None,
             })
         })
     }
@@ -1042,7 +1173,7 @@ impl Request {
         let request = Self::new(server, client, RequestType::Imported, parameters);
         {
             let mut request = request.borrow_mut();
-            request.request_start_time = exported.request_start_time.0;
+            request.request_start_time = exported.request_start_time;
             request.status_code = exported.status_code;
             request.reason_phrase = exported
                 .reason_phrase
@@ -1109,13 +1240,14 @@ impl Request {
             url: self.wire_url.clone(),
             method: ByteString(self.method.clone()),
             request_headers: to_wire_headers(&self.request_headers),
-            request_start_time: UnixDateTime(self.request_start_time),
+            request_start_time: self.request_start_time,
             status_code: self.status_code,
             reason_phrase: self.reason_phrase.clone().map(Utf8String::from),
             response_headers: to_wire_headers(self.client_response_headers()),
             may_rely_on_certificate_exception: self.may_rely_on_certificate_exception(),
             is_changed_by_extension: self.web_request_sent_headers.is_some()
-                || self.web_request_client_headers.is_some(),
+                || self.web_request_client_headers.is_some()
+                || self.was_answered_with_supplied_credentials,
             body,
         };
 
@@ -1508,7 +1640,9 @@ impl Request {
         let (Some(disk_cache), Some(partition)) = (&self.disk_cache, &self.disk_cache_partition) else {
             return Ok(None);
         };
+        // NB: A response to supplied credentials is for those who have them only.
         if self.web_request_sent_headers.is_some()
+            || self.was_answered_with_supplied_credentials
             || self
                 .import
                 .as_ref()
@@ -1544,6 +1678,7 @@ impl Request {
             cache_entry_writer.remove_incomplete_entry();
         } else if self.delivers_response_to_client()
             && self.export.is_none()
+            && !self.response_body_was_filtered
             && cache_entry_writer.body_size() >= page_size()
         {
             // The client may still be reading the response through its pipe, which this file doesn't replace.
@@ -1588,8 +1723,13 @@ impl Request {
         self.request_id
     }
 
+    /// NB: A response whose filter is live is not over until the filter ends, as what the client gets comes from it.
     pub fn is_complete(&self) -> bool {
-        matches!(self.state, State::Complete | State::Error)
+        match self.state {
+            State::Error => true,
+            State::Complete => self.response_body_filter.is_none(),
+            _ => false,
+        }
     }
 
     pub fn transfer_lease(&self) -> Option<TransferLeaseKey> {
@@ -1648,6 +1788,16 @@ impl Request {
         if !matches!(self.kind, RequestType::Fetch | RequestType::BackgroundRevalidation) {
             return false;
         }
+        // NB: What a 304 that freshens the stored response asks to store is stored with that response, once the
+        //     listeners saw it. What any other 304 asks to store is stored now, as the request starts over.
+        if self.kind == RequestType::Fetch
+            && self.state != State::ReadCache
+            && self.is_revalidation_request()
+            && self.acquire_status_code() == 304
+            && self.not_modified_can_freshen_stored_response()
+        {
+            return false;
+        }
 
         match self.response_storage_state {
             ResponseStorageState::NotStarted => {}
@@ -1689,7 +1839,7 @@ impl Request {
                 .find(|header| header.name.eq_ignore_ascii_case(b"Strict-Transport-Security"))
                 .and_then(|header| hsts::parse_header(&header.value))
                 .map(|policy| HTTP_HSTS_ParsedHSTSPolicy {
-                    max_age: AK_Duration(policy.max_age),
+                    max_age: policy.max_age,
                     include_sub_domains: policy.include_sub_domains,
                 });
         }
@@ -1748,6 +1898,7 @@ impl Request {
             Some(ResponseStorageContinuation::FetchComplete(result_code)) => self.handle_fetch_complete(result_code),
             Some(ResponseStorageContinuation::UnpauseTransfer) => self.unpause_transfer_later(),
             Some(ResponseStorageContinuation::ReadCache) => self.handle_read_cache_state(),
+            Some(ResponseStorageContinuation::RetryWithSuppliedCredentials) => self.retry_with_supplied_credentials(),
             None => {}
         }
         true
@@ -1804,8 +1955,9 @@ impl Request {
 
     fn handle_fetch_complete(&mut self, result_code: c_int) {
         // NB: A response to a revalidation that is not a 304 replaces the stored one, so it is one like any other from
-        //     here on, which the webRequest listeners of extensions see before its cookies are stored.
-        if result_code == CURLE_OK
+        //     here on, which the webRequest listeners of extensions see before its cookies are stored. That includes a
+        //     response whose content coding failed before any of its body arrived.
+        if (result_code == CURLE_OK || result_code == CURLE_BAD_CONTENT_ENCODING)
             && self.kind == RequestType::Fetch
             && self.is_revalidation_request()
             && self.acquire_status_code() != 304
@@ -1853,36 +2005,6 @@ impl Request {
             return;
         }
 
-        // Fetch requires unsupported content codings to be treated as identity:
-        // https://fetch.spec.whatwg.org/#handle-content-codings
-        //
-        // libcurl instead reports CURLE_BAD_CONTENT_ENCODING whenever automatic content decoding encounters an unknown
-        // coding. Retry safe requests with decoding disabled so that libcurl passes the response body through
-        // unchanged. Restricting this to responses that actually contain an unsupported coding ensures malformed data
-        // using a supported coding still produces a network error. Unsafe methods cannot be retried without
-        // potentially repeating their side effects, so they continue to fail until content decoding moves out of
-        // libcurl.
-        // https://github.com/curl/curl/discussions/21293
-        if result_code == CURLE_BAD_CONTENT_ENCODING
-            && is_safe_method(&self.method)
-            && !self.content_decoding_disabled
-            && !self.sent_response_headers_to_client
-            && self.bytes_transferred_to_client == 0
-            && response_has_unsupported_content_encoding(&self.response_headers)
-        {
-            // The response itself arrived intact, so its cookies and HSTS policy take effect before it is fetched
-            // again.
-            if self.defer_until_response_cookies_and_hsts_policy_are_stored(continuation) {
-                return;
-            }
-
-            self.free_curl_structs();
-            self.content_decoding_disabled = true;
-            self.reset_for_retry();
-            self.transition_to_state(State::RetrieveCookie);
-            return;
-        }
-
         if self.should_retry_after_fetching_aia_intermediate(result_code) {
             self.curl_result_code = Some(result_code);
             self.transition_to_state(State::Complete);
@@ -1920,19 +2042,22 @@ impl Request {
         });
     }
 
+    /// Whether the 304 that the request got may freshen the stored response that it revalidated.
+    fn not_modified_can_freshen_stored_response(&self) -> bool {
+        // As with storing a response, a 304 that may rely on a certificate exception must not extend a stored one.
+        !self.may_rely_on_certificate_exception()
+            && self
+                .cache_entry_reader
+                .as_ref()
+                .is_some_and(|reader| can_freshen_stored_response(reader.response_headers(), &self.response_headers))
+    }
+
     /// Takes the result of a transfer that revalidated a stored response. Returns true if that settled what the request
     /// does next, and false if the request goes on to complete with the response that arrived instead.
     fn handle_revalidation_complete(&mut self, result_code: c_int) -> bool {
         let is_not_modified = result_code == CURLE_OK && self.acquire_status_code() == 304;
 
-        // As with storing a response, a 304 that may rely on a certificate exception must not extend a stored one.
-        let can_freshen = is_not_modified
-            && !self.may_rely_on_certificate_exception()
-            && self
-                .cache_entry_reader
-                .as_ref()
-                .is_some_and(|reader| can_freshen_stored_response(reader.response_headers(), &self.response_headers));
-        if can_freshen {
+        if is_not_modified && self.not_modified_can_freshen_stored_response() {
             let is_testing_disk_cache = self.is_testing_disk_cache();
             if self.kind == RequestType::BackgroundRevalidation && is_testing_disk_cache {
                 self.response_headers
@@ -1945,10 +2070,22 @@ impl Request {
                 cache_entry_reader.revalidation_succeeded(
                     &self.response_headers,
                     self.request_start_time + current_time_offset_for_testing,
-                    HttpTime::now() + current_time_offset_for_testing,
+                    UnixDateTime::now() + current_time_offset_for_testing,
                 );
             }
             self.cache_entry_was_revalidated = true;
+            if self.kind == RequestType::Fetch {
+                self.not_modified_storage_headers = self
+                    .response_headers
+                    .headers()
+                    .iter()
+                    .filter(|header| {
+                        header.name.eq_ignore_ascii_case(b"Set-Cookie")
+                            || header.name.eq_ignore_ascii_case(b"Strict-Transport-Security")
+                    })
+                    .cloned()
+                    .collect();
+            }
 
             self.transition_to_state(if self.kind == RequestType::Fetch {
                 State::ReadCache
@@ -1965,10 +2102,7 @@ impl Request {
         // The client did not request this unmatched 304. Retry without the cache's validators and replace the entry.
         if is_not_modified && self.kind == RequestType::Fetch {
             self.free_curl_structs();
-            self.request_headers.delete_all_matching(|header| {
-                header.name.eq_ignore_ascii_case(b"If-None-Match")
-                    || header.name.eq_ignore_ascii_case(b"If-Modified-Since")
-            });
+            self.remove_cache_validator_headers();
             self.reset_for_retry();
             self.transition_to_state(State::Init);
             return true;
@@ -2011,8 +2145,8 @@ impl Request {
             .response_headers
             .get(b"Age")
             .and_then(|value| std::str::from_utf8(&value).ok()?.parse::<u32>().ok())
-            .map_or(HttpDuration::ZERO, |seconds| {
-                HttpDuration::from_seconds(i64::from(seconds))
+            .map_or(ak::time::Duration::zero(), |seconds| {
+                ak::time::Duration::from_seconds(i64::from(seconds))
             });
 
         self.server.alternative_services.borrow_mut().update(
@@ -2020,7 +2154,7 @@ impl Request {
             host,
             port_or_default(&self.url),
             &alt_svc,
-            HttpTime::now(),
+            UnixDateTime::now(),
             age,
         );
     }
@@ -2134,15 +2268,22 @@ impl Request {
     }
 
     fn reset_for_retry(&mut self) {
+        // NB: A requested filter has not started, as no body went to the client, so it filters the response that is
+        //     fetched again. The UI process refuses another filter for the request.
         // NB: The listeners see the retried request and its response again, as its cookies and its response may change.
         self.web_request_send_headers_state = WebRequestState::NotAsked;
         self.web_request_sent_headers = None;
         self.web_request_headers_state = WebRequestHeadersState::NotAsked;
         self.web_request_client_headers = None;
+        // NB: The retried request adds the validators of the cache again if it still revalidates a stored response.
+        if !self.is_revalidation_request() {
+            self.remove_cache_validator_headers();
+        }
         self.response_headers.clear();
         self.reason_phrase = None;
         self.status_code = None;
         self.response_storage_state = ResponseStorageState::NotStarted;
+        self.not_modified_storage_headers.clear();
         self.wire_stats = WireStats::create_if_enabled();
 
         // Refresh cookies on retry, replacing only our own Cookie field. Client fields precede it; validators may
@@ -2423,14 +2564,27 @@ impl Request {
         self.status_code = Some(cache_entry_reader.status_code());
         self.reason_phrase = cache_entry_reader.reason_phrase().map(str::to_owned);
         self.response_headers = cache_entry_reader.response_headers().clone();
+        for header in &self.not_modified_storage_headers {
+            self.response_headers.append(header.clone());
+        }
         self.cache_status = CacheStatus::ReadFromCache;
 
-        if self.defer_until_web_request_headers_decided(ResponseStorageContinuation::ReadCache) {
+        // NB: The listeners see the stored response before what it asks to store is stored, also what they add to it.
+        if self.defer_until_response_cookies_and_hsts_policy_are_stored(ResponseStorageContinuation::ReadCache) {
             return;
         }
         let Some(cache_entry_reader) = &mut self.cache_entry_reader else {
             return self.fail_with(Requests_NetworkError::CacheReadFailed);
         };
+        // NB: The stored response may have gone while the listeners decided on it, as when an unsafe request to its
+        //     URL invalidated it. The request then starts over, and the listeners see the response that it gets.
+        if !cache_entry_reader.has_response() {
+            self.set_cache_entry_reader(None);
+            self.reset_for_retry();
+            self.cache_status = CacheStatus::Unknown;
+            self.transition_to_state(State::Init);
+            return;
+        }
 
         let prefix = self
             .transfer_lease
@@ -2439,6 +2593,20 @@ impl Request {
         let body_size = cache_entry_reader.body_size();
 
         self.transfer_headers_to_client_if_needed();
+
+        if self.response_body_filter.is_some() {
+            if self.inform_client_request_started().is_err() {
+                return;
+            }
+            let body_file = self.cache_entry_reader.as_mut().map(CacheEntryReader::take_body_file);
+            let Some(Ok(body_file)) = body_file else {
+                return self.fail_with(Requests_NetworkError::CacheReadFailed);
+            };
+            self.set_cache_entry_reader(None);
+            self.filtered_cache_body = Some((body_file, 0));
+            self.pump_response_body_filter();
+            return;
+        }
 
         match prefix {
             Some(Ok(prefix)) => self.keep_response_body_prefix(&prefix),
@@ -2557,6 +2725,26 @@ impl Request {
         let Some(hints) = &self.web_request else {
             return false;
         };
+        // NB: The body is read only for the URLs that a listener asked to read the body of, and only from what is
+        //     sent: a request has its whole body at its start. Each request that follows a redirect reads it again,
+        //     which the bounded number of redirects bounds.
+        let mut request_body_form_data = None;
+        let mut request_body_bytes = None;
+        let mut request_body_error = None;
+        if !self.request_body.is_empty() && self.server.wants_request_body_of(&self.url) {
+            match RequestBody::of(self.request_headers.get(b"Content-Type").as_deref(), &self.request_body) {
+                RequestBody::FormData(pairs) => {
+                    request_body_form_data = Some(
+                        pairs
+                            .into_iter()
+                            .flat_map(|(name, value)| [ByteString(name.into_bytes()), ByteString(value.into_bytes())])
+                            .collect(),
+                    );
+                }
+                RequestBody::Raw { bytes, .. } => request_body_bytes = Some(bytes),
+                RequestBody::Error(error) => request_body_error = Some(ByteString(error.as_bytes().to_vec())),
+            }
+        }
         let web_request_id = self.server.allocate_web_request_id();
         let is_sent = self
             .server
@@ -2564,10 +2752,17 @@ impl Request {
                 client_id: self.client.id,
                 page_id: self.performance_origin.map(|(_, page_id)| page_id),
                 web_request_id,
+                web_request_chain_id: hints.chain_id,
                 url: self.wire_url.clone(),
                 method: ByteString(self.method.clone()),
                 resource_type: ByteString(hints.resource_type.clone()),
                 document_url: hints.document_url.clone(),
+                document_namespace_id: hints.document_id.map(|(namespace_id, _)| namespace_id),
+                document_local_id: hints.document_id.map(|(_, local_id)| local_id),
+                request_body_form_data,
+                request_body_bytes,
+                request_body_size: self.request_body.len() as u64,
+                request_body_error,
             });
         if !is_sent {
             self.web_request_state = WebRequestState::Decided;
@@ -2605,6 +2800,8 @@ impl Request {
                 method: ByteString(self.method.clone()),
                 resource_type: ByteString(hints.resource_type.clone()),
                 document_url: hints.document_url.clone(),
+                document_namespace_id: hints.document_id.map(|(namespace_id, _)| namespace_id),
+                document_local_id: hints.document_id.map(|(_, local_id)| local_id),
                 request_headers: to_wire_headers(&self.request_headers),
             });
         if !is_sent {
@@ -2634,16 +2831,31 @@ impl Request {
 
     /// Takes what the webRequest listeners of extensions decided for the request. Returns false if the request was not
     /// waiting for that.
-    pub fn notify_web_request_decided(&mut self, decision: WebRequestDecision) -> bool {
+    pub fn notify_web_request_decided(&mut self, mut decision: WebRequestDecision) -> bool {
+        if let Some(filter_id) = decision.response_body_filter_id.take() {
+            // NB: A response has at most one filter.
+            if self.awaited_web_request_id() == decision.web_request_id
+                && self.requested_response_body_filter_id.is_none()
+                && !self.response_body_was_filtered
+            {
+                self.requested_response_body_filter_id = Some(filter_id);
+                self.server.register_response_body_filter(filter_id, self.this.clone());
+            } else {
+                self.server
+                    .post_response_body_filter_failed(filter_id, FilterFailure::Failed);
+            }
+        }
         if self.web_request_state == WebRequestState::Waiting(decision.web_request_id)
             && self.state == State::WaitForWebRequest
         {
             self.web_request_state = WebRequestState::Decided;
             self.note_extension_request_id(decision.extension_request_id);
             if decision.cancel {
-                self.fail_with(Requests_NetworkError::Unknown);
-            } else if let Some(redirect_url) = decision.redirect_url {
-                self.web_request_redirect = Some(redirect_url.serialized.0);
+                // NB: The UI process reports a request that a listener canceled itself.
+                self.web_request_finish_reported = true;
+                self.fail_with(Requests_NetworkError::CanceledByEmbedder);
+            } else if let Some(redirect) = decision.redirect() {
+                self.web_request_redirect = Some(redirect);
                 self.transition_to_state(State::ServeWebRequestRedirect);
             } else {
                 self.transition_to_state(State::Init);
@@ -2657,14 +2869,19 @@ impl Request {
             self.web_request_send_headers_state = WebRequestState::Decided;
             self.note_extension_request_id(decision.extension_request_id);
             if decision.cancel {
-                self.fail_with(Requests_NetworkError::Unknown);
+                // NB: The UI process reports a request that a listener canceled itself.
+                self.web_request_finish_reported = true;
+                self.fail_with(Requests_NetworkError::CanceledByEmbedder);
             } else {
                 self.web_request_sent_headers = decision
                     .headers
                     .map(from_wire_headers)
                     .filter(|headers| *headers != self.request_headers);
                 if self.web_request_sent_headers.is_some() {
-                    // NB: The response is to headers that the cache keys and validators know nothing of.
+                    // NB: The response is to headers that the cache keys and validators know nothing of. The request
+                    //     no longer revalidates, so the validators that the cache added go, unless the listener
+                    //     changed them, which makes them its own.
+                    self.remove_cache_validator_headers();
                     self.close_disk_cache_entry(DiskCacheEntryOutcome::Incomplete);
                     self.set_cache_entry_reader(None);
                     self.cache_status = CacheStatus::NotCached;
@@ -2682,16 +2899,17 @@ impl Request {
         }
         self.web_request_headers_state = WebRequestHeadersState::Decided;
         self.note_extension_request_id(decision.extension_request_id);
-        if decision.cancel || decision.redirect_url.is_some() {
+        if decision.cancel || decision.redirect_url.is_some() || decision.response_body.is_some() {
             // NB: The cache learns of the response as it arrived, whatever the listener makes of it.
             self.invalidate_disk_cache_after_unsafe_request();
         }
         if decision.cancel {
+            self.web_request_finish_reported = true;
             self.free_curl_structs();
-            self.fail_with(Requests_NetworkError::Unknown);
+            self.fail_with(Requests_NetworkError::CanceledByEmbedder);
             return true;
         }
-        if let Some(redirect_url) = decision.redirect_url {
+        if let Some(redirect) = decision.redirect() {
             // NB: The response that arrived is dropped for the redirect, which the client learns of in its place.
             self.free_curl_structs();
             self.close_disk_cache_entry(DiskCacheEntryOutcome::Incomplete);
@@ -2699,17 +2917,83 @@ impl Request {
             self.cache_status = CacheStatus::NotCached;
             let buffered = self.response_buffer.len();
             self.response_buffer.consume(buffered);
-            self.web_request_redirect = Some(redirect_url.serialized.0);
+            self.web_request_redirect = Some(redirect);
             self.transition_to_state(State::ServeWebRequestRedirect);
             return true;
         }
         self.web_request_client_headers = decision.headers.map(from_wire_headers);
+        if let Some(credentials) = decision.supplied_credentials.take()
+            && self.may_retry_with_supplied_credentials(continuation)
+        {
+            self.supplied_credentials = Some(credentials);
+            self.was_answered_with_supplied_credentials = true;
+            // NB: The cookies and the HSTS policy of the 401 are stored first, as other browsers do, as a server may
+            //     expect a cookie that it set with the 401 on the request with the credentials.
+            if !self.defer_until_response_cookies_and_hsts_policy_are_stored(
+                ResponseStorageContinuation::RetryWithSuppliedCredentials,
+            ) {
+                self.retry_with_supplied_credentials();
+            }
+            return true;
+        }
         match continuation {
             ResponseStorageContinuation::FetchComplete(result_code) => self.handle_fetch_complete(result_code),
             ResponseStorageContinuation::UnpauseTransfer => self.unpause_transfer_later(),
             ResponseStorageContinuation::ReadCache => self.handle_read_cache_state(),
+            ResponseStorageContinuation::RetryWithSuppliedCredentials => self.retry_with_supplied_credentials(),
         }
         true
+    }
+
+    /// Whether the response that waits for the decision of the UI process is one to send the request again for, with
+    /// credentials that it supplies: a 401 from the network that asks for Basic authentication first, to a request that
+    /// the client allows HTTP authentication for, has no Authorization header of its own, and was not sent with
+    /// supplied credentials yet. Each request that follows a redirect is one of its own.
+    // https://fetch.spec.whatwg.org/#http-network-or-cache-fetch
+    // 15. If response’s status is 401, httpRequest’s response tainting is not "cors", includeCredentials is true,
+    //     and request’s traversable for user prompts is a traversable navigable:
+    // NB: Only the client knows the response tainting and the traversable for user prompts, so it decides whether the
+    //     request allows HTTP authentication. That is no new trust in the client, which decided whether the request
+    //     includes credentials before, and the value can only narrow what the UI process may answer.
+    // FIXME: Answer a 407 of a proxy too.
+    fn may_retry_with_supplied_credentials(&self, continuation: ResponseStorageContinuation) -> bool {
+        !self.was_answered_with_supplied_credentials
+            && self
+                .web_request
+                .as_ref()
+                .is_some_and(|hints| hints.allows_http_authentication)
+            && self.kind == RequestType::Fetch
+            && matches!(
+                continuation,
+                ResponseStorageContinuation::UnpauseTransfer
+                    | ResponseStorageContinuation::FetchComplete(CURLE_OK | CURLE_BAD_CONTENT_ENCODING)
+            )
+            && !self.sent_response_headers_to_client
+            && self.status_code.unwrap_or_else(|| self.acquire_status_code()) == 401
+            && !self
+                .web_request_sent_headers
+                .as_ref()
+                .unwrap_or(&self.request_headers)
+                .contains(b"Authorization")
+            && self
+                .response_headers
+                .get(b"WWW-Authenticate")
+                .is_some_and(|challenge| first_challenge(&challenge).0 == "basic")
+    }
+
+    /// Drops the 401 response, of which the client learns nothing, and sends the request again as it was, with its
+    /// body, which the request keeps whole, and with the supplied credentials. libcurl sends them to the host of the
+    /// URL only, and follows no redirect.
+    fn retry_with_supplied_credentials(&mut self) {
+        self.free_curl_structs();
+        // NB: Neither the 401 nor the response to the credentials is stored in the cache.
+        self.close_disk_cache_entry(DiskCacheEntryOutcome::Incomplete);
+        self.set_cache_entry_reader(None);
+        self.cache_status = CacheStatus::NotCached;
+        let buffered = self.response_buffer.len();
+        self.response_buffer.consume(buffered);
+        self.reset_for_retry();
+        self.transition_to_state(State::RetrieveCookie);
     }
 
     /// Asks the UI process what the webRequest listeners of extensions make of the headers of the response, once,
@@ -2747,8 +3031,12 @@ impl Request {
                 method: ByteString(self.method.clone()),
                 resource_type: ByteString(hints.resource_type.clone()),
                 document_url: hints.document_url.clone(),
+                document_namespace_id: hints.document_id.map(|(namespace_id, _)| namespace_id),
+                document_local_id: hints.document_id.map(|(_, local_id)| local_id),
                 status_code,
                 response_headers: to_wire_headers(&self.response_headers),
+                from_cache: self.cache_status == CacheStatus::ReadFromCache,
+                takes_supplied_credentials: self.may_retry_with_supplied_credentials(continuation),
             });
         if !is_sent {
             return false;
@@ -2759,21 +3047,112 @@ impl Request {
         true
     }
 
+    /// Tells the UI process that the client stopped the request before it finished, if the webRequest listeners of
+    /// extensions saw it, so that they see its last event. A redirect that the client stops as it follows it ends as a
+    /// redirect, not as a stop.
+    pub fn report_web_request_stopped(&mut self, follows_redirect: bool) {
+        let was_seen = self.web_request_state != WebRequestState::NotAsked
+            || self.web_request_send_headers_state != WebRequestState::NotAsked
+            || !matches!(self.web_request_headers_state, WebRequestHeadersState::NotAsked);
+        if was_seen && !self.is_complete() {
+            let is_redirect = matches!(self.status_code, Some(301 | 302 | 303 | 307 | 308));
+            self.report_web_request_finish(None, !(follows_redirect && is_redirect));
+        }
+    }
+
+    /// Tells the UI process, once, that a request that the webRequest listeners of extensions may see finished.
+    fn report_web_request_finished(&mut self, network_error: Option<Requests_NetworkError>) {
+        self.report_web_request_finish(network_error, false);
+    }
+
+    /// The ID of the decision of the webRequest listeners of extensions that the request waits for, or 0.
+    fn awaited_web_request_id(&self) -> u64 {
+        match (
+            self.web_request_state,
+            self.web_request_send_headers_state,
+            self.web_request_headers_state,
+        ) {
+            (WebRequestState::Waiting(id), _, _)
+            | (_, WebRequestState::Waiting(id), _)
+            | (_, _, WebRequestHeadersState::Waiting(id, _)) => id,
+            _ => 0,
+        }
+    }
+
+    fn report_web_request_finish(&mut self, network_error: Option<Requests_NetworkError>, was_stopped: bool) {
+        // NB: The UI process hears of the end of a request whose decision it awaits even with no listener of its end,
+        //     so that it tells no listener of a later step.
+        let awaited_web_request_id = self.awaited_web_request_id();
+        if std::mem::replace(&mut self.web_request_finish_reported, true)
+            || self.kind != RequestType::Fetch
+            || (!self.server.web_request_interception().finished && awaited_web_request_id == 0)
+        {
+            return;
+        }
+        let Some(hints) = &self.web_request else {
+            return;
+        };
+        let status_code = match (self.status_code, network_error) {
+            (Some(status_code), _) => status_code,
+            (None, None) => self.acquire_status_code(),
+            (None, Some(_)) => 0,
+        };
+        self.server
+            .post_to_control(request_server_control_client::messages::WebRequestFinished {
+                client_id: self.client.id,
+                page_id: self.performance_origin.map(|(_, page_id)| page_id),
+                extension_request_id: self.web_request_extension_id,
+                url: self.wire_url.clone(),
+                method: ByteString(self.method.clone()),
+                resource_type: ByteString(hints.resource_type.clone()),
+                document_url: hints.document_url.clone(),
+                document_namespace_id: hints.document_id.map(|(namespace_id, _)| namespace_id),
+                document_local_id: hints.document_id.map(|(_, local_id)| local_id),
+                status_code,
+                response_headers: to_wire_headers(self.client_response_headers()),
+                network_error,
+                was_stopped,
+                awaited_web_request_id,
+                from_cache: self.cache_status == CacheStatus::ReadFromCache,
+            });
+    }
+
     // NB: A listener redirects a request as if the server answered with a redirect, which the client follows as it
-    //     follows any other.
+    //     follows any other. A redirect to a data: URL is answered with its body instead, as the client follows no
+    //     redirect to one.
     fn handle_serve_web_request_redirect_state(&mut self) {
-        let location = self
+        let redirect = self
             .web_request_redirect
             .take()
             .expect("a request that serves a redirect of a webRequest listener has its URL");
         self.web_request_client_headers = None;
-        self.status_code = Some(307);
-        self.reason_phrase = Some(reason_phrase_for_code(307).to_owned());
         self.response_headers.clear();
-        self.response_headers.append(Header::new(b"Location", location));
-        self.response_headers.append(Header::new(b"Content-Length", b"0"));
+        let mut body = match redirect {
+            WebRequestRedirect::Url(location) => {
+                self.status_code = Some(307);
+                self.response_headers.append(Header::new(b"Location", location));
+                Vec::new()
+            }
+            WebRequestRedirect::Data { content_type, body } => {
+                self.status_code = Some(200);
+                self.response_headers.append(Header::new(b"Content-Type", content_type));
+                // NB: The answer of a listener is for any page that the request is for to embed, also one that asks
+                //     for the resource policy of what it embeds.
+                self.response_headers
+                    .append(Header::new(b"Cross-Origin-Resource-Policy", b"cross-origin"));
+                body
+            }
+        };
+        self.reason_phrase = self.status_code.map(|code| reason_phrase_for_code(code).to_owned());
+        self.response_headers
+            .append(Header::new(b"Content-Length", body.len().to_string().as_bytes()));
+        // NB: The answer to a HEAD request has the headers that a GET would get, and no body.
+        if self.method == b"HEAD" {
+            body.clear();
+        }
         // NB: The client checks a redirect of a CORS request as it checks any response to one, also for a request with
-        //     credentials, for which only the origin of the request passes.
+        //     credentials, for which only the origin of the request passes. As other browsers do, the answer of a
+        //     listener is for the request's origin to read.
         match self.request_headers.get(b"Origin") {
             Some(origin) => {
                 self.response_headers
@@ -2790,6 +3169,8 @@ impl Request {
             return;
         }
         self.transfer_headers_to_client_if_needed();
+        self.keep_response_body_prefix(&body);
+        self.response_buffer.write(&body);
         self.curl_result_code = Some(CURLE_OK);
         if self.write_queued_bytes_without_blocking().is_err() {
             self.transition_to_state(State::Error);
@@ -2927,7 +3308,7 @@ impl Request {
                 self.client.is_private,
                 self.url.serialized_host().unwrap_or_default(),
                 port_or_default(&self.url),
-                HttpTime::now(),
+                UnixDateTime::now(),
             );
             if self.alternative_service.is_some() && !can_pin_host_in_curl_resolve_list(self.connect_host()) {
                 self.alternative_service = None;
@@ -2999,7 +3380,7 @@ impl Request {
                 host,
                 port_or_default(&self.url),
                 &alternative_service,
-                HttpTime::now(),
+                UnixDateTime::now(),
             );
         }
         self.alternative_services_disabled = true;
@@ -3137,6 +3518,8 @@ impl Request {
     }
 
     fn handle_fetch_state(&mut self) {
+        // NB: The webRequest listeners of extensions see the request with the validators that the cache adds.
+        self.add_cache_validator_headers();
         if self.waits_for_web_request_send_headers_decision() {
             return;
         }
@@ -3170,13 +3553,8 @@ impl Request {
             return;
         }
 
-        if self.content_decoding_disabled {
-            self.set_string_option(CURLOPT_ACCEPT_ENCODING, b"identity");
-            self.set_long_option(CURLOPT_HTTP_CONTENT_DECODING, 0);
-        } else {
-            // Empty string lets curl define the accepted encodings.
-            self.set_string_option(CURLOPT_ACCEPT_ENCODING, b"");
-        }
+        // Empty string lets curl define the accepted encodings.
+        self.set_string_option(CURLOPT_ACCEPT_ENCODING, b"");
 
         self.set_url_options();
 
@@ -3202,20 +3580,19 @@ impl Request {
 
         self.set_string_option(CURLOPT_CUSTOMREQUEST, &self.method);
         self.set_long_option(CURLOPT_FOLLOWLOCATION, 0);
+        if let (Some(easy), Some(credentials)) = (&self.easy, &self.supplied_credentials) {
+            // NB: Basic alone makes libcurl send the credentials with the request itself, not after a 401 of its own.
+            let results = [
+                easy.set_secret_string(CURLOPT_USERNAME, &credentials.username),
+                easy.set_secret_string(CURLOPT_PASSWORD, &credentials.password),
+                easy.set_long(CURLOPT_HTTPAUTH, CURLAUTH_BASIC),
+            ];
+            if results.iter().any(|result| *result != CURLE_OK) {
+                ak::warnln!("Request: Failed to set the supplied credentials");
+            }
+        }
         if CURL_DEBUG {
             self.set_long_option(CURLOPT_VERBOSE, 1);
-        }
-
-        // Persist revalidation validators so Vary can match them.
-        if is_revalidation_request && let Some(cache_entry_reader) = &self.cache_entry_reader {
-            let revalidation_attributes = RevalidationAttributes::create(cache_entry_reader.response_headers());
-            if let Some(etag) = revalidation_attributes.etag {
-                self.request_headers.set(Header::new(b"If-None-Match", etag));
-            }
-            if let Some(last_modified) = revalidation_attributes.last_modified {
-                self.request_headers
-                    .set(Header::new(b"If-Modified-Since", last_modified));
-            }
         }
 
         self.set_request_body_and_headers();
@@ -3243,6 +3620,38 @@ impl Request {
         self.set_transfer_callbacks();
         self.set_connection_target();
         self.add_easy_handle_to_multi();
+    }
+
+    /// Adds the validators of the stored response that the request revalidates to its headers. They stay in the
+    /// request headers, so that Vary can match them once the response is stored.
+    fn add_cache_validator_headers(&mut self) {
+        if !self.is_revalidation_request() {
+            return;
+        }
+        let Some(cache_entry_reader) = &self.cache_entry_reader else {
+            return;
+        };
+        let revalidation_attributes = RevalidationAttributes::create(cache_entry_reader.response_headers());
+        let mut validators = Vec::new();
+        if let Some(etag) = revalidation_attributes.etag {
+            validators.push(Header::new(b"If-None-Match", etag));
+        }
+        if let Some(last_modified) = revalidation_attributes.last_modified {
+            validators.push(Header::new(b"If-Modified-Since", last_modified));
+        }
+        for validator in &validators {
+            self.request_headers.set(validator.clone());
+        }
+        self.cache_validator_headers = validators;
+    }
+
+    /// Takes the validators that the cache added out of the request, which no longer revalidates a stored response.
+    fn remove_cache_validator_headers(&mut self) {
+        let validators = std::mem::take(&mut self.cache_validator_headers);
+        remove_headers(&mut self.request_headers, &validators);
+        if let Some(sent_headers) = &mut self.web_request_sent_headers {
+            remove_headers(sent_headers, &validators);
+        }
     }
 
     fn set_request_body_and_headers(&mut self) {
@@ -3280,9 +3689,15 @@ impl Request {
             curl_headers.append("Connection: keep-alive");
         }
 
-        // NB: Send each header name once, with the combined value of all headers of that name.
+        // NB: Send each header name once, with the combined value of all headers of that name. The values of Cookie
+        //     headers, which a webRequest listener may give separately, are cookie pairs that "; " separates.
+        // https://httpwg.org/specs/rfc6265.html#rfc.section.5.4
         for name in request_headers.unique_names() {
-            let value = request_headers.get(&name).unwrap_or_default();
+            let value = if name.eq_ignore_ascii_case(b"Cookie") {
+                cookie_header_value(request_headers)
+            } else {
+                request_headers.get(&name).unwrap_or_default()
+            };
             let mut header = name;
             if value.is_empty() {
                 // curl will discard the header unless we pass the header name followed by a semicolon (i.e. we need to
@@ -3373,10 +3788,18 @@ impl Request {
                 self.transition_to_state(State::Error);
                 return;
             }
+            self.report_web_request_finished(None);
 
+            self.transfer_headers_to_client_if_needed();
+            // NB: The response ends once its filter does, which comes back here.
+            if let Some(filter) = &mut self.response_body_filter {
+                filter.end_input();
+                self.close_disk_cache_entry(DiskCacheEntryOutcome::Complete);
+                self.pump_response_body_filter();
+                return;
+            }
             let timing_info = self.acquire_timing_info();
             self.timing_info = Some(timing_info);
-            self.transfer_headers_to_client_if_needed();
             self.response_body_state = ResponseBodyState::Ended;
             if self.transfer_lease.is_some() && self.response_body_prefix.is_empty() {
                 self.empty_response_body_timing = Some(timing_info);
@@ -3446,8 +3869,13 @@ impl Request {
         if matches!(self.web_request_headers_state, WebRequestHeadersState::Waiting(..)) {
             self.web_request_headers_state = WebRequestHeadersState::Decided;
         }
-        // A transfer lease can keep this request alive long after it has failed.
+        self.report_web_request_finished(Some(self.network_error.unwrap_or(Requests_NetworkError::Unknown)));
+        // NB: A transfer lease may keep the request long after it failed, and its filter is to end now.
+        self.fail_response_body_filter();
+        self.filtered_cache_body = None;
+        // A transfer lease can keep this request alive long after it has failed, so it lets go of its cache entries.
         self.close_disk_cache_entry(DiskCacheEntryOutcome::Incomplete);
+        self.set_cache_entry_reader(None);
         self.response_body_state = ResponseBodyState::Failed;
         self.finish_response_body_prefix_reads();
 
@@ -3495,6 +3923,223 @@ impl Request {
         self.response_body_prefix_reads
             .push((byte_count.min(MAXIMUM_RESPONSE_BODY_PREFIX_SIZE), read_id));
         self.finish_response_body_prefix_reads();
+    }
+
+    /// Queues bytes of the response body that the client gets.
+    fn write_response_body(&mut self, bytes: &[u8]) {
+        self.keep_response_body_prefix(bytes);
+        self.response_buffer.write(bytes);
+    }
+
+    /// Starts the filter that the UI process asked for, as the body of the response starts. A redirect, a body that a
+    /// webRequest listener or a substitution gives, and a body that another RequestServer streams are not filtered.
+    fn start_response_body_filter_if_requested(&mut self) {
+        let Some(filter_id) = self.requested_response_body_filter_id.take() else {
+            return;
+        };
+        let redirected = matches!(self.status_code, Some(301 | 302 | 303 | 307 | 308));
+        let filter = (!redirected
+            && self.import.is_none()
+            && matches!(self.state, State::Fetch | State::ReadCache | State::Complete))
+        .then(|| ResponseBodyFilter::new(filter_id, self.server.options.response_body_filter_budget.clone()))
+        .flatten();
+        let Some(filter) = filter else {
+            self.server.unregister_response_body_filter(filter_id);
+            self.server.post_response_body_filter_failed(
+                filter_id,
+                if redirected {
+                    FilterFailure::Redirected
+                } else {
+                    FilterFailure::Failed
+                },
+            );
+            return;
+        };
+        self.response_body_filter = Some(filter);
+        self.response_body_was_filtered = true;
+        // NB: The filter decides how long the body is. The headers that the client sees no longer being those that
+        //     arrived also keeps another RequestServer that adopts the response from storing it.
+        let mut headers = self.client_response_headers().clone();
+        headers.delete_all_matching(|header| header.name.eq_ignore_ascii_case(b"Content-Length"));
+        self.web_request_client_headers = Some(headers);
+    }
+
+    /// Whether the client has room for what the filter writes, so that the filter may be given more of the body.
+    fn response_body_filter_output_has_room(&self) -> bool {
+        self.response_buffer.len() < MAXIMUM_BUFFERED_RESPONSE_BODY_SIZE
+    }
+
+    /// Sends the filter what arrived for it, as far as it has room, and reads more of a stored body for it.
+    fn pump_response_body_filter(&mut self) {
+        let output_has_room = self.response_body_filter_output_has_room();
+        let Some(filter) = &mut self.response_body_filter else {
+            return;
+        };
+        loop {
+            if output_has_room
+                && filter.wants_input()
+                && let Some((body_file, read_byte_count)) = &mut self.filtered_cache_body
+            {
+                match read_body_file_range(body_file, *read_byte_count, response_body_filter::CHUNK_SIZE) {
+                    Ok(bytes) if bytes.is_empty() => {
+                        self.filtered_cache_body = None;
+                        self.curl_result_code = Some(CURLE_OK);
+                        filter.end_input();
+                    }
+                    Ok(bytes) => {
+                        // NB: Refused bytes are read again once the client got the original body that comes before
+                        //     them.
+                        if !filter.take_input(&bytes) {
+                            return self.give_up_response_body_filter();
+                        }
+                        *read_byte_count += bytes.len() as u64;
+                    }
+                    Err(_) => {
+                        self.filtered_cache_body = None;
+                        return self.fail_with(Requests_NetworkError::CacheReadFailed);
+                    }
+                }
+                continue;
+            }
+            let Some(data) = filter.next_chunk() else {
+                break;
+            };
+            let filter_id = filter.id();
+            self.server
+                .post_to_control(request_server_control_client::messages::ResponseBodyFilterData { filter_id, data });
+        }
+        if filter.should_report_end() {
+            let filter_id = filter.id();
+            self.server
+                .post_to_control(request_server_control_client::messages::ResponseBodyFilterFinished { filter_id });
+        }
+        if self.is_transfer_paused_for_filter
+            && filter.wants_input()
+            && self.response_buffer.len() <= MAXIMUM_BUFFERED_RESPONSE_BODY_SIZE / 2
+        {
+            self.is_transfer_paused_for_filter = false;
+            self.unpause_transfer_later();
+        }
+    }
+
+    /// Feeds the filter again once the client read enough of what it wrote.
+    fn resume_response_body_filter_if_client_read(&mut self) {
+        if self.response_body_filter.is_some()
+            && (self.is_transfer_paused_for_filter || self.filtered_cache_body.is_some())
+            && self.response_buffer.len() <= MAXIMUM_BUFFERED_RESPONSE_BODY_SIZE / 2
+        {
+            self.pump_response_body_filter();
+        }
+    }
+
+    pub fn write_filtered_response_body(&mut self, data: &[u8]) {
+        let Some(filter) = &mut self.response_body_filter else {
+            return;
+        };
+        if self.response_buffer.len() + data.len() > response_body_filter::MAXIMUM_BUFFERED_OUTPUT_SIZE {
+            if let Some(filter_id) = self.take_response_body_filter() {
+                self.server
+                    .post_response_body_filter_failed(filter_id, FilterFailure::OutputTooLarge);
+            }
+            self.free_curl_structs();
+            return self.fail_with(Requests_NetworkError::Unknown);
+        }
+        filter.did_write();
+        self.write_response_body(data);
+        // NB: A failed write means the client has gone away, and the request is torn down along with it.
+        let _ = self.write_queued_bytes_without_blocking();
+    }
+
+    /// Returns false if the UI process was not sent that many bytes.
+    pub fn acknowledge_response_body_filter_data(&mut self, byte_count: usize) -> bool {
+        let Some(filter) = &mut self.response_body_filter else {
+            return byte_count == 0;
+        };
+        if !filter.acknowledge(byte_count) {
+            return false;
+        }
+        self.pump_response_body_filter();
+        true
+    }
+
+    pub fn close_response_body_filter(&mut self) {
+        if self.take_response_body_filter().is_none() || !self.response_body_was_filtered {
+            return;
+        }
+        // NB: The response that the client gets ends here, so the rest is not fetched, and the cache, which never keeps
+        //     part of a response, does not keep this one.
+        if self.curl_result_code.is_none() {
+            self.status_code = Some(self.status_code.unwrap_or_else(|| self.acquire_status_code()));
+            self.close_disk_cache_entry(DiskCacheEntryOutcome::Incomplete);
+            self.free_curl_structs();
+            self.filtered_cache_body = None;
+            self.curl_result_code = Some(CURLE_OK);
+        }
+        let _ = self.write_queued_bytes_without_blocking();
+    }
+
+    pub fn disconnect_response_body_filter(&mut self) {
+        if let Some(filter_id) = self.requested_response_body_filter_id.take() {
+            self.server.unregister_response_body_filter(filter_id);
+            return;
+        }
+        let Some(filter) = self.response_body_filter.take() else {
+            return;
+        };
+        self.server.unregister_response_body_filter(filter.id());
+        let rest = filter.disconnect();
+        self.write_response_body(&rest);
+        if self.is_transfer_paused_for_filter {
+            self.is_transfer_paused_for_filter = false;
+            self.unpause_transfer_later();
+        }
+        let _ = self.write_queued_bytes_without_blocking();
+    }
+
+    /// Ends a filter that has not written yet and whose original body would grow past what may be kept: the client gets
+    /// the original body and the rest unchanged, never a body whose start is missing, and the UI process learns that
+    /// the filter failed.
+    fn give_up_response_body_filter(&mut self) {
+        let Some(filter_id) = self.response_body_filter.as_ref().map(ResponseBodyFilter::id) else {
+            return;
+        };
+        self.disconnect_response_body_filter();
+        self.server
+            .post_response_body_filter_failed(filter_id, FilterFailure::BodyTooLarge);
+    }
+
+    /// Ends the filter of a response that failed or went away without the whole body.
+    fn fail_response_body_filter(&mut self) {
+        if let Some(filter_id) = self.take_response_body_filter() {
+            self.server
+                .post_response_body_filter_failed(filter_id, FilterFailure::Failed);
+        }
+    }
+
+    /// Forgets the filter that was asked for, or the one that runs, and gives its ID.
+    fn take_response_body_filter(&mut self) -> Option<u64> {
+        let filter_id = self
+            .requested_response_body_filter_id
+            .take()
+            .or_else(|| self.response_body_filter.take().map(|filter| filter.id()))?;
+        self.server.unregister_response_body_filter(filter_id);
+        Some(filter_id)
+    }
+
+    /// Queues more of the stored body of a response whose filter went away, which the client gets unchanged.
+    fn read_unfiltered_cache_body(&mut self) -> std::io::Result<()> {
+        let Some((body_file, read_byte_count)) = &mut self.filtered_cache_body else {
+            return Ok(());
+        };
+        let bytes = read_body_file_range(body_file, *read_byte_count, response_body_filter::CHUNK_SIZE)?;
+        if bytes.is_empty() {
+            self.filtered_cache_body = None;
+            self.curl_result_code = Some(CURLE_OK);
+            return Ok(());
+        }
+        *read_byte_count += bytes.len() as u64;
+        self.write_response_body(&bytes);
+        Ok(())
     }
 
     fn keep_response_body_prefix(&mut self, bytes: &[u8]) {
@@ -3733,7 +4378,10 @@ impl Request {
             return;
         }
 
-        self.invalidate_disk_cache_after_unsafe_request();
+        // NB: The redirect that a webRequest listener asks for is no response of the server.
+        if self.state != State::ServeWebRequestRedirect {
+            self.invalidate_disk_cache_after_unsafe_request();
+        }
         let status_code = self.status_code.unwrap_or(0);
 
         // Cached responses could outlive a certificate exception and be served without the server presenting a
@@ -3777,6 +4425,7 @@ impl Request {
             }
         }
 
+        self.start_response_body_filter_if_requested();
         self.send_headers_to_client();
     }
 
@@ -3833,15 +4482,30 @@ impl Request {
 
     /// Writes as much of the response as the client has room for, and the rest once the client has read some of it.
     fn write_queued_bytes_without_blocking(&mut self) -> std::io::Result<()> {
-        let Some(pipe) = &self.client_request_pipe else {
+        // NB: A failed request that a transfer lease keeps has told its client that it ended.
+        if self.client_request_pipe.is_none() || self.state == State::Error {
             return Ok(());
-        };
+        }
 
         if let Some(wire_stats) = &mut self.wire_stats {
             wire_stats.pipe_takes_bytes(&self.method, self.url.as_str());
         }
 
-        while !self.response_buffer.is_empty() {
+        loop {
+            if self.response_buffer.is_empty()
+                && self.response_body_filter.is_none()
+                && self.read_unfiltered_cache_body().is_err()
+            {
+                self.filtered_cache_body = None;
+                self.fail_with(Requests_NetworkError::CacheReadFailed);
+                return Ok(());
+            }
+            if self.response_buffer.is_empty() {
+                break;
+            }
+            let Some(pipe) = &self.client_request_pipe else {
+                return Ok(());
+            };
             let bytes = self.response_buffer.front();
             let byte_count = bytes.len();
 
@@ -3867,9 +4531,11 @@ impl Request {
                     wire_stats.pipe_is_full(&self.method, self.url.as_str(), self.response_buffer.len());
                 }
                 self.wait_for_client_to_read();
+                self.resume_response_body_filter_if_client_read();
                 return Ok(());
             }
         }
+        self.resume_response_body_filter_if_client_read();
 
         if self.curl_result_code.is_some() {
             self.transition_to_state(State::Complete);
@@ -3993,6 +4659,8 @@ impl Drop for Request {
                 "Warning: Request destroyed with buffered data (it's likely that the client disappeared or the request was cancelled)"
             );
         }
+
+        self.fail_response_body_filter();
 
         self.free_curl_structs();
         if let Some(timer) = self.wait_for_cache_timer.take() {

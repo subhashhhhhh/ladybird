@@ -47,14 +47,17 @@ use crate::dom::strings::BorrowedString;
 use crate::dom::strings::StringField;
 use crate::dom::strings::units_equal_ascii;
 use crate::dom::trace::WrappableMember;
+use crate::dom::tree::for_each_shadow_including_descendant;
 use crate::html::microsyntaxes::code_units;
 use crate::html::microsyntaxes::parse_list_of_floating_point_numbers;
 use crate::html::presentational_hints::attribute;
 use crate::html::presentational_hints::attribute_in_no_namespace;
 use crate::html::presentational_hints::equals_ignoring_case;
 use crate::layout::node_data::NodeSlotId;
+use crate::layout::row_reads::RowIdentities;
 use crate::painting::image_map_areas::{AreaCoverage, AreaShape, PublishedImageMapArea};
 use crate::painting::paint_changes::publish_image_map_areas;
+use crate::render_state::BegunRead;
 use crate::render_state::DocumentHost;
 use crate::stage::MainThread;
 
@@ -65,7 +68,7 @@ const HREF: usize = ak::utf16_short_string_raw("href").expect("href is a short s
 /// The xlink prefix, a short string, which is its own interned string.
 const XLINK: usize = ak::utf16_short_string_raw("xlink").expect("xlink is a short string");
 /// https://infra.spec.whatwg.org/#xlink-namespace
-const XLINK_NAMESPACE: &str = "http://www.w3.org/1999/xlink";
+pub(crate) const XLINK_NAMESPACE: &str = "http://www.w3.org/1999/xlink";
 
 /// The url of an element that creates hyperlinks, and whether setting it invalidates style.
 pub(crate) struct HyperlinkUrl {
@@ -245,7 +248,7 @@ fn as_element<'a>(main_thread: &'a MainThread<'_>, element: NodeRef) -> Element<
 }
 
 /// The value of the xlink:href attribute of `element`, its href attribute in the XLink namespace.
-fn xlink_href_value(element: Element<'_>) -> Option<&StringField> {
+pub(crate) fn xlink_href_value(element: Element<'_>) -> Option<&StringField> {
     element
         .attributes()
         .iter()
@@ -768,10 +771,26 @@ pub(crate) fn text(main_thread: &MainThread<'_>, anchor: NodeRef) -> ak::Utf16St
 /// https://html.spec.whatwg.org/multipage/text-level-semantics.html#dom-a-text
 pub(crate) fn set_text(main_thread: &mut MainThread<'_>, anchor: NodeRef, value: &ak::Utf16String) {
     // The text attribute's setter must string replace all with the given value within this element.
-    // SAFETY: The string lives for the call.
-    let value = unsafe { BorrowedString::from_raw(value.raw_identity()) };
+    let value = BorrowedString::of(value);
     // SAFETY: The list lives for the call.
     unsafe { with_rooted_node_list(|list| string_replace_all(main_thread, anchor, value, list)) };
+}
+
+/// The attribute change steps of an SVG a element.
+pub(crate) fn svg_a_attribute_change_steps(
+    main_thread: &mut MainThread<'_>,
+    element: NodeRef,
+    name: &QualifiedNameImpl,
+    _old_value: Option<BorrowedString>,
+    _value_changed: bool,
+) {
+    if units_equal_ascii(name.local_name().units(), "href")
+        && name
+            .namespace()
+            .is_none_or(|namespace| units_equal_ascii(namespace.units(), XLINK_NAMESPACE))
+    {
+        href_attribute_changed(main_thread, element);
+    }
 }
 
 /// The attribute change steps of an a or area element.
@@ -795,7 +814,10 @@ pub(crate) fn attribute_change_steps(
         && (units_equal_ascii(local_name, "coords") || units_equal_ascii(local_name, "shape"))
     {
         hooks::area_shape_changed(main_thread, element);
-        hooks::image_map_areas_need_publication(main_thread, element.document());
+        element
+            .read(main_thread)
+            .document_core()
+            .set_image_map_areas_need_publication();
     }
 }
 
@@ -848,9 +870,12 @@ fn activate_the_hyperlink(
         return;
     }
 
-    // AD-HOC: Do not activate the element for clicks with the ctrl/cmd modifier present. This lets the browser process
-    //         open the link in a new tab.
-    if facts.is_mouse_event && facts.platform_ctrl_key {
+    // AD-HOC: Do not activate the element for clicks of the user with the ctrl/cmd modifier present. This lets the
+    //         browser process open the link in a new tab.
+    // INTEROP: Other browsers open the link in a new tab for such a click that script dispatched, as a popup that
+    //          script opens, so it is followed as if it had target="_blank" and rel="noopener".
+    let in_new_top_level_traversable = facts.is_mouse_event && facts.platform_ctrl_key;
+    if in_new_top_level_traversable && event.is_trusted() {
         return;
     }
 
@@ -901,7 +926,13 @@ fn activate_the_hyperlink(
 
     // 7. Otherwise, follow the hyperlink created by element with hyperlinkSuffix set to hyperlinkSuffix and
     //    userInvolvement set to userInvolvement.
-    hooks::follow_the_hyperlink(main_thread, element, hyperlink_suffix.as_ref(), user_involvement);
+    hooks::follow_the_hyperlink(
+        main_thread,
+        element,
+        hyperlink_suffix.as_ref(),
+        user_involvement,
+        in_new_top_level_traversable,
+    );
 }
 
 /// The states of the shape attribute of an area element, in the order painting::image_map_areas::AreaShape::from_raw()
@@ -937,22 +968,15 @@ fn shape_state(area: Element<'_>) -> AreaShape {
 /// whose map lists an area carries its shape, as an area is never rendered.
 /// https://html.spec.whatwg.org/multipage/image-maps.html#image-map-processing-model
 ///
-/// # Safety
-///
-/// The map must be null or live, the areas of the map must have style nodes, and the call must be made on the main
-/// thread.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn rust_html_publish_image_map_areas(
+/// NB: The areas of the map of an image with a box have style nodes.
+fn publish_image_map_areas_of_map(
+    main_thread: &MainThread<'_>,
     host: &DocumentHost,
     node: NodeSlotId,
-    map: Option<&NodeCell>,
+    map: Option<NodeRef>,
 ) {
-    // SAFETY: Guaranteed by the caller.
-    let main_thread = unsafe { main_thread() };
     let mut areas = Vec::new();
     if let Some(map) = map {
-        // SAFETY: The map is live.
-        let map = unsafe { NodeRef::from_cell(map, &main_thread) };
         // 3. Otherwise, the user agent must collect all the area elements that are descendants of the map. Let areas
         //    be that list.
         let mut current = map.next_in_subtree(map);
@@ -961,7 +985,7 @@ pub unsafe extern "C" fn rust_html_publish_image_map_areas(
             if node.class_id() != NodeClassId::HTMLAreaElement {
                 continue;
             }
-            let area = as_element(&main_thread, node);
+            let area = as_element(main_thread, node);
             // 2. Use the rules for parsing a list of floating-point numbers to parse the element's coords attribute,
             //    if it is present, and let the coords list be the result. If the attribute is absent, let the coords
             //    list be the empty list.
@@ -969,7 +993,7 @@ pub unsafe extern "C" fn rust_html_publish_image_map_areas(
                 .map(|value| parse_list_of_floating_point_numbers(&code_units(value.units())))
                 .unwrap_or_default();
             let style_node = node
-                .read(&main_thread)
+                .read(main_thread)
                 .core()
                 .style_node_id()
                 .expect("the areas of the map of an image with a box have style nodes")
@@ -981,6 +1005,91 @@ pub unsafe extern "C" fn rust_html_publish_image_map_areas(
         }
     }
     publish_image_map_areas(host, node, areas);
+}
+
+/// Publishes the areas of the image map the img element `img` is associated with onto `node`, the row of its box,
+/// where it is associated with one. A row starts out with no areas.
+///
+/// # Safety
+///
+/// The img element must be live and have a box, and the call must be made on the main thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_publish_associated_image_map_areas(
+    host: &DocumentHost,
+    node: NodeSlotId,
+    img: &NodeCell,
+) {
+    // SAFETY: Guaranteed by the caller.
+    let main_thread = unsafe { main_thread() };
+    // SAFETY: Guaranteed by the caller.
+    let img = unsafe { NodeRef::from_cell(img, &main_thread) };
+    if let Some(map) = crate::html::image::associated_map_element(&main_thread, img) {
+        publish_image_map_areas_of_map(&main_thread, host, node, Some(map));
+    }
+}
+
+/// The row of the box of `node`, as of every write `host` made, spending `read`, or none where it has none. It makes no
+/// layout node.
+pub(crate) fn row_of_box(
+    main_thread: &MainThread<'_>,
+    identities: &RowIdentities,
+    node: NodeRef,
+) -> Option<NodeSlotId> {
+    let style_node = node.read(main_thread).core().style_node_id()?;
+    identities
+        .bound_row(style_node)
+        .filter(|&row| identities.shell_facts(row).is_some())
+}
+
+// Which map an image is associated with is a hash-name reference resolved against the image's root, so any map or area
+// of the document can decide any image's areas and there is no smaller funnel than the document. The funnels only mark
+// the document, and this runs before the next hit test, after layout, so the association it reads is current and a
+// map that gains many areas is walked once. Nearly every page has no image map at all, and never marks it.
+/// Publishes the areas of the image maps of the images of `document`, whose host is `host`, onto the rows of their
+/// boxes, as of every write the host made, spending `read`, where the document is to publish them again.
+///
+/// # Safety
+///
+/// `host` must be the live document host of the live document `document`, and the call must be made on the main
+/// thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rust_html_publish_image_map_areas_if_needed(
+    document: &NodeCell,
+    host: &DocumentHost,
+    read: &BegunRead,
+) {
+    // SAFETY: Guaranteed by the caller.
+    let main_thread = unsafe { main_thread() };
+    // SAFETY: Guaranteed by the caller.
+    let document = unsafe { NodeRef::from_cell(document, &main_thread) };
+    publish_image_map_areas_if_needed(&main_thread, document, host, read);
+}
+
+/// See [`rust_html_publish_image_map_areas_if_needed`].
+pub(crate) fn publish_image_map_areas_if_needed(
+    main_thread: &MainThread<'_>,
+    document: NodeRef,
+    host: &DocumentHost,
+    read: &BegunRead,
+) {
+    if !document
+        .read(main_thread)
+        .document_core()
+        .take_image_map_areas_need_publication()
+    {
+        return;
+    }
+    let identities = host.row_identities(read);
+    for_each_shadow_including_descendant(document, &mut |node| {
+        if node.class_id() != NodeClassId::HTMLImageElement {
+            return;
+        }
+        // NB: Any box an image has answers for its map, including the one it takes when it renders as its alt text.
+        if let Some(row) = row_of_box(main_thread, &identities, node) {
+            let map = crate::html::image::associated_map_element(main_thread, node);
+            publish_image_map_areas_of_map(main_thread, host, row, map);
+        }
+    });
 }
 
 /// The href of `element`, an element that creates hyperlinks, as the href IDL attribute returns it, as a reference to

@@ -12,6 +12,7 @@
 #include <AK/ScopeGuard.h>
 #include <AK/StdLibExtras.h>
 #include <AK/kmalloc.h>
+#include <LibCompositing/Scrolling/SmoothScrollAnimation.h>
 #include <LibCore/EventLoop.h>
 #include <LibWebView/HistoryStore.h>
 #include <UI/Qt/AllTabsPopover.h>
@@ -40,9 +41,11 @@
 #if defined(LADYBIRD_HAS_WAYLAND_CLIENT)
 #    include <UI/Qt/WaylandWindow.h>
 #endif
+#include <UI/Qt/WheelInput.h>
 #include <UI/Qt/WindowControlButton.h>
 #include <UI/Qt/WindowControlsReveal.h>
 
+#include <QAbstractAnimation>
 #include <QApplication>
 #include <QContextMenuEvent>
 #include <QCursor>
@@ -103,9 +106,7 @@ static constexpr int HORIZONTAL_WINDOW_CONTROL_HEIGHT = 2 * (HORIZONTAL_TAB_STRI
 static constexpr int HORIZONTAL_TAB_STRIP_LEADING_MARGIN = use_native_macos_window_controls() ? NATIVE_MACOS_WINDOW_CONTROLS_INSET : 13;
 // The window controls run to the window's edge.
 static constexpr int HORIZONTAL_TAB_STRIP_TRAILING_MARGIN = use_native_macos_window_controls() ? 8 : 0;
-// Horizontal tabs shrink until they are just wide enough for their favicon, and past that the strip scrolls. Below the
-// padded width, a tab gives up the room around its card and its content, until only its favicon is left.
-static constexpr int HORIZONTAL_TAB_MIN_WIDTH = 20;
+static constexpr int HORIZONTAL_TAB_FAVICON_ONLY_WIDTH = 20;
 static constexpr int HORIZONTAL_TAB_PADDED_MIN_WIDTH = 32;
 // One notch of the mouse wheel scrolls the horizontal strip this far.
 static constexpr int HORIZONTAL_TAB_STRIP_WHEEL_SCROLL_STEP = 112;
@@ -119,6 +120,9 @@ static constexpr int HORIZONTAL_TAB_STRIP_FADE_WIDTH = 28;
 // Below this content width, a horizontal tab shows its favicon alone.
 static constexpr int HORIZONTAL_TAB_MIN_CONTENT_WIDTH_FOR_TITLE = 48;
 static constexpr int HORIZONTAL_TAB_MAX_WIDTH = 232;
+static constexpr int HORIZONTAL_TAB_MIN_WIDTH_SMALL = HORIZONTAL_TAB_FAVICON_ONLY_WIDTH;
+static constexpr int HORIZONTAL_TAB_MIN_WIDTH_MEDIUM = 112;
+static constexpr int HORIZONTAL_TAB_MIN_WIDTH_LARGE = HORIZONTAL_TAB_MAX_WIDTH;
 // A pinned tab's tile shows only its favicon. In the sidebar, the tiles sit in a grid of this many columns.
 static constexpr int PINNED_TAB_COLUMNS = 4;
 static constexpr int HORIZONTAL_PINNED_TAB_WIDTH = 44;
@@ -157,6 +161,8 @@ static constexpr int VERTICAL_TAB_BAR_END_ROOM = 2;
 // Between the cards on either side of it, the line has as much room above it as below it.
 static constexpr int PINNED_TABS_SEPARATOR_ROOM = TAB_CARD_SHAPE_BOTTOM_INSET + PINNED_TABS_SEPARATOR_HEIGHT + TAB_CARD_SHAPE_TOP_INSET;
 static_assert(PINNED_TABS_SEPARATOR_ROOM % 2 == 1);
+// The rows of pinned tiles are as far apart as their columns.
+static constexpr int PINNED_TILE_ROW_PITCH = VERTICAL_TAB_HEIGHT - TAB_CARD_SHAPE_BOTTOM_INSET + (2 * TAB_CARD_SHAPE_HORIZONTAL_INSET);
 // With everything in the sidebar, the toolbar's rows and footer keep this far from the sidebar's edges, like its tabs.
 static constexpr int SIDEBAR_CONTENT_INSET = 8;
 // The gap between the address field's row and the sidebar's tabs below it.
@@ -366,11 +372,29 @@ static HorizontalTabEndRoom settled_horizontal_tab_end_room(int index, int count
     return { index == 0 ? static_cast<qreal>(HORIZONTAL_TAB_END_ROOM) : 0, index == count - 1 ? static_cast<qreal>(HORIZONTAL_TAB_END_ROOM) : 0 };
 }
 
+static int qt_horizontal_scroll_offset(QTabBar const& tab_bar)
+{
+    // NB: QTabBar scrolls the strip to reveal the selected tab even with its scroll buttons disabled. Its tab
+    //     rectangles include that shift. We use the first tab's position to recover the unscrolled layout so we can
+    //     apply our own scroll offset.
+    return max(0, -tab_bar.tabRect(0).left());
+}
+
+static QRect horizontal_tab_rect_in_strip(QTabBar const& tab_bar, int index)
+{
+    return tab_bar.tabRect(index).translated(qt_horizontal_scroll_offset(tab_bar), 0);
+}
+
+static int horizontal_tab_at_strip_position(QTabBar const& tab_bar, QPoint position_in_strip)
+{
+    return tab_bar.tabAt(position_in_strip - QPoint(qt_horizontal_scroll_offset(tab_bar), 0));
+}
+
 // How much of its padding a horizontal tab keeps, from all of it at the padded width down to none at the minimum width.
 static qreal horizontal_tab_padding_scale(QRectF const& rect, HorizontalTabEndRoom end_room)
 {
     auto width = rect.width() - end_room.left - end_room.right;
-    return clamp((width - HORIZONTAL_TAB_MIN_WIDTH) / static_cast<qreal>(HORIZONTAL_TAB_PADDED_MIN_WIDTH - HORIZONTAL_TAB_MIN_WIDTH), 0.0, 1.0);
+    return clamp((width - HORIZONTAL_TAB_FAVICON_ONLY_WIDTH) / static_cast<qreal>(HORIZONTAL_TAB_PADDED_MIN_WIDTH - HORIZONTAL_TAB_FAVICON_ONLY_WIDTH), 0.0, 1.0);
 }
 
 static QRectF horizontal_tab_card_shape_rect(QRectF const& rect, HorizontalTabEndRoom end_room = {})
@@ -777,9 +801,52 @@ private:
     QPixmap m_pixmap;
 };
 
+class TabBar::WheelScrollAnimation final : public QAbstractAnimation {
+public:
+    AK_ALLOC_WITH_KMALLOC;
+
+    explicit WheelScrollAnimation(TabBar& tab_bar)
+        : QAbstractAnimation(&tab_bar)
+        , m_tab_bar(tab_bar)
+    {
+    }
+
+    int destination_offset() const { return state() == Running ? m_destination_offset : m_tab_bar.m_scroll_offset; }
+
+    void scroll_to(int offset)
+    {
+        m_destination_offset = offset;
+        Gfx::FloatPoint destination { offset, 0 };
+        if (state() == Running) {
+            m_animation->retarget(destination, AK::Duration::from_milliseconds(currentTime()));
+        } else {
+            // NB: The tab strip's offsets are already in logical pixels.
+            m_animation.emplace(Gfx::FloatPoint { m_tab_bar.m_scroll_offset, 0 }, destination, 1.0, Compositing::ScrollAnimationKind::Wheel);
+            start();
+        }
+    }
+
+private:
+    // NB: Qt supplies the frame times. The shared wheel animation determines when it is complete.
+    virtual int duration() const override { return -1; }
+
+    virtual void updateCurrentTime(int milliseconds) override
+    {
+        auto sample = m_animation->sample(AK::Duration::from_milliseconds(milliseconds));
+        m_tab_bar.set_scroll_offset(qRound(sample.offset.x()));
+        if (sample.complete)
+            stop();
+    }
+
+    TabBar& m_tab_bar;
+    Optional<Compositing::SmoothScrollAnimation> m_animation;
+    int m_destination_offset { 0 };
+};
+
 TabBar::TabBar(TabWidget* tab_widget)
     : QTabBar(tab_widget)
     , m_tab_widget(tab_widget)
+    , m_wheel_scroll_animation(new WheelScrollAnimation(*this))
 {
     setMouseTracking(true);
     setAcceptDrops(true);
@@ -931,6 +998,7 @@ void TabBar::set_tab_layout(TabLayout tab_layout)
     if (m_tab_layout == tab_layout)
         return;
 
+    m_wheel_scroll_animation->stop();
     m_tab_layout = tab_layout;
     m_scroll_offset = 0;
     m_locked_tab_width = {};
@@ -950,6 +1018,21 @@ void TabBar::set_tab_layout(TabLayout tab_layout)
     }
 
     refresh_tab_layout();
+}
+
+void TabBar::set_horizontal_tab_min_width_preset(WebView::HorizontalTabMinWidthPreset preset)
+{
+    if (m_horizontal_tab_min_width_preset == preset)
+        return;
+
+    m_horizontal_tab_min_width_preset = preset;
+    if (tab_layout() != TabLayout::Horizontal)
+        return;
+
+    m_locked_tab_width = {};
+    m_tab_width_unlock_timer->stop();
+    refresh_tab_layout();
+    ensure_tab_visible(currentIndex());
 }
 
 void TabBar::set_pinned_tabs_in_rows(bool in_rows)
@@ -1077,7 +1160,7 @@ int TabBar::horizontal_tab_min_width(int index) const
         return horizontal_tab_min_width_with_media_indicators(has_speaker, has_microphone, has_camera);
     if (index == currentIndex())
         return HORIZONTAL_SELECTED_TAB_MIN_WIDTH;
-    return HORIZONTAL_TAB_MIN_WIDTH;
+    return HORIZONTAL_TAB_FAVICON_ONLY_WIDTH;
 }
 
 int TabBar::horizontal_pinned_tab_width(int index) const
@@ -1101,14 +1184,16 @@ int TabBar::horizontal_pinned_tabs_width() const
 int TabBar::horizontal_tab_share() const
 {
     auto pinned_count = pinned_tab_count();
-    auto remaining_width = (m_available_width > 0 ? m_available_width : this->width()) - horizontal_pinned_tabs_width() - (2 * HORIZONTAL_TAB_END_ROOM);
+    auto available_width = (m_available_width > 0 ? m_available_width : this->width()) - (2 * HORIZONTAL_TAB_END_ROOM);
+    auto remaining_width = available_width - horizontal_pinned_tabs_width();
+    auto configured_min_width = horizontal_tab_min_width_from_preset(available_width);
     auto sharing_count = count() - pinned_count;
-    if (sharing_count <= 0 || remaining_width / sharing_count <= HORIZONTAL_TAB_MIN_WIDTH)
-        return HORIZONTAL_TAB_MIN_WIDTH;
+    if (sharing_count <= 0 || remaining_width / sharing_count <= configured_min_width)
+        return configured_min_width;
 
     Vector<int, 8> larger_min_widths;
     for (int index = pinned_count; index < count(); ++index) {
-        if (auto min_width = horizontal_tab_min_width(index); min_width > HORIZONTAL_TAB_MIN_WIDTH)
+        if (auto min_width = horizontal_tab_min_width(index); min_width > configured_min_width)
             larger_min_widths.append(min_width);
     }
     quick_sort(larger_min_widths, [](int a, int b) { return a > b; });
@@ -1120,7 +1205,21 @@ int TabBar::horizontal_tab_share() const
     }
 
     auto share = sharing_count > 0 ? remaining_width / sharing_count : 0;
-    return clamp(share, HORIZONTAL_TAB_MIN_WIDTH, HORIZONTAL_TAB_MAX_WIDTH);
+    return clamp(share, configured_min_width, HORIZONTAL_TAB_MAX_WIDTH);
+}
+
+int TabBar::horizontal_tab_min_width_from_preset(int available_width) const
+{
+    available_width = max(available_width, HORIZONTAL_TAB_FAVICON_ONLY_WIDTH);
+    switch (m_horizontal_tab_min_width_preset) {
+    case WebView::HorizontalTabMinWidthPreset::Small:
+        return HORIZONTAL_TAB_MIN_WIDTH_SMALL;
+    case WebView::HorizontalTabMinWidthPreset::Medium:
+        return min(HORIZONTAL_TAB_MIN_WIDTH_MEDIUM, available_width);
+    case WebView::HorizontalTabMinWidthPreset::Large:
+        return min(HORIZONTAL_TAB_MIN_WIDTH_LARGE, available_width);
+    }
+    VERIFY_NOT_REACHED();
 }
 
 void TabBar::resizeEvent(QResizeEvent* event)
@@ -1136,12 +1235,16 @@ void TabBar::tabInserted(int index)
 {
     QTabBar::tabInserted(index);
     update_capture_indicators();
+    if (m_tab_widget)
+        emit m_tab_widget->tabs_changed();
 }
 
 void TabBar::tabRemoved(int index)
 {
     QTabBar::tabRemoved(index);
     update_capture_indicators();
+    if (m_tab_widget)
+        emit m_tab_widget->tabs_changed();
 }
 
 void TabBar::tabLayoutChange()
@@ -1666,6 +1769,9 @@ void TabBar::dropEvent(QDropEvent* event)
 
 bool TabBar::eventFilter(QObject* watched, QEvent* event)
 {
+    if (event->type() == QEvent::MouseButtonPress && qobject_cast<TabBarButton*>(watched))
+        m_wheel_scroll_animation->stop();
+
     // NB: Qt drops the pointer's moves over the microphone and camera indicators rather than passing them on to the tab
     //     bar, so the indicators keep their tab hovered like the buttons do.
     auto hovered_tab_for_button = [this](QObject* button) {
@@ -1690,6 +1796,7 @@ bool TabBar::eventFilter(QObject* watched, QEvent* event)
 
 void TabBar::mousePressEvent(QMouseEvent* event)
 {
+    m_wheel_scroll_animation->stop();
     auto pressed_tab = tab_index_at(event->pos());
     m_pressed_tab = (m_tab_widget && pressed_tab >= 0) ? m_tab_widget->tab(pressed_tab) : nullptr;
 
@@ -1809,12 +1916,12 @@ void TabBar::mouseDoubleClickEvent(QMouseEvent* event)
 void TabBar::wheelEvent(QWheelEvent* event)
 {
     // Scrolling moves the tabs when they overflow, and never switches tabs.
-    if (max_scroll_offset() <= 0) {
+    auto scroll_limit = max_scroll_offset();
+    if (scroll_limit <= 0) {
         event->ignore();
         return;
     }
 
-    auto old_offset = m_scroll_offset;
     auto is_horizontal = tab_layout() == TabLayout::Horizontal;
     // NB: On a horizontal strip, both a vertical wheel and a sideways swipe scroll the tabs.
     auto dominant_delta = [&](QPoint delta) {
@@ -1825,19 +1932,32 @@ void TabBar::wheelEvent(QWheelEvent* event)
     auto pixel_delta = dominant_delta(event->pixelDelta());
     auto angle_delta = dominant_delta(event->angleDelta());
 
+    auto animate = is_horizontal && !wheel_event_scrolls_continuously(*event) && !SystemAppearance::prefers_reduced_motion();
+    // NB: A wheel tick adds to the pending destination so reversing the wheel subtracts from the remaining travel.
+    auto previous_destination = animate ? min(m_wheel_scroll_animation->destination_offset(), scroll_limit) : m_scroll_offset;
+    auto destination = previous_destination;
     if (pixel_delta != 0) {
-        set_scroll_offset(m_scroll_offset - pixel_delta);
+        destination -= pixel_delta;
     } else if (angle_delta != 0) {
         auto scroll_delta = angle_delta * (is_horizontal ? HORIZONTAL_TAB_STRIP_WHEEL_SCROLL_STEP : VERTICAL_TAB_HEIGHT) / 120;
         if (scroll_delta == 0)
             scroll_delta = angle_delta > 0 ? 1 : -1;
-        set_scroll_offset(m_scroll_offset - scroll_delta);
+        destination -= scroll_delta;
     }
 
-    if (m_scroll_offset != old_offset)
-        event->accept();
-    else
+    if (!animate && (destination != previous_destination || event->phase() == Qt::ScrollBegin))
+        m_wheel_scroll_animation->stop();
+    destination = clamp(destination, 0, scroll_limit);
+    if (destination == previous_destination) {
         event->ignore();
+        return;
+    }
+
+    if (animate)
+        m_wheel_scroll_animation->scroll_to(destination);
+    else
+        set_scroll_offset(destination);
+    event->accept();
 }
 
 Optional<int> TabBar::dragged_tab_index() const
@@ -1886,7 +2006,9 @@ QRect TabBar::incoming_drop_layout_rect(int position, int slot) const
     auto available_width = (m_available_width > 0 ? m_available_width : width()) - (2 * HORIZONTAL_TAB_END_ROOM);
     auto widest_strip_width = pinned_width + (unpinned_count * m_locked_tab_width.value_or(HORIZONTAL_TAB_MAX_WIDTH));
     strip_width = max(strip_width, min(widest_strip_width, available_width));
-    auto unpinned_width = unpinned_count > 0 ? max(0.0, static_cast<qreal>(strip_width - pinned_width) / unpinned_count) : 0.0;
+    auto width_for_unpinned_tabs = strip_width - pinned_width;
+    auto configured_min_width = static_cast<qreal>(horizontal_tab_min_width_from_preset(available_width));
+    qreal unpinned_width = unpinned_count > 0 ? max(configured_min_width, static_cast<qreal>(width_for_unpinned_tabs) / unpinned_count) : 0.0;
 
     qreal left = first_tab_rect.left() + HORIZONTAL_TAB_END_ROOM + (max(0, position - pinned_count) * unpinned_width);
     for (int place = 0; place < min(position, pinned_count); ++place)
@@ -2102,7 +2224,7 @@ void TabBar::update_layout_animation()
     HashMap<Tab const*, HorizontalTabEndRoom> target_end_rooms;
     for (int index = 0; index < count(); ++index) {
         if (auto* tab = m_tab_widget->tab(index)) {
-            targets.set(tab, tabRect(index));
+            targets.set(tab, horizontal_tab_rect_in_strip(*this, index));
             target_end_rooms.set(tab, settled_horizontal_tab_end_room(index, count()));
         }
     }
@@ -2541,11 +2663,13 @@ void TabBar::update_strip_drag(QPoint position)
         return;
     }
 
-    // The tab stays in its strip, and only slides along it.
+    // The card follows the pointer along the strip, or in both directions across the grid of pinned tiles.
     auto card_rect = tab_drag_card_rect(m_tab_widget->index_of(dragged_tab));
-    auto card_position = tab_layout() == TabLayout::Horizontal
-        ? QPoint(position.x() - m_position_in_selected_tab_while_dragging.x() + m_tab_drag_card_offset.x(), card_rect.top())
-        : QPoint(card_rect.left(), position.y() - m_position_in_selected_tab_while_dragging.y() + m_tab_drag_card_offset.y());
+    auto card_position = position - m_position_in_selected_tab_while_dragging + m_tab_drag_card_offset;
+    if (tab_layout() == TabLayout::Horizontal)
+        card_position.setY(card_rect.top());
+    else if (!dragged_tab->is_pinned() || !pinned_tabs_are_tiles())
+        card_position.setX(card_rect.left());
     m_strip_drag_card->move(mapTo(window(), card_position) - QPoint(TAB_DRAG_IMAGE_MARGIN, TAB_DRAG_IMAGE_MARGIN));
     update_drop_preview(position);
 }
@@ -2827,13 +2951,16 @@ TabBar::PinnedRegion TabBar::pinned_region_for(int pinned_count) const
     if (!pinned_tabs_are_tiles()) {
         region.columns = 1;
         region.tile_width = bar_width;
+        region.row_pitch = VERTICAL_TAB_HEIGHT;
     } else {
         // The tiles stretch to fill each row.
         region.columns = PINNED_TAB_COLUMNS;
         region.tile_width = bar_width / region.columns;
+        region.row_pitch = PINNED_TILE_ROW_PITCH;
     }
 
     auto rows = (region.count + region.columns - 1) / region.columns;
+    auto grid_height = ((rows - 1) * region.row_pitch) + VERTICAL_TAB_HEIGHT;
     // NB: The sidebar keeps its open layout while it closes, and takes it at once as it opens, so the tiles move
     //     between their grid at the open sidebar's width and the column at the collapsed sidebar's width as it toggles.
     //     A tile that followed the sidebar's width on the way would grow before it shrinks.
@@ -2841,9 +2968,9 @@ TabBar::PinnedRegion TabBar::pinned_region_for(int pinned_count) const
         region.collapsedness = m_tab_widget->vertical_tabs_toggle_collapsedness();
         region.tile_width = m_tab_widget->vertical_tabs_toggle_open_tab_width() / region.columns;
         region.collapsed_row_width = m_tab_widget->vertical_tabs_toggle_collapsed_tab_width();
-        region.height = qRound(((rows + ((region.count - rows) * region.collapsedness)) * VERTICAL_TAB_HEIGHT)) + PINNED_TABS_SEPARATOR_HEIGHT;
+        region.height = qRound(grid_height + (((region.count * VERTICAL_TAB_HEIGHT) - grid_height) * region.collapsedness)) + PINNED_TABS_SEPARATOR_HEIGHT;
     } else {
-        region.height = (rows * VERTICAL_TAB_HEIGHT) + PINNED_TABS_SEPARATOR_HEIGHT;
+        region.height = grid_height + PINNED_TABS_SEPARATOR_HEIGHT;
     }
     region.scrolls = region.height > height() / 2;
     return region;
@@ -2857,7 +2984,7 @@ bool TabBar::pinned_tabs_are_tiles() const
 QRect TabBar::visual_tab_rect(int index) const
 {
     if (tab_layout() == TabLayout::Horizontal)
-        return tabRect(index).translated(-m_scroll_offset, 0).adjusted(0, HORIZONTAL_TAB_TOP_INSET, 0, 0);
+        return horizontal_tab_rect_in_strip(*this, index).translated(-m_scroll_offset, 0).adjusted(0, HORIZONTAL_TAB_TOP_INSET, 0, 0);
 
     if (index < 0 || index >= count())
         return {};
@@ -2871,7 +2998,7 @@ QRect TabBar::vertical_tab_rect(int index, PinnedRegion const& region) const
         auto row = index / region.columns;
         auto column = index % region.columns;
         auto scroll_offset = region.scrolls ? m_scroll_offset : 0;
-        QRect tile { vertical_tabs_left() + (column * region.tile_width), VERTICAL_TAB_BAR_END_ROOM + (row * VERTICAL_TAB_HEIGHT) - scroll_offset, region.tile_width, VERTICAL_TAB_HEIGHT };
+        QRect tile { vertical_tabs_left() + (column * region.tile_width), VERTICAL_TAB_BAR_END_ROOM + (row * region.row_pitch) - scroll_offset, region.tile_width, VERTICAL_TAB_HEIGHT };
         if (region.collapsedness <= 0)
             return tile;
         QRect row_in_column { vertical_tabs_left(), VERTICAL_TAB_BAR_END_ROOM + (index * VERTICAL_TAB_HEIGHT) - scroll_offset, region.collapsed_row_width, VERTICAL_TAB_HEIGHT };
@@ -2888,7 +3015,7 @@ int TabBar::tab_index_at(QPoint const& position) const
     if (tab_layout() == TabLayout::Horizontal) {
         if (position.x() < 0 || position.x() >= width())
             return -1;
-        auto index = tabAt(position + QPoint(m_scroll_offset, 0));
+        auto index = horizontal_tab_at_strip_position(*this, position + QPoint(m_scroll_offset, 0));
         // NB: The room for the selected tab's foot at either end of the strip is not part of the tab, so a press there
         //     drags the window, as one elsewhere on the empty strip does.
         if (index >= 0) {
@@ -2922,7 +3049,9 @@ int TabBar::tab_index_at(QPoint const& position) const
         auto x = position.x() - vertical_tabs_left();
         if (x < 0 || x >= region.columns * region.tile_width)
             return -1;
-        auto row = pinned_y / VERTICAL_TAB_HEIGHT;
+        auto row = pinned_y / region.row_pitch;
+        if (pinned_y - (row * region.row_pitch) >= VERTICAL_TAB_HEIGHT)
+            return -1;
         auto column = min(x / region.tile_width, region.columns - 1);
         auto index = (row * region.columns) + column;
         return index < region.count ? index : -1;
@@ -2952,7 +3081,7 @@ bool TabBar::vertical_tabs_are_on_right() const
 int TabBar::max_scroll_offset() const
 {
     if (tab_layout() == TabLayout::Horizontal)
-        return count() > 0 ? max(0, tabRect(count() - 1).right() + 1 - width()) : 0;
+        return count() > 0 ? max(0, horizontal_tab_rect_in_strip(*this, count() - 1).right() + 1 - width()) : 0;
     auto region = pinned_region();
     return max(0, (2 * VERTICAL_TAB_BAR_END_ROOM) + region.height + ((count() - region.count) * VERTICAL_TAB_HEIGHT) - height());
 }
@@ -2973,9 +3102,10 @@ void TabBar::ensure_tab_visible(int index)
     if (index < 0 || index >= count())
         return;
 
+    m_wheel_scroll_animation->stop();
     if (tab_layout() == TabLayout::Horizontal) {
         // A tab scrolled into view clears the fade at the end it comes from, unless it is the first or the last.
-        auto tab_rect = tabRect(index);
+        auto tab_rect = horizontal_tab_rect_in_strip(*this, index);
         auto left = tab_rect.left() - (index > 0 ? HORIZONTAL_TAB_STRIP_FADE_WIDTH : 0);
         auto right = tab_rect.right() + 1 + (index < count() - 1 ? HORIZONTAL_TAB_STRIP_FADE_WIDTH : 0);
         if (left < m_scroll_offset)
@@ -2992,7 +3122,7 @@ void TabBar::ensure_tab_visible(int index)
 
     // Where the tab sits in the part of the bar that scrolls.
     auto tab_top = index < region.count
-        ? (index / region.columns) * VERTICAL_TAB_HEIGHT
+        ? (index / region.columns) * region.row_pitch
         : region.height + ((index - region.count) * VERTICAL_TAB_HEIGHT) - region.fixed_height();
     auto tab_bottom = tab_top + VERTICAL_TAB_HEIGHT;
     auto visible_height = height() - (2 * VERTICAL_TAB_BAR_END_ROOM) - region.fixed_height();
@@ -3363,6 +3493,7 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     m_toolbar->installEventFilter(this);
     m_toolbar->sidebar_footer().installEventFilter(this);
     m_stacked_widget = new QStackedWidget(this);
+    m_page_host = make<PageHost>(*m_stacked_widget);
     m_page_column = new QWidget(this);
     m_page_column->installEventFilter(this);
     m_toolbar_placeholder = new QWidget(m_page_column);
@@ -3386,7 +3517,6 @@ TabWidget::TabWidget(WebView::IsPrivate is_private, QWidget* parent)
     m_new_tab_button->setObjectName("LadybirdNewTabButton");
     m_new_tab_button->setFixedSize(32, 32);
     m_new_tab_button->setFocusPolicy(Qt::NoFocus);
-    m_new_tab_button->setToolTip(qformatted("New Tab  {}", QKeySequence(QKeySequence::AddTab).toString(QKeySequence::NativeText)));
     m_new_tab_button->installEventFilter(this);
 
     // The all-tabs button follows the sidebar's side, and sits beside the Ladybird button with horizontal tabs.
@@ -3674,13 +3804,9 @@ void TabWidget::insert_tab(int index, Tab* widget, QString const& label)
         // sees the real viewport.
         if (auto* current = as_if<Tab>(m_stacked_widget->currentWidget()); current && current != widget && current->is_loaded())
             size_page_like(*widget, *current);
-        widget->view().installEventFilter(this);
+        did_get_view_of(*widget);
     } else {
-        // A tab that hasn't loaded gets the filter for its view once it has one.
-        auto did_load = [this, widget] {
-            widget->view().installEventFilter(this);
-        };
-        connect(widget, &Tab::loaded, this, did_load, Qt::SingleShotConnection);
+        connect(widget, &Tab::loaded, this, [this, widget] { did_get_view_of(*widget); }, Qt::SingleShotConnection);
     }
 
     m_stacked_widget->insertWidget(index, widget);
@@ -3704,19 +3830,13 @@ Tab* TabWidget::replace_tab(int index, Tab* widget)
     update_all_tabs_entries_soon();
 
     m_stacked_widget->removeWidget(old_widget);
-    if (old_widget->is_loaded())
-        old_widget->view().removeEventFilter(this);
-    disconnect(old_widget, &Tab::loaded, this, nullptr);
+    forget_view_of(*old_widget);
     m_toolbar->release_location_edit(*old_widget);
 
-    if (widget->is_loaded()) {
-        widget->view().installEventFilter(this);
-    } else {
-        auto did_load = [this, widget] {
-            widget->view().installEventFilter(this);
-        };
-        connect(widget, &Tab::loaded, this, did_load, Qt::SingleShotConnection);
-    }
+    if (widget->is_loaded())
+        did_get_view_of(*widget);
+    else
+        connect(widget, &Tab::loaded, this, [this, widget] { did_get_view_of(*widget); }, Qt::SingleShotConnection);
     m_stacked_widget->insertWidget(index, widget);
     if (m_tab_bar->currentIndex() >= 0)
         m_stacked_widget->setCurrentIndex(m_tab_bar->currentIndex());
@@ -3742,10 +3862,7 @@ Tab* TabWidget::take_tab(int index)
 
     m_tab_bar->prepare_for_tab_removal(index);
     m_stacked_widget->removeWidget(widget);
-    if (as<Tab>(widget)->is_loaded()) {
-        as<Tab>(widget)->view().removeEventFilter(this);
-    }
-    disconnect(as<Tab>(widget), &Tab::loaded, this, nullptr);
+    forget_view_of(*as<Tab>(widget));
     m_toolbar->release_location_edit(*as<Tab>(widget));
 
     m_tab_bar->set_tab_close_button(index, nullptr);
@@ -3766,6 +3883,32 @@ void TabWidget::set_current_tab(Tab* widget)
         set_current_index(index);
 }
 
+// A tab that hasn't loaded has no view, and gets one once it loads.
+void TabWidget::did_get_view_of(Tab& tab)
+{
+    tab.view().installEventFilter(this);
+    m_page_host->add_view(tab.view());
+}
+
+// NB: The view of a tab that leaves stays in the page host, which may still show its page, until it joins the page
+//     host of another window or goes away. The page area would be empty otherwise until another tab is shown in it.
+void TabWidget::forget_view_of(Tab& tab)
+{
+    if (tab.is_loaded())
+        tab.view().removeEventFilter(this);
+    disconnect(&tab, &Tab::loaded, this, nullptr);
+}
+
+void TabWidget::show_page_of(Tab* tab)
+{
+    if (!tab || !tab->is_loaded()) {
+        m_page_host->show_view(nullptr);
+        return;
+    }
+    m_page_host->add_view(tab->view());
+    m_page_host->show_view(&tab->view());
+}
+
 int TabWidget::index_of(Tab* widget) const
 {
     return m_stacked_widget->indexOf(widget);
@@ -3778,6 +3921,7 @@ void TabWidget::set_new_tab_action(QAction* action)
     if (!action)
         return;
 
+    m_new_tab_button->setToolTip(qformatted("New Tab  {}", action->shortcut().toString(QKeySequence::NativeText)));
     connect(m_new_tab_button, &QToolButton::clicked, action, &QAction::trigger);
 }
 
@@ -5681,7 +5825,7 @@ void TabWidget::update_tab_layout()
 
     // NB: The tab strip has no minimum width from its contents (see the constructor), so it keeps the window wide enough
     //     for its controls and one narrow tab with a minimum of its own.
-    m_tab_bar_row->setMinimumWidth(controls_width + HORIZONTAL_TAB_MIN_WIDTH + (2 * HORIZONTAL_TAB_END_ROOM));
+    m_tab_bar_row->setMinimumWidth(controls_width + HORIZONTAL_TAB_FAVICON_ONLY_WIDTH + (2 * HORIZONTAL_TAB_END_ROOM));
 
     m_tab_bar->set_available_width(available_for_tabs);
 

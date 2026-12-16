@@ -37,6 +37,7 @@ use crate::layout::buffer::{BlockSlice, InterpreterBuffer, ThinSlice};
 use crate::layout::cell::{CellHeader, CellHeaderTail, Gc};
 use crate::layout::executable::{
     CALL_CACHE_EMPTY_CALLEE, CALL_CACHE_TARGET_EXECUTABLE, CALL_CACHE_TARGET_TAG_MASK, CallCache, ExecutableHead,
+    ObjectShapeCache,
 };
 use crate::layout::feedback::ExecutableFeedbackHead;
 use crate::layout::function_object::FunctionObject;
@@ -54,7 +55,7 @@ use crate::layout::value::Value;
 use crate::layout_forward::FlyStringSlot;
 use crate::runtime::array::Array;
 use crate::runtime::big_int::{BigInt, SignedBigInteger};
-use crate::runtime::environment_shape::{EnvironmentShape, EnvironmentShapeCache};
+use crate::runtime::environment_shape::EnvironmentShape;
 use crate::runtime::primitive_string::PrimitiveString;
 use crate::runtime::property_key::PropertyKey;
 use crate::runtime::shape::ShapeKey;
@@ -1037,32 +1038,51 @@ pub struct KeyedPropertyLookupCacheLayout {
     pub new_shape: u32,
 }
 
+/// Keep the displaced entry beside its replacement. With each pair aligned, compiled code
+/// can switch slots by toggling one bit of the entry address.
+#[derive(Default)]
+#[repr(C, align(128))]
+struct KeyedPropertyLookupPair {
+    slots: [KeyedPropertyLookupCacheEntry; 2],
+}
+
+const _: () = assert!(size_of::<KeyedPropertyLookupPair>() == 2 * size_of::<KeyedPropertyLookupCacheEntry>());
+
+impl KeyedPropertyLookupPair {
+    fn candidates(&self, index: usize) -> [&KeyedPropertyLookupCacheEntry; 2] {
+        let first = index & 1;
+        [&self.slots[first], &self.slots[first ^ 1]]
+    }
+}
+
 /// The VM-wide cache of string-keyed GetByValue lookups. Lookups are copied out, so that no entry is borrowed while
 /// the lookup it caches runs.
 pub struct KeyedPropertyLookupCache {
-    entries: RefCell<Box<[KeyedPropertyLookupCacheEntry]>>,
+    entries: RefCell<Box<[KeyedPropertyLookupPair]>>,
 }
 
 impl KeyedPropertyLookupCache {
     pub fn new() -> Self {
         Self {
             entries: RefCell::new(
-                (0..KEYED_PROPERTY_LOOKUP_CACHE_ENTRY_COUNT)
-                    .map(|_| KeyedPropertyLookupCacheEntry::default())
+                (0..KEYED_PROPERTY_LOOKUP_CACHE_ENTRY_COUNT / 2)
+                    .map(|_| KeyedPropertyLookupPair::default())
                     .collect(),
             ),
         }
     }
 
-    /// The index of the one entry that may hold the lookup of `property_name` on `shape`: the top bits of the
-    /// Fibonacci hash of the low 32 bits of the shape's address and the name's identity, which the interpreter computes
-    /// the same way. Fly strings are interned, so the identity of the name stands in for the hash of its contents.
+    /// The index of the first slot to probe for the lookup of `property_name` on `shape`. The interpreter
+    /// and JIT compute the same Fibonacci hash from the shape address and the fly string's identity.
     pub fn entry_index_for(shape: Gc<Shape>, property_name: &Utf16FlyString) -> usize {
         Self::entry_index_for_name_identity(shape, property_name.raw_identity())
     }
 
     fn entry_index_for_name_identity(shape: Gc<Shape>, name_identity: usize) -> usize {
-        let hash = (shape.as_ptr().addr() as u32) ^ (name_identity as u32);
+        // Short ASCII names store up to seven characters inline. Without the high half, names
+        // of equal length sharing their first three characters all collide on little-endian hosts.
+        let name = name_identity as u64;
+        let hash = (shape.as_ptr().addr() as u32) ^ (name as u32) ^ ((name >> 32) as u32);
         (hash.wrapping_mul(MEGAMORPHIC_HASH_MULTIPLIER) >> (32 - KEYED_PROPERTY_LOOKUP_CACHE_INDEX_BITS)) as usize
     }
 
@@ -1099,27 +1119,50 @@ impl KeyedPropertyLookupCache {
         property_name: &Utf16FlyString,
     ) -> Option<KeyedPropertyLookup> {
         let entries = self.entries.borrow();
-        let entry = &entries[index];
-        (entry.lookup.shape == Some(shape) && entry.property_name.as_ref() == Some(property_name))
-            .then_some(entry.lookup)
+        entries[index / 2]
+            .candidates(index)
+            .into_iter()
+            .find(|entry| entry.lookup.shape == Some(shape) && entry.property_name.as_ref() == Some(property_name))
+            .map(|entry| entry.lookup)
     }
 
     /// The entry for `shape` and the name whose identity (see Utf16FlyString::raw_identity()) is `name_identity`, as
     /// JIT code finds it.
     pub fn lookup_by_name_identity(&self, shape: Gc<Shape>, name_identity: usize) -> Option<KeyedPropertyLookup> {
         let entries = self.entries.borrow();
-        let entry = &entries[Self::entry_index_for_name_identity(shape, name_identity)];
-        (entry.lookup.shape == Some(shape)
-            && entry
-                .property_name
-                .as_ref()
-                .is_some_and(|name| name.raw_identity() == name_identity))
-        .then_some(entry.lookup)
+        let index = Self::entry_index_for_name_identity(shape, name_identity);
+        entries[index / 2]
+            .candidates(index)
+            .into_iter()
+            .find(|entry| {
+                entry.lookup.shape == Some(shape)
+                    && entry
+                        .property_name
+                        .as_ref()
+                        .is_some_and(|name| name.raw_identity() == name_identity)
+            })
+            .map(|entry| entry.lookup)
     }
 
     pub fn set_entry(&self, index: usize, lookup: KeyedPropertyLookup, property_name: &Utf16FlyString) {
         let mut entries = self.entries.borrow_mut();
-        let entry = &mut entries[index];
+        let pair = &mut entries[index / 2];
+        let first = index & 1;
+        let [primary, other] = pair.candidates(index);
+        let matches = |entry: &KeyedPropertyLookupCacheEntry| {
+            entry.lookup.shape == lookup.shape && entry.property_name.as_ref() == Some(property_name)
+        };
+        // Refresh either copy in place. A new lookup takes the slot the interpreter probes,
+        // displacing its previous occupant into the other slot.
+        let slot = if matches(other) {
+            first ^ 1
+        } else {
+            if primary.lookup.shape.is_some() && !matches(primary) {
+                pair.slots.swap(0, 1);
+            }
+            first
+        };
+        let entry = &mut pair.slots[slot];
         entry.lookup = lookup;
         if entry.property_name.as_ref() != Some(property_name) {
             entry.property_name = Some(property_name.clone());
@@ -1128,7 +1171,7 @@ impl KeyedPropertyLookupCache {
 
     /// Forgets the entries with a cell that died in this collection.
     pub fn remove_dead_entries(&self, sweep: &Sweep<'_>) {
-        for entry in self.entries.borrow_mut().iter_mut() {
+        for entry in self.entries.borrow_mut().iter_mut().flat_map(|pair| &mut pair.slots) {
             let lookup = &entry.lookup;
             // NB: Entries of the keyed property store cache for puts it does not make have a shape but no type.
             if lookup.shape.is_some_and(|shape| sweep.is_dead_or_moving(shape))
@@ -1187,17 +1230,19 @@ impl TemplateObjectCache {
     }
 }
 
-// Cache for object literal shapes.
-// When an object literal like {a: 1, b: 2} is instantiated, we cache the final shape
-// so that subsequent instantiations can allocate the object with the correct shape directly,
-// avoiding repeated shape transitions.
-// We also cache the property offsets so that subsequent property writes can bypass
-// shape lookups and write directly to the correct storage slot.
-/// The shape is not kept alive; the VM's sweep callback forgets it when it dies.
-#[derive(Default)]
-pub struct ObjectShapeCache {
-    pub shape: Cell<Option<Gc<Shape>>>,
-    pub property_offsets: RefCell<Vec<u32>>,
+impl Default for ObjectShapeCache {
+    fn default() -> Self {
+        Self {
+            shape: Cell::new(None),
+            property_offsets: InterpreterBuffer::new(),
+        }
+    }
+}
+
+impl Drop for ObjectShapeCache {
+    fn drop(&mut self) {
+        self.property_offsets.clear();
+    }
 }
 
 /// The parts of an ObjectPropertyIteratorCacheData the interpreter does not read.
@@ -1232,17 +1277,22 @@ impl ObjectPropertyIteratorCacheData {
     pub fn create_with_fast_path(
         vm: &Vm,
         properties: &MarkedVec<'_, PropertyKey>,
-        fast_path: ObjectPropertyIteratorFastPath,
         indexed_property_count: u32,
         receiver_has_magical_length_property: bool,
+        prototype_chain_needs_enumeration_check: bool,
         shape: Gc<Shape>,
         prototype_chain_validity: Option<Gc<WatchpointSet>>,
     ) -> Gc<ObjectPropertyIteratorCacheData> {
         let cache_data = vm.heap().allocate(|_| Self {
             header: CellHeader::for_class(Self::CLASS),
             shape_is_dictionary: Cell::new(shape.is_dictionary()),
-            fast_path: Cell::new(fast_path),
+            fast_path: Cell::new(if indexed_property_count == 0 {
+                ObjectPropertyIteratorFastPath::PlainNamed
+            } else {
+                ObjectPropertyIteratorFastPath::PackedIndexed
+            }),
             receiver_has_magical_length: Cell::new(receiver_has_magical_length_property),
+            prototype_chain_needs_enumeration_check,
             indexed_property_count: Cell::new(indexed_property_count),
             shape_dictionary_generation: Cell::new(shape.dictionary_generation()),
             shape: NullableMember::new(Some(shape)),
@@ -1299,6 +1349,7 @@ impl ObjectPropertyIteratorCacheData {
             shape_is_dictionary: Cell::new(false),
             fast_path: Cell::new(ObjectPropertyIteratorFastPath::None),
             receiver_has_magical_length: Cell::new(false),
+            prototype_chain_needs_enumeration_check: true,
             indexed_property_count: Cell::new(0),
             shape_dictionary_generation: Cell::new(0),
             shape: NullableMember::null(),
@@ -1365,7 +1416,7 @@ struct ExecutableRareData {
     template_object_caches: ThinSlice<Gc<TemplateObjectCache>>,
     object_property_iterator_caches: ThinSlice<ObjectPropertyIteratorCache>,
     class_blueprints: ThinSlice<ClassBlueprint>,
-    environment_shape_caches: ThinSlice<NullableMember<EnvironmentShape>>,
+    environment_shapes: ThinSlice<NullableMember<EnvironmentShape>>,
     /// Whether LIBJS_JIT=dump-feedback printed the executable's feedback already.
     has_dumped_feedback: Cell<bool>,
 }
@@ -1376,7 +1427,6 @@ pub struct Executable {
     pub head: ExecutableHead,
     /// What this executable runs, which other executables of the same code share.
     code: Arc<ExecutableData>,
-    object_shape_caches: BlockSlice<ObjectShapeCache>,
     /// What the interpreter observed running the bytecode, for the optimizing JIT. Only executables that left the
     /// plain tier collect feedback, so it is made when the executable first does, and the part that only the profiling
     /// tier collects when the executable gets there.
@@ -1475,11 +1525,11 @@ impl Executable {
     }
 
     pub fn object_shape_caches(&self) -> &[ObjectShapeCache] {
-        &self.object_shape_caches
+        &self.head.object_shape_caches
     }
 
     pub fn object_shape_cache(&self, index: u32) -> &ObjectShapeCache {
-        &self.object_shape_caches[index as usize]
+        &self.head.object_shape_caches[index as usize]
     }
 
     pub fn object_property_iterator_cache(&self, index: u32) -> &ObjectPropertyIteratorCache {
@@ -1535,7 +1585,7 @@ impl Executable {
                 cache.clear();
             }
         }
-        for cache in &self.object_shape_caches {
+        for cache in &self.head.object_shape_caches {
             if cache.shape.get().is_some_and(|shape| sweep.is_dead_or_moving(shape)) {
                 cache.shape.set(None);
             }
@@ -1589,11 +1639,10 @@ impl Executable {
             environment_coordinate_caches,
             call_caches: Cell::new(core::ptr::null()),
             call_metadata: Cell::new(0),
+            object_shape_caches: tables.slice((0..cache_counts.object_shape).map(|_| ObjectShapeCache::default())),
         };
-        let object_shape_caches = tables.slice((0..cache_counts.object_shape).map(|_| ObjectShapeCache::default()));
         Self {
             head,
-            object_shape_caches,
             feedback: OnceCell::new(),
             jit: OnceCell::new(),
             rare_data: OnceCell::new(),
@@ -1697,7 +1746,7 @@ impl Executable {
             + size_of_val(&*self.head.property_lookup_caches)
             + size_of_val(&*self.head.global_variable_caches)
             + size_of_val(&*self.head.environment_coordinate_caches)
-            + size_of_val(&*self.object_shape_caches)
+            + size_of_val(&*self.head.object_shape_caches)
             + size_of_val(&*self.property_keys)
             + size_of_val(&*self.shared_function_data)
     }
@@ -1740,7 +1789,11 @@ impl Executable {
                 .collect(),
         };
         let object_property_iterator_caches = data.cache_counts().object_property_iterator;
-        let environment_shape_caches = data.cache_counts().environment_shape;
+        let environment_shapes: ThinSlice<NullableMember<EnvironmentShape>> = data
+            .environment_layouts()
+            .iter()
+            .map(|layout| NullableMember::new(layout.as_ref().map(|layout| EnvironmentShape::create(vm, layout))))
+            .collect();
 
         let mut executable =
             Self::new_with_code(data, tables, constants, property_keys, shared_function_data, defer_gc);
@@ -1753,9 +1806,8 @@ impl Executable {
         if !template_object_caches.is_empty() {
             executable.rare_data_mut().template_object_caches = template_object_caches;
         }
-        if environment_shape_caches != 0 {
-            executable.rare_data_mut().environment_shape_caches =
-                (0..environment_shape_caches).map(|_| NullableMember::null()).collect();
+        if !environment_shapes.is_empty() {
+            executable.rare_data_mut().environment_shapes = environment_shapes;
         }
         if object_property_iterator_caches != 0 {
             executable.rare_data_mut().object_property_iterator_caches = (0..object_property_iterator_caches)
@@ -1912,6 +1964,10 @@ impl Executable {
         &self.code.identifier_table
     }
 
+    pub fn binding_names(&self) -> &[crate::bytecode::operand::IdentifierTableIndex] {
+        self.code.binding_names()
+    }
+
     pub fn string_table(&self) -> &[Utf16FlyString] {
         self.code.string_table()
     }
@@ -1956,6 +2012,19 @@ impl Executable {
 
     pub fn argument_variable_names(&self) -> &[Utf16FlyString] {
         &self.code.variable_names[self.local_variable_metadata().len()..]
+    }
+
+    /// The name of the local or argument in frame slot `slot`, if it is one.
+    pub fn variable_name_of(&self, slot: usize) -> Option<&Utf16FlyString> {
+        let local_index_base = self.local_index_base() as usize;
+        if (local_index_base..self.registers_and_locals_count() as usize).contains(&slot) {
+            return self.local_variable_names().get(slot - local_index_base);
+        }
+        let argument_index_base = self.argument_index_base() as usize;
+        if slot >= argument_index_base {
+            return self.argument_variable_names().get(slot - argument_index_base);
+        }
+        None
     }
 
     /// Whether the code at the bytecode offset `pc` is strict.
@@ -2122,7 +2191,7 @@ impl Executable {
         self.interpreter_tier.get()
     }
 
-    /// Moves the executable's frames to the handlers of `tier`, the next time the interpreter enters one of them.
+    /// Selects the handlers of `tier` when the interpreter enters a frame or resumes it after a tier-up check.
     pub fn set_interpreter_tier(&self, tier: InterpreterTier) {
         match tier {
             InterpreterTier::Plain => {}
@@ -2211,23 +2280,18 @@ impl Executable {
         self.jit.get_or_init(Box::default)
     }
 
-    fn environment_shape_caches(&self) -> &[NullableMember<EnvironmentShape>] {
+    fn environment_shapes(&self) -> &[NullableMember<EnvironmentShape>] {
         self.rare_data
             .get()
-            .map_or(&[], |rare_data| &rare_data.environment_shape_caches)
+            .map_or(&[], |rare_data| &rare_data.environment_shapes)
     }
 
-    pub fn environment_shape_cache_count(&self) -> u32 {
-        u32::try_from(self.environment_shape_caches().len()).expect("the cache count fits in u32")
+    pub fn environment_shape_count(&self) -> u32 {
+        u32::try_from(self.environment_shapes().len()).expect("the shape count fits in u32")
     }
 
-    pub fn environment_shape_cache(&self, index: u32) -> EnvironmentShapeCache {
-        assert!((index as usize) < self.environment_shape_caches().len());
-        EnvironmentShapeCache::Executable(Gc::from_ref(self), index)
-    }
-
-    pub(crate) fn environment_shape_cache_slot(&self, index: u32) -> &NullableMember<EnvironmentShape> {
-        &self.environment_shape_caches()[index as usize]
+    pub fn environment_shape(&self, index: u32) -> Option<Gc<EnvironmentShape>> {
+        self.environment_shapes()[index as usize].get()
     }
 
     pub fn name(&self) -> Utf16FlyString {
@@ -2252,24 +2316,14 @@ impl Executable {
         self.head.registers_and_locals_and_constants_count.get()
     }
 
-    pub fn dump(&self) {
-        let mut output = self.dump_to_builder();
-        // warnln("{}", output.string_view());
-        output.push(b'\n');
-        let _ = std::io::stderr().write_all(&output);
-    }
-
-    /// The StringBuilder dump() builds before it writes it to the standard error.
-    fn dump_to_builder(&self) -> Vec<u8> {
+    pub fn dump(&self, function: Option<&SharedFunctionInstanceData>) {
         let mut output = Vec::new();
-
         dump_header(&mut output, self);
-        dump_metadata(&mut output, self);
+        dump_metadata(&mut output, self, function);
         output.push(b'\n');
         dump_bytecode(&mut output, self);
-
-        output.push(b'\n');
-        output
+        output.extend_from_slice(b"\n\n");
+        let _ = std::io::stderr().write_all(&output);
     }
 }
 
@@ -2348,7 +2402,7 @@ fn dump_header(output: &mut Vec<u8>, executable: &Executable) {
     output.push(b'\n');
 }
 
-fn dump_metadata(output: &mut Vec<u8>, executable: &Executable) {
+fn dump_metadata(output: &mut Vec<u8>, executable: &Executable, function: Option<&SharedFunctionInstanceData>) {
     const GREEN: &str = "\x1b[32m";
     const YELLOW: &str = "\x1b[33m";
     const BLUE: &str = "\x1b[34m";
@@ -2375,42 +2429,92 @@ fn dump_metadata(output: &mut Vec<u8>, executable: &Executable) {
         output.push(b'\n');
     }
 
+    fn dump_environment(output: &mut Vec<u8>, shape: Option<Gc<EnvironmentShape>>) {
+        use crate::layout::environment::{
+            BINDING_FLAG_INITIALIZED_TO_UNDEFINED, BINDING_FLAG_MUTABLE, BINDING_FLAG_STRICT,
+        };
+        let Some(shape) = shape else {
+            output.extend_from_slice(b" (empty)\n");
+            return;
+        };
+        if shape.is_catch_environment() {
+            output.extend_from_slice(b" (catch)");
+        }
+        output.push(b'\n');
+        for index in 0..shape.size() {
+            let flags = shape.binding_flags(index);
+            let kind = if flags & BINDING_FLAG_MUTABLE != 0 {
+                "Mutable"
+            } else if flags & BINDING_FLAG_STRICT != 0 {
+                "StrictImmutable"
+            } else {
+                "Immutable"
+            };
+            let _ = write!(output, "    {YELLOW}[{index}]{RESET} {CYAN}`");
+            Utf16View::of_fly_string(shape.binding_name(index)).append_as_wtf8_to(output);
+            let _ = write!(output, "`{RESET} {kind} = ");
+            append_constant(
+                output,
+                if flags & BINDING_FLAG_INITIALIZED_TO_UNDEFINED != 0 {
+                    Value::UNDEFINED
+                } else {
+                    Value::EMPTY
+                },
+            );
+            output.push(b'\n');
+        }
+    }
+
+    if let Some(function) = function.filter(|function| function.function_environment_needed()) {
+        let _ = write!(output, "  {GREEN}Function environment{RESET}:");
+        dump_environment(output, function.function_environment_shape());
+    }
+    for (index, shape) in executable.environment_shapes().iter().enumerate() {
+        let _ = write!(output, "  {GREEN}Environment layout {index}{RESET}:");
+        dump_environment(output, shape.get());
+    }
+
     if !executable.head.constants.is_empty() {
         let _ = writeln!(output, "  {GREEN}Constants{RESET}:");
         for (i, &value) in executable.head.constants.iter().enumerate() {
             output.extend_from_slice(b"    ");
             let _ = write!(output, "{YELLOW}[{i}]{RESET} = ");
             output.extend_from_slice(CYAN.as_bytes());
-            if value.is_empty() {
-                output.extend_from_slice(b"<Empty>");
-            } else if value.is_boolean() {
-                let _ = write!(output, "Bool({})", value.as_bool());
-            } else if value.is_int32() {
-                let _ = write!(output, "Int32({})", value.as_i32());
-            } else if value.is_double() {
-                output.extend_from_slice(b"Double(");
-                append_double_formatted_like_ak(output, value.as_f64());
-                output.push(b')');
-            } else if value.is_bigint() {
-                output.extend_from_slice(b"BigInt(");
-                Utf16View::of_string(&value.as_bigint().to_utf16_string()).append_as_wtf8_to(output);
-                output.push(b')');
-            } else if value.is_string() {
-                output.extend_from_slice(b"String(\"");
-                Utf16View::of_string(&value.as_string().utf16_string()).append_as_wtf8_to(output);
-                output.extend_from_slice(b"\")");
-            } else if value.is_undefined() {
-                output.extend_from_slice(b"Undefined");
-            } else if value.is_null() {
-                output.extend_from_slice(b"Null");
-            } else {
-                output.extend_from_slice(b"Value(");
-                append_value_formatted_like_ak(output, value);
-                output.push(b')');
-            }
+            append_constant(output, value);
             output.extend_from_slice(RESET.as_bytes());
             output.push(b'\n');
         }
+    }
+}
+
+/// A constant with the name of its type, as dumps show it.
+pub(crate) fn append_constant(output: &mut Vec<u8>, value: Value) {
+    if value.is_empty() {
+        output.extend_from_slice(b"<Empty>");
+    } else if value.is_boolean() {
+        let _ = write!(output, "Bool({})", value.as_bool());
+    } else if value.is_int32() {
+        let _ = write!(output, "Int32({})", value.as_i32());
+    } else if value.is_double() {
+        output.extend_from_slice(b"Double(");
+        append_double_formatted_like_ak(output, value.as_f64());
+        output.push(b')');
+    } else if value.is_bigint() {
+        output.extend_from_slice(b"BigInt(");
+        Utf16View::of_string(&value.as_bigint().to_utf16_string()).append_as_wtf8_to(output);
+        output.push(b')');
+    } else if value.is_string() {
+        output.extend_from_slice(b"String(\"");
+        Utf16View::of_string(&value.as_string().utf16_string()).append_as_wtf8_to(output);
+        output.extend_from_slice(b"\")");
+    } else if value.is_undefined() {
+        output.extend_from_slice(b"Undefined");
+    } else if value.is_null() {
+        output.extend_from_slice(b"Null");
+    } else {
+        output.extend_from_slice(b"Value(");
+        append_value_formatted_like_ak(output, value);
+        output.push(b')');
     }
 }
 
@@ -2517,7 +2621,7 @@ unsafe impl Trace for ExecutableRareData {
             cache.data.trace(visitor);
         }
         self.class_blueprints.trace(visitor);
-        self.environment_shape_caches.trace(visitor);
+        self.environment_shapes.trace(visitor);
     }
 }
 

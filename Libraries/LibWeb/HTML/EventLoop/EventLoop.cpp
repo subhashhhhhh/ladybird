@@ -13,9 +13,9 @@
 #include <LibCore/ThreadEventQueue.h>
 #include <LibGC/Heap.h>
 #include <LibGC/HeapAccess.h>
-#include <LibWeb/Animations/NamedTimelines.h>
 #include <LibWeb/Animations/RecordHandles.h>
 #include <LibWeb/Bindings/MainThreadVM.h>
+#include <LibWeb/CSS/FontComputer.h>
 #include <LibWeb/CSS/FontFaceSet.h>
 #include <LibWeb/CSS/StyleComputer.h>
 #include <LibWeb/CSS/StyleScope.h>
@@ -47,9 +47,7 @@
 #include <LibWeb/Page/EventHandler.h>
 #include <LibWeb/Page/Page.h>
 #include <LibWeb/Page/RenderingStats.h>
-#include <LibWeb/PaintTiming/PaintTiming.h>
 #include <LibWeb/Painting/BoxViews.h>
-#include <LibWeb/Painting/DocumentPaintState.h>
 #include <LibWeb/Platform/EventLoopPlugin.h>
 #include <LibWeb/Platform/Timer.h>
 #include <LibWeb/PointerLock/PointerLock.h>
@@ -63,6 +61,8 @@ extern "C" {
 void web_html_set_aside_the_javascript_execution_context_stack();
 void web_html_restore_the_javascript_execution_context_stack();
 bool web_html_javascript_execution_context_stack_is_empty();
+// Defined in Bindings/Rust/src/paint_timing/paint_timing.rs.
+void web_rust_paint_timing_mark_paint_timing(DOM::Document&);
 }
 
 GC_DEFINE_ALLOCATOR(EventLoop);
@@ -630,9 +630,9 @@ void EventLoop::process_input_events() const
                 [&](Web::KeyEvent const& key_event) {
                     switch (key_event.type) {
                     case Web::KeyEvent::Type::KeyDown:
-                        return page.handle_keydown(key_event.key, key_event.modifiers, key_event.code_point, key_event.repeat, key_event.should_insert_text, key_event.async_scroll_performed_default_action, key_event.editing_commands, key_event.native_editing_binding_resolved, key_event.user_input_scroll_count_with_nothing_to_scroll, key_event.physical_key);
+                        return page.handle_keydown(key_event.key, key_event.modifiers, key_event.code_point, key_event.repeat, key_event.should_insert_text, key_event.async_scroll_performed_default_action, key_event.editing_commands, key_event.native_editing_binding_resolved, key_event.user_input_scroll_count_with_nothing_to_scroll, key_event.physical_key, key_event.unmodified_key);
                     case Web::KeyEvent::Type::KeyUp:
-                        return page.handle_keyup(key_event.key, key_event.modifiers, key_event.code_point, key_event.repeat, key_event.physical_key);
+                        return page.handle_keyup(key_event.key, key_event.modifiers, key_event.code_point, key_event.repeat, key_event.physical_key, key_event.unmodified_key);
                     }
                     VERIFY_NOT_REACHED();
                 },
@@ -1019,7 +1019,7 @@ Vector<GC::Root<DOM::Document>> EventLoop::take_clock_lanes_and_input_events_in(
         // NB: Lanes that tick on beside a task may still name them, and report that later.
         bool const lanes_stopped = update_serial.has_value() && any_of(documents_with_lanes, [&](auto const& taken_in) { return taken_in.ptr() == document.ptr(); });
         if (lanes_stopped || !arena || !Layout::RustFFI::document_host_may_have_lanes(arena->host()))
-            style_computer->forget_style_nodes_retired_beside_lanes();
+            CSS::StyleEngineFFI::style_engine_forget_style_nodes_retired_beside_lanes(style_computer->style_engine().host());
     }
     return documents_with_lanes;
 }
@@ -1112,7 +1112,7 @@ void EventLoop::update_the_rendering()
     for (auto& document : docs) {
         auto navigable = document->navigable();
         if (navigable && navigable->is_top_level_traversable())
-            document->flush_autofocus_candidates();
+            DOM::RustFFI::rust_html_flush_autofocus_candidates(document.ptr());
     }
 
     // 8. For each doc of docs, run the resize steps for doc. [CSSOMVIEW]
@@ -1128,7 +1128,7 @@ void EventLoop::update_the_rendering()
             navigable->end_scroll_sequences_that_completed_since_the_last_frame();
         }
         // AD-HOC: A text control that script edited reveals its cursor now, once for all of the edits. See the note
-        //         at FormAssociatedTextControlElement::CursorRevealAfterEdit.
+        //         at FormAssociatedTextControlElement::reveal_cursor_if_pending().
         if (auto* text_control = as_if<FormAssociatedTextControlElement>(document->focused_area().ptr()))
             text_control->reveal_cursor_if_pending();
         document->run_the_scroll_steps(frame_timestamp);
@@ -1298,7 +1298,7 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
             // 1. Run snapshot post-layout state steps for doc.
             // NB: The state these steps snapshot is what scroll-state() container queries read. The content-visibility
             //     steps below are part of them in that change, but they stay where they are until it lands.
-            bool snapshotted_state_changed = document.scroll_state_query_containers().snapshot_post_layout_state(read, document, CSS::ScrollStateQueryContainers::Snapshot::AllContainers);
+            bool snapshotted_state_changed = DOM::RustFFI::rust_css_snapshot_post_layout_state(&document, read, false);
 
             // 2. Set didRunSnapshotPostLayoutStateSteps to true.
             did_run_snapshot_post_layout_state_steps = true;
@@ -1317,7 +1317,11 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
         // 3. For each element element with 'auto' used value of 'content-visibility':
         auto* document_element = document.document_element();
         if (document_element) {
-            for (auto box_slot : document.paint_state().boxes_with_auto_content_visibility()) {
+            Vector<Compositing::RustFFI::NodeSlotId> boxes_with_auto_content_visibility;
+            Layout::RustFFI::render_state_boxes_with_auto_content_visibility(document.layout_node_arena().host(), &boxes_with_auto_content_visibility, [](void* boxes, Compositing::RustFFI::NodeSlotId slot) {
+                static_cast<Vector<Compositing::RustFFI::NodeSlotId>*>(boxes)->append(slot);
+            });
+            for (auto box_slot : boxes_with_auto_content_visibility) {
                 auto* layout_node = Painting::layout_node_for_committed_slot(read, document.layout_node_arena(), box_slot);
                 if (!layout_node)
                     continue;
@@ -1387,8 +1391,18 @@ static void update_style_and_layout_for_rendering(DOM::Document& document, u64 u
     //     animation that moved to another timeline takes its time from it in this frame, so the timelines update their
     //     current time and style and layout run again.
     bool animations_changed_timeline = false;
-    if (document.has_named_timelines())
-        animations_changed_timeline = document.named_timelines().update_tracked_animations();
+    {
+        // NB: The animations stay alive while their timelines are looked up, which can run script.
+        GC::RootVector<Animations::AnimationRef> animations;
+        Animations::RustFFI::FfiNamedTimelinesHost host {
+            .context = &animations,
+            .timeline_declarations_generation = document.timeline_declarations_generation(),
+            .keep_alive = Animations::keep_animation_alive_in,
+            .in_execution_context = Animations::in_execution_context_of_animation,
+            .perform = Animations::web_animation_perform_host_effect,
+        };
+        animations_changed_timeline = Animations::RustFFI::animations_document_update_named_timelines(&document, &host);
+    }
     if (animations_changed_timeline)
         requires_style_and_layout_update = true;
 
@@ -1497,7 +1511,10 @@ void EventLoop::update_the_rendering_after_style_and_layout(Vector<GC::Root<DOM:
         //         in step 16. Nothing is rendered for it anymore.
         if (!document->navigable() || document->navigable()->active_document().ptr() != document.ptr())
             continue;
-        PaintTiming::mark_paint_timing(*document);
+        // AD-HOC: Nothing is painted for a document whose initial paint is deferred until its fonts load.
+        if (document->font_computer().should_defer_initial_paint())
+            continue;
+        web_rust_paint_timing_mark_paint_timing(*document);
     }
 
     // https://w3c.github.io/event-timing/#sec-modifications-HTML
@@ -1582,14 +1599,13 @@ Layout::RustFFI::FfiFlightBlocker EventLoop::style_flight_blocker(DOM::Document&
         return Blocker::NotInRenderingUpdate;
     if (document.has_active_view_transition())
         return Blocker::ViewTransition;
-    if (document.scroll_state_query_containers().has_containers())
+    if (document.has_scroll_state_query_containers())
         return Blocker::ScrollStateContainer;
+    if (document.style_computer().style_engine().has_size_dependent_starting_style())
+        return Blocker::SizeDependentStartingStyle;
     if (document.has_boxes_with_auto_content_visibility())
         return Blocker::ContentVisibilityAuto;
     if (Animations::RustFFI::animations_document_animations_query(&document.document_animations(), Animations::RustFFI::DocumentAnimationsQuery::AnyScrollTimeline))
-        return Blocker::ScrollTimeline;
-    // The animations that name their timeline look it up again after style and layout.
-    if (document.has_named_timelines())
         return Blocker::ScrollTimeline;
     return Blocker::None;
 }
@@ -2040,7 +2056,7 @@ void EventLoop::add_stats(JsonObject& values) const
             ++destroyed_documents;
         available_images += DOM::RustFFI::rust_html_available_images_count(&document->list_of_available_images());
         shared_image_requests += document->shared_resource_requests().size();
-        style_sheets += document->style_scope().style_sheets().size();
+        document->style_scope().for_each_css_style_sheet([&](auto&) { ++style_sheets; });
         font_faces += document->fonts()->set_size();
     }
     values.set("dom.documents"sv, m_documents.size());

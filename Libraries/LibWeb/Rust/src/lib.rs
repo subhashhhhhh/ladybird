@@ -30,6 +30,7 @@ mod gfx_test_stubs;
 pub(crate) mod heap_size;
 #[cfg(not(test))]
 pub mod incremental_document_parser;
+pub(crate) mod main_thread_cell;
 #[cfg(test)]
 mod url_test_stubs;
 pub(crate) use libcompositing_rust::fast_hash;
@@ -41,6 +42,7 @@ pub mod editing;
 pub mod html;
 pub(crate) mod layout;
 pub(crate) mod mathml;
+pub(crate) mod namespace;
 pub(crate) mod paint_stage;
 pub(crate) mod painting;
 pub(crate) mod render_state;
@@ -54,11 +56,19 @@ pub mod web_audio;
 // What libweb_bindings_rust, whose interfaces are implemented in Rust, uses of this crate.
 pub use animations::animation::AnimationRecordRef;
 pub use animations::bindings_api as web_animations;
+pub use css::declaration_block::DeclarationBlock as NativeDeclarationBlock;
 pub use css::font_feature_values::FontFeatureValuesRuleKind;
 pub use css::media_list::{MediaList as NativeMediaList, MediaListDeleteResult};
+pub use css::parser::syntax_parser::is_accepted_position_try_property;
+pub use css::parser::value_parser::{
+    IntersectionObserverMargin, parse_an_intersection_observer_margin, serialize_intersection_observer_margins,
+};
 pub use css::rule::cssom;
 pub use css::rule::{NativeRule, NativeRuleList, NativeRuleType, RuleInsertionResult, RuleRemovalResult};
-pub use css::style_sheet::NativeStyleSheetFlag;
+pub use css::style::scope_sheets;
+pub use css::style::sheet_input;
+pub use css::style_sheet::{NativeStyleSheet, NativeStyleSheetFlag};
+pub use layout::paint_timing;
 
 /// The names of the CSS properties and of their legacy aliases, which have an accessor on CSSStyleProperties, each with
 /// the ID of its property, as a Web::CSS::PropertyID.
@@ -66,12 +76,15 @@ pub fn css_property_names() -> impl Iterator<Item = (&'static str, u16)> {
     css::property_metadata::PROPERTY_NAME_LOOKUP.iter().copied()
 }
 pub use css::canvas_values;
+pub use css::image_resource_key;
 pub use css::serialize::TextSink;
 pub use css::typed_om;
+pub use html::media::media_element_playback_manager;
 pub use painting::svg_filter::build_canvas_filter;
+pub use svg::animation as svg_animation;
 pub use svg::{
     TRANSFORM_MATRIX, TRANSFORM_ROTATE, TRANSFORM_SCALE, TRANSFORM_SKEW_X, TRANSFORM_SKEW_Y, TRANSFORM_TRANSLATE,
-    gfx_path_from_path_data, parse_svg_integer, parse_svg_length_list, parse_svg_number,
+    gfx_path_from_path_data, parse_svg_angle, parse_svg_integer, parse_svg_length_list, parse_svg_number,
     parse_svg_number_optional_number, parse_svg_number_percentage, parse_svg_points, parse_svg_preserve_aspect_ratio,
     parse_svg_table_values, parse_svg_transform, parse_svg_view_box,
 };

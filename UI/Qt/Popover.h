@@ -21,6 +21,7 @@ class QFrame;
 class QKeyEvent;
 class QLabel;
 class QPushButton;
+class QScreen;
 class QTimer;
 class QCloseEvent;
 class QHideEvent;
@@ -53,9 +54,16 @@ public:
 
     virtual void setVisible(bool) override;
     void close_immediately();
+    // Closes the popover, as another window is about to be activated.
+    void close_for_other_window();
 
 protected:
-    explicit Popover(QWidget* parent);
+    explicit Popover(QWidget* parent, Qt::WindowType = Qt::Popup);
+
+    // The user did not close the popover, so one that waits for an answer can come back with its window.
+    virtual void will_close_for_other_window() { }
+    // The other window was not activated, and the window of the popover still is the active one.
+    virtual void other_window_was_not_activated() { }
 
     virtual void showEvent(QShowEvent*) override;
     virtual void hideEvent(QHideEvent*) override;
@@ -98,6 +106,10 @@ private:
     bool m_is_finishing_close { false };
 #endif
 };
+
+// Closes the popups that are open, or that still fade out, other than those of the window. This is for a window that is
+// about to be activated.
+void close_popups_of_other_windows(QWidget const& window);
 
 class MessagePopover final : public Popover {
 public:
@@ -185,6 +197,9 @@ void move_popover_below(Popover&, QWidget& anchor, PopoverAlignment = PopoverAli
 void move_popover_above(Popover&, QWidget& anchor, PopoverAlignment = PopoverAlignment::Leading, Optional<QRect> anchor_rect = {});
 int room_for_popover_below(Popover const&, QWidget const& anchor);
 int room_for_popover_above(Popover const&, QWidget const& anchor);
+// The screen that a popover below or above the anchor is kept on, if any.
+QScreen* screen_for_popover_below(QWidget const& anchor, Optional<QRect> anchor_rect = {});
+QScreen* screen_for_popover_above(QWidget const& anchor, Optional<QRect> anchor_rect = {});
 void cast_popover_shadow(QWidget&);
 
 // A surface that is a native view of its own, floating over the page, cannot draw a shadow outside itself. This gives it

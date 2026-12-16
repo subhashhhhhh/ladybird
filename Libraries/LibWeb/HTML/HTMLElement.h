@@ -37,7 +37,6 @@ enum class ContentEditableState : u8 {
 //     Rust/src/dom/element_objects.rs. Its subclasses with members of their own C++ allocates.
 class WEB_API AK_COMPACT_EMPTY_BASES HTMLElement
     : public DOM::Element
-    , public HTML::GlobalEventHandlers
     , public HTML::HTMLOrSVGOrMathMLElement<HTMLElement>
     , public FormAssociatedElement {
     WEB_WRAPPABLE(HTMLElement, DOM::Element);
@@ -51,7 +50,6 @@ public:
     ContentEditableState content_editable_state() const { return static_cast<ContentEditableState>(m_html_element_state & DOM::RustFFI::HTML_ELEMENT_STATE_CONTENT_EDITABLE_MASK); }
 
     Utf16String inner_text();
-    void set_inner_text(Utf16View const&);
 
     GC::Ptr<Element> scroll_parent() const;
 
@@ -86,12 +84,6 @@ public:
     // https://html.spec.whatwg.org/multipage/forms.html#category-submit
     bool is_submittable() const { return has_class_category(DOM::RustFFI::HTML_ELEMENT_IS_SUBMITTABLE) || is_form_associated_custom_element(); }
 
-    // https://html.spec.whatwg.org/multipage/forms.html#category-reset
-    bool is_resettable() const { return has_class_category(DOM::RustFFI::HTML_ELEMENT_IS_RESETTABLE) || is_form_associated_custom_element(); }
-
-    // https://html.spec.whatwg.org/multipage/forms.html#category-autocapitalize
-    bool is_autocapitalize_and_autocorrect_inheriting() const { return has_class_category(DOM::RustFFI::HTML_ELEMENT_IS_AUTOCAPITALIZE_AND_AUTOCORRECT_INHERITING); }
-
     // https://html.spec.whatwg.org/multipage/forms.html#category-label
     bool is_labelable() const
     {
@@ -112,7 +104,6 @@ public:
     // NB: libweb_rust works out the value of the elements of a class whose C++ class does not override these, see
     //     form_value in Rust/src/dom/element_steps.rs.
     virtual Utf16String form_value() const { return optional_value_from_rust().value_or({}); }
-    virtual Optional<Utf16String> optional_value() const { return optional_value_from_rust(); }
 
     // https://html.spec.whatwg.org/multipage/form-control-infrastructure.html#concept-form-reset-control
     // NB: libweb_rust invokes the reset algorithm of an element, and calls this only for an element whose class
@@ -158,7 +149,7 @@ public:
     bool is_devolvable_widget() const
     {
         if (has_class_category(DOM::RustFFI::HTML_ELEMENT_IS_DEVOLVABLE_WIDGET))
-            return true;
+            return !is_html_button_element() || associated_shadow_host_pseudo_element() != CSS::PseudoElement::WebkitSearchCancelButton;
         return has_class_category(DOM::RustFFI::HTML_ELEMENT_CATEGORIES_DEPEND_ON_INPUT_TYPE) && input_element_is_devolvable_widget();
     }
 
@@ -170,9 +161,8 @@ public:
     static u8 rust_aria_step(DOM::Node*, DOM::RustFFI::AriaStep);
     static bool rust_offset_parent_step(void const* read, DOM::Node*, DOM::RustFFI::OffsetParentStep);
 
-    static void update_inertness_after_modal_blocking_change(HTMLElement& dialog);
     static HTMLElement const* blocking_modal_dialog(DOM::Document const&);
-    static void update_inertness_after_assigned_slot_change(DOM::Node& slottable, DOM::Node* old_slot, DOM::Node* new_slot);
+    static void rust_inertness_step(DOM::Node*, DOM::RustFFI::InertnessStep);
 
 protected:
     virtual void did_lose_focus() override;
@@ -184,10 +174,6 @@ protected:
     virtual void attribute_changed(Utf16FlyString const& name, Optional<Utf16String> const& old_value, Optional<Utf16String> const& value, Optional<Utf16FlyString> const& namespace_) override;
     virtual WebIDL::ExceptionOr<void> cloned(DOM::Node&, bool) const override;
     virtual void inserted() override;
-
-    void set_inert(bool inert) { set_element_core_flag(DOM::RustFFI::ELEMENT_IS_INERT, inert); }
-    static void update_inertness(DOM::Node& root, HTMLElement const* blocking_modal_dialog);
-    static void update_inertness_where_stale(DOM::Node&, HTMLElement const* blocking_modal_dialog);
 
     [[nodiscard]] Utf16String get_the_text_steps();
 

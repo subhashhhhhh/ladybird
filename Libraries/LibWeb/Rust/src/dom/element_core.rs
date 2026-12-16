@@ -12,6 +12,7 @@
 //! changes and frees, for C++ too (see attributes.rs), the id and the subtree name filter, and the classes, whose
 //! storage only Rust changes, for C++ too.
 
+use super::direct_getters::Field;
 use super::node_core::ElementMember;
 use super::node_core::NodePointer;
 use super::node_core::ShadowRootMember;
@@ -586,7 +587,9 @@ struct ElementDataHeader {
     /// block to the style engine, which can share the block's state with it, so the block is never changed in place,
     /// see take_inline_declarations().
     inline_declarations_were_adopted: Cell<bool>,
-    _padding: [u8; 2],
+    /// The union of the local name facts of the attributes this list has held.
+    /// A clear bit rules out the attribute even after removals.
+    attribute_name_facts: Cell<u16>,
     /// The value of the element's id attribute, or none where it has none or an empty one.
     id: OptionalFlyStringField,
     /// The tokens of the element's class attribute.
@@ -603,6 +606,7 @@ const _: () = assert!(offset_of!(ElementDataHeader, capacity) == 4);
 const _: () = assert!(offset_of!(ElementDataHeader, reference_count) == 8);
 const _: () = assert!(offset_of!(ElementDataHeader, inline_declarations_are_shareable) == 12);
 const _: () = assert!(offset_of!(ElementDataHeader, inline_declarations_were_adopted) == 13);
+const _: () = assert!(offset_of!(ElementDataHeader, attribute_name_facts) == 14);
 const _: () = assert!(offset_of!(ElementDataHeader, id) == 16);
 const _: () = assert!(offset_of!(ElementDataHeader, classes) == 24);
 const _: () = assert!(offset_of!(ElementDataHeader, inline_declarations) == 32);
@@ -670,6 +674,16 @@ impl ElementDataField {
         self.header()
     }
 
+    #[inline(always)]
+    pub(super) fn attribute_name_facts(&self) -> u16 {
+        let list = self.header();
+        if list.is_null() {
+            return 0;
+        }
+        // SAFETY: The list is live.
+        unsafe { (*list).attribute_name_facts.get() }
+    }
+
     /// Whether more than this element holds the list.
     #[inline(always)]
     fn is_shared(&self) -> bool {
@@ -723,7 +737,7 @@ impl ElementDataField {
                 reference_count: Cell::new(1),
                 inline_declarations_are_shareable: Cell::new(false),
                 inline_declarations_were_adopted: Cell::new(false),
-                _padding: [0; 2],
+                attribute_name_facts: Cell::new((*old_list).attribute_name_facts.get()),
                 id: OptionalFlyStringField::from_owned((*old_list).id.get().map(FlyStringField::to_fly_string)),
                 classes,
                 inline_declarations: Cell::new(inline_declarations),
@@ -1023,7 +1037,7 @@ impl ElementDataField {
                 reference_count: Cell::new(1),
                 inline_declarations_are_shareable: Cell::new(are_shareable),
                 inline_declarations_were_adopted: Cell::new(were_adopted),
-                _padding: [0; 2],
+                attribute_name_facts: Cell::new(self.attribute_name_facts()),
                 id,
                 classes,
                 inline_declarations: Cell::new(inline_declarations),
@@ -1097,6 +1111,8 @@ impl ElementDataField {
         // SAFETY: Guaranteed by the caller. The list has room for one more attribute, a qualified name and a string,
         //         each a word that holds a reference, which moves into the slot after the last attribute.
         unsafe {
+            let facts = &(*list).attribute_name_facts;
+            facts.set(facts.get() | name.as_ref().local_name_facts());
             let attribute = list.add(1).cast::<Attribute>().add(size);
             attribute.cast::<NonNull<QualifiedNameImpl>>().write(name);
             attribute.cast::<usize>().add(1).write(value.into_raw());
@@ -1165,6 +1181,8 @@ impl ElementDataField {
         // SAFETY: As for take(), and the attribute at `index` takes over the references of `name` and `value`.
         unsafe {
             let attribute = list.add(1).cast::<Attribute>().add(index);
+            let facts = &(*list).attribute_name_facts;
+            facts.set(facts.get() | name.as_ref().local_name_facts());
             let old_name = attribute.cast::<NonNull<QualifiedNameImpl>>().replace(name);
             let old_value = attribute.cast::<usize>().add(1).replace(value.into_raw());
             (old_name, ak::Utf16String::from_raw_owned(old_value))
@@ -1354,7 +1372,7 @@ pub const ELEMENT_IS_INERT: u8 = 1 << 2;
 pub const ELEMENT_HAS_CONTENT_EDITABLE_STATE: u8 = 1 << 3;
 /// Whether the element may have synthetic pseudo-elements, which C++ sets as it first makes one, and never clears.
 pub const ELEMENT_MAY_HAVE_SYNTHETIC_PSEUDO_ELEMENTS: u8 = 1 << 4;
-/// Whether the element is custom, which C++ keeps as the element's custom element state changes.
+/// Whether the element is custom, which set_custom_element_state() keeps, see element.rs.
 /// https://dom.spec.whatwg.org/#concept-element-custom
 pub const ELEMENT_IS_CUSTOM: u8 = 1 << 5;
 /// Whether the style of a child of the element read the child's place among its siblings, which C++ sets as it computes
@@ -1390,6 +1408,16 @@ pub const ELEMENT_EXTRA_HAS_REFLECTED_TOKEN_LISTS: u8 = 1 << 6;
 /// Whether the element has an object of a reflecting IDL attribute of SVG in its rarer extras, which Rust sets as it
 /// makes one, and never clears, see svg/reflected_objects.rs.
 pub const ELEMENT_EXTRA_HAS_SVG_REFLECTED_OBJECTS: u8 = 1 << 7;
+
+/// Whether script changed the declarations of the element's style attribute since C++ last wrote them to the attribute,
+/// which C++ does as the attribute is next read.
+pub const ELEMENT_STATE_STYLE_ATTRIBUTE_IS_DIRTY: u8 = 1 << 2;
+/// Whether the element is being activated, which C++ sets as the pointer presses it, see Element::set_being_activated().
+/// https://html.spec.whatwg.org/multipage/semantics-other.html#selector-active
+pub const ELEMENT_STATE_BEING_ACTIVATED: u8 = 1 << 0;
+/// Whether `:focus-within` holds on the element, as one walk up from the focused area marks it for the arrivals of a
+/// subtree, see css/element_states.rs.
+pub const ELEMENT_STATE_MARKED_ON_FOCUS_WITHIN_CHAIN: u8 = 1 << 1;
 
 /// The type attribute states of an input element that Rust tells apart, as the class state of the element, numbered
 /// as C++'s HTML::HTMLInputElement::TypeAttributeState numbers them.
@@ -1470,9 +1498,8 @@ pub struct ElementCore {
     /// A filter over the local names of the attributes and the classes of this element and its descendants: a name
     /// whose bit is clear is on none of them. It only ever gains bits.
     subtree_name_filter: Cell<u64>,
-    /// Whether script changed the declarations of the element's style attribute since C++ last wrote them to the
-    /// attribute, which C++ does as the attribute is next read.
-    style_attribute_is_dirty: Cell<bool>,
+    /// The ELEMENT_STATE_* flags.
+    state_flags: Cell<u8>,
     /// The ELEMENT_* flags.
     flags: Cell<u8>,
     /// The ELEMENT_EXTRA_* flags: whether the element has the objects that reflect its attributes, and where it is
@@ -1497,6 +1524,13 @@ pub struct ElementCore {
     assigned_slot: ElementMember,
 }
 
+impl super::direct_getters::Fields {
+    pub const HTML_OPTION_ELEMENT_SELECTED: Field = Field::flag(
+        offset_of!(super::prefix::ElementPrefix, core) + offset_of!(ElementCore, class_state),
+        OPTION_SELECTEDNESS,
+    );
+}
+
 impl ElementCore {
     /// The core of a new element named `name`, whose reference passes to it, with the ELEMENT_* flags `flags`, and
     /// otherwise as DOM::Element's constructor makes it: without an ID, classes, attributes, shadow root or assigned
@@ -1507,7 +1541,7 @@ impl ElementCore {
             qualified_name: QualifiedNameField::from_owned(name),
             data: ElementDataField::new(),
             subtree_name_filter: Cell::new(0),
-            style_attribute_is_dirty: Cell::new(false),
+            state_flags: Cell::new(0),
             flags: Cell::new(flags),
             extra_flags: Cell::new(0),
             class_state: Cell::new(0),
@@ -1536,7 +1570,7 @@ impl ElementCore {
     pub(super) fn holds_new_fields_but_name(&self) -> bool {
         self.data.header().is_null()
             && self.subtree_name_filter.get() == 0
-            && !self.style_attribute_is_dirty.get()
+            && self.state_flags.get() == 0
             && self.flags.get() == 0
             && self.extra_flags.get() == 0
             && self.class_state.get() == 0
@@ -1568,6 +1602,18 @@ impl ElementCore {
     #[inline(always)]
     pub fn qualified_name(&self) -> &QualifiedNameField {
         &self.qualified_name
+    }
+
+    pub(crate) fn has_bdi_local_name(&self) -> bool {
+        self.qualified_name().parts().local_name_facts() & qualified_name::LOCAL_NAME_IS_BDI != 0
+    }
+
+    pub(crate) fn may_have_dir_attribute(&self) -> bool {
+        self.data.attribute_name_facts() & qualified_name::LOCAL_NAME_IS_DIR != 0
+    }
+
+    pub(crate) fn may_have_lang_attribute(&self) -> bool {
+        self.data.attribute_name_facts() & qualified_name::LOCAL_NAME_IS_LANG != 0
     }
 
     /// https://dom.spec.whatwg.org/#concept-id
@@ -1624,13 +1670,31 @@ impl ElementCore {
     }
 
     #[inline(always)]
+    pub(crate) fn has_state_flag(&self, flag: u8) -> bool {
+        self.state_flags.get() & flag != 0
+    }
+
+    #[inline(always)]
+    pub(crate) fn set_state_flag(&self, flag: u8, value: bool) {
+        let flags = self.state_flags.get();
+        self.state_flags.set(if value { flags | flag } else { flags & !flag });
+    }
+
+    #[inline(always)]
     pub fn style_attribute_is_dirty(&self) -> bool {
-        self.style_attribute_is_dirty.get()
+        self.has_state_flag(ELEMENT_STATE_STYLE_ATTRIBUTE_IS_DIRTY)
     }
 
     #[inline(always)]
     pub fn flags(&self) -> u8 {
         self.flags.get()
+    }
+
+    /// Sets or unsets `flag`, one of the ELEMENT_* flags.
+    #[inline(always)]
+    pub(crate) fn set_flag(&self, flag: u8, value: bool) {
+        let flags = self.flags.get();
+        self.flags.set(if value { flags | flag } else { flags & !flag });
     }
 
     /// https://dom.spec.whatwg.org/#concept-element-shadow-root
@@ -1687,7 +1751,7 @@ impl ElementCore {
             qualified_name,
             data: ElementDataField(UnsafeCell::new(core::ptr::null_mut())),
             subtree_name_filter: Cell::new(0),
-            style_attribute_is_dirty: Cell::new(false),
+            state_flags: Cell::new(0),
             flags: Cell::new(0),
             extra_flags: Cell::new(0),
             class_state: Cell::new(0),
@@ -1717,17 +1781,10 @@ impl ElementCore {
     /// The core with the attributes `attributes`, in a list the test leaks.
     pub(crate) fn with_attributes_for_test(self, attributes: Vec<(QualifiedNameField, &str)>) -> Self {
         self.data.reserve(attributes.len());
-        let list = self.data.header();
-        for (index, (name, value)) in attributes.into_iter().enumerate() {
-            // SAFETY: The list has room for the attributes, which follow its header, and the test holds the only
-            //         reference to the core.
-            unsafe {
-                list.add(1).cast::<Attribute>().add(index).write(Attribute {
-                    name,
-                    value: StringField::for_test(value),
-                });
-                *(*list).size.get() += 1;
-            }
+        for (name, value) in attributes {
+            let value = ak::Utf16String::from_utf16(&value.encode_utf16().collect::<Vec<_>>());
+            // SAFETY: Nothing borrows the attributes. The list takes over the test's reference to the name.
+            unsafe { self.data.append(NonNull::from(name.parts()), value) };
         }
         self
     }
@@ -1832,6 +1889,35 @@ mod tests {
             attributes[1].value().units(),
             ak::Utf16StringUnits::Ascii(b"")
         ));
+    }
+
+    #[test]
+    fn attribute_name_facts_follow_the_list_when_it_is_copied_and_grown() {
+        let element = || ElementCore::for_test(QualifiedNameField::for_test("div", None));
+        let original = element().with_attributes_for_test(vec![
+            (QualifiedNameField::for_test("dir", Some("urn:test")), "auto"),
+            (QualifiedNameField::for_test("id", None), "key"),
+        ]);
+        assert_eq!(
+            original.data().attribute_name_facts() & qualified_name::LOCAL_NAME_IS_DIR,
+            0
+        );
+        let shared = original.data().share().unwrap();
+        let other = element();
+        other.data().adopt(&shared);
+        shared.release(&mut MainThread::for_test());
+
+        let other = other.with_attributes_for_test(vec![(QualifiedNameField::for_test("dir", None), "auto")]);
+        other.data().reserve(32);
+        other.data().ensure_attribute_map();
+        let facts = other.data().attribute_name_facts();
+        assert_ne!(facts & qualified_name::LOCAL_NAME_IS_DIR, 0);
+        assert_ne!(facts & qualified_name::LOCAL_NAME_IS_ID, 0);
+        assert_ne!(facts & qualified_name::LOCAL_NAME_IS_READ_BY_CONNECTING_ELEMENT, 0);
+        assert_eq!(
+            original.data().attribute_name_facts() & qualified_name::LOCAL_NAME_IS_DIR,
+            0
+        );
     }
 
     #[test]

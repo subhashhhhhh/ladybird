@@ -85,7 +85,8 @@ fn get_trap(
     trap_name: &PropertyKey,
     site: Site,
 ) -> ThrowCompletionOr<Option<Gc<FunctionObject>>> {
-    Value::from_object(handler).get_method_with_cache(vm, trap_name, vm.static_property_lookup_cache(site))
+    let trap = handler.get_with_cache(vm, trap_name, vm.static_property_lookup_cache(site))?;
+    Value::finish_get_method(vm, trap)
 }
 
 /// Whether a trap may report that `target` has no own property `property_key`: the invariants of [[GetOwnProperty]],
@@ -134,7 +135,7 @@ pub static PROXY_OBJECT_METHODS: ObjectMethods = ObjectMethods {
     internal_construct: Some(ProxyObject::internal_construct),
     has_constructor: |object| as_proxy_object(object).has_constructor(),
     name_for_call_stack: |_| ProxyObject::name_for_call_stack(),
-    eligible_for_own_property_enumeration_fast_path: |_| false,
+    eligible_for_own_property_enumeration_fast_path: Some(|_| false),
     get_stack_frame_info: ProxyObject::get_stack_frame_info,
     ..FUNCTION_OBJECT_METHODS
 };

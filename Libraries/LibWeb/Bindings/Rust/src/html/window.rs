@@ -423,6 +423,12 @@ fn metric(this: &DomEventTarget, metric: WindowMetric) -> f64 {
     unsafe { web_html_window_metric(window_cell(this), metric) }
 }
 
+/// https://drafts.csswg.org/cssom-view/#dom-window-devicepixelratio
+pub(crate) fn device_pixel_ratio_of(window: &CppWindow) -> f64 {
+    // SAFETY: The Window is live.
+    unsafe { web_html_window_metric(window.as_ptr(), WindowMetric::DevicePixelRatio) }
+}
+
 #[inline(always)]
 fn integer_metric(this: &DomEventTarget, which: WindowMetric) -> WebIdlResult<i32> {
     // NB: LibWeb answers an integer metric as a double that holds it exactly.
@@ -638,8 +644,8 @@ pub(crate) fn custom_elements(
 }
 
 /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-name
-pub(crate) fn name(this: &DomEventTarget, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-    Ok(global_scope_string(this, GlobalScopeString::WindowName))
+pub(crate) fn name(this: &DomEventTarget, cx: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
+    Ok(global_scope_string(this, cx, GlobalScopeString::WindowName))
 }
 
 /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-name
@@ -649,8 +655,8 @@ pub(crate) fn set_name(this: &DomEventTarget, _: &BrandedCallContext<'_>, value:
 }
 
 /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-window-status
-pub(crate) fn status(this: &DomEventTarget, _: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
-    Ok(global_scope_string(this, GlobalScopeString::WindowStatus))
+pub(crate) fn status(this: &DomEventTarget, cx: &BrandedCallContext<'_>) -> WebIdlResult<Utf16String> {
+    Ok(global_scope_string(this, cx, GlobalScopeString::WindowStatus))
 }
 
 /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-window-status
@@ -660,8 +666,8 @@ pub(crate) fn set_status(this: &DomEventTarget, _: &BrandedCallContext<'_>, valu
 }
 
 /// https://html.spec.whatwg.org/multipage/browsers.html#dom-originagentcluster
-pub(crate) fn origin_agent_cluster(this: &DomEventTarget, _: &BrandedCallContext<'_>) -> WebIdlResult<bool> {
-    Ok(global_scope_boolean(this, GlobalScopeBoolean::OriginAgentCluster))
+pub(crate) fn origin_agent_cluster(this: &DomEventTarget, cx: &BrandedCallContext<'_>) -> WebIdlResult<bool> {
+    Ok(global_scope_boolean(this, cx, GlobalScopeBoolean::OriginAgentCluster))
 }
 
 /// https://html.spec.whatwg.org/multipage/nav-history-apis.html#dom-window-stop

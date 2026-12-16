@@ -9,6 +9,7 @@
 
 #include <AK/Array.h>
 #include <AK/Optional.h>
+#include <AK/ScopeGuard.h>
 #include <AK/kmalloc.h>
 #include <LibURL/URL.h>
 #include <LibWebCommon/HTML/ActivateTab.h>
@@ -17,6 +18,7 @@
 #include <LibWebView/Forward.h>
 #include <LibWebView/Settings.h>
 #include <UI/Qt/FullscreenDebounce.h>
+#include <UI/Qt/HubWindow.h>
 #include <UI/Qt/MacWindow.h>
 #include <UI/Qt/PageCard.h>
 #include <UI/Qt/SessionStore.h>
@@ -127,7 +129,8 @@ private:
 
 class BrowserWindow
     : public QMainWindow
-    , public WebView::SettingsObserver {
+    , public WebView::SettingsObserver
+    , public HubWindow {
     Q_OBJECT
 
 public:
@@ -220,19 +223,15 @@ public:
     void reposition_page_cards();
 
     Tab* activate_tab_with_url(URL::URL const&, URL::ExcludeFragment);
-    // Asks every tab's page if the window may close, without closing it, and reports the answer. Once the pages agree,
-    // a close() goes straight through.
-    void request_close_preflight(Function<void(bool approved)> on_complete);
+    virtual void request_close_preflight(Function<void(bool approved)> on_complete) override;
     // Brings the window forward for a page's beforeunload prompt during an application-wide close check.
     void raise_for_close_prompt();
-    // Unminimizes, raises and activates the window, so the user sees it in front.
-    void bring_to_front();
     // The tab showing this view, if it's one of this window's.
     Tab* tab_for_view(RemoteView const&) const;
     Tab& create_new_tab(Web::HTML::ActivateTab, Optional<u64> hub_view_id);
-    bool is_window_close_approved() const { return m_window_close_approved; }
+    virtual bool is_window_close_approved() const override { return m_window_close_approved; }
     void report_activation_to_session_store();
-    void cancel_window_close_preflight();
+    virtual void cancel_window_close_preflight() override;
     void on_tab_load_start(Tab&);
     void on_tab_navigated_by_user(Tab&);
     FullscreenMode& fullscreen_mode();
@@ -267,8 +266,8 @@ public:
         Yes,
     };
     BrowserWindow& detach_tab_to_new_window(int index, QPoint global_position, DetachedWindowFollowsPointer = DetachedWindowFollowsPointer::No);
-    void move_tab_to_window(int index, BrowserWindow& target_window, int target_index);
-    void adopt_tab(Tab&, int index);
+    void move_tab_to_window(int index, BrowserWindow& target_window, int target_index, Web::HTML::ActivateTab = Web::HTML::ActivateTab::Yes);
+    void adopt_tab(Tab&, int index, Web::HTML::ActivateTab = Web::HTML::ActivateTab::Yes);
 
     // A download that failed marks the downloads button until the downloads are looked at.
     void set_failed_download_count(size_t);
@@ -282,17 +281,18 @@ public:
     void on_devtools_enabled();
     void on_devtools_disabled();
 
-    void set_window_rect(Optional<Web::DevicePixels> x, Optional<Web::DevicePixels> y, Optional<Web::DevicePixels> width, Optional<Web::DevicePixels> height);
     // Returns the rect made no larger than the bounds, and moved to be inside them.
     static QRect rect_fitted_into(QRect, QRect const& bounds);
     void place_popup_window(Web::HTML::WebViewHints const&, QScreen const& opener_screen);
+    // Opens the window that a page asked for with window.open(), for the view of the page in it.
+    static void open_popup_window(Web::HTML::WebViewHints const&, WebView::IsPrivate, u64 hub_view_id, QScreen const& opener_screen);
 
 public slots:
     void tab_title_changed(int index, QString const&);
     void tab_favicon_changed(int index, QIcon const& icon);
     void tab_audio_state_changed(int index);
     Tab& new_tab_from_url(URL::URL const&, Web::HTML::ActivateTab, TabLocation);
-    void open_new_tab();
+    void open_new_tab(TabLocation = TabLocation::end());
     void activate_tab(int index);
     bool definitely_close_tab(int index);
     void move_tab(int old_index, int new_index);
@@ -305,6 +305,20 @@ public slots:
     void show_find_in_page();
     void enter_fullscreen();
     void exit_fullscreen();
+
+public:
+    // Holds the reports of the window back while one action makes several changes to its tabs, such as an insertion and
+    // a selection, and sends one report of all of them as the guard goes, so that the Hub never sees the steps between.
+    [[nodiscard]] auto batch_reports_to_hub()
+    {
+        ++m_hub_report_batch_depth;
+        return ScopeGuard([this] {
+            if (--m_hub_report_batch_depth == 0 && m_hub_report_is_held_back) {
+                m_hub_report_is_held_back = false;
+                report_window_to_hub(exchange(m_held_back_moved_view_id, {}));
+            }
+        });
+    }
 
 private:
     void update_pointer_lock_toast();
@@ -330,6 +344,9 @@ private:
     void update_window_title(QString const&);
     void register_window_with_session_store();
     void sync_session_tab_order();
+    // Sends the Hub a complete report of the window, as each change of its tabs, its state or its focus does, with the
+    // view of the tab that the user moved, if a move made the report.
+    void report_window_to_hub(Optional<u64> moved_view_id = {});
     void begin_window_close_preflight(Function<void(bool approved)> on_complete = {});
 
     void set_current_tab(Tab* tab);
@@ -419,6 +436,12 @@ private:
     IsPopupWindow m_is_popup_window { IsPopupWindow::No };
 
     Optional<SessionWindowId> m_session_window_id;
+    // Whether the window closes, which its last report to the Hub tells.
+    bool m_closing_for_hub { false };
+    bool m_reported_closing_to_hub { false };
+    u32 m_hub_report_batch_depth { 0 };
+    bool m_hub_report_is_held_back { false };
+    Optional<u64> m_held_back_moved_view_id;
     size_t m_failed_download_count { 0 };
     size_t m_acknowledged_failed_download_count { 0 };
     Optional<i64> m_window_close_active_tab_index;

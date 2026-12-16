@@ -29,14 +29,20 @@ WEB_API void document_has_content_scripts(DOM::Document&, Vector<ContentScriptsO
 // it is complete.
 WEB_API void run_content_scripts_whose_time_came(DOM::Document&);
 
-// What an injection did: whether its script threw, and the JSON of the result of the script, if it ran and its result
-// has JSON. The Hub hears of each injection once, also of one whose document went away before its time came.
-using ContentInjectionCallback = Function<void(bool threw, Optional<String> result_json)>;
+// What an injection did: the JSON of the result of its last script, once a promise that it gave settled, or the message
+// of what a script threw. The Hub hears of each injection once, also of one whose document went away before its time
+// came.
+using ContentInjectionCallback = Function<void(ContentInjectionOutcome, Optional<String> result)>;
 
 // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/tabs/executeScript
-// Does what tabs.executeScript(), tabs.insertCSS() or tabs.removeCSS() asked for in the active document, once its time
-// came, and calls the callback.
+// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/scripting/executeScript
+// Does what tabs.executeScript(), scripting.executeScript() and the like asked for in the active document, once its
+// time came, and calls the callback.
 WEB_API void inject_content(DOM::Document&, ContentInjection, ContentInjectionCallback);
+
+// The load of the extension with the UUID went away. Its injections whose time did not come do nothing, and the Hub,
+// which settled them already, hears nothing more of them.
+WEB_API void cancel_injections(String const& extension_uuid, u64 extension_load_serial);
 
 // The document went away or stopped being active. Its content scripts and injections whose time did not come do nothing,
 // and the Hub hears of those injections.

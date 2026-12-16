@@ -12,7 +12,6 @@
 #include <LibWeb/DOM/Document.h>
 #include <LibWeb/DOM/Element.h>
 #include <LibWeb/DOM/Node.h>
-#include <LibWeb/Layout/ImageProvider.h>
 #include <LibWeb/Layout/LayoutRustBridge.h>
 #include <LibWeb/Layout/Node.h>
 #include <LibWeb/Layout/NodeArena.h>
@@ -38,9 +37,8 @@ static_assert(to_underlying(CSS::StyleGroupIndex::BoxValues) == RustFFI::STYLE_G
 
 // The element a reference that a graphics element's style carries names, as the style mirror's id index can answer for
 // it: the URL's decoded fragment, interned as the atom the element's id is indexed under.
-// `SVGGraphicsElement::resolve_url_to_element(CSS::URL const&)` takes the text after the first `#` of the URL as
-// written, with no base-URL resolution, so `url(other.svg#shape)` names `#shape` in this document. Reproduced here as
-// written.
+// The fragment is the text after the first `#` of the URL as written, with no base-URL resolution, so
+// `url(other.svg#shape)` names `#shape` in this document.
 // FIXME: Complete and use the entire URL, not just the fragment.
 static Optional<Utf16FlyString> svg_style_reference_fragment(Optional<CSS::URL> const& url)
 {
@@ -98,9 +96,9 @@ bool css_box_references_clip_path(DOM::Element const& element, Utf16FlyString co
 // What an <svg>'s natural size is negotiated from: its width and height where they are a <length>, which layout
 // resolves against the box's style, and the aspect ratio its active SVG view or viewBox gives it. Everything else an SVG
 // element's attributes parse to, rust_svg_publish_attribute_facts() writes.
-static RustFFI::FfiSvgAttributeFacts build_svg_attribute_facts(DOM::Element& dom_node)
+static RustFFI::FfiSvgViewportFacts build_svg_viewport_facts(DOM::Element& dom_node)
 {
-    RustFFI::FfiSvgAttributeFacts facts {};
+    RustFFI::FfiSvgViewportFacts facts {};
     auto const* svg_element = as_if<SVG::SVGSVGElement>(dom_node);
     if (!svg_element)
         return facts;
@@ -123,24 +121,12 @@ static RustFFI::FfiSvgAttributeFacts build_svg_attribute_facts(DOM::Element& dom
     return facts;
 }
 
-void publish_element_scroll_offset(DOM::Element const& element)
-{
-    if (element.style_node_id().value() == 0)
-        return;
-    auto& document = const_cast<DOM::Document&>(element.document());
-    auto offset = element.scroll_offset({});
-    // Nothing has scrolled anything before a layout tree exists, so there is no offset to forget.
-    if (!document.layout_node_arena_if_created() && offset.is_zero())
-        return;
-    RustFFI::render_state_set_element_scroll_offset(document.layout_node_arena().host(), element.style_node_id().value(), offset);
-}
-
 // The publication is keyed by the element's style node rather than by a row, because an element that draws nothing
 // itself has no row at all, while a mask, a clip or a pattern has one row per referencing element.
 void publish_svg_attribute_facts(DOM::Element& element)
 {
     VERIFY(element.style_node_id() != 0);
-    auto facts = build_svg_attribute_facts(element);
+    auto facts = build_svg_viewport_facts(element);
     RustFFI::rust_svg_publish_attribute_facts(element.document().layout_node_arena().host(), &element, &facts);
 }
 
@@ -172,6 +158,13 @@ bool publish_svg_style_references(DOM::Element& element, CSS::InstalledStyle con
     auto old_url = clip_path_url(old_groups);
     auto new_url = clip_path_url(new_groups);
     return old_url.has_value() != new_url.has_value() || (old_url.has_value() && old_url->url() != new_url->url());
+}
+
+void RustFFI::web_svg_set_referenced_marker_ids(DOM::Node const* element, uintptr_t start, uintptr_t mid, uintptr_t end)
+{
+    auto id = [](uintptr_t raw) { return raw ? Utf16FlyString::from_raw(raw) : Utf16FlyString {}; };
+    auto& svg_element = const_cast<SVG::SVGElement&>(as<SVG::SVGElement>(*element));
+    svg_element.set_referenced_marker_ids({ id(start), id(mid), id(end) });
 }
 
 void publish_pseudo_element_clip_path_references(DOM::Element& element)
@@ -217,19 +210,4 @@ void register_layout_host(NodeArena& arena, DOM::Document& document)
 extern "C" WEB_API void ladybird_layout_node_shell_destroy(void* shell)
 {
     Web::Layout::Node::delete_arena_owned_shell(*static_cast<Web::Layout::Node*>(shell));
-}
-
-extern "C" WEB_API void ladybird_layout_owned_image_provider_destroy(void* image_provider)
-{
-    delete static_cast<Web::Layout::ImageProvider*>(image_provider);
-}
-
-extern "C" WEB_API void ladybird_layout_owned_image_provider_notify_detach(void* image_provider)
-{
-    static_cast<Web::Layout::ImageProvider*>(image_provider)->layout_node_was_detached();
-}
-
-extern "C" WEB_API void ladybird_layout_image_observers_destroy(void* image_observers)
-{
-    delete static_cast<Web::Layout::NodeWithStyle::ImageObserverSlots*>(image_observers);
 }

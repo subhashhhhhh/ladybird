@@ -228,15 +228,6 @@ struct FragmentainerRunParts {
 }
 
 impl PixelFraction {
-    pub(crate) fn new(numerator: CssPixels, denominator: CssPixels) -> Self {
-        assert_ne!(denominator, CssPixels::default());
-        Self { numerator, denominator }
-    }
-
-    pub(crate) fn zero() -> Self {
-        Self::new(CssPixels::default(), CssPixels::from_integer(1))
-    }
-
     pub(crate) fn multiply(self, value: CssPixels) -> CssPixels {
         if self.denominator == CssPixels::default() {
             return CssPixels::default();
@@ -251,12 +242,6 @@ impl PixelFraction {
         }
         let wide = value.raw_value() as i64 * self.denominator.raw_value() as i64;
         CssPixels::from_raw((wide / self.numerator.raw_value() as i64).clamp(i32::MIN as i64, i32::MAX as i64) as i32)
-    }
-
-    pub(crate) fn max(self, other: Self) -> Self {
-        let left = self.numerator.raw_value() as i64 * other.denominator.raw_value() as i64;
-        let right = other.numerator.raw_value() as i64 * self.denominator.raw_value() as i64;
-        if left >= right { self } else { other }
     }
 }
 
@@ -507,10 +492,9 @@ pub(crate) fn place_child(
     fragment_arrival: Option<fragment_tree::RunRootFragment>,
 ) -> Option<fragment_tree::PlacedFragment> {
     let abspos_layout_inputs = placed_child.abspos_layout_inputs;
-    let containing_block = abspos_layout_inputs.as_ref().map_or_else(
-        || run.pass.in_flow_containing_block(node),
-        |inputs| inputs.containing_block,
-    );
+    let containing_block = abspos_layout_inputs
+        .as_ref()
+        .map_or_else(|| run.in_flow_containing_block(node), |inputs| inputs.containing_block);
     let pass = &run.pass;
     let placement = run_state::BoxPlacement {
         content_offset_in_containing_block: offset,
@@ -804,6 +788,40 @@ pub(crate) fn resolve_pending_abspos_containing_block(
         .continue_containing_block_search(&mut entry.containing_block_search, limit);
 }
 
+/// Whether `baseline_set` of a box comes from its content baselines, where it has them, rather than from its block-end
+/// margin edge.
+fn baseline_set_derives_from_content(facts: &NodeFacts<'_>, style: StyleValues<'_>, baseline_set: BaselineSet) -> bool {
+    let display = facts.display();
+    let is_flex_or_grid_container = display.is_flex_inside() || display.is_grid_inside();
+
+    // https://drafts.csswg.org/css2/#propdef-vertical-align
+    // The baseline of an 'inline-block' is the baseline of its last line box in the normal flow, unless it has either
+    // no in-flow line boxes or if its 'overflow' property has a computed value other than 'visible', in which case the
+    // baseline is the bottom margin edge.
+    // https://drafts.csswg.org/css-align-3/#baseline-rules
+    // CSS Align restates this overflow exception as only applying to the last baseline set: "for legacy reasons if its
+    // baseline-source is auto (the initial value) a block-level or inline-level block container that is a scroll
+    // container always has a last baseline set, whose baselines all correspond to its block-end margin edge". First
+    // baseline sets always derive from content; so do flex and grid containers, which are not block containers.
+    // FIXME: Per CSS Align, a scroll container's content-derived baseline position should be clamped to its border
+    //        edge.
+    // AD-HOC: A box with button layout derives its baselines from its content even when its overflow makes it a
+    //         scroll container, rather than taking its block-end margin edge, so that a button with overflow: hidden
+    //         sits on the line by the text it shows, as pages expect.
+    //         https://html.spec.whatwg.org/multipage/rendering.html#button-layout
+    let derive_baseline_from_content = baseline_set == BaselineSet::First
+        || style.baseline_source() != crate::css::css_enums::baseline_source::AUTO
+        || is_flex_or_grid_container
+        || facts.uses_button_layout()
+        || !facts.is_scroll_container();
+
+    // AD-HOC: We also use the content-derived baseline for <input> elements with block children, even when their
+    //         overflow makes them scroll containers. The internal shadow tree baseline should determine the control's
+    //         baseline for proper alignment with adjacent text.
+    //         https://html.spec.whatwg.org/multipage/rendering.html#form-controls
+    derive_baseline_from_content || (facts.is_html_input_element() && !facts.children_are_inline())
+}
+
 pub(crate) fn box_baseline_with_content_baselines(
     pass: &LayoutPass<'_>,
     box_: Node,
@@ -867,42 +885,14 @@ pub(crate) fn box_baseline_with_content_baselines(
         return metrics.margin_box_top(collapsed) + metrics.content_block_size() + metrics.border_box_bottom(collapsed);
     }
 
-    let display = facts.display();
-    let is_flex_or_grid_container = display.is_flex_inside() || display.is_grid_inside();
-
-    // https://drafts.csswg.org/css2/#propdef-vertical-align
-    // The baseline of an 'inline-block' is the baseline of its last line box in the normal flow, unless it has either
-    // no in-flow line boxes or if its 'overflow' property has a computed value other than 'visible', in which case the
-    // baseline is the bottom margin edge.
-    // https://drafts.csswg.org/css-align-3/#baseline-rules
-    // CSS Align restates this overflow exception as only applying to the last baseline set: "for legacy reasons if its
-    // baseline-source is auto (the initial value) a block-level or inline-level block container that is a scroll
-    // container always has a last baseline set, whose baselines all correspond to its block-end margin edge". First
-    // baseline sets always derive from content; so do flex and grid containers, which are not block containers.
-    // FIXME: Per CSS Align, a scroll container's content-derived baseline position should be clamped to its border
-    //        edge.
-    // AD-HOC: A box with button layout derives its baselines from its content even when its overflow makes it a
-    //         scroll container, rather than taking its block-end margin edge, so that a button with overflow: hidden
-    //         sits on the line by the text it shows, as pages expect.
-    //         https://html.spec.whatwg.org/multipage/rendering.html#button-layout
-    let derive_baseline_from_content = baseline_set == BaselineSet::First
-        || style.baseline_source() != crate::css::css_enums::baseline_source::AUTO
-        || is_flex_or_grid_container
-        || facts.uses_button_layout()
-        || !facts.is_scroll_container();
-
-    // AD-HOC: We also use the content-derived baseline for <input> elements with block children, even when their
-    //         overflow makes them scroll containers. The internal shadow tree baseline should determine the control's
-    //         baseline for proper alignment with adjacent text.
-    //         https://html.spec.whatwg.org/multipage/rendering.html#form-controls
-    let input_derives_from_children = facts.is_html_input_element() && !facts.children_are_inline();
+    let derive_baseline_from_content = baseline_set_derives_from_content(&facts, style, baseline_set);
 
     let content_baseline = match baseline_set {
         BaselineSet::First => content_baselines.first,
         BaselineSet::Last => content_baselines.last,
     };
     if let Some(content_baseline) = content_baseline
-        && (derive_baseline_from_content || input_derives_from_children)
+        && derive_baseline_from_content
     {
         let baseline = metrics.margin_box_top(collapsed) + content_baseline;
         // https://drafts.csswg.org/css-align-3/#baseline-export
@@ -919,7 +909,7 @@ pub(crate) fn box_baseline_with_content_baselines(
 
     // AD-HOC: Inline buttons without a content baseline synthesize one from their content-box bottom edge in
     //         Chromium and Firefox, rather than the margin-box edge used by ordinary inline-blocks.
-    if facts.uses_button_layout() && display.is_inline_outside() && content_baseline.is_none() {
+    if facts.uses_button_layout() && facts.display().is_inline_outside() && content_baseline.is_none() {
         return metrics.margin_box_top(collapsed) + metrics.content_block_size();
     }
 
@@ -1003,73 +993,88 @@ pub(crate) struct DerivedBaselines {
     // NB: Inline alignment can export a descendant flex/grid first baseline through block containers while
     //     ordinary container derivation must retain the distinct last baseline set.
     pub(crate) inline_alignment: Option<CssPixels>,
+    /// How far the first and last baselines move where the lines that give them are mirrored within themselves, as
+    /// vertical-lr lines are where they are placed, since their line-over side is their block-end side. A parent that
+    /// lays the box out in its own flow takes the baselines as they are, and one in an orthogonal flow, which reads
+    /// them across that flow, moves them by this.
+    pub(crate) first_mirror_shift: CssPixels,
+    pub(crate) last_mirror_shift: CssPixels,
 }
 
-/// The first, last and inline-alignment baselines of a line, relative to the content box of its block container.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct LineBaselines {
-    pub(crate) first: CssPixels,
-    pub(crate) last: CssPixels,
-    pub(crate) inline_alignment: CssPixels,
-}
-
-/// The baselines a line gives its block container where it holds `box_`, a block-level box with `cells` and
-/// `content_baselines` whose content box sits `content_block_offset` into the container's content box.
-pub(crate) fn baselines_of_block_level_box_on_line(
-    pass: &LayoutPass<'_>,
-    box_: Node,
-    cells: &used_values::RootInputCells,
-    content_baselines: DerivedBaselines,
-    content_block_offset: CssPixels,
-) -> LineBaselines {
-    let offset_from_margin_edge = content_block_offset - cells.margin_box_top(cells.uses_collapsing_borders_model);
-    let baseline = |baseline_set, purpose| {
-        offset_from_margin_edge + box_baseline_for_purpose(pass, box_, cells, baseline_set, content_baselines, purpose)
-    };
-    LineBaselines {
-        first: baseline(BaselineSet::First, BaselinePurpose::Container),
-        last: baseline(BaselineSet::Last, BaselinePurpose::Container),
-        inline_alignment: baseline(BaselineSet::Last, BaselinePurpose::InlineAlignment),
-    }
-}
-
-/// The baselines of `lines`, relative to the content box of the block container that holds them.
-pub(crate) fn derive_baselines_from_lines(lines: &[line_box::LineBoxData]) -> DerivedBaselines {
-    let mut remaining_lines = lines.iter();
-    let first = remaining_lines.find(|line| !line.is_empty()).or_else(|| lines.first());
-    if let Some(first) = first {
-        let last = remaining_lines.rfind(|line| !line.is_empty()).unwrap_or(first);
-        let baselines_of_line = |line: &line_box::LineBoxData| {
-            if !line.has_block_level_box {
-                let baseline = line.physical_vertical_end() - line.block_length + line.baseline;
-                return LineBaselines {
-                    first: baseline,
-                    last: baseline,
-                    inline_alignment: baseline,
-                };
-            }
-            assert_eq!(line.fragments.len(), 1);
-            line.block_level_box
-                .expect("a line interrupted for a block-level box keeps the box")
-                .baselines
+/// The baselines of a block container whose lines are `lines`, where `lines_are_flipped` says whether its line-over side
+/// is its block-end side, as in vertical-lr.
+pub(crate) fn derive_baselines_from_lines(
+    lines: &[line_box::LineBoxData],
+    lines_are_flipped: bool,
+) -> DerivedBaselines {
+    // https://drafts.csswg.org/css-align-3/#baseline-export
+    // The first/last baseline set of a block container is taken from the first/last in-flow line box in the block
+    // container or the first/last in-flow block-level child in the block container that contributes a set of first/last
+    // baselines, whichever comes first/last.
+    let baselines = lines.iter().filter(|line| !line.is_empty()).map(|line| {
+        if let Some(block) = &line.block_level_box {
+            return block.baselines;
+        }
+        let baseline = line.physical_vertical_end() - line.block_length + line.baseline;
+        // https://drafts.csswg.org/css-writing-modes-4/#line-orientation
+        // NB: The line-over side of a vertical-lr line is its block-end side, where its glyphs face, so its content is
+        //     mirrored within the line as it is placed, and so is its baseline.
+        let mirror_shift = if lines_are_flipped {
+            line.mirrored_block_offset(baseline, CssPixels::default()) - baseline
+        } else {
+            CssPixels::default()
         };
-        return DerivedBaselines {
-            first: Some(baselines_of_line(first).first),
-            last: Some(baselines_of_line(last).last),
-            inline_alignment: Some(baselines_of_line(last).inline_alignment),
-        };
+        DerivedBaselines {
+            first: Some(baseline),
+            last: Some(baseline),
+            inline_alignment: Some(baseline),
+            first_mirror_shift: mirror_shift,
+            last_mirror_shift: mirror_shift,
+        }
+    });
+    let first = baselines.clone().find(|line| line.first.is_some());
+    let last = baselines.clone().rev().find(|line| line.last.is_some());
+    DerivedBaselines {
+        first: first.and_then(|line| line.first),
+        last: last.and_then(|line| line.last),
+        inline_alignment: baselines.rev().find_map(|line| line.inline_alignment),
+        first_mirror_shift: first.map_or_else(CssPixels::default, |line| line.first_mirror_shift),
+        last_mirror_shift: last.map_or_else(CssPixels::default, |line| line.last_mirror_shift),
     }
-
-    DerivedBaselines::default()
 }
 
 impl DerivedBaselines {
+    /// These baselines, relative to the content box of a box with `metrics`, clamped to its border edge. The mirror
+    /// shifts are clamped along with them, so the baselines stay within that edge where the box's lines are mirrored.
+    pub(crate) fn clamped_to_border_edge(self, metrics: &impl BoxMetricCells) -> Self {
+        let collapsed = metrics.uses_collapsing_borders_model();
+        let border_box_top = metrics.margin_top() - metrics.margin_box_top(collapsed);
+        let border_box_bottom = border_box_top + metrics.border_box_block_size(collapsed);
+        let clamp = |baseline: CssPixels| baseline.max(border_box_top).min(border_box_bottom);
+        let clamped_shift = |baseline: Option<CssPixels>, shift: CssPixels| {
+            baseline.map_or(shift, |baseline| clamp(baseline + shift) - clamp(baseline))
+        };
+        Self {
+            first: self.first.map(clamp),
+            last: self.last.map(clamp),
+            inline_alignment: self.inline_alignment.map(clamp),
+            first_mirror_shift: clamped_shift(self.first, self.first_mirror_shift),
+            last_mirror_shift: clamped_shift(self.last, self.last_mirror_shift),
+        }
+    }
+
     /// Folds in the baselines a child laid out after the children folded in so far gives its container. A block
     /// container with block-level children takes its first baseline from the first in-flow child that has one, and its
     /// last baselines from the last.
     pub(crate) fn fold_in_later_child(&mut self, child: DerivedBaselines) {
-        self.first = self.first.or(child.first);
-        self.last = child.last.or(self.last);
+        if self.first.is_none() && child.first.is_some() {
+            self.first = child.first;
+            self.first_mirror_shift = child.first_mirror_shift;
+        }
+        if child.last.is_some() {
+            self.last = child.last;
+            self.last_mirror_shift = child.last_mirror_shift;
+        }
         self.inline_alignment = child.inline_alignment.or(self.inline_alignment);
     }
 
@@ -1079,6 +1084,7 @@ impl DerivedBaselines {
             first: self.first.map(|baseline| offset + baseline),
             last: self.last.map(|baseline| offset + baseline),
             inline_alignment: self.inline_alignment.map(|baseline| offset + baseline),
+            ..self
         }
     }
 }
@@ -1104,31 +1110,66 @@ pub(crate) fn baselines_laid_out_child_gives_container(
     child: LaidOutChild<'_, impl BoxMetricCells>,
 ) -> DerivedBaselines {
     let baseline = |baseline_set, purpose| {
-        if purpose == BaselinePurpose::InlineAlignment {
-            let facts = NodeFacts::new(pass, child.node);
-            let display = facts.display();
-            // Block-level tables don't contribute line baselines to their containing block. Ordinary blocks
-            // preserve that absence through nesting; scroll containers can synthesize a margin-edge baseline.
-            // https://www.w3.org/TR/CSS22/visudet.html#leading
-            if facts.is_table_wrapper()
-                || (facts.is_block_container()
-                    && (display.is_flow_inside() || display.is_flow_root_inside())
-                    && !facts.uses_button_layout()
-                    && !facts.is_scroll_container()
-                    && StyleValues::for_node(pass, child.node).baseline_source()
-                        == crate::css::css_enums::baseline_source::AUTO
-                    && child.content_baselines.inline_alignment.is_none())
-            {
-                return None;
-            }
-        }
         baseline_of_laid_out_child_for_purpose(pass, child, baseline_set, ChildBaselineSource::Own, purpose)
     };
-    DerivedBaselines {
+    let auto_block_baseline = |facts: &NodeFacts<'_>| {
+        let display = facts.display();
+        facts.is_block_container()
+            && (display.is_flow_inside() || display.is_flow_root_inside())
+            && !facts.uses_button_layout()
+            && facts.style().baseline_source() == crate::css::css_enums::baseline_source::AUTO
+    };
+    let mut baselines = DerivedBaselines {
         first: baseline(BaselineSet::First, BaselinePurpose::Container),
-        last: baseline(BaselineSet::Last, BaselinePurpose::Container),
-        inline_alignment: baseline(BaselineSet::Last, BaselinePurpose::InlineAlignment),
+        first_mirror_shift: mirror_shift_of_child_baseline(
+            pass,
+            child.node,
+            child.metrics,
+            child.content_baselines,
+            BaselineSet::First,
+            ChildBaselineSource::Own,
+        ),
+        ..Default::default()
+    };
+    if child.content_baselines.last.is_none() {
+        let facts = NodeFacts::new(pass, child.node);
+        if facts.is_scroll_container() && !facts.is_in_user_agent_shadow_tree() && auto_block_baseline(&facts) {
+            // https://drafts.csswg.org/css-align-3/#baseline-export
+            // However, for legacy reasons if its baseline-source is auto (the initial value) a block-level or
+            // inline-level block container that is a block-axis scroll container always has a last baseline set, whose
+            // baselines all correspond to its block-end margin edge.
+            // AD-HOC: The tracks inside <progress> and <meter> clip their fills. Using a track's margin edge would
+            // align the control by the track instead of the control's own bottom edge.
+            let collapsed = child.metrics.uses_collapsing_borders_model();
+            let edge = child.content_offset.y
+                + child.metrics.content_block_size()
+                + child.metrics.margin_box_bottom(collapsed);
+            baselines.last = Some(edge);
+            baselines.inline_alignment = Some(edge);
+        }
+        return baselines;
     }
+
+    baselines.last = baseline(BaselineSet::Last, BaselinePurpose::Container);
+    baselines.last_mirror_shift = mirror_shift_of_child_baseline(
+        pass,
+        child.node,
+        child.metrics,
+        child.content_baselines,
+        BaselineSet::Last,
+        ChildBaselineSource::Own,
+    );
+    if pass.node_data(child.node).kind.get() == NodeKind::TableWrapper {
+        return baselines;
+    }
+    if child.content_baselines.inline_alignment.is_none() {
+        let facts = NodeFacts::new(pass, child.node);
+        if !facts.is_scroll_container() && auto_block_baseline(&facts) {
+            return baselines;
+        }
+    }
+    baselines.inline_alignment = baseline(BaselineSet::Last, BaselinePurpose::InlineAlignment);
+    baselines
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1190,6 +1231,34 @@ pub(crate) fn baseline_of_laid_out_child_for_purpose(
         child_offset_from_margin_edge
             + box_baseline_for_purpose(pass, node, child_metrics, baseline_set, content_baselines, purpose),
     )
+}
+
+/// The mirror shift of the baseline that a laid-out child gives its container, as baseline_of_laid_out_child_for_purpose
+/// takes it from `content_baselines`, where it is the child's own rather than synthesized.
+pub(crate) fn mirror_shift_of_child_baseline(
+    pass: &LayoutPass<'_>,
+    child: Node,
+    metrics: &impl BoxMetricCells,
+    mut content_baselines: DerivedBaselines,
+    baseline_set: BaselineSet,
+    source: ChildBaselineSource,
+) -> CssPixels {
+    let facts = NodeFacts::new(pass, child);
+    // NB: A baseline taken from the block-end margin edge comes from no line.
+    if source == ChildBaselineSource::Synthesized
+        || !baseline_set_derives_from_content(&facts, StyleValues::for_node(pass, child), baseline_set)
+    {
+        return CssPixels::default();
+    }
+    // NB: box_baseline_with_content_baselines clamps the baselines of a scroll container with button layout.
+    if facts.uses_button_layout() && facts.is_scroll_container() {
+        content_baselines = content_baselines.clamped_to_border_edge(metrics);
+    }
+    match baseline_set {
+        BaselineSet::First if content_baselines.first.is_some() => content_baselines.first_mirror_shift,
+        BaselineSet::Last if content_baselines.last.is_some() => content_baselines.last_mirror_shift,
+        _ => CssPixels::default(),
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1463,12 +1532,17 @@ impl FfiLayoutHostCallbacks {
     /// Hands the document the scroll containers a build gave a style, in `read`.
     pub(crate) fn take_built_scroll_containers(
         &self,
-        _: &crate::stage::MainThread,
+        main_thread: &crate::stage::MainThread,
         read: &crate::render_state::BegunRead,
         built: &[FfiBuiltScrollContainer],
     ) {
         if built.is_empty() {
             return;
+        }
+        if let Some(host_tables) = main_thread.host_tables() {
+            for scroll_container in built.iter().filter(|built| built.is_scroll_snap_container) {
+                host_tables.register_scroll_snap_container(scroll_container.slot);
+            }
         }
         // The document registered the host with the arena and outlives this call.
         (self.take_built_scroll_containers)(self.context, read, built.as_ptr(), built.len());
@@ -1489,6 +1563,7 @@ pub unsafe extern "C" fn document_host_set_layout_host_callbacks(
 
 #[derive(Clone)]
 pub(crate) struct FormattingContextRun<'pass> {
+    pub(super) last_in_flow_containing_block: std::cell::Cell<Option<(Node, Node)>>,
     pub(crate) state: &'pass RunState,
     pub(crate) box_: Node,
     pub(crate) pass: LayoutPass<'pass>,
@@ -1515,6 +1590,7 @@ impl<'pass> FormattingContextRun<'pass> {
             "the run of {box_:?} builds fragments where its mode does not, or the other way around"
         );
         Self {
+            last_in_flow_containing_block: Default::default(),
             state,
             box_,
             pass,
@@ -1524,6 +1600,23 @@ impl<'pass> FormattingContextRun<'pass> {
             fragmentainer: fragmentainer
                 .map(|space| fragmentation::Fragmentainer::new(space, state.fragmentainer_outcome())),
         }
+    }
+
+    /// Siblings share the ancestor walk. The tree and the styles that establish containing
+    /// blocks stay fixed during a run. Its root alone gets its containing block from the caller.
+    pub(crate) fn in_flow_containing_block(&self, node: Node) -> Node {
+        if node == self.state.root() {
+            return self.pass.in_flow_containing_block(node);
+        }
+        let parent = self.pass.parent(node);
+        if let Some((previous_parent, containing_block)) = self.last_in_flow_containing_block.get()
+            && previous_parent == parent
+        {
+            return containing_block;
+        }
+        let containing_block = self.pass.in_flow_containing_block(node);
+        self.last_in_flow_containing_block.set(Some((parent, containing_block)));
+        containing_block
     }
 
     pub(crate) fn collects_devtools_layout_data(&self) -> bool {
@@ -1541,6 +1634,7 @@ impl<'pass> FormattingContextRun<'pass> {
         'pass: 'view,
     {
         FormattingContextRun {
+            last_in_flow_containing_block: Default::default(),
             state: self.state,
             box_: self.box_,
             pass,
@@ -1955,7 +2049,7 @@ fn apply_root_sizing_directives(
     sized_root: sizing_context::SizedCells<'_>,
     input: &LayoutInput,
     fc_type: FormattingContextType,
-    root_used_insets: &Cell<run_state::UsedInsets>,
+    out_of_flow_sizing: &abspos_engine::OutOfFlowSizing,
 ) -> RootSizingOutcome {
     let mut atomic_root_sizing_repeats_for_available_inline_sizes_at_or_above = None;
     let mut flex_self_resolution_space = None;
@@ -2001,7 +2095,7 @@ fn apply_root_sizing_directives(
             flex_self_resolution_space = abspos_engine::AbsposEngine::for_run(run).dimension_out_of_flow_root(
                 abspos_engine::OutOfFlowBox::new(
                     sized_root,
-                    root_used_insets,
+                    out_of_flow_sizing,
                     run.state.anchor_resolved_values_of(run.box_),
                 ),
                 abspos_inputs,
@@ -2285,15 +2379,15 @@ fn size_skipped_independent_root(
             let engine = abspos_engine::AbsposEngine::for_run(run);
             let anchor_resolved_values = (!abspos_inputs.resolved_anchor_sizes.is_empty())
                 .then(|| style_values::AnchorResolvedValues::new(&abspos_inputs.resolved_anchor_sizes, run.pass.frame));
-            let used_insets = Cell::new(run_state::UsedInsets::default());
+            let sizing = abspos_engine::OutOfFlowSizing::default();
             let sized_child = abspos_engine::OutOfFlowBox::new(
                 sizing_context::SizedCells::new(child, cells, run.pass.frame),
-                &used_insets,
+                &sizing,
                 anchor_resolved_values.as_ref(),
             );
             engine.dimension_out_of_flow_root(sized_child, abspos_inputs, false);
             engine.finalize_out_of_flow_root_after_inside_layout(sized_child, abspos_inputs, None);
-            Some(used_insets.get())
+            Some(sizing.used_insets.get())
         }
         ParticipationInParentFormattingContext::BlockLevel => {
             unreachable!("a block formatting context lays out only boxes, and every block-level box can have children")
@@ -2648,6 +2742,12 @@ pub(crate) fn size_containment_content_block_size(facts: &NodeFacts<'_>) -> Opti
     } else if facts.is_select_box() {
         // NB: A select with no options still shows its empty label, which is one line high.
         style.line_height()
+    } else if formatting_context_type_created_by_box(*facts) == Some(FormattingContextType::Grid)
+        && facts.default_preferred_width().is_none()
+        && facts.default_preferred_height().is_none()
+    {
+        // NB: A grid without content still has its explicit tracks, which it sizes itself.
+        return None;
     } else {
         CssPixels::default()
     })
@@ -2702,19 +2802,19 @@ fn lay_out_run_root_and_contents<'pass>(
     };
     let root = Cell::new(root_cells);
     let sized_root = sizing_context::SizedCells::new(box_, &root, parent_frame);
-    let root_used_insets = Cell::new(run_state::UsedInsets::default());
+    let out_of_flow_sizing = abspos_engine::OutOfFlowSizing::default();
     let RootSizingOutcome {
         body_input,
         mut flex_self_block_size_resolution_space,
         atomic_root_sizing_repeats_for_available_inline_sizes_at_or_above,
-    } = apply_root_sizing_directives(run, sized_root, input, fc_type, &root_used_insets);
+    } = apply_root_sizing_directives(run, sized_root, input, fc_type, &out_of_flow_sizing);
     debug_assert!(
         !body_input.available_space.inline_size.is_intrinsic_sizing_constraint(),
         "no run lays out its contents under an intrinsic inline size"
     );
 
     let own_root = Cell::new(root.get().in_frame(parent_frame, own_frame));
-    let body_input = if changes_frame {
+    let (body_input, block_size_is_indefinite_for_contents) = if changes_frame {
         body_input_in_own_frame(
             run,
             body_run,
@@ -2725,7 +2825,7 @@ fn lay_out_run_root_and_contents<'pass>(
             own_frame,
         )
     } else {
-        body_input
+        (body_input, false)
     };
     if parent_frame.is_orthogonal_to(own_frame) {
         // NB: The space is one of the parent's frame, whose axes the root's contents do not share.
@@ -2802,6 +2902,10 @@ fn lay_out_run_root_and_contents<'pass>(
         );
         result = result_in_parent_frame(&pass, run.box_, result, own_root_after_body, parent_frame, own_frame);
     }
+    let mut own_root_after_body = own_root_after_body;
+    if block_size_is_indefinite_for_contents {
+        own_root_after_body.has_definite_block_size = true;
+    }
     root.set(own_root_after_body.in_frame(own_frame, parent_frame));
 
     // NB: The content block size of a box that establishes an orthogonal flow is its inline size in its own frame,
@@ -2825,7 +2929,7 @@ fn lay_out_run_root_and_contents<'pass>(
             abspos_engine::AbsposEngine::for_run(run).finalize_out_of_flow_root_after_inside_layout(
                 abspos_engine::OutOfFlowBox::new(
                     sized_root,
-                    &root_used_insets,
+                    &out_of_flow_sizing,
                     run.state.anchor_resolved_values_of(run.box_),
                 ),
                 abspos_inputs,
@@ -2834,7 +2938,7 @@ fn lay_out_run_root_and_contents<'pass>(
                     content_block_size_for_aspect_ratio_minimum: result.content_block_size_for_aspect_ratio_minimum,
                 }),
             );
-            result.out_of_flow_root_used_insets = Some(root_used_insets.get());
+            result.out_of_flow_root_used_insets = Some(out_of_flow_sizing.used_insets.get());
         }
         ParticipationInParentFormattingContext::Item => {
             if let Some(block_size) = content_block_size_adopted_after_run(input, result.automatic_content_block_size) {
@@ -2893,6 +2997,7 @@ fn lay_out_run_root_and_contents<'pass>(
             first: shift(baselines_in_own_frame.first),
             last: shift(baselines_in_own_frame.last),
             inline_alignment: shift(baselines_in_own_frame.inline_alignment),
+            ..baselines_in_own_frame
         };
         if parent_frame.is_orthogonal_to(own_frame) {
             result.orthogonal_flow_baselines = orthogonal_flow_baselines(
@@ -3019,7 +3124,7 @@ pub(super) fn empty_root_needs_no_formatting_context_algorithm(
         }
         FormattingContextType::Flex => {
             !float_flex_container_resolves_its_own_automatic_block_size(input)
-                && !input.sizing.root_is_measured_for_its_content_block_size
+                && input.sizing.content_block_size_measurement.is_none()
         }
         _ => false,
     }
@@ -3101,13 +3206,13 @@ fn body_input_in_own_frame(
     body_input: LayoutInput,
     parent_frame: geometry::Frame,
     own_frame: geometry::Frame,
-) -> LayoutInput {
+) -> (LayoutInput, bool) {
     let node = run.box_;
     let used = sized_root_in_own_frame.cells;
     if !parent_frame.is_orthogonal_to(own_frame) {
         // NB: Sizes keep their axes between frames that are not orthogonal, so the contents are laid out with the
         //     input the root's sizing gave them, apart from the parent's block formatting context they leave.
-        return body_input;
+        return (body_input, false);
     }
     let mut constraints = input.containing_block_constraints;
     let mut available_space = input.available_space;
@@ -3150,13 +3255,33 @@ fn body_input_in_own_frame(
         };
         used.set_content_inline_size(inline_size);
     }
+    // https://drafts.csswg.org/css-writing-modes-4/#orthogonal-auto
+    // NB: An automatic block size of a box that establishes an orthogonal flow is the size of its contents, which its
+    //     parent measured to size it in its own inline axis. That is no definite size for the percentages of its
+    //     contents, unless a flex or grid container stretched it, or its insets did. The root keeps the size its
+    //     parent gave it, so the caller restores it after the contents are laid out.
+    let block_size_is_indefinite_for_contents = used.has_definite_block_size()
+        && !matches!(
+            input.participation,
+            ParticipationInParentFormattingContext::AbsolutelyPositioned(_)
+        )
+        && !(input.participation == ParticipationInParentFormattingContext::Item
+            && NodeFacts::new(&run.pass, node).parent_is_flex_or_grid_container())
+        && body_run.sizing().should_treat_block_size_as_auto(
+            sized_root_in_own_frame.sized_box(),
+            available_space,
+            constraints,
+        );
+    if block_size_is_indefinite_for_contents {
+        used.update_cells(|cells| cells.has_definite_block_size = false);
+    }
     let mut body_input = LayoutInput::new(
         used.available_inner_space_or_constraints_from(available_space),
         constraints,
         ParticipationInParentFormattingContext::Root,
     );
     body_input.sizing = sizing;
-    body_input
+    (body_input, block_size_is_indefinite_for_contents)
 }
 
 /// Maps what the layout of a run root's contents in its own frame found into its parent's frame.
@@ -3219,13 +3344,21 @@ fn orthogonal_flow_baselines(
     // NB: Only lines in a vertical typographic mode have a dominant baseline other than the alphabetic one, so only
     //     then is the block whose lines give the baseline looked for.
     let distance_to_dominant_baseline = if dominant_baseline_is_central(StyleValues::for_node(pass, root)) {
-        distance_from_alphabetic_to_dominant_baseline(style_of_first_baseline_line_root(pass, root))
+        let line_root_style = style_of_first_baseline_line_root(pass, root);
+        let distance = distance_from_alphabetic_to_dominant_baseline(line_root_style);
+        // NB: The dominant baseline lies toward the line-over side of the alphabetic one, which is the block-end side
+        //     of the lines of vertical-lr.
+        if line_root_style.writing_mode() == crate::css::css_enums::writing_mode::VERTICAL_LR {
+            CssPixels::default() - distance
+        } else {
+            distance
+        }
     } else {
         CssPixels::default()
     };
-    let along_parent_horizontal_axis = |baseline: Option<CssPixels>| {
+    let along_parent_horizontal_axis = |baseline: Option<CssPixels>, mirror_shift: CssPixels| {
         baseline.map(|baseline| {
-            let baseline = baseline - distance_to_dominant_baseline;
+            let baseline = baseline + mirror_shift - distance_to_dominant_baseline;
             if block_start_is_left {
                 baseline
             } else {
@@ -3235,8 +3368,9 @@ fn orthogonal_flow_baselines(
     };
     let orthogonal_flow_baselines = DerivedBaselines {
         inline_alignment: None,
-        first: along_parent_horizontal_axis(baselines.first),
-        last: along_parent_horizontal_axis(baselines.last),
+        first: along_parent_horizontal_axis(baselines.first, baselines.first_mirror_shift),
+        last: along_parent_horizontal_axis(baselines.last, baselines.last_mirror_shift),
+        ..Default::default()
     };
     (orthogonal_flow_baselines != DerivedBaselines::default()).then_some(orthogonal_flow_baselines)
 }
@@ -3971,6 +4105,7 @@ pub(crate) fn lay_out_root(
     root: NodeSlotId,
     stage: LayoutStageFacts,
     should_collect_devtools_layout_data: bool,
+    measures_max_content_inline_size: bool,
 ) -> commit::CommitNotifications {
     assert!(!root.is_invalid());
     // The style rewrites enroll the affected boxes' text children for content sync, so the sync
@@ -3986,6 +4121,7 @@ pub(crate) fn lay_out_root(
     LayoutStageJob {
         kind: LayoutStageKind::Root {
             should_collect_devtools_layout_data,
+            measures_max_content_inline_size,
         },
         root,
         stage,
@@ -4036,6 +4172,8 @@ struct LayoutStageInput<'a> {
 struct LayoutStageOutput {
     fragments: fragment_tree::CompletedPassFragments,
     host_findings: super::run_state::HostFindings,
+    /// The max-content inline size of the document's content, if the stage was asked to measure it.
+    max_content_inline_size: Option<CssPixels>,
 }
 
 /// One layout stage: computes the fragments of the whole document from its viewport, or of one
@@ -4048,8 +4186,15 @@ struct LayoutStageJob {
 
 #[derive(Clone, Copy)]
 enum LayoutStageKind {
-    Root { should_collect_devtools_layout_data: bool },
-    Boundary { containing_block: NodeSlotId },
+    Root {
+        should_collect_devtools_layout_data: bool,
+        /// Whether the stage measures the max-content inline size of the document's content, as for a page that is
+        /// as big as its content.
+        measures_max_content_inline_size: bool,
+    },
+    Boundary {
+        containing_block: NodeSlotId,
+    },
 }
 
 impl LayoutStageJob {
@@ -4069,7 +4214,12 @@ impl LayoutStageJob {
         let output = match kind {
             LayoutStageKind::Root {
                 should_collect_devtools_layout_data,
-            } => compute_root_layout(input, should_collect_devtools_layout_data),
+                measures_max_content_inline_size,
+            } => compute_root_layout(
+                input,
+                should_collect_devtools_layout_data,
+                measures_max_content_inline_size,
+            ),
             LayoutStageKind::Boundary { containing_block } => compute_subtree_layout_fragments(input, containing_block),
         };
         let mut notifications = commit::commit_replacing(root, state.arena_mut(), &output.fragments);
@@ -4087,6 +4237,11 @@ impl LayoutStageJob {
             .arena_mut()
             .note_container_bases_read_by_committed_layout(container_length_reads);
         notifications.prepend_layout_messages(messages);
+        if matches!(kind, LayoutStageKind::Root { .. }) {
+            state
+                .arena_mut()
+                .note_max_content_inline_size(output.max_content_inline_size);
+        }
         let (arena, scratch) = state.arena_mut_and_layout_scratch();
         scratch.layout_trace.hand_back_to(&mut arena.layout_trace);
         scratch.end_layout_pass(arena);
@@ -4110,7 +4265,11 @@ impl LayoutStageJob {
 
 /// The full layout stage: computes the fragments of the document from its viewport, without the
 /// host.
-fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layout_data: bool) -> LayoutStageOutput {
+fn compute_root_layout(
+    input: LayoutStageInput<'_>,
+    should_collect_devtools_layout_data: bool,
+    measures_max_content_inline_size: bool,
+) -> LayoutStageOutput {
     let LayoutStageInput {
         arena,
         scratch,
@@ -4183,6 +4342,17 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
                     &mut root_cells,
                 );
             }
+            // NB: The svg element of an SVG document is as wide as its width, or as the viewport if that is not a
+            //     length, which is the width that its content asks for.
+            let svg_root_inline_size = (root_for_layout != root).then(|| {
+                root_cells.content_inline_size
+                    + root_cells.padding_left
+                    + root_cells.padding_right
+                    + root_cells.border_left
+                    + root_cells.border_right
+                    + root_cells.margin_left
+                    + root_cells.margin_right
+            });
             let input = LayoutInput::new(
                 AvailableSpace {
                     inline_size: AvailableSize::definite(viewport_inline_size),
@@ -4212,13 +4382,24 @@ fn compute_root_layout(input: LayoutStageInput<'_>, should_collect_devtools_layo
                 None,
                 root_layout.into_fragment_arrival(&entry_run),
             );
-            finish_entry_pass(
+            // NB: The content's max-content inline size does not depend on the viewport's, so a page that is as big as
+            //     its content is measured in whatever viewport it has now. An SVG document is as wide as its svg
+            //     element.
+            let max_content_inline_size = measures_max_content_inline_size.then(|| {
+                svg_root_inline_size.unwrap_or_else(|| {
+                    sizing_context::SizingContext::new(entry_run_state, pass)
+                        .calculate_max_content_inline_size(sizing_context::SizedBox::unheld(root), root_constraints)
+                })
+            });
+            let mut output = finish_entry_pass(
                 entry_run_state,
                 entry_fragments,
                 &pass,
                 &host_findings_outside_runs,
                 should_collect_devtools_layout_data,
-            )
+            );
+            output.max_content_inline_size = max_content_inline_size;
+            output
         },
     )
 }
@@ -4261,6 +4442,7 @@ fn finish_entry_pass(
     LayoutStageOutput {
         fragments: pass_fragments,
         host_findings,
+        max_content_inline_size: None,
     }
 }
 
@@ -4492,6 +4674,7 @@ mod baseline_tests {
                         first: Some(CssPixels::from_integer(10)),
                         last: Some(CssPixels::from_integer(30)),
                         inline_alignment: None,
+                        ..Default::default()
                     },
                     content_offset: FfiCssPixelPoint::default(),
                 },

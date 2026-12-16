@@ -833,15 +833,13 @@ void LocationEdit::contextMenuEvent(QContextMenuEvent* event)
 
     bool has_search_engine = m_settings.search_engine_settings().engine.has_value();
     auto paste_and_go_text = WebView::Omnibox::text_for_paste_and_go_action(clipboard_text, has_search_engine);
-    // Escape any &s so Qt doesn't treat them as mnemonics.
-    paste_and_go_text = MUST(paste_and_go_text.replace("&"sv, "&&"sv, ReplaceMode::All));
 
     bool clipboard_holds_url = !has_search_engine || (!clipboard_text.is_empty() && WebView::location_looks_like_url(clipboard_text));
     auto paste_and_go_icon = clipboard_holds_url
         ? create_chrome_icon(ChromeIcon::Forward, Theme::chrome_palette(*this))
         : QIcon::fromTheme(QIcon::ThemeIcon::SystemSearch);
 
-    auto* paste_and_go_action = new QAction(paste_and_go_icon, qstring_from_ak_string(paste_and_go_text), menu);
+    auto* paste_and_go_action = new QAction(paste_and_go_icon, escape_ampersands(qstring_from_ak_string(paste_and_go_text)), menu);
     paste_and_go_action->setEnabled(!isReadOnly() && !qt_clipboard_text.isEmpty());
     connect(paste_and_go_action, &QAction::triggered, this, [this, clipboard_text, qt_clipboard_text] {
         setText(qt_clipboard_text);
@@ -1100,6 +1098,19 @@ void LocationEdit::keyPressEvent(QKeyEvent* event)
         event->accept();
         return;
     }
+
+#ifdef AK_OS_MACOS
+    if ((event->modifiers() & ~Qt::ShiftModifier) == Qt::ControlModifier && (event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete)) {
+        if (event->key() == Qt::Key_Backspace && !isReadOnly() && (hasSelectedText() || cursorPosition() > 0)) {
+            m_omnibox.will_delete_text();
+            if (!hasSelectedText())
+                home(true);
+            del();
+        }
+        event->accept();
+        return;
+    }
+#endif
 
     if (event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete)
         m_omnibox.will_delete_text();
@@ -1679,25 +1690,12 @@ int LocationEdit::serialized_url_position_for_display_position(int display_posit
     return last_serialized_position;
 }
 
-// NB: The field never shows the address of the new tab page, so that it is empty there, ready to be typed in. A website
-//     chosen as the new tab page is shown, as on any other tab.
-static bool is_new_tab_page(URL::URL const& url, WebView::Settings const& settings)
-{
-    if (url.scheme() != "about"sv)
-        return false;
-    if (url == URL::about_newtab())
-        return true;
-    // NB: Web content can write into about:blank and about:srcdoc, so an empty field there would let a page pass itself
-    //     off as a new tab, even when one of them is chosen as the new tab page.
-    if (url.serialize_path().is_one_of("blank"sv, "srcdoc"sv))
-        return false;
-    return url == settings.new_tab_page_url();
-}
-
+// The field never shows the address of the new tab page, so that it is empty there, ready to be typed in. A website
+// chosen as the new tab page is shown, as on any other tab.
 QString LocationEdit::serialized_url() const
 {
     VERIFY(m_url.has_value());
-    if (is_new_tab_page(*m_url, m_settings))
+    if (m_settings.is_builtin_new_tab_page(*m_url))
         return {};
     return qstring_from_ak_string(m_url->serialize());
 }
@@ -1705,7 +1703,7 @@ QString LocationEdit::serialized_url() const
 QString LocationEdit::display_url() const
 {
     VERIFY(m_url.has_value());
-    if (is_new_tab_page(*m_url, m_settings))
+    if (m_settings.is_builtin_new_tab_page(*m_url))
         return {};
     if (m_shows_host_only && m_url->scheme().is_one_of("http"sv, "https"sv))
         return qstring_from_ak_string(WebView::authority_for_display(*m_url));

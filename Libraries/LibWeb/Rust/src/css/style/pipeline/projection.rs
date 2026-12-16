@@ -43,6 +43,7 @@ use super::super::index::DispatchKey;
 use super::super::index::LocalFeatureKey;
 use super::super::index::StateSet;
 use super::super::index::StyleAtomID;
+use super::super::index::attribute_value_bloom;
 use super::super::index::dispatch_bloom_bit;
 use super::super::index::subtree_key_bits;
 use super::super::input_types::StateFact;
@@ -123,10 +124,51 @@ impl WrittenRows {
     /// Take the elements out, leaving the set empty.
     fn take(&mut self) -> Vec<StyleNodeID> {
         let nodes = std::mem::take(&mut self.nodes);
-        for node in &nodes {
-            let slot = node.element_slot();
-            self.bits[slot / 64] &= !(1_u64 << (slot % 64));
+        // OPTIMIZATION: All bits in a touched word can be cleared at once. For dense writes,
+        //               walk the words directly, leaving shared chunks of zeros alone. For a
+        //               few writes to a large document, visit only the words they touched.
+        if self.bits.len() < nodes.len() {
+            self.drain_words(|_, _| {});
+        } else {
+            for node in &nodes {
+                self.bits[node.element_slot() / 64] = 0;
+            }
         }
+        nodes
+    }
+
+    fn drain_words(&mut self, mut visit: impl FnMut(usize, u64)) {
+        for word in 0..self.bits.len() {
+            let bits = self.bits[word];
+            if bits != 0 {
+                self.bits[word] = 0;
+                visit(word, bits);
+            }
+        }
+    }
+
+    /// Take the elements out in element order.
+    fn take_sorted(&mut self) -> Vec<StyleNodeID> {
+        if self.bits.len() >= self.nodes.len() {
+            let mut nodes = self.take();
+            nodes.sort_unstable();
+            return nodes;
+        }
+        if self.nodes.is_sorted() {
+            return self.take();
+        }
+
+        // OPTIMIZATION: For dense writes we visit every word anyway. Each set bit gives
+        //               the element's index, so collect them in order as we clear them.
+        let mut nodes = std::mem::take(&mut self.nodes);
+        nodes.clear();
+        self.drain_words(|word, mut bits| {
+            while bits != 0 {
+                let index = word * 64 + bits.trailing_zeros() as usize;
+                nodes.push(StyleNodeID::element(index as u32));
+                bits &= bits - 1;
+            }
+        });
         nodes
     }
 
@@ -441,6 +483,11 @@ impl ElementFacts {
         .chain(self.classes().iter().copied().map(CarriedKey::Class))
     }
 
+    #[must_use]
+    pub(super) fn tree_scope(&self) -> TreeScopeID {
+        self.lists.tree_scope()
+    }
+
     /// The Bloom summary of the dispatch keys the element carries.
     #[must_use]
     pub(in crate::css::style) fn dispatch_bloom(&self, is_document_root: bool) -> u64 {
@@ -517,6 +564,10 @@ impl Row {
     /// Whether the row's element stands in a tree.
     fn connected(&self) -> bool {
         self.facts.flag(ElementFacts::CONNECTED)
+    }
+
+    fn has_relations(&self) -> bool {
+        self.live() && self.connected()
     }
 }
 
@@ -810,8 +861,10 @@ pub(in crate::css::style) struct Projection {
     /// Each write since the last barrier, which whether a written row changes the committed
     /// generation is asked of at most once, as long as it is not written again.
     pending_change_scan: PendingChangeScan,
-    /// The elements whose rows were written since the last barrier or geometry read seal, whichever
-    /// came last: those whose changes the pending transaction has not yet been asked about.
+    /// Until the first geometry read of a transaction, `written` already lists every element
+    /// to check. A read starts a separate list of later writes, even if it found no changes
+    /// to keep in `sealed`.
+    tracking_writes_since_seal: bool,
     written_since_seal: WrittenRows,
     /// The rows as the latest geometry read sealed them, where it sealed a change the next
     /// transaction has yet to take: the style change event a geometry read established without
@@ -849,6 +902,7 @@ pub(in crate::css::style) struct Projection {
 
 /// Everything an element arrives with that its selectors test, which its row takes in one write.
 pub(in crate::css::style) struct ArrivalFacts<'a> {
+    pub host_facts: HostFactSet,
     /// How the element stands in the tree, where it arrives there with its facts.
     pub relations: Option<TreeRelations>,
     pub tag: StyleAtomID,
@@ -970,7 +1024,9 @@ impl Projection {
     /// Note that the row of `node`, at `slot`, is written in the transaction to come.
     fn note_written(&mut self, node: StyleNodeID, slot: usize) {
         self.written.insert(node, slot);
-        self.written_since_seal.insert(node, slot);
+        if self.tracking_writes_since_seal {
+            self.written_since_seal.insert(node, slot);
+        }
     }
 
     /// The links of `node` as the last transaction committed them.
@@ -1029,17 +1085,22 @@ impl Projection {
         };
         let hovered = HoveredFacts::of(chain, &self.committed);
         self.hover.before = std::mem::replace(&mut self.hover.committed, hovered);
-        let mut written = self.written.take();
+        let written = match note_changes {
+            NoteChanges::Yes => self.written.take_sorted(),
+            NoteChanges::No => self.written.take(),
+        };
         self.pending_change_scan.clear();
         self.changes.clear();
         if note_changes == NoteChanges::Yes {
-            written.sort_unstable();
             for pass in ChangePass::ALL {
                 for &node in &written {
                     let slot = node.element_slot();
                     let before = self.before.get(slot);
                     let after = self.committed.get(slot);
-                    let hovered = (self.hover.before.contains(node), self.hover.committed.contains(node));
+                    let hovered = match pass {
+                        ChangePass::States => (self.hover.before.contains(node), self.hover.committed.contains(node)),
+                        _ => (false, false),
+                    };
                     self::note_changes(pass, node, (before, after), hovered, &mut self.changes);
                 }
             }
@@ -1052,8 +1113,9 @@ impl Projection {
                 self.written.insert(node, node.element_slot());
                 self.pending_change_scan.writes.push(node);
             }
-        } else {
+        } else if self.tracking_writes_since_seal {
             self.forget_written_since_seal();
+            self.tracking_writes_since_seal = false;
         }
     }
 
@@ -1134,6 +1196,7 @@ impl Projection {
     pub(in crate::css::style) fn seal_for_geometry_read(&mut self) {
         debug_assert!(!self.flushing_seal);
         self.forget_written_since_seal();
+        self.tracking_writes_since_seal = true;
         self.sealed = self.has_pending_changes().then(|| self.rows.clone());
         self.hover.sealed = self.sealed.is_some().then(|| self.hover.placed.clone());
     }
@@ -1235,7 +1298,12 @@ impl Projection {
         mut test: impl FnMut(StyleNodeID, ElementChange) -> bool,
     ) -> bool {
         let mut changes = Vec::new();
-        self.written_since_seal.nodes.iter().any(|&node| {
+        let written = if self.tracking_writes_since_seal {
+            &self.written_since_seal
+        } else {
+            &self.written
+        };
+        written.nodes.iter().any(|&node| {
             let slot = node.element_slot();
             let (committed, now) = (self.committed.get(slot), self.rows.get(slot));
             let hovered = (self.hover.committed.contains(node), self.hover.placed.contains(&node));
@@ -1287,6 +1355,27 @@ impl Projection {
         self.links_written.nodes.iter().copied()
     }
 
+    /// The subtrees whose depths may have increased since the last transaction.
+    pub(in crate::css::style) fn depth_recompute_roots(&self) -> impl Iterator<Item = StyleNodeID> + '_ {
+        // Only arrivals and changes of parent can increase depth. A sibling change can write
+        // the parent's links without moving it.
+        let moved = |node| {
+            self.written_relations(node).filter(|relations| {
+                self.committed_relations(node)
+                    .is_none_or(|committed| committed.parent != relations.parent)
+            })
+        };
+        // A moved parent's walk covers its children, even if they were written before it.
+        self.links_written().filter(move |&node| {
+            let Some(relations) = moved(node) else {
+                return false;
+            };
+            relations
+                .parent
+                .is_none_or(|parent| !self.links_written.contains(parent.element_slot()) || moved(parent).is_none())
+        })
+    }
+
     /// The elements whose relations were written since the last transaction was released, each
     /// once, in the order they were first written.
     pub(in crate::css::style) fn relations_written(&self) -> impl Iterator<Item = StyleNodeID> + '_ {
@@ -1304,6 +1393,16 @@ impl Projection {
     #[must_use]
     pub(in crate::css::style) fn changes(&self) -> &[(StyleNodeID, ElementChange)] {
         &self.changes
+    }
+
+    /// The relation changes at the start of the transaction's changes, in element order.
+    pub(super) fn changed_relations(
+        &self,
+    ) -> impl Iterator<Item = (StyleNodeID, Option<TreeRelations>, Option<TreeRelations>)> + '_ {
+        self.changes.iter().map_while(|&(node, change)| match change {
+            ElementChange::Relations(old, new) => Some((node, old, new)),
+            _ => None,
+        })
     }
 
     // -- Hover ---------------------------------------------------------------------------------
@@ -1552,11 +1651,15 @@ impl Projection {
     /// found it.
     #[must_use]
     pub(in crate::css::style) fn is_connected_on(&self, side: TransactionFactSide, node: StyleNodeID) -> bool {
-        let row = match side {
-            TransactionFactSide::Before => self.before.get(node.element_slot()),
-            TransactionFactSide::After => self.committed.get(node.element_slot()),
-        };
-        row.and_then(relations_of).is_some()
+        self.relations_on(side, node).is_some()
+    }
+
+    /// The element's relations on one side of the transaction, where it stood in a tree.
+    pub(super) fn relations_on(&self, side: TransactionFactSide, node: StyleNodeID) -> Option<TreeRelations> {
+        match side {
+            TransactionFactSide::Before => self.before.get(node.element_slot()).and_then(relations_of),
+            TransactionFactSide::After => self.committed_relations(node),
+        }
     }
 
     /// Whether the children of `parent` stood in a tree before the update: where it did, or for a shadow root, which
@@ -1691,10 +1794,12 @@ impl Projection {
     /// Whether the rules of trees other than the element's own can reach it: it hosts a shadow
     /// tree, is slotted, or is a part exposed outside its tree.
     #[must_use]
-    pub(in crate::css::style) fn is_reached_from_other_trees(&self, node: StyleNodeID) -> bool {
-        self.shadow_root_of(node).is_some()
-            || self.assigned_slot_of(node).is_some()
-            || !self.part_hosts_of(node).is_empty()
+    pub(in crate::css::style) fn is_reached_from_other_trees(&self, node: StyleNodeID, facts: &ElementFacts) -> bool {
+        debug_assert!(node.text_index().is_none());
+        facts.lists.assigned_slot().is_some()
+            || self
+                .shadow(node)
+                .is_some_and(|links| links.shadow_root.is_some() || !links.part_hosts.as_slice().is_empty())
     }
 
     #[must_use]
@@ -1829,7 +1934,7 @@ impl Projection {
     pub(in crate::css::style) fn tree_scope(&self, node: StyleNodeID) -> TreeScopeID {
         self.committed
             .get(node.element_slot())
-            .map_or(TreeScopeID::DOCUMENT, |row| row.facts.lists.tree_scope())
+            .map_or(TreeScopeID::DOCUMENT, |row| row.facts.tree_scope())
     }
 
     #[must_use]
@@ -2061,11 +2166,11 @@ writes_for_test! {
 }
 
 fn relations_of(row: &Row) -> Option<TreeRelations> {
-    (row.live() && row.connected()).then_some(TreeRelations {
+    row.has_relations().then_some(TreeRelations {
         parent: row.links.parent,
         previous_element_sibling: row.links.previous_element_sibling,
         next_element_sibling: row.links.next_element_sibling,
-        tree_scope: row.facts.lists.tree_scope(),
+        tree_scope: row.facts.tree_scope(),
         assigned_slot: row.facts.lists.assigned_slot(),
     })
 }
@@ -2088,36 +2193,48 @@ impl ChangePass {
     const ALL: [Self; 3] = [Self::Relations, Self::Facts, Self::States];
 }
 
-/// Visit what is in one of `a` and `b`, sorted lists, and not in the other.
-fn for_each_difference<T: Ord + Copy>(a: &[T], b: &[T], mut visit: impl FnMut(T)) {
-    let (mut a, mut b) = (a.iter().peekable(), b.iter().peekable());
-    loop {
-        match (a.peek(), b.peek()) {
-            (None, None) => return,
-            (Some(&&x), None) => {
-                visit(x);
-                a.next();
+/// Merge two lists sorted by key, visiting each added, removed or changed key once.
+fn for_each_difference<T: Copy + Eq>(
+    mut before: &[T],
+    mut after: &[T],
+    key: impl Fn(T) -> StyleAtomID,
+    mut visit: impl FnMut(StyleAtomID),
+) {
+    while let ([old, old_rest @ ..], [new, new_rest @ ..]) = (before, after) {
+        let old_key = key(*old);
+        let new_key = key(*new);
+        match old_key.cmp(&new_key) {
+            std::cmp::Ordering::Less => {
+                visit(old_key);
+                before = old_rest;
             }
-            (None, Some(&&y)) => {
-                visit(y);
-                b.next();
+            std::cmp::Ordering::Greater => {
+                visit(new_key);
+                after = new_rest;
             }
-            (Some(&&x), Some(&&y)) => match x.cmp(&y) {
-                std::cmp::Ordering::Less => {
-                    visit(x);
-                    a.next();
+            std::cmp::Ordering::Equal => {
+                if old != new {
+                    visit(old_key);
                 }
-                std::cmp::Ordering::Greater => {
-                    visit(y);
-                    b.next();
-                }
-                std::cmp::Ordering::Equal => {
-                    a.next();
-                    b.next();
-                }
-            },
+                before = old_rest;
+                after = new_rest;
+            }
         }
     }
+    for &entry in before.iter().chain(after) {
+        visit(key(entry));
+    }
+}
+
+fn for_each_unsorted_difference(before: &[StyleAtomID], after: &[StyleAtomID], visit: impl FnMut(StyleAtomID)) {
+    if before == after {
+        return;
+    }
+    let mut before = SmallVec::<[StyleAtomID; 4]>::from_slice(before);
+    let mut after = SmallVec::<[StyleAtomID; 4]>::from_slice(after);
+    before.sort_unstable();
+    after.sort_unstable();
+    for_each_difference(&before, &after, std::convert::identity, visit);
 }
 
 /// Note what one pass over the elements of a transaction finds changed of `node` between its row
@@ -2129,7 +2246,10 @@ fn note_changes(
     (was_hovered, is_hovered): (bool, bool),
     changes: &mut Vec<(StyleNodeID, ElementChange)>,
 ) {
-    let (old, new) = (before.and_then(relations_of), after.and_then(relations_of));
+    let (was_connected, is_connected) = (
+        before.is_some_and(Row::has_relations),
+        after.is_some_and(Row::has_relations),
+    );
     let empty = ElementFacts::default();
     let (was, is) = (
         before.map_or(&empty, |row| &row.facts),
@@ -2138,14 +2258,15 @@ fn note_changes(
     let mut note = |change| changes.push((node, change));
     match pass {
         ChangePass::Relations => {
+            let (old, new) = (before.and_then(relations_of), after.and_then(relations_of));
             if old != new {
                 note(ElementChange::Relations(old, new));
             }
         }
         // NB: An element that leaves says every fact it had by leaving, and the host forgets them as it publishes that.
-        ChangePass::Facts | ChangePass::States if old.is_some() && new.is_none() => {}
+        ChangePass::Facts | ChangePass::States if was_connected && !is_connected => {}
         // NB: Every fact of an element arriving is said by its arrival.
-        ChangePass::Facts if old.is_none() && new.is_some() => {
+        ChangePass::Facts if !was_connected && is_connected => {
             if !was.says_the_same_as(is) {
                 note(ElementChange::ArrivingFacts);
             }
@@ -2154,64 +2275,53 @@ fn note_changes(
             if was.tag != is.tag {
                 note(ElementChange::Feature(LocalFeatureKey::TagName));
             }
-            if was.folded_tag() != is.folded_tag() {
-                note(ElementChange::Feature(LocalFeatureKey::FoldedTagName));
+            // Changes to the tree, text content or states often leave the interned lists alone.
+            let lists_changed = was.lists_identity() != is.lists_identity();
+            if lists_changed {
+                if was.folded_tag() != is.folded_tag() {
+                    note(ElementChange::Feature(LocalFeatureKey::FoldedTagName));
+                }
+                if was.id() != is.id() {
+                    note(ElementChange::Id(was.id(), is.id()));
+                }
+                for_each_difference(was.classes(), is.classes(), std::convert::identity, |class| {
+                    note(ElementChange::Feature(LocalFeatureKey::Class(class)));
+                });
+                for_each_unsorted_difference(was.parts(), is.parts(), |part| {
+                    note(ElementChange::Feature(LocalFeatureKey::Part(part)));
+                });
+                for_each_unsorted_difference(was.custom_states(), is.custom_states(), |state| {
+                    note(ElementChange::Feature(LocalFeatureKey::CustomState(state)));
+                });
             }
-            if was.id() != is.id() {
-                note(ElementChange::Id(was.id(), is.id()));
-            }
-            for_each_difference(was.classes(), is.classes(), |class| {
-                note(ElementChange::Feature(LocalFeatureKey::Class(class)));
-            });
-            let mut parts: SmallVec<[StyleAtomID; 4]> = SmallVec::from_slice(was.parts());
-            parts.sort_unstable();
-            let mut now: SmallVec<[StyleAtomID; 4]> = SmallVec::from_slice(is.parts());
-            now.sort_unstable();
-            for_each_difference(&parts, &now, |part| {
-                note(ElementChange::Feature(LocalFeatureKey::Part(part)));
-            });
-            parts.clear();
-            parts.extend_from_slice(was.custom_states());
-            parts.sort_unstable();
-            now.clear();
-            now.extend_from_slice(is.custom_states());
-            now.sort_unstable();
-            for_each_difference(&parts, &now, |state| {
-                note(ElementChange::Feature(LocalFeatureKey::CustomState(state)));
-            });
             if was.has_text_content() != is.has_text_content() {
                 note(ElementChange::Feature(LocalFeatureKey::Emptiness));
             }
-            // An attribute whose value moved is one change, as one that came or went is.
-            let names = |attributes: &[AttributeFact]| -> SmallVec<[StyleAtomID; 8]> {
-                attributes.iter().map(|attribute| attribute.name).collect()
-            };
-            let (old_names, new_names) = (names(was.attributes()), names(is.attributes()));
-            for_each_difference(&old_names, &new_names, |name| {
-                note(ElementChange::Feature(LocalFeatureKey::Attribute(name)));
-            });
-            for attribute in was.attributes() {
-                if let Ok(index) = new_names.binary_search(&attribute.name)
-                    && is.attributes()[index].value != attribute.value
-                {
-                    note(ElementChange::Feature(LocalFeatureKey::Attribute(attribute.name)));
+            if lists_changed {
+                for_each_difference(
+                    was.attributes(),
+                    is.attributes(),
+                    |attribute| attribute.name,
+                    |name| {
+                        note(ElementChange::Feature(LocalFeatureKey::Attribute(name)));
+                    },
+                );
+                if was.language() != is.language() {
+                    note(ElementChange::Feature(LocalFeatureKey::Language));
                 }
-            }
-            if was.language() != is.language() {
-                note(ElementChange::Feature(LocalFeatureKey::Language));
-            }
-            if was.directionality() != is.directionality() {
-                note(ElementChange::Feature(LocalFeatureKey::Directionality));
+                if was.directionality() != is.directionality() {
+                    note(ElementChange::Feature(LocalFeatureKey::Directionality));
+                }
             }
             if was.heading_level() != is.heading_level() {
                 note(ElementChange::Feature(LocalFeatureKey::HeadingLevel));
             }
-            if was.part_exposure() != is.part_exposure() {
+            if lists_changed && was.part_exposure() != is.part_exposure() {
                 note(ElementChange::Feature(LocalFeatureKey::PartExposure));
             }
         }
         ChangePass::States => {
-            if old.is_none() && new.is_some() {
+            if !was_connected && is_connected {
                 return;
             }
             let hovered = |hovered: bool| match hovered {
@@ -2219,7 +2329,7 @@ fn note_changes(
                 false => 0,
             };
             // NB: An element that leaves the tree leaves the hover chain with it, which is no change of its state.
-            let hover_moved = new.is_some() && was_hovered != is_hovered;
+            let hover_moved = is_connected && was_hovered != is_hovered;
             let (was_states, is_states) = (
                 was.states.0 | hovered(was_hovered && hover_moved),
                 is.states.0 | hovered(is_hovered && hover_moved),
@@ -2246,9 +2356,8 @@ fn attribute_name_keys(name_forms: &Catalog<AttributeNameForms>, name: StyleAtom
     [name, forms.local, folded_name, folded_local]
 }
 
-/// The Bloom summary of the dispatch keys `facts` carry, document-root status aside.
-/// The Bloom summary of the dispatch keys the lists `lists` would carry.
-fn list_bloom_of(lists: &FactListsEdit, name_forms: &Catalog<AttributeNameForms>) -> u64 {
+/// The Bloom summary of the dispatch keys and exact attribute values the lists `lists` would carry.
+fn list_bloom_of(lists: &FactListsEdit, catalogs: &Catalogs) -> u64 {
     let mut bloom = 0;
     if !lists.folded_tag.is_none() {
         bloom |= dispatch_bloom_bit(DispatchKey::TagName(lists.folded_tag));
@@ -2269,7 +2378,9 @@ fn list_bloom_of(lists: &FactListsEdit, name_forms: &Catalog<AttributeNameForms>
         bloom |= dispatch_bloom_bit(DispatchKey::Part(part));
     }
     for attribute in lists.attributes.iter() {
-        for name in attribute_name_keys(name_forms, attribute.name) {
+        let value = catalogs.value_texts.get(&attribute.value).map(TokenizerInput::from);
+        bloom |= attribute_value_bloom(attribute.name, value);
+        for name in attribute_name_keys(&catalogs.name_forms, attribute.name) {
             if !name.is_none() {
                 bloom |= dispatch_bloom_bit(DispatchKey::AttributeName(name));
             }
@@ -2415,6 +2526,7 @@ impl<'a> ProjectionEvaluator<'a> {
     }
 
     /// Keep sibling positions, and the answers of positional tests, in `workspace`.
+    /// The caller clears the positions filtered by a selector list after each transaction.
     #[must_use]
     pub(in crate::css::style) fn with_match_workspace(mut self, workspace: &'a mut MatchScratch) -> Self {
         self.subject.match_workspace = Some(workspace);
@@ -2817,6 +2929,42 @@ impl<'a> SelectorSubject for ProjectionSubject<'a> {
         }
     }
 
+    // A selector list alone identifies the filter only when there is no enclosing
+    // scope, shadow tree or relative selector that could change what it matches.
+    fn remembers_of_indices(&self, bindings: &SelectorBindings<StyleNodeID>) -> bool {
+        (self.owned_match_workspace.is_some() || self.match_workspace.is_some())
+            && bindings.scope_root_instance.is_none()
+            && bindings.scope_shadow_root.is_none()
+            && bindings.relative_anchor.is_none()
+            && !bindings.matching_relative_argument
+            && self.part_exposure_scope.is_none()
+    }
+
+    fn of_index_of(
+        &self,
+        list: super::super::selector_evaluation::SelectorListKey,
+        from_end: bool,
+        node: StyleNodeID,
+    ) -> Option<i64> {
+        let workspace = self
+            .match_workspace
+            .as_deref()
+            .or(self.owned_match_workspace.as_ref())?;
+        workspace.of_indices.get(&(list, from_end, node)).copied()
+    }
+
+    fn record_of_index(
+        &mut self,
+        list: super::super::selector_evaluation::SelectorListKey,
+        from_end: bool,
+        node: StyleNodeID,
+        index: i64,
+    ) {
+        if let Some(workspace) = self.workspace_mut() {
+            workspace.of_indices.insert((list, from_end, node), index);
+        }
+    }
+
     #[inline]
     fn sibling_index(&mut self, position: NthPosition, node: StyleNodeID) -> Result<Option<i64>, Incomplete> {
         if position.step == 0 && self.positional_index_policy != PositionalIndexPolicy::All {
@@ -2947,6 +3095,102 @@ mod tests {
     }
 
     #[test]
+    fn only_writes_after_the_last_geometry_read_survive_flushing_its_seal() {
+        let mut projection = document();
+        let changed = |projection: &Projection, element| projection.any_change_since_seal(|node, _| node == element);
+
+        projection.set_class(element(2), ITEM, false);
+        assert!(changed(&projection, element(2)));
+        projection.seal_for_geometry_read();
+        assert!(!changed(&projection, element(2)));
+
+        projection.set_class(element(3), ITEM, false);
+        assert!(changed(&projection, element(3)));
+        projection.seal_for_geometry_read();
+        assert!(!changed(&projection, element(3)));
+
+        // A write can restore a class the seal removed. It still belongs
+        // to the next transaction, even though it cancels an earlier write.
+        projection.set_class(element(2), ITEM, true);
+        projection.set_class(element(4), ITEM, true);
+        projection.begin_flushing_seal();
+        projection.commit();
+        // One style update can commit more than once while flushing the same seal.
+        projection.commit();
+        projection.end_flushing_seal();
+
+        assert!(changed(&projection, element(2)));
+        assert!(!changed(&projection, element(3)));
+        assert!(changed(&projection, element(4)));
+        assert_eq!(
+            projection.pending_change_nodes().collect::<Vec<_>>(),
+            [element(2), element(4)]
+        );
+        projection.commit();
+        assert!(!projection.has_pending_changes());
+
+        projection.set_class(element(4), ITEM, false);
+        assert!(changed(&projection, element(4)));
+        projection.set_class(element(4), ITEM, true);
+        projection.seal_for_geometry_read();
+        assert!(!projection.has_sealed_changes());
+        projection.set_class(element(2), ITEM, false);
+        assert!(changed(&projection, element(2)));
+    }
+
+    #[test]
+    fn taking_dense_and_sparse_writes_leaves_a_fork_intact() {
+        let mut rows = WrittenRows::default();
+        for index in 1..=192 {
+            let node = element(index);
+            assert!(rows.insert(node, node.element_slot()));
+        }
+        let fork = rows.clone();
+        assert_eq!(rows.take().len(), 192);
+        for index in 1..=192 {
+            assert!(fork.contains(index));
+            assert!(!rows.contains(index));
+        }
+
+        for index in [1, 2, 8192] {
+            let node = element(index);
+            assert!(rows.insert(node, node.element_slot()));
+        }
+        assert_eq!(rows.take(), [element(1), element(2), element(8192)]);
+        for index in [1, 2, 8192] {
+            assert!(!rows.contains(index));
+        }
+    }
+
+    #[test]
+    fn taking_writes_in_element_order_clears_exactly_the_written_rows() {
+        let mut rows = WrittenRows::default();
+        for indices in [
+            &[192, 65, 64, 1, 63, 193, 65][..],
+            &[1, 2, 3, 4, 5, 6],
+            &[8192, 1, 8191, 1],
+            &[],
+        ] {
+            let mut expected = Vec::new();
+            for &index in indices {
+                let node = element(index);
+                rows.insert(node, node.element_slot());
+                expected.push(node);
+            }
+            expected.sort_unstable();
+            expected.dedup();
+            let fork = rows.clone();
+            let written = rows.take_sorted();
+            assert_eq!(written, expected);
+            for &node in &written {
+                assert!(fork.contains(node.element_slot()));
+                assert!(!rows.contains(node.element_slot()));
+            }
+            rows.reuse(written);
+        }
+    }
+
+    #[test]
     fn the_tree_reads_links() {
         let projection = document();
         assert_eq!(
@@ -3011,6 +3255,27 @@ mod tests {
             fork.test_writer.rows_version(),
             version,
             "an edit that changes nothing copies no chunk"
+        );
+    }
+
+    #[test]
+    fn attribute_changes_visit_each_changed_name_once() {
+        let mut projection = document();
+        let node = element(3);
+        let removed = StyleAtomID(12);
+        let unchanged = StyleAtomID(16);
+        let added = StyleAtomID(25);
+        projection.set_attribute(node, removed, HREF_VALUE, true);
+        projection.set_attribute(node, unchanged, HREF_VALUE, true);
+        projection.commit();
+
+        projection.set_attribute(node, removed, StyleAtomID::NONE, false);
+        projection.set_attribute(node, HREF, StyleAtomID(22), true);
+        projection.set_attribute(node, added, HREF_VALUE, true);
+        projection.commit();
+        assert_eq!(
+            projection.changes(),
+            [removed, HREF, added].map(|name| (node, ElementChange::Feature(LocalFeatureKey::Attribute(name))))
         );
     }
 

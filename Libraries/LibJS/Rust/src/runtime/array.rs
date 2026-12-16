@@ -57,6 +57,14 @@ const ARRAY_CELL_SIZES: [u32; ARRAY_INLINE_NAMED_CAPACITIES.len()] = {
 
 pub static ARRAY_OBJECT_METHODS: ObjectMethods = ObjectMethods {
     internal_get_own_property: Array::internal_get_own_property,
+    has_own_index: Some(|object, key| {
+        // Like [[GetOwnProperty]], consult the shape only for dictionary storage.
+        if object.indexed_storage_kind() == IndexedStorageKind::Dictionary {
+            object.storage_has(key)
+        } else {
+            object.indexed_has(key.as_number())
+        }
+    }),
     is_cacheable_for_absence_of: |_, vm, property_key| !property_key.is_number() && *property_key != vm.names.length,
     internal_set: Array::internal_set,
     internal_define_own_property: Array::internal_define_own_property,
@@ -91,10 +99,6 @@ fn as_array(object: &Object) -> &Array {
 }
 
 impl Array {
-    fn new(vm: &Vm, realm: Gc<Realm>, prototype: Gc<Object>) -> Self {
-        Self::new_with_class(vm, Self::CLASS, realm, prototype)
-    }
-
     /// An array with `prototype`, for `class`, which is Array or a class that extends it.
     pub fn new_with_class(vm: &Vm, class: &'static Class, realm: Gc<Realm>, prototype: Gc<Object>) -> Self {
         let premade_shape = realm.intrinsics().new_array_shape_if_created();
@@ -115,9 +119,12 @@ impl Array {
                 MayInterfereWithIndexedPropertyAccess::No,
             ),
         };
-        let array = Self { base };
-        array.base.set_has_magical_length_property();
-        array
+        Self::from_base(base)
+    }
+
+    fn from_base(base: Object) -> Self {
+        base.set_has_magical_length_property();
+        Self { base }
     }
 
     // 10.4.2.2 ArrayCreate ( length [ , proto ] ), https://tc39.es/ecma262/#sec-arraycreate
@@ -133,17 +140,29 @@ impl Array {
         }
 
         // 2. If proto is not present, set proto to %Array.prototype%.
-        let prototype = prototype.unwrap_or_else(|| realm.intrinsics().array_prototype(vm));
+        // OPTIMIZATION: The initial array shape already has %Array.prototype% as its prototype.
+        //               Only resolve the prototype separately during bootstrap or for a custom prototype.
+        let shape = realm.intrinsics().new_array_shape_if_created();
 
         // 3. Let A be MakeBasicObject(« [[Prototype]], [[Extensible]] »).
         // 4. Set A.[[Prototype]] to proto.
         // 5. Set A.[[DefineOwnProperty]] as specified in 10.4.2.1.
-        let array = allocate_object(vm, |_| Self::new(vm, realm, prototype));
+        let array = if let (None, Some(shape)) = (prototype, shape) {
+            allocate_object(vm, |_| {
+                let base = Object::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No);
+                Self::from_base(base)
+            })
+        } else {
+            let prototype = prototype.unwrap_or_else(|| realm.intrinsics().array_prototype(vm));
+            allocate_object(vm, |_| Self::new_with_class(vm, Self::CLASS, realm, prototype))
+        };
 
         // 6. Perform ! OrdinaryDefineOwnProperty(A, "length", PropertyDescriptor { [[Value]]: 𝔽(length), [[Writable]]: true, [[Enumerable]]: false, [[Configurable]]: false }).
         // OPTIMIZATION: The length of an array is the size of its indexed storage, and a new array's length is already
         //               writable, so this only sets that size.
-        array.set_indexed_array_like_size(length as usize);
+        if length != 0 {
+            array.set_indexed_array_like_size(length as usize);
+        }
 
         // 7. Return A.
         Ok(array)
@@ -165,8 +184,7 @@ impl Array {
         let base = Object::new_with_shape(Self::CLASS, shape, MayInterfereWithIndexedPropertyAccess::No);
         base.inline_named_capacity
             .set(ARRAY_INLINE_NAMED_CAPACITIES[size_class] as u8);
-        let array = Self { base };
-        array.base.set_has_magical_length_property();
+        let array = Self::from_base(base);
         let size_class_allocator = vm.heap().size_classes(Self::CLASS, &ARRAY_CELL_SIZES)[size_class];
         let cell = vm
             .heap()
@@ -544,6 +562,17 @@ pub fn sort_indexed_properties<'vm>(
     holes: Holes,
 ) -> ThrowCompletionOr<MarkedVec<'vm, Value>> {
     // 1. Let items be a new empty List.
+    // A packed array has an own data property for every index, so neither HasProperty
+    // nor Get can invoke user code. Keep a rooted snapshot across comparator calls.
+    if object.is_array_exotic_object()
+        && as_array(object).is_simple_packed_array()
+        && u64::from(object.indexed_packed_elements_span_size()) == length
+    {
+        let items = object.indexed_packed_elements(vm);
+        array_merge_sort(vm, sort_compare, &items)?;
+        return Ok(items);
+    }
+
     let items = MarkedVec::new(vm);
 
     // 2. Let k be 0.
@@ -553,9 +582,11 @@ pub fn sort_indexed_properties<'vm>(
         let property_key = PropertyKey::from_number(k);
 
         // b. If holes is skip-holes, then
-        let k_read = if holes == Holes::SkipHoles {
+        let k_value = if holes == Holes::SkipHoles {
             // i. Let kRead be ? HasProperty(obj, Pk).
-            object.has_property(vm, &property_key)?
+            // d. If kRead is true, then
+            //    i. Let kValue be ? Get(obj, Pk).
+            object.get_if_present(vm, &property_key)?
         }
         // c. Else,
         else {
@@ -563,14 +594,12 @@ pub fn sort_indexed_properties<'vm>(
             assert!(holes == Holes::ReadThroughHoles);
 
             // ii. Let kRead be true.
-            true
+            // d. If kRead is true, then
+            //    i. Let kValue be ? Get(obj, Pk).
+            Some(object.get(vm, &property_key)?)
         };
 
-        // d. If kRead is true, then
-        if k_read {
-            // i. Let kValue be ? Get(obj, Pk).
-            let k_value = object.get(vm, &property_key)?;
-
+        if let Some(k_value) = k_value {
             // ii. Append kValue to items.
             items.push(k_value);
         }

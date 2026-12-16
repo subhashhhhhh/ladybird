@@ -67,6 +67,7 @@ pub(super) struct MatchedContext {
     pub(super) parent_dependency_flags: u8,
     /// The display of the parent, which is the box the element would be a child of.
     pub(super) parent_display: FfiDisplay,
+    pub(super) parent_in_ruby_context: bool,
     /// The custom properties the parent hands down and the ones it holds.
     pub(super) parent_custom_properties: [usize; 2],
     /// The kind of the pseudo-element styled, or `u8::MAX` for the element itself: only the matches
@@ -182,11 +183,6 @@ fn custom_declared_by(
     custom
         .into_iter()
         .flat_map(|custom| custom.declared().iter().zip(custom.written_values()))
-}
-
-/// Whether `node` declares anything itself.
-pub(super) fn declares_own(state: &RetainedState, node: StyleNodeID) -> bool {
-    declared_by(state, node).next().is_some() || custom_declared_by(state, node).next().is_some()
 }
 
 impl<'a> MatchedKey<'a> {
@@ -920,6 +916,7 @@ mod tests {
             parent_inherited_values: parent.payloads.inherited_values(),
             parent_dependency_flags: parent.facts().publication_dependency_flags(),
             parent_display: parent.facts().display(),
+            parent_in_ruby_context: parent.facts().in_ruby_context(),
             parent_custom_properties: [0, 0],
             pseudo_kind: u8::MAX,
             adjustment_facts: index,

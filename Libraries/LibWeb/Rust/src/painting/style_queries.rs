@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: BSD-2-Clause
  */
 
+use smallvec::{SmallVec, smallvec};
+
 use crate::css::computed_value_types::{ComputedFilter, ComputedStyleValueHandle, MaskValues};
 use crate::css::computed_value_views::ComputedValuesView;
 use crate::css::css_enums::{
@@ -39,13 +41,13 @@ fn for_each_comma_item(value: &StyleValueData, mut f: impl FnMut(&StyleValueData
     f(value)
 }
 
-pub(crate) fn comma_items(value: &StyleValueData) -> Vec<&StyleValueData> {
+pub(crate) fn comma_items(value: &StyleValueData) -> SmallVec<[&StyleValueData; 1]> {
     if let StyleValueData::ValueList { values, separator, .. } = value
         && *separator == SEPARATOR_COMMA
     {
         return values.as_slice().iter().map(|item| item.data()).collect();
     }
-    vec![value]
+    smallvec![value]
 }
 
 pub(crate) fn is_abstract_image(value: &StyleValueData) -> bool {
@@ -74,15 +76,20 @@ pub(crate) fn background_layers_have_image(style: ComputedValuesView<'_>) -> boo
     for_each_comma_item(value, is_abstract_image)
 }
 
+// A single stacking context or containing block decision asks about many properties.
+// Fetch the two sources of hints once. Most styles have neither.
 #[inline(always)]
-fn will_change_has_any_property(style: ComputedValuesView<'_>, names: &[&[u8]]) -> bool {
+fn will_change_query(style: ComputedValuesView<'_>) -> impl Fn(&[&[u8]]) -> bool + '_ {
     let misc = style.misc_interaction();
     let hints = misc.implicit_will_change.as_slice();
     let will_change = handle_value(&misc.will_change);
-    if hints.is_empty() && !matches!(will_change, Some(StyleValueData::ValueList { .. })) {
-        return false;
-    }
-    will_change_has_any_property_slow(hints, will_change, names)
+    let has_properties = !hints.is_empty() || matches!(will_change, Some(StyleValueData::ValueList { .. }));
+    move |names| has_properties && will_change_has_any_property_slow(hints, will_change, names)
+}
+
+#[inline(always)]
+fn will_change_has_any_property(style: ComputedValuesView<'_>, names: &[&[u8]]) -> bool {
+    will_change_query(style)(names)
 }
 
 #[cold]
@@ -113,8 +120,9 @@ fn will_change_has_any_property_slow(hints: &[u16], will_change: Option<&StyleVa
     })
 }
 
-fn will_change_has_property(style: ComputedValuesView<'_>, name: &[u8]) -> bool {
-    will_change_has_any_property(style, &[name])
+fn will_change_predicate(style: ComputedValuesView<'_>) -> impl Fn(&[u8]) -> bool + '_ {
+    let query = will_change_query(style);
+    move |name| query(&[name])
 }
 
 // A box whose will-change names a transform or effect property receives the matching visual
@@ -308,7 +316,7 @@ fn style_establishes_fixed_positioning_containing_block(
     style: ComputedValuesView<'_>,
 ) -> bool {
     use crate::css::css_enums::{backface_visibility, content_visibility};
-    let will_change = |name: &[u8]| will_change_has_property(style, name);
+    let will_change = will_change_predicate(style);
     let transformable = || is_transformable(arena, node);
     let transform = style.transform();
 
@@ -437,7 +445,7 @@ pub(crate) fn establishes_positioning_containing_blocks(arena: &impl PaintRead, 
         return (true, true);
     }
 
-    if style.position() != positioning::STATIC || will_change_has_property(style, b"position") {
+    if style.position() != positioning::STATIC || will_change_has_any_property(style, &[b"position"]) {
         return (true, false);
     }
 
@@ -463,6 +471,19 @@ pub(crate) fn any_ancestor_establishes_a_fixed_position_containing_block(
         ancestor = arena.node_containing_block_if_live(ancestor_slot);
     }
     false
+}
+
+/// Whether a filter, a blend mode, a clip, a clip path, or a mask can change or hide some of what a box paints.
+pub(crate) fn alters_what_it_paints(style: ComputedValuesView<'_>) -> bool {
+    use crate::css::style::style_value_is_none;
+    let effects = style.effects();
+    let mask = style.mask();
+    filter_has_filters(&effects.filter)
+        || effects.mix_blend_mode != crate::css::css_enums::mix_blend_mode::NORMAL
+        || (effects.clip_is_rect && style.is_absolutely_positioned())
+        || !style_value_is_none(mask.clip_path.data())
+        || !style_value_is_none(mask.mask_image.data())
+        || !style_value_is_none(mask.mask_border_source.data())
 }
 
 pub(crate) fn has_css_transform(arena: &impl PaintRead, node: NodeSlotId, style: ComputedValuesView<'_>) -> bool {
@@ -783,10 +804,6 @@ pub(crate) fn display(arena: &impl PaintRead, node: NodeSlotId) -> crate::css::d
     node_facts::node_display(arena.node_style_if_live(node))
 }
 
-pub(crate) fn is_flex_or_grid_item(arena: &impl PaintRead, node: NodeSlotId) -> bool {
-    has_flag(arena, node, NodeFlag::IsFlexItem) || has_flag(arena, node, NodeFlag::IsGridItem)
-}
-
 pub(crate) fn is_anonymous(arena: &impl PaintRead, node: NodeSlotId) -> bool {
     has_flag(arena, node, NodeFlag::Anonymous)
 }
@@ -826,7 +843,7 @@ pub(crate) fn establishes_stacking_context(arena: &impl PaintRead, node: NodeSlo
         return false;
     };
     let box_values = style.box_values();
-    let will_change = |name: &[u8]| will_change_has_property(style, name);
+    let will_change = will_change_predicate(style);
 
     let position = style.position();
     let has_z_index = box_values.has_z_index || will_change(b"z-index");

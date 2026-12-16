@@ -44,8 +44,8 @@ use crate::css::parser::sheet_source_text::SheetSourceText;
 use crate::css::parser::stylesheet_cache::{CachedParseMetadata, parse_with_cache};
 use crate::css::parser::syntax::{SyntaxNode, parse_syntax, parse_with_syntax};
 use crate::css::parser::value_parser::{
-    FfiValueParsingContext, FfiValueParsingContextKind, ParseContext, ParseOutcome, is_valid_custom_ident,
-    parse_css_value_with_utf16_source, parse_url_value,
+    FfiValueParsingContext, FfiValueParsingContextKind, ParseContext, ParseOutcome, RandomFunctionIndex,
+    is_valid_custom_ident, parse_css_value_with_utf16_source, parse_url_value,
 };
 use crate::css::property_metadata::{property_id, property_id_from_name};
 use crate::css::property_rule::PropertyRuleData;
@@ -301,9 +301,16 @@ fn parse_single_name(values: &[ComponentValue], validate: impl Fn(&[u16]) -> boo
 }
 
 fn is_css_wide_identifier(value: &[u16]) -> bool {
-    [b"inherit".as_slice(), b"initial", b"unset", b"revert", b"revert-layer"]
-        .iter()
-        .any(|keyword| equals_ascii_case_insensitive(value, keyword))
+    [
+        b"inherit".as_slice(),
+        b"initial",
+        b"unset",
+        b"revert",
+        b"revert-layer",
+        b"revert-rule",
+    ]
+    .iter()
+    .any(|keyword| equals_ascii_case_insensitive(value, keyword))
 }
 
 fn parse_layer_name(values: &[ComponentValue], allow_blank: bool) -> Option<ParserString> {
@@ -1228,7 +1235,7 @@ fn at_rule_name(name: &[u16]) -> ParserString {
 }
 
 // https://drafts.csswg.org/css-anchor-position-1/#accepted-position-try-properties
-fn is_accepted_position_try_property(property: u16) -> bool {
+pub fn is_accepted_position_try_property(property: u16) -> bool {
     matches!(
         property,
         // inset properties
@@ -1948,6 +1955,7 @@ struct SyntaxParseBuilder<'a> {
     declaration_ranges: Vec<std::ops::Range<usize>>,
     /// Every rule that the parser ended, each after the rules in it.
     rules: Vec<ParsedRule>,
+    has_layer_or_import_rules: bool,
     /// The indices among `rules` of the rules of the sheet, in the order of the source.
     roots: Vec<u32>,
     /// The children of the rules that the parser ended: those of each rule are together.
@@ -2079,6 +2087,7 @@ pub struct ParsedStyleSheet {
     root_declarations: Box<[u32]>,
     /// Every rule of the sheet, each after the rules in it.
     rules: Box<[ParsedRule]>,
+    pub(crate) has_layer_or_import_rules: bool,
     /// The arena of the selector lists of the sheet's style rules.
     selectors: crate::css::selector_arena::SelectorArenaHandle,
     /// The indices among `rules` of the top-level rules, in the order of the source.
@@ -2784,6 +2793,7 @@ impl<'a> SyntaxParseBuilder<'a> {
         let mut parsed = ParsedStyleSheet {
             selectors,
             identity_count: self.identity_count,
+            has_layer_or_import_rules: self.has_layer_or_import_rules,
             source_text: SheetSourceText::empty(),
             cache_metadata: None,
             declarations_kind: self.declarations_kind,
@@ -2856,6 +2866,7 @@ impl<'a> SyntaxParseBuilder<'a> {
             native_children: Vec::new(),
             items: Vec::new(),
             identity_count: 0,
+            has_layer_or_import_rules: false,
             font_feature_values: Vec::new(),
             diagnostics: Vec::new(),
             declared_namespaces,
@@ -3459,6 +3470,7 @@ impl<'a> SyntaxParseBuilder<'a> {
         self.parent.set(Some(open.outer_parent));
         let parsed = self.finish_rule(&open, first_child..self.children.len());
         let index = shared_rules::narrow_index(self.rules.len());
+        self.has_layer_or_import_rules |= matches!(parsed.rule_kind, ParsedRuleKind::Layer | ParsedRuleKind::Import);
         self.rules.push(parsed);
         if self.open_rules.is_empty() && !self.roots_are_items {
             self.append_root(&open.rule, index);
@@ -4046,6 +4058,48 @@ pub(crate) fn parse_shared_rule(
     Arc::new(parse.finish())
 }
 
+pub(crate) fn parse_one_native_rule(
+    source: TokenizerInput<'_>,
+    contexts: Vec<RuleContext>,
+    nested: bool,
+    parse_context: &ParseContext<'_>,
+) -> Option<Rc<NativeRule>> {
+    let parse = parse_shared_rule(source, contexts, nested, Some(parse_context));
+    if rust_css_syntax_root_count(&parse) != 1 {
+        return None;
+    }
+    let rules = NativeRuleList::from_parsed(parse);
+    (rules.len() == 1).then(|| rules.rule_at(0))
+}
+
+pub(crate) fn parse_keyframe_rule(source: TokenizerInput<'_>) -> Option<Rc<NativeRule>> {
+    let random_function_index = RandomFunctionIndex::default();
+    let parse_context = ParseContext {
+        random_function_index: Some(&random_function_index),
+        ..ParseContext::default()
+    };
+    let parse = parse_shared_block(source, vec![RuleContext::AtKeyframes], Some(&parse_context), false);
+    if rust_css_syntax_root_count(&parse) != 1 {
+        return None;
+    }
+    let rules = NativeRuleList::from_parsed(parse);
+    (rules.len() == 1)
+        .then(|| rules.rule_at(0))
+        .filter(|rule| rule.cssom_type() == NativeRuleType::Keyframe)
+}
+
+pub(crate) fn parse_declaration_block_contents(
+    source: TokenizerInput<'_>,
+    contexts: Vec<RuleContext>,
+    parse_context: &ParseContext<'_>,
+) -> SharedDeclarationBlock {
+    let parsed = parse_shared_block(source, contexts, Some(parse_context), false);
+    declaration_block_from_blocks(parsed.items.iter().filter_map(|item| match item {
+        ParsedRuleChild::Declarations(list) => list.declaration_block.as_ref(),
+        ParsedRuleChild::Rule(_) => None,
+    }))
+}
+
 pub(crate) fn parse_keyframe_selector_list(source: TokenizerInput<'_>) -> Option<Vec<f64>> {
     let prelude = consume_a_list_of_component_values(tokenize_for_parser(source)).ok()?;
     match parse_keyframe_selectors(&prelude) {
@@ -4129,12 +4183,16 @@ pub extern "C" fn rust_css_syntax_parse_declaration_block(
     Box::into_raw(Box::new(DeclarationBlock::new(declarations)))
 }
 
-/// Retains parsed descriptor lists from block contents, ignoring rules.
-#[unsafe(no_mangle)]
-pub extern "C" fn rust_css_syntax_parse_descriptor_block(
-    parsed: &ParsedStyleSheet,
-) -> *mut crate::css::descriptor_block::FfiDescriptorBlock {
-    use crate::css::descriptor_block::FfiDescriptorBlock;
+/// The descriptors that the text parses to as the block of an at-rule, in an empty context.
+pub(crate) fn parse_descriptor_block_text(at_rule: u8, text: &[u16]) -> Arc<DescriptorBlockData> {
+    let context = match at_rule {
+        0 => RuleContext::AtFontFace,
+        1 => RuleContext::AtPage,
+        2 => RuleContext::AtProperty,
+        4 => RuleContext::AtFunction,
+        _ => unreachable!("only these at-rules have a CSSOM block of descriptors"),
+    };
+    let parsed = parse_shared_block(text.into(), vec![context], Some(&ParseContext::default()), false);
     // https://drafts.csswg.org/cssom/#parse-a-css-declaration-block
     // 2. Let parsed declarations be a new empty list.
     let mut descriptors: Option<Arc<DescriptorBlockData>> = None;
@@ -4159,7 +4217,7 @@ pub extern "C" fn rust_css_syntax_parse_descriptor_block(
         }
     }
     // 4. Return parsed declarations.
-    Box::into_raw(Box::new(FfiDescriptorBlock::new(descriptors.unwrap_or_default())))
+    descriptors.unwrap_or_default()
 }
 
 /// Parses block contents into a Rust-owned arena.

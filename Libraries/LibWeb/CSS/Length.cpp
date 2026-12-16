@@ -48,7 +48,7 @@ static bool query_container_is_eligible_for_axis(DOM::Element const& container, 
     auto style = container.computed_style();
     if (!style)
         return false;
-    auto box_kind = box_kind_for_layout(container);
+    auto box_kind = static_cast<ElementBoxKind>(StyleEngineFFI::style_engine_element_box_kind(&container));
     if (box_kind == ElementBoxKind::NoBox)
         return false;
     // NB: Containment does not apply to the boxes SVG lays out inside an svg element, foreignObject included.
@@ -282,7 +282,7 @@ void Length::serialize(StringBuilder& builder, SerializationMode serialization_m
         return;
     }
     serialize_a_number(builder, m_value);
-    builder.append(unit_name());
+    builder.append(CSS::to_string(m_unit));
 }
 
 void Length::serialize(Utf16StringBuilder& builder, SerializationMode serialization_mode) const
@@ -300,7 +300,7 @@ void Length::serialize(Utf16StringBuilder& builder, SerializationMode serializat
         return;
     }
     serialize_a_number(builder, m_value);
-    builder.append(unit_name());
+    builder.append(CSS::to_string(m_unit));
 }
 
 Length Length::from_style_value(NonnullRefPtr<StyleValue const> const& style_value, Optional<Length> percentage_basis)

@@ -3,13 +3,6 @@
 addEventListener("message", async event => {
     const { id, topPattern } = event.data;
     const lines = [];
-    const describe = async promise => {
-        try {
-            return JSON.stringify(await promise);
-        } catch (error) {
-            return `error: ${error.message}`;
-        }
-    };
     const [tab] = await browser.tabs.query({ url: topPattern });
     const run = (details, tabId = tab.id) => describe(browser.tabs.executeScript(tabId, details));
 
@@ -19,6 +12,11 @@ addEventListener("message", async event => {
     lines.push(`no such frame: ${await run({ code: "1", frameId: 2 ** 53 })}`);
     lines.push(`not JSON: ${await run({ code: "undefined" })}`);
     lines.push(`page globals: ${await run({ code: "typeof pageGlobal" })}`);
+    lines.push(
+        `enums: ${await run({ code: "[browser.runtime.PlatformOs.LINUX, typeof browser.runtime.ContextType, typeof browser.extension.ViewType]" })}`
+    );
+    // NB: The result runs script as it turns into JSON, here to navigate.
+    lines.push(`result that navigates: ${await run({ code: "({ toJSON() { location.hash = 'x'; return 1; } })" })}`);
 
     const fromInjected = new Promise(resolve => {
         browser.runtime.onMessage.addListener(message => {
@@ -34,6 +32,12 @@ addEventListener("message", async event => {
     const css = { code: "body { color: rgb(1, 2, 3) }" };
     lines.push(`insertCSS: ${await describe(browser.tabs.insertCSS(tab.id, css))}, color ${await color()}`);
     lines.push(`removeCSS: ${await describe(browser.tabs.removeCSS(tab.id, css))}, color ${await color()}`);
+    // NB: The page put in a style sheet with this text, which the extension does not take out.
+    const background = () => run({ code: "getComputedStyle(document.body).backgroundColor" });
+    const pageCss = { code: "body { background-color: rgb(4, 5, 6) }" };
+    lines.push(
+        `removeCSS of a sheet of another: ${await describe(browser.tabs.removeCSS(tab.id, pageCss))}, background ${await background()}`
+    );
 
     lines.push(`throws: ${await run({ code: "throw new Error('thrown')" })}`);
     lines.push(`code and file: ${await run({ code: "1", file: "content/injected.js" })}`);
@@ -46,7 +50,11 @@ addEventListener("message", async event => {
     // NB: document.open() makes the document load again, so a script for when it is idle waits until it goes away.
     lines.push(`document.open: ${await run({ code: "document.open(); 1" })}`);
     const waiting = run({ code: "2", runAt: "document_idle" });
+    const waitingCss = describe(
+        browser.tabs.insertCSS(tab.id, { code: "body { color: rgb(7, 8, 9) }", runAt: "document_idle" })
+    );
     lines.push(`reload: ${await run({ code: "location.reload()", runAt: "document_start" })}`);
     lines.push(`waiting when the document went away: ${await waiting}`);
+    lines.push(`insertCSS waiting when the document went away: ${await waitingCss}`);
     event.source.postMessage(lines, "*");
 });

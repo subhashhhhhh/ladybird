@@ -6,6 +6,7 @@
 
 #include <LibGC/Heap.h>
 #include <LibWeb/CSS/StyleComputer.h>
+#include <LibWeb/CSS/StyleEngineInput.h>
 #include <LibWeb/CSS/StyleSheetList.h>
 #include <LibWeb/CSS/StyleSheetState.h>
 #include <LibWeb/DOM/AdoptedStyleSheets.h>
@@ -19,35 +20,11 @@
 #include <LibWeb/HTML/CustomElements/CustomElementRegistry.h>
 #include <LibWeb/HTML/HTMLSlotElement.h>
 #include <LibWeb/HTML/HTMLTemplateElement.h>
-#include <LibWeb/HTML/Parser/HTMLParser.h>
-#include <LibWeb/HTML/XMLSerializer.h>
 #include <LibWeb/Layout/LayoutRustFFI.h>
 #include <LibWeb/Layout/NodeArena.h>
 #include <LibWeb/TrustedTypes/RequireTrustedTypesForDirective.h>
 
 namespace Web::DOM {
-
-extern "C" {
-
-// Called by Bindings/Rust/src/dom/shadow_root.rs.
-bool web_dom_shadow_root_inner_html(RustFFI::HookException*, ShadowRoot*, FlatPtr* result);
-bool web_dom_shadow_root_set_inner_html(RustFFI::HookException*, ShadowRoot*, FlatPtr html, TrustedTypes::TrustedHTMLParserOptions*);
-}
-
-bool web_dom_shadow_root_inner_html(RustFFI::HookException* exception, ShadowRoot* shadow_root, FlatPtr* result)
-{
-    *result = 0;
-    auto html = shadow_root->inner_html();
-    if (!completed_normally(*exception, html))
-        return false;
-    *result = html.release_value().into_raw();
-    return true;
-}
-
-bool web_dom_shadow_root_set_inner_html(RustFFI::HookException* exception, ShadowRoot* shadow_root, FlatPtr html, TrustedTypes::TrustedHTMLParserOptions* trusted_options)
-{
-    return completed_normally(*exception, shadow_root->set_inner_html(Utf16String::from_raw(html), trusted_options));
-}
 
 GC::Ref<ShadowRoot> ShadowRoot::create(Document& document, Element& host, ShadowRootMode mode)
 {
@@ -58,7 +35,6 @@ GC::Ref<ShadowRoot> ShadowRoot::create(Document& document, Element& host, Shadow
 // NB: libweb_rust made the prefix of the shadow root, with its node document, its host and whether it is closed.
 ShadowRoot::ShadowRoot(RustMadePrefix prefix)
     : DocumentFragment(prefix)
-    , m_style_scope(*this)
 {
     // NB: libweb_rust reads a shadow root as the ShadowRootPrefix it starts with.
     static_assert(offsetof(ShadowRoot, m_shadow_root_core) == offsetof(RustFFI::ShadowRootPrefix, core));
@@ -99,18 +75,9 @@ void ShadowRoot::adopted_from(Document& old_document)
     // again in the new one. Its sheets are re-adopted through the CSSOM, which is what attaches
     // them to the new identities. Attaching a sheet names even a disconnected root, so the old
     // document's node table may still hold it.
-    old_document.style_computer().unregister_style_node(style_node_id());
-    set_style_node_id(0);
+    CSS::StyleEngineFFI::style_engine_unregister_style_node(old_document.style_computer().style_engine().host(), style_node_id().value());
+    m_core.style_node_id = 0;
     set_style_engine_tree_scope(0);
-}
-
-void ShadowRoot::set_style_node_id(CSS::StyleNodeID style_node_id)
-{
-    m_core.style_node_id = style_node_id;
-    // The layout arena keys layout tree update marks by identity alone, so one handed to this root holds none, whatever
-    // the node that held it before left behind.
-    if (auto* arena = document().layout_node_arena_if_created(); arena && style_node_id != 0)
-        Layout::RustFFI::render_state_clear_layout_tree_update_marks(arena->host(), style_node_id.value());
 }
 
 // https://fullscreen.spec.whatwg.org/#dom-document-fullscreenelement
@@ -156,62 +123,15 @@ GC::Ptr<Element> ShadowRoot::retargeted_picture_in_picture_element() const
     return nullptr;
 }
 
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-shadowroot-innerhtml
-WebIDL::ExceptionOr<Utf16String> ShadowRoot::inner_html() const
-{
-    return TRY(serialize_fragment(HTML::RequireWellFormed::Yes));
-}
-
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-shadowroot-innerhtml
-WebIDL::ExceptionOr<void> ShadowRoot::set_inner_html(Utf16View html, GC::Ptr<TrustedTypes::TrustedHTMLParserOptions> trusted_options)
-{
-    // 2. Let context be this's host.
-    auto context = this->host();
-    VERIFY(context);
-
-    // 3. Let fragment be the result of invoking the fragment parsing algorithm steps with context and compliantString.
-    // Keep the shadow root as the fragment parsing target so custom element
-    // creation uses this shadow tree's registry. The host is still used as
-    // the parser context by the fragment parsing algorithm.
-    auto fragment = TRY(Element::parse_fragment(Variant<GC::Ref<Element>, GC::Ref<DocumentFragment>> { *this }, html, HTML::ParserScriptingMode::Inert, HTML::FragmentFastPath::Allow, trusted_options));
-
-    // 4. Replace all with fragment within this.
-    this->replace_all(fragment);
-
-    return {};
-}
-
-// https://html.spec.whatwg.org/multipage/dynamic-markup-insertion.html#dom-element-gethtml
-WebIDL::ExceptionOr<Utf16String> ShadowRoot::get_html(HTMLSerializationOptions const& options) const
-{
-    // ShadowRoot's getHTML(options) method steps are to return the result
-    // of HTML fragment serialization algorithm with this,
-    // options["serializableShadowRoots"], and options["shadowRoots"].
-    return HTML::HTMLParser::serialize_html_fragment(
-        *this,
-        options.serializable_shadow_roots ? HTML::HTMLParser::SerializableShadowRoots::Yes : HTML::HTMLParser::SerializableShadowRoots::No,
-        options.shadow_roots);
-}
-
 GC::Ptr<Element> ShadowRoot::active_element()
 {
     return calculate_active_element(*this);
 }
 
-Element const* ShadowRoot::element_from_point(double x, double y)
-{
-    return calculate_element_from_point(*this, x, y);
-}
-
-GC::RootVector<GC::Ref<Element>> ShadowRoot::elements_from_point(double x, double y)
-{
-    return calculate_elements_from_point(*this, x, y);
-}
-
 CSS::StyleSheetList& ShadowRoot::style_sheets()
 {
     if (!m_style_sheets)
-        m_style_sheets = CSS::StyleSheetList::create(m_style_scope);
+        m_style_sheets = CSS::StyleSheetList::create(*this);
     return *m_style_sheets;
 }
 
@@ -223,7 +143,6 @@ CSS::StyleSheetList const& ShadowRoot::style_sheets() const
 void ShadowRoot::visit_edges(Visitor& visitor)
 {
     Base::visit_edges(visitor);
-    m_style_scope.visit_edges(visitor);
     visitor.visit(m_style_sheets);
     visitor.visit(m_adopted_style_sheets);
     m_anchor_name_map.visit_edges(visitor);
@@ -231,7 +150,6 @@ void ShadowRoot::visit_edges(Visitor& visitor)
         for (auto const& element : elements)
             element.visit(visitor);
     }
-    visitor.visit(m_custom_element_registry);
 }
 
 GC::Ref<GC::ForeignCell> ShadowRoot::adopted_style_sheets() const
@@ -239,33 +157,6 @@ GC::Ref<GC::ForeignCell> ShadowRoot::adopted_style_sheets() const
     if (!m_adopted_style_sheets)
         m_adopted_style_sheets = create_adopted_style_sheets_list(const_cast<ShadowRoot&>(*this));
     return *m_adopted_style_sheets;
-}
-
-void ShadowRoot::for_each_css_style_sheet(Function<void(CSS::StyleSheetState&)>&& callback) const
-{
-    for (auto& style_sheet : m_style_scope.style_sheets())
-        callback(*style_sheet);
-
-    if (m_adopted_style_sheets) {
-        for_each_adopted_style_sheet(*m_adopted_style_sheets, [&](auto& style_sheet) {
-            callback(style_sheet);
-        });
-    }
-}
-
-void ShadowRoot::for_each_active_css_style_sheet(Function<void(CSS::StyleSheetState&)> const& callback) const
-{
-    for (auto& style_sheet : m_style_scope.style_sheets()) {
-        if (!style_sheet->disabled())
-            callback(*style_sheet);
-    }
-
-    if (m_adopted_style_sheets) {
-        for_each_adopted_style_sheet(*m_adopted_style_sheets, [&](auto& style_sheet) {
-            if (!style_sheet.disabled())
-                callback(style_sheet);
-        });
-    }
 }
 
 void ShadowRoot::did_start_needing_slot_assignment()
@@ -302,7 +193,10 @@ void ShadowRoot::calculate_part_element_map()
     // 1. For each descendant el within outerRoot:
     for_each_in_subtree_of_type<Element>([this](Element const& element) {
         // 1. For each name in el’s part name list, append el to outerRoot’s part element map[name].
-        for (auto const& name : element.part_names())
+        size_t part_count = 0;
+        auto const* parts = CSS::StyleEngineFFI::style_engine_element_part_names(&element, &part_count);
+        static_assert(sizeof(Utf16FlyString) == sizeof(size_t));
+        for (auto const& name : ReadonlySpan<Utf16FlyString> { reinterpret_cast<Utf16FlyString const*>(parts), part_count })
             m_part_element_map.ensure(name).set({ const_cast<Element&>(element), {} });
 
         // 2. If el is a shadow host itself then let innerRoot be its shadow root.
@@ -344,7 +238,13 @@ GC::Ptr<HTML::CustomElementRegistry> ShadowRoot::custom_element_registry() const
 
     // 2. Assert: this is a ShadowRoot node.
     // 3. Return this’s custom element registry.
-    return m_custom_element_registry;
+    return m_shadow_root_core.custom_element_registry;
+}
+
+// NB: What adopting a shadow root does with its adopted style sheets, see Rust/src/dom/adopt.rs.
+void RustFFI::web_dom_shadow_root_clear_adopted_style_sheets(Node* shadow_root)
+{
+    clear_adopted_style_sheets(AdoptedStyleSheetsAccess::adopted_style_sheets(as<ShadowRoot>(*shadow_root)));
 }
 
 }

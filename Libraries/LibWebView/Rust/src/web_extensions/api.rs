@@ -9,9 +9,21 @@
 
 use serde_json::{Value, json};
 
+use super::action;
+use super::alarms::{self, ExtensionAlarms};
+use super::bookmarks;
+use super::browser_settings::{self, UserSettings};
+use super::dns;
+use super::downloads;
+use super::history;
+use super::manifest::Permissions;
+use super::menus::{self, ExtensionMenus};
+use super::permissions;
+use super::registered_content_scripts::{ExtensionFileSource, RegisteredContentScripts};
 use super::registry::Extension;
-use super::storage::{self, AreaName, ExtensionStorage, Outcome};
-use super::web_request::{self, DocumentKey, WebRequestListeners};
+use super::storage::{self, AccessLevel, AreaName, ExtensionStorage, Outcome};
+use super::web_navigation::WebNavigationListeners;
+use super::web_request::{DocumentKey, WebRequestListeners};
 
 /// The longest JSON of the arguments of a request that the Hub reads, for the functions that take the most.
 pub const MAX_ARGUMENTS_LENGTH: usize = 64 * 1024 * 1024;
@@ -25,8 +37,24 @@ const MAX_WEB_REQUEST_FILTER_LENGTH: usize = 16 * 1024 * 1024;
 /// The longest JSON of the arguments of the functions of the tabs API that take URLs.
 const MAX_TABS_URL_ARGUMENTS_LENGTH: usize = 8 * 1024 * 1024;
 
-/// The longest JSON of the arguments of tabs.remove(), which takes many tab IDs.
+/// The longest JSON of the arguments of tabs.remove() and tabs.discard(), which take many tab IDs.
 const MAX_TABS_REMOVE_ARGUMENTS_LENGTH: usize = 64 * 1024;
+
+/// The longest JSON of the arguments of the functions of the alarms API that take the name of an alarm.
+const MAX_ALARMS_ARGUMENTS_LENGTH: usize = 16 * 1024;
+
+/// The longest JSON of the arguments of runtime.connect() and tabs.connect(), whose port has a name.
+const MAX_CONNECT_ARGUMENTS_LENGTH: usize = 64 * 1024;
+
+/// The longest JSON of the arguments of the functions of the action API that take a text, such as a title.
+const MAX_ACTION_ARGUMENTS_LENGTH: usize = 64 * 1024;
+
+/// The longest JSON of the arguments of setIcon() of the action API, whose images of each size come as their pixels in
+/// hexadecimal: room for 16 images of the largest size that it takes.
+const MAX_SET_ICON_ARGUMENTS_LENGTH: usize = 3 * 1024 * 1024;
+
+/// The longest JSON of the arguments of the functions of the cookies API: a cookie, with its URL.
+const MAX_COOKIES_ARGUMENTS_LENGTH: usize = 64 * 1024;
 
 /// The longest name of a namespace or of a function that the Hub reads.
 const MAX_NAME_LENGTH: usize = 64;
@@ -37,22 +65,31 @@ pub struct BrowserInfo<'a> {
     pub version: &'a str,
 }
 
-/// Whether the manifest asks for the API permission, such as "storage".
-pub fn has_permission(extension: &Extension, permission: &str) -> bool {
-    extension.manifest.permissions.api.iter().any(|name| name == permission)
+/// The most languages of the operating system that extensions see.
+const MAX_SYSTEM_LANGUAGES: usize = 32;
+
+/// The languages of the operating system, as i18n.getPreferredSystemLanguages() gives them.
+// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/i18n/getPreferredSystemLanguages
+fn system_languages(languages: &str) -> Vec<&str> {
+    let languages: Vec<&str> = languages
+        .split(',')
+        .filter(|language| !language.is_empty() && language.len() <= 64)
+        .take(MAX_SYSTEM_LANGUAGES)
+        .collect();
+    // NB: The other browser falls back to this when the system tells no language.
+    if languages.is_empty() {
+        return vec!["en-US"];
+    }
+    languages
 }
 
 /// What the pages of the extension need from their start, as JSON, from which the renderer builds their API: the
-/// extension's ID, the base of its URLs, its manifest, its messages in the user's locale, what the browser is, and the
-/// quotas of its storage if it may use storage.
+/// extension's ID, the base of its URLs, its manifest and the permissions it asks for, its messages in the user's
+/// locale, what the browser is, and the quotas of its storage if it may use storage.
 pub fn bootstrap(extension: &Extension, base_url: &str, browser: &BrowserInfo) -> String {
-    let storage = if has_permission(extension, "storage") {
+    let permissions = &extension.manifest.permissions;
+    let storage = if permissions.has("storage") {
         storage::quota_constants()
-    } else {
-        Value::Null
-    };
-    let web_request = if has_permission(extension, "webRequest") {
-        json!({ "resourceTypes": web_request::RESOURCE_TYPES })
     } else {
         Value::Null
     };
@@ -66,7 +103,16 @@ pub fn bootstrap(extension: &Extension, base_url: &str, browser: &BrowserInfo) -
         "messages": extension.messages.bootstrap_catalog(),
         "uiLanguage": extension.messages.ui_locale(),
         "storage": storage,
-        "webRequest": web_request,
+        "webRequest": permissions.has("webRequest"),
+        "alarms": permissions.has("alarms"),
+        "webNavigation": permissions.has("webNavigation"),
+        "publicSuffix": permissions.has("publicSuffix"),
+        "nativeMessaging": permissions.has("nativeMessaging"),
+        // NB: The name of the API of the extension's toolbar button, if it has one.
+        "action": action::namespace_of(&extension.manifest),
+        "permissions": { "api": extension.manifest.permissions.api, "hosts": extension.manifest.permissions.hosts },
+        // NB: The names of the settings of the privacy and browserSettings APIs that the extension may read.
+        "settings": browser_settings::names(permissions),
     })
     .to_string()
 }
@@ -83,6 +129,22 @@ pub enum Answer {
     /// The call resolves with nothing. If items of the extension's storage changed, storage.onChanged fires in its
     /// pages with these arguments, as JSON.
     StorageChanged(Option<String>),
+    /// runtime.connect(): opens a port with the name, as JSON, to the other pages of the extension, and resolves with
+    /// the ID of the port.
+    Connect(String),
+    /// Sends the message, as JSON, to the other end of the port with the ID.
+    PostPortMessage { port_id: u64, message_json: String },
+    /// Closes the port with the ID.
+    DisconnectPort(u64),
+    /// runtime.reload()
+    Reload,
+    /// dns.resolve(): the browser looks up the hostname, and the call resolves with dns::record() of what it finds.
+    ResolveHost(String),
+    /// permissions.request(): the browser asks the user for the permissions, as JSON, unless permissions::needs_prompt()
+    /// says it need not, and the call resolves with whether they were granted.
+    RequestPermissions(String),
+    /// permissions.remove(): the browser takes the permissions, as JSON, away, and the call resolves with true.
+    RemovePermissions(String),
 }
 
 /// The error of a message that nothing receives.
@@ -94,8 +156,59 @@ pub const NO_RECEIVER_ERROR: &str = "Could not establish connection. Receiving e
 pub struct Context<'a> {
     pub extension_id: &'a str,
     pub document: DocumentKey,
+    /// Whether the request comes from a content script, in the process of a web page, rather than from a page of the
+    /// extension in its own process, as the Hub knows from the process that sent it.
+    pub is_content_script: bool,
     pub storage: Option<&'a mut ExtensionStorage>,
     pub web_requests: Option<&'a mut WebRequestListeners>,
+    pub alarms: Option<&'a mut ExtensionAlarms>,
+    pub menus: Option<&'a mut ExtensionMenus>,
+    pub web_navigation: Option<&'a mut WebNavigationListeners>,
+    /// The content scripts that the extension registered, and its files, if it may register any.
+    pub registered_content_scripts: Option<(&'a mut RegisteredContentScripts, &'a dyn ExtensionFileSource)>,
+    pub manifest_version: u64,
+    /// Whether the manifest has the user_scripts key, which only Manifest V2 has.
+    pub has_user_scripts_key: bool,
+    /// The permissions that the extension has, and those that its manifest names as optional.
+    pub permissions: &'a Permissions,
+    pub optional_permissions: &'a Permissions,
+    /// The optional permissions that the extension was granted, which are among `permissions`.
+    pub granted_optional_permissions: &'a Permissions,
+    /// The settings of the browser, for a request of the privacy or browserSettings API.
+    pub user_settings: Option<&'a UserSettings<'a>>,
+    /// The languages of the operating system, most preferred first, separated by commas, for a request of the i18n
+    /// API. They go to no process before an extension asks, as a page cannot learn them.
+    pub system_languages: &'a str,
+    /// The URL that runtime.setUninstallURL() set, which opens once the user removes the extension.
+    pub uninstall_url: Option<&'a mut Option<String>>,
+}
+
+/// The longest URL that runtime.setUninstallURL() takes, as other browsers allow.
+const MAX_UNINSTALL_URL_LENGTH: usize = 1023;
+
+// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/setUninstallURL
+fn set_uninstall_url(uninstall_url: Option<&mut Option<String>>, arguments: &[Value]) -> Result<Answer, String> {
+    let Some(uninstall_url) = uninstall_url else {
+        return Err("runtime.setUninstallURL() is not available here".to_owned());
+    };
+    let [Value::String(url)] = arguments else {
+        return Err("The URL is not a string".to_owned());
+    };
+    if url.is_empty() {
+        *uninstall_url = None;
+        return Ok(Answer::Result("null".to_owned()));
+    }
+    if url.chars().count() > MAX_UNINSTALL_URL_LENGTH {
+        return Err(format!("The URL is longer than {MAX_UNINSTALL_URL_LENGTH} characters"));
+    }
+    let Some(parsed) = super::parse_url(url) else {
+        return Err(format!("Invalid URL: {}", Value::String(url.clone())));
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err("url must have the scheme http or https".to_owned());
+    }
+    *uninstall_url = Some(url.clone());
+    Ok(Answer::Result("null".to_owned()))
 }
 
 /// Runs the function of the namespace that a page of the extension called, with the arguments, a JSON array.
@@ -105,7 +218,26 @@ pub fn handle_request(context: Context, namespace: &str, function: &str, argumen
         Err(error) => return Answer::Error(error),
     };
     if let Some(area) = namespace.strip_prefix("storage.") {
-        return storage_request(context.storage, area, function, &arguments).unwrap_or_else(Answer::Error);
+        return storage_request(context.storage, context.is_content_script, area, function, &arguments)
+            .unwrap_or_else(Answer::Error);
+    }
+    if namespace == "alarms" {
+        let Some(extension_alarms) = context.alarms else {
+            return Answer::Error("The extension does not have the alarms permission".to_owned());
+        };
+        return match extension_alarms.handle(function, &arguments, alarms::now()) {
+            Ok(result) => Answer::Result(result.to_string()),
+            Err(error) => Answer::Error(error),
+        };
+    }
+    if namespace == "menus" {
+        let Some(menus) = context.menus.filter(|_| !context.is_content_script) else {
+            return Answer::Error("The extension does not have the menus permission".to_owned());
+        };
+        return match menus.handle(context.document, function, &arguments) {
+            Ok(result) => Answer::Result(result.to_string()),
+            Err(error) => Answer::Error(error),
+        };
     }
     if namespace == "webRequest" {
         let Some(web_requests) = context.web_requests else {
@@ -116,11 +248,137 @@ pub fn handle_request(context: Context, namespace: &str, function: &str, argumen
             Err(error) => Answer::Error(error),
         };
     }
+    if namespace == "scripting" {
+        let Some((registered_content_scripts, files)) = context
+            .registered_content_scripts
+            .filter(|_| context.permissions.has("scripting"))
+        else {
+            return Answer::Error("The extension does not have the scripting permission".to_owned());
+        };
+        return match registered_content_scripts.handle(function, &arguments, files) {
+            Ok(result) => Answer::Result(result),
+            Err(error) => Answer::Error(error),
+        };
+    }
+    // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/contentScripts
+    if namespace == "contentScripts" {
+        let Some((registered_content_scripts, files)) = context
+            .registered_content_scripts
+            .filter(|_| context.manifest_version == 2)
+        else {
+            return Answer::Error("contentScripts is only available in Manifest V2".to_owned());
+        };
+        let permissions = context.permissions;
+        return match registered_content_scripts.handle_content_scripts(
+            context.document,
+            function,
+            &arguments,
+            files,
+            |pattern| permissions::grant_hosts_of(permissions, pattern),
+        ) {
+            Ok(result) => Answer::Result(result),
+            Err(error) => Answer::Error(error),
+        };
+    }
+    // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/userScripts_legacy
+    if namespace == "userScripts" {
+        let Some((registered_content_scripts, files)) = context
+            .registered_content_scripts
+            .filter(|_| context.has_user_scripts_key && !context.is_content_script)
+        else {
+            return Answer::Error("userScripts is not available".to_owned());
+        };
+        let permissions = context.permissions;
+        return match registered_content_scripts.handle_user_scripts(
+            context.document,
+            function,
+            &arguments,
+            files,
+            |pattern| permissions::grant_hosts_of(permissions, pattern),
+        ) {
+            Ok(result) => Answer::Result(result),
+            Err(error) => Answer::Error(error),
+        };
+    }
+    if browser_settings::is_namespace(namespace) {
+        if context.is_content_script {
+            return Answer::Error(format!("{namespace} is not available to content scripts"));
+        }
+        return match browser_settings::handle(
+            context.extension_id,
+            namespace,
+            function,
+            &arguments,
+            context.permissions,
+            context.user_settings,
+        ) {
+            Ok(result) => Answer::Result(result.to_string()),
+            Err(error) => Answer::Error(error),
+        };
+    }
+    if namespace == "permissions" {
+        if context.is_content_script {
+            return Answer::Error("permissions is not available to content scripts".to_owned());
+        }
+        return match permissions::handle(
+            context.permissions,
+            context.optional_permissions,
+            context.granted_optional_permissions,
+            function,
+            &arguments,
+        ) {
+            Ok(permissions::Outcome::Answer(result)) => Answer::Result(result.to_string()),
+            Ok(permissions::Outcome::Request(asked)) => {
+                Answer::RequestPermissions(permissions::to_json(&asked).to_string())
+            }
+            Ok(permissions::Outcome::Remove(removed)) => {
+                Answer::RemovePermissions(permissions::to_json(&removed).to_string())
+            }
+            Err(error) => Answer::Error(error),
+        };
+    }
+    if namespace == "webNavigation" {
+        let Some(web_navigation) = context.web_navigation else {
+            return Answer::Error("The extension does not have the webNavigation permission".to_owned());
+        };
+        return match web_navigation.handle(context.document, function, &arguments) {
+            Ok(()) => Answer::Result("null".to_owned()),
+            Err(error) => Answer::Error(error),
+        };
+    }
     let answer = match (namespace, function) {
         ("runtime", "getPlatformInfo") => {
             expect_no_arguments(&arguments).map(|()| Answer::Result(platform_info().to_string()))
         }
         ("runtime", "sendMessage") => send_message(context.extension_id, &arguments),
+        ("runtime", "connect") => connect(context.extension_id, &arguments),
+        ("runtime", "postPortMessage") => match &arguments[..] {
+            [port_id, message] => port_id_of(port_id).map(|port_id| Answer::PostPortMessage {
+                port_id,
+                message_json: message.to_string(),
+            }),
+            _ => Err("Wrong number of arguments".to_owned()),
+        },
+        ("runtime", "disconnectPort") => match &arguments[..] {
+            [port_id] => port_id_of(port_id).map(Answer::DisconnectPort),
+            _ => Err("Wrong number of arguments".to_owned()),
+        },
+        ("runtime", "reload") => expect_no_arguments(&arguments).map(|()| Answer::Reload),
+        ("runtime", "setUninstallURL") if !context.is_content_script => {
+            set_uninstall_url(context.uninstall_url, &arguments)
+        }
+        ("i18n", "getPreferredSystemLanguages") => expect_no_arguments(&arguments)
+            .map(|()| Answer::Result(json!(system_languages(context.system_languages)).to_string())),
+        ("runtime", "connectNative" | "sendNativeMessage") => {
+            native_application(context.permissions, &arguments).map(|never| match never {})
+        }
+        ("dns", "resolve") if !context.permissions.has("dns") => {
+            Err("The extension does not have the dns permission".to_owned())
+        }
+        ("dns", "resolve") => dns::resolve(&arguments).map(|resolution| match resolution {
+            dns::Resolution::Record(json) => Answer::Result(json),
+            dns::Resolution::LookUp(host) => Answer::ResolveHost(host),
+        }),
         _ => Err(format!("{namespace}.{function}() is not supported")),
     };
     answer.unwrap_or_else(Answer::Error)
@@ -129,20 +387,111 @@ pub fn handle_request(context: Context, namespace: &str, function: &str, argumen
 /// The longest JSON of the arguments of the function of the namespace, or none if the Hub has no such function.
 fn arguments_limit(namespace: &str, function: &str) -> Option<usize> {
     match (namespace, function) {
-        ("runtime", "getPlatformInfo") => Some(SMALL_ARGUMENTS_LENGTH),
-        ("runtime", "sendMessage") => Some(MAX_ARGUMENTS_LENGTH),
+        ("runtime", "getPlatformInfo" | "openOptionsPage") => Some(SMALL_ARGUMENTS_LENGTH),
+        // NB: Each character of the URL may take six bytes of JSON, as an escape.
+        ("runtime", "setUninstallURL") => Some(6 * MAX_UNINSTALL_URL_LENGTH + 16),
+        ("runtime", "sendMessage" | "postPortMessage") => Some(MAX_ARGUMENTS_LENGTH),
+        ("runtime" | "tabs", "connect") => Some(MAX_CONNECT_ARGUMENTS_LENGTH),
+        ("runtime", "disconnectPort" | "reload" | "connectNative" | "sendNativeMessage") => {
+            Some(SMALL_ARGUMENTS_LENGTH)
+        }
         (
             "storage.local" | "storage.sync" | "storage.session",
             "get" | "getBytesInUse" | "set" | "remove" | "clear",
         ) => Some(MAX_ARGUMENTS_LENGTH),
+        ("storage.local" | "storage.sync" | "storage.session", "getKeys" | "setAccessLevel") => {
+            Some(SMALL_ARGUMENTS_LENGTH)
+        }
         // NB: The filter of a listener may have many URL patterns.
         ("webRequest", "addListener") => Some(MAX_WEB_REQUEST_FILTER_LENGTH),
         ("webRequest", "removeListener") => Some(SMALL_ARGUMENTS_LENGTH),
+        // NB: The filter of a listener may have many URL filters.
+        ("webNavigation", "addListener") => Some(MAX_WEB_REQUEST_FILTER_LENGTH),
+        ("webNavigation", "removeListener" | "getFrame" | "getAllFrames") => Some(SMALL_ARGUMENTS_LENGTH),
+        ("management", "getSelf" | "getAll" | "get") => Some(SMALL_ARGUMENTS_LENGTH),
         // NB: The URLs of tabs, and the patterns of a query, may be long.
         ("tabs", "query" | "create" | "update") => Some(MAX_TABS_URL_ARGUMENTS_LENGTH),
+        ("search", "query" | "search") => Some(MAX_TABS_URL_ARGUMENTS_LENGTH),
+        ("search", "get") => Some(SMALL_ARGUMENTS_LENGTH),
         ("tabs", "remove") => Some(MAX_TABS_REMOVE_ARGUMENTS_LENGTH),
+        // NB: The names of alarms have up to 1024 characters.
+        ("alarms", "create" | "get" | "clear") => Some(MAX_ALARMS_ARGUMENTS_LENGTH),
+        ("alarms", "getAll" | "clearAll") => Some(SMALL_ARGUMENTS_LENGTH),
+        // NB: The origins of a permissions object may be many URL patterns.
+        ("permissions", "contains" | "request" | "remove") => Some(MAX_WEB_REQUEST_FILTER_LENGTH),
+        ("permissions", "getAll") => Some(SMALL_ARGUMENTS_LENGTH),
+        ("dns", "resolve") => Some(SMALL_ARGUMENTS_LENGTH),
+        ("sessions", "getRecentlyClosed" | "restore") => Some(SMALL_ARGUMENTS_LENGTH),
+        // NB: JSON writes a character of the text in at most six bytes.
+        ("history", "search") => Some(SMALL_ARGUMENTS_LENGTH + 6 * history::MAX_TEXT_LENGTH),
+        ("bookmarks", "getTree" | "getSubTree" | "getChildren" | "getRecent") => Some(SMALL_ARGUMENTS_LENGTH),
+        // NB: A query has a text, a URL and a title.
+        ("bookmarks", "search") => Some(SMALL_ARGUMENTS_LENGTH + 3 * 6 * bookmarks::MAX_QUERY_LENGTH),
+        // NB: The IDs of the bookmarks of the browser are short.
+        ("bookmarks", "get") => Some(MAX_TABS_REMOVE_ARGUMENTS_LENGTH),
+        ("cookies", "get" | "getAll" | "set" | "remove") => Some(MAX_COOKIES_ARGUMENTS_LENGTH),
+        ("cookies", "getAllCookieStores") => Some(SMALL_ARGUMENTS_LENGTH),
+        // NB: The URL of a download may be a long data: URL, which downloads checks once parsed. JSON writes a byte
+        //     of a URL in at most two, as only quotes and backslashes need escaping in one.
+        ("downloads", "download") => Some(SMALL_ARGUMENTS_LENGTH + 2 * downloads::MAX_URL_LENGTH),
+        ("downloads", "search" | "erase") => Some(MAX_COOKIES_ARGUMENTS_LENGTH),
+        ("downloads", "cancel") => Some(SMALL_ARGUMENTS_LENGTH),
+        ("i18n", "getPreferredSystemLanguages") => Some(SMALL_ARGUMENTS_LENGTH),
+        // NB: An item may have many URL patterns.
+        ("menus", "create" | "update") => Some(MAX_WEB_REQUEST_FILTER_LENGTH),
+        // NB: JSON writes a byte of an ID in at most six.
+        ("menus", "remove") => Some(SMALL_ARGUMENTS_LENGTH + 6 * menus::MAX_ID_LENGTH),
+        ("menus", "removeAll" | "refresh") => Some(SMALL_ARGUMENTS_LENGTH),
+        (namespace, "get" | "set" | "clear") if browser_settings::is_namespace(namespace) => {
+            Some(SMALL_ARGUMENTS_LENGTH)
+        }
         ("tabs", "sendMessage" | "executeScript" | "insertCSS" | "removeCSS") => Some(MAX_ARGUMENTS_LENGTH),
+        ("scripting", "executeScript" | "insertCSS" | "removeCSS") => Some(MAX_ARGUMENTS_LENGTH),
+        ("contentScripts", "register") => Some(MAX_ARGUMENTS_LENGTH),
+        ("contentScripts", "unregister") => Some(SMALL_ARGUMENTS_LENGTH),
+        ("userScripts", "register") => Some(MAX_ARGUMENTS_LENGTH),
+        ("userScripts", "unregister") => Some(SMALL_ARGUMENTS_LENGTH),
+        // NB: Registered content scripts may have many match patterns.
+        (
+            "scripting",
+            "registerContentScripts"
+            | "getRegisteredContentScripts"
+            | "updateContentScripts"
+            | "unregisterContentScripts",
+        ) => Some(MAX_WEB_REQUEST_FILTER_LENGTH),
         ("tabs", "get" | "getCurrent" | "reload" | "addListener" | "removeListener") => Some(SMALL_ARGUMENTS_LENGTH),
+        (
+            "tabs",
+            "duplicate" | "goBack" | "goForward" | "getZoom" | "setZoom" | "getZoomSettings" | "setZoomSettings"
+            | "warmup" | "detectLanguage",
+        ) => Some(SMALL_ARGUMENTS_LENGTH),
+        ("tabs", "discard" | "move" | "highlight") => Some(MAX_TABS_REMOVE_ARGUMENTS_LENGTH),
+        // NB: A new window may open many long URLs.
+        ("windows", "create") => Some(MAX_TABS_URL_ARGUMENTS_LENGTH),
+        (
+            "windows",
+            "get" | "getCurrent" | "getLastFocused" | "getAll" | "update" | "remove" | "addListener" | "removeListener",
+        ) => Some(SMALL_ARGUMENTS_LENGTH),
+        ("action" | "browserAction" | "pageAction", "setIcon") => Some(MAX_SET_ICON_ARGUMENTS_LENGTH),
+        (
+            "action" | "browserAction" | "pageAction",
+            "setTitle" | "setBadgeText" | "setBadgeBackgroundColor" | "setBadgeTextColor" | "setPopup",
+        ) => Some(MAX_ACTION_ARGUMENTS_LENGTH),
+        (
+            "action" | "browserAction" | "pageAction",
+            "getTitle"
+            | "getBadgeText"
+            | "getBadgeBackgroundColor"
+            | "getBadgeTextColor"
+            | "getPopup"
+            | "enable"
+            | "disable"
+            | "isEnabled"
+            | "show"
+            | "hide"
+            | "isShown"
+            | "getUserSettings",
+        ) => Some(SMALL_ARGUMENTS_LENGTH),
         _ => None,
     }
 }
@@ -204,9 +553,42 @@ fn send_message(extension_id: &str, arguments: &[Value]) -> Result<Answer, Strin
     Ok(Answer::SendMessage(message.to_string()))
 }
 
+// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/connect
+fn connect(extension_id: &str, arguments: &[Value]) -> Result<Answer, String> {
+    let [target, connect_info] = arguments else {
+        return Err("Wrong number of arguments".to_owned());
+    };
+    // FIXME: Let extensions connect to other extensions.
+    if !target.is_null() && target.as_str() != Some(extension_id) {
+        return Err(NO_RECEIVER_ERROR.to_owned());
+    }
+    Ok(Answer::Connect(port_name_of(connect_info)?))
+}
+
+/// The name of a port, as JSON, from the connectInfo of runtime.connect() or tabs.connect(), which is "" if it has
+/// none.
+pub fn port_name_of(connect_info: &Value) -> Result<String, String> {
+    let name = match connect_info {
+        Value::Null => None,
+        Value::Object(object) => object.get("name"),
+        _ => return Err("The connectInfo is not an object".to_owned()),
+    };
+    match name {
+        None | Some(Value::Null) => Ok("\"\"".to_owned()),
+        Some(Value::String(name)) => Ok(Value::String(name.clone()).to_string()),
+        Some(_) => Err("The name of the port is not a string".to_owned()),
+    }
+}
+
+/// The ID of a port, which the Hub gave out, as a page sent it.
+fn port_id_of(value: &Value) -> Result<u64, String> {
+    value.as_u64().ok_or_else(|| "The port ID is not valid".to_owned())
+}
+
 // https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/storage
 fn storage_request(
     storage: Option<&mut ExtensionStorage>,
+    is_content_script: bool,
     area: &str,
     function: &str,
     arguments: &[Value],
@@ -217,10 +599,52 @@ fn storage_request(
     let Some(area) = AreaName::parse(area) else {
         return Err(format!("storage.{area} is not supported"));
     };
+    // https://developer.chrome.com/docs/extensions/reference/api/storage#method-StorageArea-setAccessLevel
+    if function == "setAccessLevel" {
+        if is_content_script {
+            return Err("Context cannot set the storage access level".to_owned());
+        }
+        let level = match arguments {
+            [Value::Object(options)] => options.get("accessLevel").and_then(Value::as_str),
+            _ => None,
+        };
+        let Some(level) = level.and_then(AccessLevel::parse) else {
+            return Err("The access level is not one".to_owned());
+        };
+        storage.set_access_level(area, level)?;
+        return Ok(Answer::Result("null".to_owned()));
+    }
+    // NB: The extension may keep an area from its content scripts, which run in the processes of web pages.
+    if is_content_script && storage.access_level(area) == AccessLevel::TrustedContexts {
+        return Err("Access to storage is not allowed from this context.".to_owned());
+    }
     Ok(match storage.handle(area, function, arguments)? {
         Outcome::Result(json) => Answer::Result(json),
         Outcome::Changed(event_arguments) => Answer::StorageChanged(event_arguments),
     })
+}
+
+// https://developer.chrome.com/docs/extensions/develop/concepts/native-messaging
+// The native application that runtime.connectNative() and runtime.sendNativeMessage() name, which is never found, as
+// the browser starts no other program for an extension.
+fn native_application(permissions: &Permissions, arguments: &[Value]) -> Result<std::convert::Infallible, String> {
+    if !permissions.has("nativeMessaging") {
+        return Err("The extension does not have the nativeMessaging permission".to_owned());
+    }
+    let [Value::String(name)] = arguments else {
+        return Err("The name of the native application is not a string".to_owned());
+    };
+    // INTEROP: A name is made of lowercase ASCII letters, digits, "_" and ".", where each "." is between two others.
+    let is_valid_name = !name.is_empty()
+        && name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_' || byte == b'.')
+        && name.split('.').all(|part| !part.is_empty());
+    if !is_valid_name {
+        return Err("Invalid native messaging host name specified.".to_owned());
+    }
+    // FIXME: Look up the manifest of the native messaging host, once the browser can run one for an extension.
+    Err("Specified native messaging host not found.".to_owned())
 }
 
 fn expect_no_arguments(arguments: &[Value]) -> Result<(), String> {
@@ -262,18 +686,91 @@ mod tests {
     use super::*;
 
     const ID: &str = "test@extensions.tests.ladybird.org";
+    static NO_PERMISSIONS: Permissions = Permissions {
+        api: Vec::new(),
+        hosts: Vec::new(),
+    };
 
     fn context(storage: Option<&mut ExtensionStorage>) -> Context<'_> {
         Context {
             extension_id: ID,
             document: (1, 1),
+            is_content_script: false,
             storage,
             web_requests: None,
+            alarms: None,
+            menus: None,
+            web_navigation: None,
+            registered_content_scripts: None,
+            manifest_version: 2,
+            has_user_scripts_key: false,
+            permissions: &NO_PERMISSIONS,
+            optional_permissions: &NO_PERMISSIONS,
+            granted_optional_permissions: &NO_PERMISSIONS,
+            user_settings: None,
+            system_languages: "",
+            uninstall_url: None,
         }
+    }
+
+    #[test]
+    fn the_uninstall_url_is_an_http_or_https_url_of_bounded_length() {
+        let mut uninstall_url = None;
+        let mut set = |url: &str| {
+            let context = Context {
+                uninstall_url: Some(&mut uninstall_url),
+                ..context(None)
+            };
+            handle_request(context, "runtime", "setUninstallURL", &json!([url]).to_string())
+        };
+        assert!(!is_error(&set("https://example.com/bye")));
+        assert!(is_error(&set("ftp://example.com/")));
+        assert!(is_error(&set("not a URL")));
+        assert!(is_error(&set(&format!("https://example.com/{}", "a".repeat(1024)))));
+        // NB: A URL whose characters JSON escapes to six bytes each still fits.
+        let escaped = format!("https://example.com/#{}", "\u{1}".repeat(1002));
+        assert!(!is_error(&set(&escaped)));
+        assert!(!is_error(&set("https://example.com/bye")));
+        assert_eq!(uninstall_url.as_deref(), Some("https://example.com/bye"));
+        let mut set = |arguments: &str| {
+            let context = Context {
+                uninstall_url: Some(&mut uninstall_url),
+                ..context(None)
+            };
+            handle_request(context, "runtime", "setUninstallURL", arguments)
+        };
+        assert!(is_error(&set("[1]")));
+        assert!(!is_error(&set(r#"[""]"#)));
+        assert_eq!(uninstall_url, None);
     }
 
     fn is_error(answer: &Answer) -> bool {
         matches!(answer, Answer::Error(_))
+    }
+
+    #[test]
+    fn system_languages_go_only_to_a_script_that_asks() {
+        // NB: BrowserInfo, which the bootstrap of pages and content scripts comes from, has no languages of the system.
+        let languages = |is_content_script: bool, system_languages: &str| {
+            let context = Context {
+                is_content_script,
+                system_languages,
+                ..context(None)
+            };
+            handle_request(context, "i18n", "getPreferredSystemLanguages", "[]")
+        };
+        assert_eq!(
+            languages(false, "sv-SE,en-GB"),
+            Answer::Result(r#"["sv-SE","en-GB"]"#.to_owned())
+        );
+        assert_eq!(languages(true, "sv-SE"), Answer::Result(r#"["sv-SE"]"#.to_owned()));
+        assert_eq!(languages(false, ""), Answer::Result(r#"["en-US"]"#.to_owned()));
+        assert!(is_error(&handle_request(
+            context(None),
+            "i18n",
+            "getPreferredSystemLanguages",
+            "[1]"
+        )));
     }
 
     #[test]
@@ -296,6 +793,37 @@ mod tests {
             "getPlatformInfo",
             "[1]"
         )));
+    }
+
+    #[test]
+    fn ports_have_names_and_ids_that_the_hub_gave_out() {
+        let request = |function: &str, arguments: &str| handle_request(context(None), "runtime", function, arguments);
+        assert_eq!(request("connect", "[null,null]"), Answer::Connect("\"\"".to_owned()));
+        assert_eq!(
+            request("connect", &format!(r#"["{ID}",{{"name":"a\"b"}}]"#)),
+            Answer::Connect(r#""a\"b""#.to_owned())
+        );
+        assert_eq!(
+            request("connect", r#"["other@example.org",null]"#),
+            Answer::Error(NO_RECEIVER_ERROR.to_owned())
+        );
+        assert!(is_error(&request("connect", r#"[null,{"name":1}]"#)));
+        assert!(is_error(&request("connect", "[null,1]")));
+        assert!(is_error(&request("connect", "[null]")));
+        assert_eq!(
+            request("postPortMessage", r#"[7,{"a":[1]}]"#),
+            Answer::PostPortMessage {
+                port_id: 7,
+                message_json: r#"{"a":[1]}"#.to_owned()
+            }
+        );
+        assert!(is_error(&request("postPortMessage", r#"[-1,1]"#)));
+        assert!(is_error(&request("postPortMessage", r#"["7",1]"#)));
+        assert_eq!(request("disconnectPort", "[7]"), Answer::DisconnectPort(7));
+        assert!(is_error(&request("disconnectPort", "[1.5]")));
+        assert_eq!(request("reload", "[]"), Answer::Reload);
+        let long_name = format!(r#"[null,{{"name":"{}"}}]"#, "a".repeat(MAX_CONNECT_ARGUMENTS_LENGTH));
+        assert!(is_error(&request("connect", &long_name)));
     }
 
     #[test]
@@ -336,6 +864,107 @@ mod tests {
             "sendMessage",
             "[null,1,2]"
         )));
+    }
+
+    #[test]
+    fn no_native_application_is_found() {
+        let request = |permissions: &Permissions, function: &str, arguments: &str| {
+            let mut context = context(None);
+            context.permissions = permissions;
+            handle_request(context, "runtime", function, arguments)
+        };
+        let native_messaging = Permissions {
+            api: vec!["nativeMessaging".to_owned()],
+            hosts: vec![],
+        };
+        let not_found = Answer::Error("Specified native messaging host not found.".to_owned());
+        assert_eq!(
+            request(&native_messaging, "connectNative", r#"["com.example.app_1"]"#),
+            not_found
+        );
+        assert_eq!(
+            request(&native_messaging, "sendNativeMessage", r#"["com.example.app"]"#),
+            not_found
+        );
+        for name in ["", "Com.example", "com..example", ".com", "com.", "com example"] {
+            assert_eq!(
+                request(&native_messaging, "connectNative", &format!("[{name:?}]")),
+                Answer::Error("Invalid native messaging host name specified.".to_owned()),
+                "{name}"
+            );
+        }
+        assert!(is_error(&request(&native_messaging, "connectNative", "[1]")));
+        assert_eq!(
+            request(&NO_PERMISSIONS, "connectNative", r#"["com.example.app"]"#),
+            Answer::Error("The extension does not have the nativeMessaging permission".to_owned())
+        );
+    }
+
+    #[test]
+    fn alarms_need_the_permission() {
+        assert_eq!(
+            handle_request(context(None), "alarms", "getAll", "[]"),
+            Answer::Error("The extension does not have the alarms permission".to_owned())
+        );
+        let mut alarms = ExtensionAlarms::default();
+        let mut context = context(None);
+        context.alarms = Some(&mut alarms);
+        assert_eq!(
+            handle_request(context, "alarms", "getAll", "[]"),
+            Answer::Result("[]".to_owned())
+        );
+    }
+
+    #[test]
+    fn content_scripts_use_only_the_areas_that_the_extension_opens_to_them() {
+        let mut storage = ExtensionStorage::new(None, false);
+        let mut request = |is_content_script: bool, namespace: &str, function: &str, arguments: &str| {
+            let mut context = context(Some(&mut storage));
+            context.is_content_script = is_content_script;
+            handle_request(context, namespace, function, arguments)
+        };
+        let refused = Answer::Error("Access to storage is not allowed from this context.".to_owned());
+        assert_eq!(
+            request(true, "storage.local", "get", "[null]"),
+            Answer::Result("{}".to_owned())
+        );
+        assert_eq!(request(true, "storage.session", "get", "[null]"), refused);
+        assert_eq!(
+            request(
+                true,
+                "storage.local",
+                "setAccessLevel",
+                r#"[{"accessLevel":"TRUSTED_CONTEXTS"}]"#
+            ),
+            Answer::Error("Context cannot set the storage access level".to_owned())
+        );
+        let set = |level: &str| format!(r#"[{{"accessLevel":"{level}"}}]"#);
+        assert_eq!(
+            request(false, "storage.local", "setAccessLevel", &set("TRUSTED_CONTEXTS")),
+            Answer::Result("null".to_owned())
+        );
+        assert_eq!(request(true, "storage.local", "get", "[null]"), refused);
+        assert_eq!(request(true, "storage.local", "set", r#"[{"a":1}]"#), refused);
+        assert_eq!(
+            request(false, "storage.local", "get", "[null]"),
+            Answer::Result("{}".to_owned())
+        );
+        assert!(is_error(&request(
+            false,
+            "storage.local",
+            "setAccessLevel",
+            &set("ALL")
+        )));
+        request(
+            false,
+            "storage.session",
+            "setAccessLevel",
+            &set("TRUSTED_AND_UNTRUSTED_CONTEXTS"),
+        );
+        assert_eq!(
+            request(true, "storage.session", "get", "[null]"),
+            Answer::Result("{}".to_owned())
+        );
     }
 
     #[test]
@@ -418,5 +1047,8 @@ mod tests {
             "getPlatformInfo",
             &arguments
         )));
+        // NB: remove() takes every ID that create() takes, whose JSON may be six times as long.
+        let id = "\u{1}".repeat(menus::MAX_ID_LENGTH);
+        assert!(read_arguments("menus", "remove", &json!([id]).to_string()).is_ok());
     }
 }

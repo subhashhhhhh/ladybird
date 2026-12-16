@@ -22,6 +22,17 @@
         });
     });
 
+    browser.runtime.onConnect.addListener(port => {
+        port.onMessage.addListener(message =>
+            port.postMessage({
+                answer: isTop ? "top" : "frame",
+                message,
+                name: port.name,
+                fromExtensionPage: port.sender.url.startsWith(browser.runtime.getURL("")),
+            })
+        );
+    });
+
     const echo = await browser.runtime.sendMessage({ kind: "echo", value: "hello" });
     const { sender } = echo;
 
@@ -31,11 +42,18 @@
         report(`chrome: ${Object.keys(chrome).sort().join(", ")}`);
         report(`getURL: ${browser.runtime.getURL("page.html")}`);
         report(`i18n: ${browser.i18n.getMessage("greeting", "content script")}`);
+        const acceptLanguages = await browser.i18n.getAcceptLanguages();
+        report(`i18n.getAcceptLanguages(): ${acceptLanguages.join() === navigator.languages.join()}`);
+        report(
+            `i18n.getPreferredSystemLanguages(): ${JSON.stringify(await browser.i18n.getPreferredSystemLanguages())}`
+        );
         report(`echo: ${echo.message}`);
         report(
-            `sender: id ${sender.id === browser.runtime.id}, url ${sender.url === location.href}, frameId ${sender.frameId}`
+            `sender: id ${sender.id === browser.runtime.id}, url ${sender.url === location.href}, frameId ${sender.frameId}, origin ${sender.origin === location.origin}`
         );
-        report(`sender tab: ${typeof sender.tab.id}, url ${sender.tab.url}`);
+        report(
+            `sender tab: ${typeof sender.tab.id}, url ${sender.tab.url === location.href ? "of the page" : sender.tab.url}`
+        );
         const key = `content-script ${location.href}`;
         await browser.storage.local.set({ [key]: "stored" });
         report(`storage: ${await describe(browser.storage.local.get(key).then(items => items[key]))}`);
@@ -55,6 +73,12 @@
         report(`storage areas that changed: ${areas.join(", ")}`);
         report(`getManifest: ${browser.runtime.getManifest().name}`);
         await browser.storage.local.remove(key);
+        const port = browser.runtime.connect({ name: "echo:content script" });
+        const echoed = new Promise(resolve => port.onMessage.addListener(resolve));
+        port.postMessage("from a content script");
+        const { echo: portEcho, senderTab } = await echoed;
+        report(`port: ${portEcho}, sender tab ${senderTab}`);
+        port.disconnect();
     } else {
         report(`frame sender: url ${sender.url === location.href}, frameId ${sender.frameId > 0}`);
     }
