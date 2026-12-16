@@ -253,10 +253,11 @@ edit_address() {
     "$D" "$P" press bookmark-done-button >/dev/null 2>&1
     until_ 3 bash -c "! '$D' $P exists bookmark-editor"
 }
-# add_by_address <name> <address>: the Bookmarks page's New Bookmark button (93f9ea336f), whose card asks for both.
+# add_by_address <name> <address>: the Bookmarks page's "Add Bookmark" action (the right-click menu's item, for
+# VoiceOver; 0132a658a3), whose card asks for both.
 add_by_address() {
     show_tab "$BOOKMARKS_TAB"
-    "$D" "$P" press bookmarks-new-bookmark >/dev/null 2>&1
+    "$D" "$P" nth bookmarks-subtitle 1 act "Add Bookmark" >/dev/null 2>&1
     until_ 3 has bookmark-editor || return 1
     "$D" "$P" type bookmark-name-field "$1" >/dev/null 2>&1; sleep 0.2
     "$D" "$P" type bookmark-url-field "$2" >/dev/null 2>&1; sleep 0.3
@@ -349,7 +350,7 @@ if add_by_address "Added red" "$RED_PAGE"; then
     expect "its-own-icon-is-no-stand-in" "faviconIsSiteFallback '$(mark "$RED_PAGE" faviconIsSiteFallback)'" bash -c "[[ '$(mark "$RED_PAGE" faviconIsSiteFallback)' != True ]]"
     row_shows "the-bookmarks-page-shows-its-icon" "$BOOKMARKS_TAB" bookmarks-row "Added red" red
 else
-    fail "add-bookmark-opens-and-closes" "the Bookmarks page's New Bookmark gave no editor, or it stayed"
+    fail "add-bookmark-opens-and-closes" "the Bookmarks page's Add Bookmark gave no editor, or it stayed"
 fi
 # The site's own icon stands in for a page never seen. The history learns it from a page of the site without an icon.
 show_page_tab
@@ -367,7 +368,7 @@ if add_by_address "Added blue" "$L/favicon-blue.html"; then
     expect "and-it-is-no-stand-in-any-more" "faviconIsSiteFallback '$(mark "$L/favicon-blue.html" faviconIsSiteFallback)'" bash -c "[[ '$(mark "$L/favicon-blue.html" faviconIsSiteFallback)' != True ]]"
     row_shows "the-bookmarks-page-shows-the-pages-own-icon" "$BOOKMARKS_TAB" bookmarks-row "Added blue" blue
 else
-    fail "add-bookmark-opens-and-closes-again" "the Bookmarks page's New Bookmark gave no editor, or it stayed"
+    fail "add-bookmark-opens-and-closes-again" "the Bookmarks page's Add Bookmark gave no editor, or it stayed"
 fi
 show_page_tab
 if add_by_address "Added nowhere" "http://nowhere.invalid/page.html"; then
@@ -375,7 +376,7 @@ if add_by_address "Added nowhere" "http://nowhere.invalid/page.html"; then
     expect "and-has-no-icon" "faviconHash '$(mark "http://nowhere.invalid/page.html" faviconHash)'" test -z "$(mark "http://nowhere.invalid/page.html" faviconHash)"
     row_shows "the-bookmarks-page-shows-none-for-it" "$BOOKMARKS_TAB" bookmarks-row "Added nowhere" none
 else
-    fail "add-bookmark-opens-and-closes-a-third-time" "the Bookmarks page's New Bookmark gave no editor, or it stayed"
+    fail "add-bookmark-opens-and-closes-a-third-time" "the Bookmarks page's Add Bookmark gave no editor, or it stayed"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------

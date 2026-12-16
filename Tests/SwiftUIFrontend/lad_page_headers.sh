@@ -143,10 +143,10 @@ NOT_JUDGED=0
 not_judged() { NOT_JUDGED=$((NOT_JUDGED + 1)); printf '  \033[33mNOT JUDGED\033[0m %s\n       %s\n' "$1" "$2"; }
 fr() { "$D" "$P" frame "$1" 2>/dev/null; }
 count() { "$D" "$P" count "$1" 2>/dev/null; }
-BOOKMARK_BUTTONS=(bookmarks-new-bookmark bookmarks-new-folder bookmarks-import)
+BOOKMARK_BUTTONS=(bookmarks-new-folder bookmarks-import)
 # kind_of "<x y w h>": named (wider than high, 32 high), icon (32 by 32), or odd.
 kind_of() { local w h; read -r _ _ w h <<<"$1"; if [[ "${h:-0}" -eq 32 && "${w:-0}" -eq 32 ]]; then echo icon; elif [[ "${h:-0}" -eq 32 && "${w:-0}" -ge 60 ]]; then echo named; else echo odd; fi; }
-# head_state: the three Bookmarks buttons' kinds, e.g. "named named named".
+# head_state: the two Bookmarks buttons' kinds, e.g. "named named".
 head_state() { local id out=""; for id in "${BOOKMARK_BUTTONS[@]}"; do out+="$(kind_of "$(fr "$id")") "; done; echo "${out% }"; }
 frames() { local id; for id in "$@"; do printf '%s [%s] ' "$id" "$(fr "$id")"; done; }
 # in_a_row <page id> <button ids...>: one row, 8 apart (give or take 1), no overlap, inside the page.
@@ -180,40 +180,45 @@ section "1. The Bookmarks page's buttons, wide and narrow"
 
 # <name> <window> <compact> <wanted kinds>
 while read -r n size compact want <&3; do
-    if ! show "$size" "$compact" bookmarks || ! until_ 20 has bookmarks-new-bookmark; then
-        fail "$n-the-page-shows" "no bookmarks-new-bookmark; window '$("$D" "$P" window-title 2>/dev/null)'"; [[ -n "$P" ]] && finish "$P"; continue
+    if ! show "$size" "$compact" bookmarks || ! until_ 20 has bookmarks-new-folder; then
+        fail "$n-the-page-shows" "no bookmarks-new-folder; window '$("$D" "$P" window-title 2>/dev/null)'"; [[ -n "$P" ]] && finish "$P"; continue
     fi
     sleep 1
     state="$(head_state)"
-    expect "$n-the-buttons-are-all-$want" "kinds '$state'; $(frames "${BOOKMARK_BUTTONS[@]}"); page [$(fr native-page-bookmarks)]" test "$state" == "$want $want $want"
+    expect "$n-the-buttons-are-all-$want" "kinds '$state'; $(frames "${BOOKMARK_BUTTONS[@]}"); page [$(fr native-page-bookmarks)]" test "$state" == "$want $want"
     expect "$n-they-are-one-row-inside-the-page" "$(frames "${BOOKMARK_BUTTONS[@]}"); page [$(fr native-page-bookmarks)]" in_a_row native-page-bookmarks "${BOOKMARK_BUTTONS[@]}"
     expect "$n-each-is-there-once" "counts: $(for id in "${BOOKMARK_BUTTONS[@]}"; do printf '%s %s; ' "$id" "$(count "$id")"; done)" \
         bash -c "for id in ${BOOKMARK_BUTTONS[*]}; do [[ \$('$D' $P count \$id) == 1 ]] || exit 1; done"
     labels="$(for id in "${BOOKMARK_BUTTONS[@]}"; do "$D" "$P" labels "$id" 2>/dev/null | head -1; done | paste -sd '|' -)"
-    expect "$n-each-keeps-its-name" "labels '$labels'" test "$labels" == "New Bookmark|New Folder|Import…"
+    expect "$n-each-keeps-its-name" "labels '$labels'" test "$labels" == "New Folder|Import…"
     if [[ $want == named ]]; then
         widths="$(for id in "${BOOKMARK_BUTTONS[@]}"; do fr "$id" | cut -d' ' -f3; done | paste -sd ' ' -)"
-        expect "$n-the-names-have-their-full-width" "widths '$widths', with room they are 141 122 101" \
-            bash -c "set -- $widths; (( \$1 >= 139 && \$1 <= 143 && \$2 >= 120 && \$2 <= 124 && \$3 >= 99 && \$3 <= 103 ))"
+        expect "$n-the-names-have-their-full-width" "widths '$widths', with room they are 122 101" \
+            bash -c "set -- $widths; (( \$1 >= 120 && \$1 <= 124 && \$2 >= 99 && \$2 <= 103 ))"
     fi
-    title_check "$n" bookmarks-new-bookmark
+    title_check "$n" bookmarks-new-folder
     if [[ $n == narrow ]]; then
-        "$D" "$P" press bookmarks-new-bookmark >/dev/null 2>&1
-        expect "narrow-the-icon-alone-opens-the-new-bookmark-card" "no bookmark-editor" until_ 3 has bookmark-editor
+        # The New Bookmark button came and went (the user didn't want it, 2026-12-16); adding by address stays in the
+        # right-click menu and as the page's accessibility action.
+        expect "there-is-no-new-bookmark-button" "count $(count bookmarks-new-bookmark)" test "$(count bookmarks-new-bookmark)" == 0
+        "$D" "$P" nth bookmarks-subtitle 1 act "Add Bookmark" >/dev/null 2>&1
+        expect "narrow-the-pages-add-bookmark-action-opens-the-card" "no bookmark-editor; actions: $("$D" "$P" nth bookmarks-subtitle 1 actions 2>/dev/null | paste -sd '|' -)" until_ 3 has bookmark-editor
         expect "narrow-and-it-asks-for-an-address" "no bookmark-url-field" has bookmark-url-field
         "$D" "$P" press bookmark-cancel-button >/dev/null 2>&1; until_ 3 bash -c "! '$D' $P exists bookmark-editor"
         # New Folder asks nothing: it makes a folder named "New Folder" and shows it.
         folders_before="$("$D" "$P" labels bookmarks-folder 2>/dev/null | grep -c '^New Folder')"
         "$D" "$P" press bookmarks-new-folder >/dev/null 2>&1
-        expect "narrow-the-folder-icon-makes-a-folder" "folders: $("$D" "$P" labels bookmarks-folder 2>/dev/null | paste -sd '|' -); 'New Folder' was there $folders_before times" \
+        expect "narrow-the-folder-button-makes-a-folder" "folders: $("$D" "$P" labels bookmarks-folder 2>/dev/null | paste -sd '|' -); 'New Folder' was there $folders_before times" \
             until_ 3 bash -c "[[ \$('$D' $P labels bookmarks-folder | grep -c '^New Folder') -eq $((folders_before + 1)) ]]"
-        expect "narrow-and-the-buttons-are-still-icons-in-it" "kinds '$(head_state)'" test "$(head_state)" == "icon icon icon"
+        # The title is the folder's name now, which is longer: the buttons may give up their names for it, both together.
+        expect "narrow-and-the-buttons-are-of-one-kind-in-it" "kinds '$(head_state)'; title [$(fr page-title)]" bash -c "[[ '$(head_state)' == 'named named' || '$(head_state)' == 'icon icon' ]]"
+        title_check "narrow-in-the-new-folder" bookmarks-new-folder
     fi
     finish "$P"
 done 3<<'LEGS'
 wide 1920x1080 NO named
 middle 1000x700 NO named
-narrow 760x600 NO icon
+narrow 760x600 NO named
 compact-wide 1920x1080 YES named
 compact-narrow 760x600 YES named
 LEGS
@@ -221,31 +226,36 @@ LEGS
 # ---------------------------------------------------------------------------------------------------------------------
 section "2. Between wide and narrow: all named or all icons, never some"
 
-if show 1000x700 NO bookmarks && until_ 20 has bookmarks-new-bookmark; then
+if show 1000x700 NO bookmarks && until_ 20 has bookmarks-new-folder; then
     sleep 1
     read -r wx wy _ wh <<<"$("$D" "$P" window-frame 2>/dev/null)"
-    mixed=""; trail=""; last=""; switches=0
-    for width in $(seq 1000 -20 700) $(seq 700 20 1000); do
+    mixed=""; trail=""; last=""; switches=0; least=1000
+    for width in $(seq 1000 -20 480) $(seq 480 20 1000); do
         "$D" "$P" resize "$width" "$wh" >/dev/null 2>&1; sleep 0.5
         read -r _ _ got _ <<<"$("$D" "$P" window-frame 2>/dev/null)"
+        [[ "${got:-9999}" -lt "$least" ]] && least="$got"
         state="$(head_state)"
         case "$state" in
-            "named named named") now=named ;;
-            "icon icon icon") now=icon ;;
+            "named named") now=named ;;
+            "icon icon") now=icon ;;
             *) now=mixed; mixed+="[window ${got:-?} wide: $state; $(frames "${BOOKMARK_BUTTONS[@]}")] " ;;
         esac
         [[ -n "$last" && "$now" != "$last" ]] && { switches=$((switches + 1)); trail+="$last->$now at ${got:-?}; "; }
         last="$now"
     done
-    echo "       (changes while the window went from 1000 to 700 wide and back: ${trail:-none})"
+    echo "       (changes while the window went from 1000 to ${least} wide and back: ${trail:-none})"
     expect "never-some-named-and-some-icons" "$mixed" test -z "$mixed"
-    expect "it-changes-once-on-the-way-down-and-once-on-the-way-back" "$switches changes: $trail" test "$switches" -eq 2
-    expect "back-at-1000-the-names-are-back" "kinds '$(head_state)'; $(frames "${BOOKMARK_BUTTONS[@]}")" test "$(head_state)" == "named named named"
+    if [[ $switches -eq 0 && -z "$mixed" ]]; then
+        not_judged "it-changes-once-on-the-way-down-and-once-on-the-way-back" "the window goes no narrower than $least, where both names still fit"
+    else
+        expect "it-changes-once-on-the-way-down-and-once-on-the-way-back" "$switches changes: $trail" test "$switches" -eq 2
+    fi
+    expect "back-at-1000-the-names-are-back" "kinds '$(head_state)'; $(frames "${BOOKMARK_BUTTONS[@]}")" test "$(head_state)" == "named named"
     expect "and-each-is-still-there-once" "counts: $(for id in "${BOOKMARK_BUTTONS[@]}"; do printf '%s %s; ' "$id" "$(count "$id")"; done)" \
         bash -c "for id in ${BOOKMARK_BUTTONS[*]}; do [[ \$('$D' $P count \$id) == 1 ]] || exit 1; done"
     finish "$P"
 else
-    fail "the-page-shows-for-the-resize" "no bookmarks-new-bookmark"; [[ -n "$P" ]] && finish "$P"
+    fail "the-page-shows-for-the-resize" "no bookmarks-new-folder"; [[ -n "$P" ]] && finish "$P"
 fi
 
 # ---------------------------------------------------------------------------------------------------------------------

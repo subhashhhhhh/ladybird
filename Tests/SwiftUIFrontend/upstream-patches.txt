@@ -52,3 +52,4 @@ Libraries/LibWebCommon/Loader/LoaderConfigSnapshot.h	31daeb843d: FORK: (LAD-69) 
 Meta/CMake/check_for_dependencies.cmake	89a3b05dc1: FORK: (LAD-19) Qt is looked for only when LADYBIRD_ENABLE_QT is on; the condition line is changed in place
 vcpkg.json	89a3b05dc1: (LAD-19) macOS qtbase moves from the default dependencies to the feature qt-macos; JSON takes no comment
 UI/cmake/WithoutQtFrontend.cmake	89a3b05dc1: new fork file (LAD-19): the engine's folder and the name ladybird when the Qt browser is not built
+Tests/CMakeLists.txt	8e850eefc1: the Rust crates' unit tests (11 GB, debug) are built only when asked for, not by a normal build
