@@ -414,6 +414,12 @@ struct BookmarksWindowView: View {
                 PageHeader(title: "Bookmarks") {
                     Text("\(shownFolder?.displayTitle ?? "All") · \(rows.count) bookmark\(rows.count == 1 ? "" : "s")")
                         .font(.system(size: 13)).foregroundStyle(Spinne.ink2)
+                        // NB: A bookmark by its address, into the folder shown: the card of the right-click menu's
+                        //     "Add Bookmark…", which a menu doesn't offer to assistive technology. The page has no button
+                        //     for it, and the line that names the folder is where the action is found.
+                        .accessibilityAction(named: "Add Bookmark") {
+                            BrowserController.shared.frontWindow?.bookmarkEditor = BookmarkEditorRequest(kind: .addBookmark, folderID: folderID)
+                        }
                         .accessibilityIdentifier("bookmarks-subtitle")
                 } buttons: {
                     HeaderButton(symbol: "folder.badge.plus", title: "New Folder") {
@@ -459,11 +465,6 @@ struct BookmarksWindowView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .foregroundStyle(Spinne.ink)
         .accessibilityElement(children: .contain)
-        // NB: A bookmark by its address, into the folder shown: the card of the right-click menu's "Add Bookmark…", which
-        //     a menu doesn't offer to assistive technology. The page has no button for it.
-        .accessibilityAction(named: "Add Bookmark") {
-            BrowserController.shared.frontWindow?.bookmarkEditor = BookmarkEditorRequest(kind: .addBookmark, folderID: folderID)
-        }
         .accessibilityIdentifier("bookmarks-window")
     }
 
