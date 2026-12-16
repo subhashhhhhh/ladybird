@@ -203,10 +203,11 @@ bool set_text_field_value_from_assistive_technology(DOM::Element& element, Strin
         if (document.focused_area().ptr() != text_area)
             document.run_focusing_steps(*text_area, FocusTrigger::Key);
         // NB: A textarea's value is set as typed text replacing all of it, as an input method commits it.
-        text_area->select_all();
         auto navigable = document.navigable();
         if (!navigable)
             return false;
+        // NB: The textarea has the focus, so it is what the navigable selects all of.
+        navigable->select_all();
         navigable->commit_text_from_input_method(Utf16String::from_utf8(value), 0, 0);
         return true;
     }
