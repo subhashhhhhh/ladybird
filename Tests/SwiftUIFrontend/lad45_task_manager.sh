@@ -233,6 +233,9 @@ tm_menu() { "$D" "$P" menu Window "Task Manager" >/dev/null 2>&1; until_ 5 tm_op
 
 section "1. The window"
 
+# A spare renderer is kept only when the profile asks for it (upstream f82be3bcf6, opt-in since the merge of 2026-12-16).
+mkdir -p "$PROFILE/config"
+printf '{ "tabs": { "keepSpareWebContentProcess": true } }\n' >"$PROFILE/config/Settings.json"
 relaunch "$B/a.html" "$B/b.html" || fail "app-starts"
 until_ 15 bash -c "'$D' $P read-all tab-row | grep -q 'Page B'"
 front_before="$("$D" "$$" frontmost 2>/dev/null)"
@@ -305,6 +308,10 @@ PROFILE="$WORK/debug-profile"
 mkdir -p "$PROFILE/config"
 printf '{ "configVariables": { "debug.ui.show_advanced_debug_menu": true } }\n' >"$PROFILE/config/Settings.json"
 relaunch "$B/js.html" || fail "app-starts-with-debug-menu"
+tm_menu; sleep 3
+expect "no-spare-renderer-is-kept-by-default" "rows: $(tm_rows | paste -sd '|' -)" \
+    bash -c "r=\"\$(AXDRIVER_WINDOW='Task Manager' '$D' $P read-all task-row-name)\"; grep -q ladybird-hub <<<\"\$r\" && ! grep -q -x Spare <<<\"\$r\""
+tm_close; until_ 3 has address-field
 wait_for 15 tab-title "Script"
 "$D" "$P" menu-items Debug 2>/dev/null >"$WORK/debug.txt"
 expect "the-debug-menu-is-there" "menus: $("$D" "$P" menu-items '*' | cut -f1 | sort -u | paste -sd ' ' -)" test -s "$WORK/debug.txt"

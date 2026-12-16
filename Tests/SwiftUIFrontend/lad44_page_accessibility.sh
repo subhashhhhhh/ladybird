@@ -274,6 +274,16 @@ submit "$B/c.html" >/dev/null 2>&1; wait_for 10 tab-title "Page C"
 expect "another-tab-shows-its-own-tree" "tree: $(tree_dump)" until_ 5 bash -c "! '$D' $P tree page-view | grep -q 'Hello heading'"
 "$D" "$P" nth tab-row "$(row_of Accessible)" press >/dev/null 2>&1; wait_for 5 tab-title "Accessible"
 expect "switching-back-brings-it-back" "tree: $(tree_dump)" until_ 5 in_tree AXHeading "Hello heading"
+# A textarea's value set through accessibility replaces all its text, as typing would (e337b6615d: after upstream moved
+# the textarea's selection to Rust, a fault here would leave the old text beside the new).
+load_ "$B/textarea.html" "0|none|old text|fixed"
+until_ 5 in_tree AXTextField "Notes"
+set_error="$("$D" "$P" tree-set page-view AXTextField Notes "new words" 2>&1)"
+expect "setting-a-textarea-replaces-its-text" "title '$(read_ tab-title)' ${set_error}; tree: $(tree_dump)" until_ 4 bash -c "[[ \$('$D' $P read tab-title) == [1-9]*'|ta|new words|fixed' ]]"
+"$D" "$P" tree-set page-view AXTextField Notes "third" >/dev/null 2>&1
+expect "and-again-when-it-already-has-the-keyboard" "title '$(read_ tab-title)'" until_ 4 bash -c "[[ \$('$D' $P read tab-title) == [1-9]*'|ta|third|fixed' ]]"
+"$D" "$P" tree-set page-view AXTextField Fixed "changed" >/dev/null 2>&1; sleep 1
+expect "a-readonly-textarea-keeps-its-text" "title '$(read_ tab-title)'" bash -c "[[ \$('$D' $P read tab-title) == *'|third|fixed' ]]"
 expect "never-crashes" "pid $P gone" kill -0 "$P"
 quit_
 

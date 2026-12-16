@@ -314,6 +314,12 @@ PAGES = {
     # A page whose script reports each load (to tell whether scripting runs).
     "/js.html": page("Script", "<p>js</p>", "<script>fetch('/event?kind=js&id=load&v=' + Date.now())</script>"),
     "/a11y.html": A11Y_PAGE,
+    # A textarea with text in it, and one that can't be changed. The title says: input events heard | which has the
+    # keyboard | the first one's text | the second one's text.
+    "/textarea.html": page("0|none|old text|fixed", "<textarea id=ta aria-label=Notes>old text</textarea><textarea id=ro readonly aria-label=Fixed>fixed</textarea>"
+                           "<script>let n = 0; const ta = document.getElementById('ta'), ro = document.getElementById('ro');"
+                           "const say = () => { const a = document.activeElement; document.title = [n, a && a.id ? a.id : 'none', ta.value, ro.value].join('|'); };"
+                           "document.addEventListener('input', () => { n++; say(); }); document.addEventListener('focusin', say);</script>"),
     # LAD-62: asks to read the clipboard when its button is pressed (twice with ?twice) and says how each request ended. It never shows or reports
     # what it read: the clipboard may hold the user's things.
     "/paste.html": page("Paste asking", "<button id=ask style='font-size:30px'>Ask to paste</button>", "<script>"
