@@ -619,6 +619,20 @@ else
     else
         fail "the-select-opens-before-it-grows" "no select-dropdown; title '$(read_ tab-title)'"
     fi
+    # A text field with a <datalist>: Spinne has no list for its suggestions and declines them (8bb3b75288), so typing
+    # must go on as in any field, with no select menu in its way, and a real select must still open afterwards.
+    load_ "$B/datalist.html" "datalist []"; sleep 0.5
+    click_css 120 35
+    "$X" type "$P" "ap" 2>/dev/null
+    expect "typing-goes-into-a-field-with-suggestions" "title '$(read_ tab-title)'" until_ 4 is "datalist [ap]" read_ tab-title
+    sleep 1
+    expect "its-suggestions-open-no-select-menu" "a select-dropdown is up: $("$D" "$P" read-all select-option | paste -sd '|' -)" dropdown_gone
+    "$X" type "$P" "ri" 2>/dev/null
+    expect "and-typing-goes-on-after-them" "title '$(read_ tab-title)'" until_ 4 is "datalist [apri]" read_ tab-title
+    load_ "$B/select.html" "Select"; sleep 0.5
+    click_css 120 35
+    expect "a-select-still-opens-after-a-field-with-suggestions" "no select-dropdown; log: $(read_ dropdown-log)" until_ 5 dropdown
+    "$D" "$P" nth select-option 1 press >/dev/null 2>&1; until_ 3 dropdown_gone
     load_ "$B/select.html" "Select"; sleep 0.5
     if ! "$D" "$P" read-all tab-row | grep -q -x 'Page A'; then
         echo "       rows read: '$(row_titles)'; pointer at $("$X" cursor-position 2>/dev/null)"

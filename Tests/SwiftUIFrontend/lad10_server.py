@@ -464,6 +464,10 @@ PAGES = {
     # LAD-34. Every page reports what it gets to /event (kind=answer|input|change|cancel), so the request log holds it.
     "/dialog.html": DIALOG_PAGE,
     "/select.html": SELECT_PAGE,
+    # A text field with suggestions of its own (<datalist>). The title says what it holds.
+    "/datalist.html": page("datalist []", "<input id=f list=l style='position:fixed;left:20px;top:20px;width:200px;height:30px;font-size:16px'>"
+                           "<datalist id=l><option value=apple><option value=apricot><option value=banana></datalist>"
+                           "<script>document.getElementById('f').addEventListener('input', e => { document.title = 'datalist [' + e.target.value + ']'; });</script>"),
     "/date.html": DATE_PAGE,
     "/file.html": FILE_PAGE,
     "/color.html": COLOR_PAGE,
