@@ -292,7 +292,7 @@ public:
     void did_change_url(URL::URL);
     void did_change_loading_state(bool is_loading);
     void did_change_favicon(RefPtr<Gfx::Bitmap const>);
-    void did_request_select_dropdown(u64 request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem>);
+    void did_request_select_dropdown(u64 request_id, Gfx::IntRect select_rect, float item_font_size, Vector<Web::HTML::SelectItem>);
     void did_close_select_dropdown();
     void did_set_remote_layer(u32 context_id);
     void did_present_frame_in_remote_layer(Gfx::IntSize, double device_pixel_ratio);
@@ -394,6 +394,7 @@ private:
     bool m_report_accessibility_focus_with_next_tree { false };
     u64 m_next_frame_snapshot_id { 1 };
     u32 m_remote_layer_context_id { 0 };
+    bool m_has_page_host { false };
     Gfx::IntSize m_viewport_size;
     double m_device_pixel_ratio { 1 };
     u64 m_next_input_id { 1 };

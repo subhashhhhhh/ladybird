@@ -87,7 +87,6 @@ public:
     Function<void(URL::URL, Optional<u64> source_view_id, Web::HTML::ActivateTab, WebView::IsPrivate)> on_open_url_in_new_tab;
     Function<void(Web::HTML::PreparedNavigationDescriptor, Optional<u64> source_view_id, Web::HTML::ActivateTab, WebView::IsPrivate)> on_open_navigation_in_new_tab;
     Function<void(Vector<URL::URL>)> on_open_new_tab;
-    Function<void(URL::URL)> on_activate_or_open_tab_with_url;
     Function<void(u64 view_id)> on_focus_view_from_notification;
     Function<void(URL::URL, Optional<u64> view_id, WebView::IsPrivate)> on_open_url_from_notification;
     // A new window with a tab for each URL (with none, the new tab page), or with a page's navigation.
@@ -124,7 +123,7 @@ private:
     virtual void view_url_change(u64 view_id, URL::URL url) override;
     virtual void view_loading_state_change(u64 view_id, bool is_loading) override;
     virtual void view_favicon_change(u64 view_id, Optional<Gfx::ShareableBitmap> favicon, Optional<URL::URL> icon_url, Vector<URL::URL> redirect_sources) override;
-    virtual void view_set_remote_layer(u64 view_id, Compositing::RemoteLayerHostHandle host_handle) override;
+    virtual void page_host_set_remote_layer(u64 page_host_id, Compositing::RemoteLayerHostHandle host_handle) override;
     virtual void view_did_present_frame_in_remote_layer(u64 view_id, Gfx::IntSize size, double device_pixel_ratio) override;
     virtual void view_finish_handling_key_event(u64 view_id, u64 input_id, Web::KeyEvent event) override;
     virtual void view_finish_handling_mouse_event(u64 view_id, u64 input_id, Web::MouseEvent event, Web::EventResult result) override;
@@ -141,8 +140,8 @@ private:
     virtual void app_read_clipboard_item(u64 request_id) override;
     // NB: The synchronized resize awaits these itself (SwiftUIView::await_synchronized_resize_frame). One that arrives
     //     after its wait gave up has nothing left to do.
-    virtual void view_did_hold_synchronized_resize_frame(u64, u64) override { }
-    virtual void view_did_commit_synchronized_resize(u64, u64) override { }
+    virtual void page_host_did_hold_synchronized_resize_frame(u64, u64) override { }
+    virtual void page_host_did_commit_synchronized_resize(u64, u64) override { }
 
     // ^HubClientEndpoint: tabs.
     virtual void app_open_new_tab(Vector<URL::URL> urls) override;
@@ -152,7 +151,6 @@ private:
     virtual void app_open_navigation_in_new_tab(Web::HTML::PreparedNavigationDescriptor navigation, Web::HTML::ActivateTab activate_tab, Optional<u64> source_view_id, WebView::IsPrivate is_private) override;
     virtual void app_open_navigation_in_new_window(Web::HTML::PreparedNavigationDescriptor navigation, WebView::IsPrivate is_private) override;
     virtual void app_open_urls_in_new_tabs(Vector<URL::URL> urls) override;
-    virtual void app_activate_or_open_tab_with_url(URL::URL url) override;
     virtual void app_open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate is_private, Web::HTML::ActivateTab activate_tab) override;
     virtual void view_request_before_unload(u64 view_id, u64 answer_id, String source) override;
     virtual void view_close_preflight_finished(u64 view_id, u64 request_id, bool may_close) override;
@@ -167,7 +165,7 @@ private:
     virtual void view_request_accept_dialog(u64 view_id) override;
     virtual void view_request_dismiss_dialog(u64 view_id) override;
     virtual void view_close_select_dropdown(u64 view_id) override;
-    virtual void view_request_select_dropdown(u64 view_id, u64 request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items) override;
+    virtual void view_request_select_dropdown(u64 view_id, u64 request_id, Gfx::IntRect select_rect, float item_font_size, Vector<Web::HTML::SelectItem> items) override;
     virtual void view_request_file_picker(u64 view_id, Web::HTML::FileFilter accepted_file_types, Web::HTML::AllowMultipleFiles allow_multiple_files) override;
     virtual void view_request_color_picker(u64 view_id, Color current_color) override;
     virtual void view_request_date_picker(u64 view_id, Utf16String input_type, Utf16String value, Utf16String minimum, Utf16String maximum) override;

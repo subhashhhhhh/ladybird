@@ -134,9 +134,10 @@ void SwiftUIHubConnection::view_favicon_change(u64 view_id, Optional<Gfx::Sharea
     view->did_change_favicon(move(bitmap));
 }
 
-void SwiftUIHubConnection::view_set_remote_layer(u64 view_id, Compositing::RemoteLayerHostHandle host_handle)
+void SwiftUIHubConnection::page_host_set_remote_layer(u64 page_host_id, Compositing::RemoteLayerHostHandle host_handle)
 {
-    auto* view = SwiftUIView::find(view_id);
+    // NB: A view's page host has the view's ID (SwiftUIView::request_remote_layer).
+    auto* view = SwiftUIView::find(page_host_id);
     if (!view)
         return;
     // NB: On macOS the Hub hands out CoreAnimation contexts. Any other kind can't be hosted here.
@@ -231,12 +232,6 @@ void SwiftUIHubConnection::app_open_urls_in_new_tabs(Vector<URL::URL> urls)
         on_open_url_in_new_tab(urls[i], {}, i == 0 ? Web::HTML::ActivateTab::Yes : Web::HTML::ActivateTab::No, WebView::IsPrivate::No);
 }
 
-void SwiftUIHubConnection::app_activate_or_open_tab_with_url(URL::URL url)
-{
-    if (on_activate_or_open_tab_with_url)
-        on_activate_or_open_tab_with_url(move(url));
-}
-
 void SwiftUIHubConnection::app_open_view_in_new_tab(u64 view_id, Optional<u64> source_view_id, WebView::IsPrivate is_private, Web::HTML::ActivateTab activate_tab)
 {
     if (on_open_view_in_new_tab)
@@ -329,12 +324,18 @@ void SwiftUIHubConnection::view_close_select_dropdown(u64 view_id)
         view->did_close_select_dropdown();
 }
 
-void SwiftUIHubConnection::view_request_select_dropdown(u64 view_id, u64 request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)
+void SwiftUIHubConnection::view_request_select_dropdown(u64 view_id, u64 request_id, Gfx::IntRect select_rect, float item_font_size, Vector<Web::HTML::SelectItem> items)
 {
+    // NB: The suggestions of a <datalist> come the same way, for a list under a field that keeps the keyboard. There is
+    //     none here yet, so the page hears that nothing was chosen, and its field goes on as one without suggestions.
+    if (!items.is_empty() && items.first().has<Web::HTML::DataListSuggestion>()) {
+        async_view_select_dropdown_closed(view_id, request_id, {});
+        return;
+    }
     auto* view = SwiftUIView::find(view_id);
     note_picker_request("select dropdown"sv, view && view->on_request_select_dropdown);
     if (view && view->on_request_select_dropdown)
-        view->did_request_select_dropdown(request_id, content_position, minimum_width, move(items));
+        view->did_request_select_dropdown(request_id, select_rect, item_font_size, move(items));
     else
         async_view_select_dropdown_closed(view_id, request_id, {});
 }

@@ -317,10 +317,6 @@ static void install_tab_requests(Ladybird::SwiftUIHubConnection& connection)
         }
         [s_tab_opener openNewTabWithURLs:ns_urls];
     };
-    connection.on_activate_or_open_tab_with_url = [](URL::URL url) {
-        if (auto* ns_url = to_ns_url(url))
-            [s_tab_opener activateOrOpenTabWithURL:ns_url];
-    };
     connection.on_focus_view_from_notification = [](u64 view_id) {
         [s_tab_opener showTabWithViewID:view_id];
     };

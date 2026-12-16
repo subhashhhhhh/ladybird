@@ -154,8 +154,11 @@ SwiftUIView::~SwiftUIView()
     auto pending_close_preflights = move(m_pending_close_preflights);
     for (auto& [request_id, on_complete] : pending_close_preflights)
         on_complete(true);
-    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed)
+    if (auto* hub = SwiftUIHubConnection::the_if_connected(); hub && !m_is_closed) {
         hub->async_destroy_view(m_view_id);
+        if (m_has_page_host)
+            hub->async_page_host_destroy(m_view_id);
+    }
 }
 
 void SwiftUIView::close(OwnPtr<SwiftUIView> view)
@@ -169,6 +172,8 @@ void SwiftUIView::close(OwnPtr<SwiftUIView> view)
         // (and a sendBeacon() in them goes out). The user already agreed to leave it, so it doesn't prompt.
         hub->async_view_prepare_for_immediate_close(view->m_view_id);
         hub->async_destroy_view(view->m_view_id);
+        if (view->m_has_page_host)
+            hub->async_page_host_destroy(view->m_view_id);
     }
 
     // NB: Clearing a Function while it runs is deferred until it returns; destroying one is not allowed.
@@ -542,11 +547,12 @@ void SwiftUIView::select_dropdown_closed(Optional<u32> selected_item_id)
         hub->async_view_select_dropdown_closed(m_view_id, m_select_dropdown_request_id, selected_item_id);
 }
 
-void SwiftUIView::did_request_select_dropdown(u64 request_id, Gfx::IntPoint content_position, i32 minimum_width, Vector<Web::HTML::SelectItem> items)
+void SwiftUIView::did_request_select_dropdown(u64 request_id, Gfx::IntRect select_rect, float, Vector<Web::HTML::SelectItem> items)
 {
     m_select_dropdown_request_id = request_id;
+    // NB: The menu opens under the select and is at least as wide, as before the Hub sent the select's whole rectangle.
     if (on_request_select_dropdown)
-        on_request_select_dropdown(content_position, minimum_width, move(items));
+        on_request_select_dropdown(select_rect.bottom_left(), select_rect.width(), move(items));
 }
 
 void SwiftUIView::did_close_select_dropdown()
@@ -579,10 +585,17 @@ void SwiftUIView::did_finish_close_preflight(u64 request_id, bool may_close)
         (*on_complete)(may_close);
 }
 
+// NB: The Hub gives a remote layer to a page host, which shows one of its views. Every view here has a host of its own,
+//     with the view's ID, as each page view of a window has its own layer.
 void SwiftUIView::request_remote_layer()
 {
-    if (auto* hub = SwiftUIHubConnection::the_if_connected())
-        hub->async_view_set_hosts_remote_layer(m_view_id, true);
+    auto* hub = SwiftUIHubConnection::the_if_connected();
+    if (!hub || m_has_page_host)
+        return;
+    m_has_page_host = true;
+    hub->async_page_host_create(m_view_id);
+    hub->async_view_set_page_host(m_view_id, m_view_id);
+    hub->async_page_host_show_view(m_view_id, m_view_id);
 }
 
 void SwiftUIView::set_viewport(Gfx::IntSize device_pixel_size, double device_pixel_ratio)
@@ -626,7 +639,7 @@ void SwiftUIView::set_visible(bool visible)
 void SwiftUIView::begin_synchronized_resize(u64 token)
 {
     if (auto* hub = SwiftUIHubConnection::the_if_connected())
-        hub->async_view_begin_synchronized_resize(m_view_id, token);
+        hub->async_page_host_begin_synchronized_resize(m_view_id, token);
 }
 
 bool SwiftUIView::await_synchronized_resize_frame(u64 token, Gfx::IntSize device_pixel_size, AK::Duration timeout)
@@ -634,14 +647,14 @@ bool SwiftUIView::await_synchronized_resize_frame(u64 token, Gfx::IntSize device
     auto* hub = SwiftUIHubConnection::the_if_connected();
     if (!hub)
         return false;
-    hub->async_view_await_synchronized_resize_frame(m_view_id, token, device_pixel_size);
+    hub->async_page_host_await_synchronized_resize_frame(m_view_id, token, device_pixel_size);
 
     auto deadline = MonotonicTime::now() + timeout;
     for (;;) {
-        auto message = hub->wait_for_specific_endpoint_message_until<Messages::HubClient::ViewDidHoldSynchronizedResizeFrame>(deadline);
+        auto message = hub->wait_for_specific_endpoint_message_until<Messages::HubClient::PageHostDidHoldSynchronizedResizeFrame>(deadline);
         if (!message)
             return false;
-        if (message->view_id() == m_view_id && message->token() == token)
+        if (message->page_host_id() == m_view_id && message->token() == token)
             return true;
     }
 }
@@ -651,12 +664,12 @@ void SwiftUIView::commit_synchronized_resize(u64 token, AK::Duration timeout)
     auto* hub = SwiftUIHubConnection::the_if_connected();
     if (!hub)
         return;
-    hub->async_view_commit_synchronized_resize(m_view_id, token);
+    hub->async_page_host_commit_synchronized_resize(m_view_id, token);
 
     auto deadline = MonotonicTime::now() + timeout;
     for (;;) {
-        auto message = hub->wait_for_specific_endpoint_message_until<Messages::HubClient::ViewDidCommitSynchronizedResize>(deadline);
-        if (!message || (message->view_id() == m_view_id && message->token() == token))
+        auto message = hub->wait_for_specific_endpoint_message_until<Messages::HubClient::PageHostDidCommitSynchronizedResize>(deadline);
+        if (!message || (message->page_host_id() == m_view_id && message->token() == token))
             return;
     }
 }

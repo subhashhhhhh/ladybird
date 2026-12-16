@@ -157,6 +157,9 @@ static NSArray<LBSelectItem*>* select_items(Vector<Web::HTML::SelectItem> const&
             },
             [&](Web::HTML::SelectItemSeparator const&) {
                 [result addObject:[[LBSelectItem alloc] initWithKind:LBSelectItemKindSeparator itemID:0 label:@"" selected:NO disabled:NO items:@[]]];
+            },
+            // NB: The suggestions of a <datalist> never reach a menu (SwiftUIHubConnection::view_request_select_dropdown).
+            [&](Web::HTML::DataListSuggestion const&) {
             });
     }
     return result;
