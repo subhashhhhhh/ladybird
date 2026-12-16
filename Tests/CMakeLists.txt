@@ -139,7 +139,9 @@ if (NOT WIN32)
         COMMENT "Building Rust test binaries"
         COMMAND_EXPAND_LISTS
     )
-    add_custom_target(rust-tests ALL DEPENDS "${rust_tests_stamp}")
+    # FORK: Not in the default build: the unit test binaries of every Rust crate are over 11 GB of debug output and many
+    #       minutes of compiling that the browser does not use. `ninja rust-tests` builds them.
+    add_custom_target(rust-tests DEPENDS "${rust_tests_stamp}") # FORK: Without ALL.
     add_dependencies(rust-tests generate_RustEchoServerEndpoint.h)
     if (NOT rust_test_exclusions)
         add_dependencies(rust-tests AK LibUnicode LibURL)
