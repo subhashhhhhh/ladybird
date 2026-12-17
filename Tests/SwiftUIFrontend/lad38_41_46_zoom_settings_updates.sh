@@ -205,8 +205,8 @@ expect "settings-opens-in-a-tab" "rows $n0 then $(rows); windows: $(windows_)" u
 expect "in-the-browser-window-not-its-own" "windows: $(windows_)" is_ 1 "$D" "$P" windows
 expect "the-window-takes-its-title" "window title '$("$D" "$P" window-title)'" is_ Settings "$D" "$P" window-title
 expect "the-address-is-about-settings" "field '$(read_ address-field)'" is_ about:settings read_ address-field
-expect "it-has-eleven-panes" "panes: $("$D" "$P" dump 2>/dev/null | grep -o 'settings-pane-[A-Za-z]*' | sort -u | paste -sd ' ' -)" \
-    bash -c "[[ \$('$D' $P dump | grep -o 'settings-pane-[A-Za-z]*' | sort -u | wc -l | tr -d ' ') -eq 11 ]]"
+expect "it-has-twelve-panes" "panes: $("$D" "$P" dump 2>/dev/null | grep -o 'settings-pane-[A-Za-z]*' | sort -u | paste -sd ' ' -)" \
+    bash -c "[[ \$('$D' $P dump | grep -o 'settings-pane-[A-Za-z]*' | sort -u | wc -l | tr -d ' ') -eq 12 ]]"
 expect "the-engines-page-is-not-reachable-under-it" "page-view is in the tree" bash -c "! '$D' $P exists page-view"
 m Spinne "Settings…"; sleep 1
 expect "settings-again-keeps-one-tab" "tabs titled Settings: $(settings_rows); rows $(rows)" bash -c "[[ \$('$D' $P read-all tab-row | grep -c -x Settings) -eq 1 && \$('$D' $P count tab-row) -eq $((n0 + 1)) ]]"
