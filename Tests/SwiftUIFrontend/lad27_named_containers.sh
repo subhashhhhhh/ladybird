@@ -467,6 +467,11 @@ jar_values() {
 until_ 90 bash -c "$(declare -f jar_values); PROFILE='$PROFILE' WORK='$WORK'; [[ \$(jar_values | grep -c '^zen') -ge 2 ]]"; sleep 3
 jar_rows="$(jar_values | grep '^zen' | sort | paste -sd ' ' -)"
 expect "no-private-partitioned-expired-or-default-cookie-comes" "zen values in Spinne's jars: '$jar_rows'" is "zenbank zenwork" bash -c "echo '$jar_rows'"
+# A second Bring Over makes nothing twice: the same containers, and each container's sign-in still once.
+"$D" "$P" press settings-containers-bring-over >/dev/null 2>&1; sleep 3
+expect "a-second-bring-over-makes-no-second-container" "containers: $(named)" is '["Work", "Banking"]' named
+until_ 90 bash -c "$(declare -f jar_values); PROFILE='$PROFILE' WORK='$WORK'; [[ \$(jar_values | grep -c '^zen') -ge 2 ]]"; sleep 5
+expect "nor-a-second-sign-in" "zen values in Spinne's jars: '$(jar_values | grep '^zen' | sort | paste -sd ' ' -)'" is "zenbank zenwork" bash -c "$(declare -f jar_values); PROFILE='$PROFILE' WORK='$WORK'; jar_values | grep '^zen' | sort | paste -sd ' ' -"
 expect "the-zen-profile-is-not-changed" "sum $zen_before then $(zen_sum)" is "$zen_before" zen_sum
 expect "never-crashes-after-the-bring-over" "pid $P gone" kill -0 "$P"
 quit_
