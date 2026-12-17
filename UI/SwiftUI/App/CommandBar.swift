@@ -542,18 +542,25 @@ struct CommandBar: View {
 
     private var frontTabID: UInt64? { window.selectedTabID }
 
+    // Whether an open tab is offered to switch to. A bar opened for a new tab in a container (LAD-27) offers only that
+    // container's: the user asked for the page there, and the same address open elsewhere is another account's.
+    private func offersSwitching(to tab: TabModel) -> Bool {
+        guard opensForNewTab, let container = window.composingContainer else { return true }
+        return tab.containerID == container.id
+    }
+
     // Before anything is typed: the tabs shown last, the newest first and not the tab in front, then the sites visited
     // most that aren't open. No headers, as in Ardia's and Yab's bars.
     private var emptyRows: [BarRow] {
         var tabs: [(TabModel, WindowModel)] = []
         for candidate in windowsToSearch {
-            for tab in candidate.tabs where !(candidate === window && tab.id == frontTabID) {
+            for tab in candidate.tabs where !(candidate === window && tab.id == frontTabID) && offersSwitching(to: tab) {
                 tabs.append((tab, candidate))
             }
         }
         tabs.sort { $0.0.lastShownAt > $1.0.lastShownAt }
         var rows = tabs.prefix(Self.maximumRecentTabs).map { BarRow(tab: $0.0, in: $0.1) }
-        let openURLs = Set(windowsToSearch.flatMap(\.tabs).compactMap { $0.url?.absoluteString })
+        let openURLs = Set(windowsToSearch.flatMap(\.tabs).filter(offersSwitching(to:)).compactMap { $0.url?.absoluteString })
         for site in frequentSites where !openURLs.contains(site.url) && rows.count < Self.maximumRecentTabs + Self.maximumFrequentSites {
             if rows.filter({ if case .frequent = $0.kind { true } else { false } }).count == Self.maximumFrequentSites { break }
             rows.append(BarRow(id: "frequent:\(site.url)", kind: .frequent(site)))
@@ -599,7 +606,7 @@ struct CommandBar: View {
         }
         var tabs: [(BarRow, Double)] = []
         for candidate in windowsToSearch {
-            for tab in candidate.tabs where opensForNewTab || !(candidate === window && tab.id == frontTabID) {
+            for tab in candidate.tabs where (opensForNewTab || !(candidate === window && tab.id == frontTabID)) && offersSwitching(to: tab) {
                 if let score = tabScore(tab, typed) {
                     tabs.append((BarRow(tab: tab, in: candidate), score))
                 }
