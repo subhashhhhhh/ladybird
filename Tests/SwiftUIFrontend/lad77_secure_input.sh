@@ -263,14 +263,17 @@ flip
 on "turned-back-to-a-password-field-it-is-on-again"
 
 in_frame
+# The first click may give the frame itself the keyboard before its field: noted, then clicked again.
+if until_ 2 title_like "pw fr *"; then echo "       (the first click gave the frame, not its field, the keyboard: title '$(title)')"; in_frame; fi
 expect "a-frames-password-field-takes-the-keyboard" "title '$(title)'" until_ 3 title_like "pw frame *"
 on "a-password-field-in-a-frame-takes-secure-input"
 in_text
 off "leaving-the-frames-field-ends-it"
 
 in_pass; on "on-before-another-app-comes-forward"
-if [[ -n "$OTHER" && "$OTHER" != "$P" ]]; then
-    "$X" activate "$OTHER" >/dev/null 2>&1
+if true; then
+    # Finder, which is always there and harmless to bring forward (InputPoster's activate can't raise another app).
+    osascript -e 'tell application "Finder" to activate' >/dev/null 2>&1
     until_ 5 bash -c "[[ \$('$X' frontmost) != $P ]]"
     off "another-app-in-front-ends-it"
     front

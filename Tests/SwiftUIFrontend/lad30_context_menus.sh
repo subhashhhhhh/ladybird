@@ -384,7 +384,8 @@ else
     # A private window.
     k n cmd,shift
     until_ 5 bash -c "'$D' $P window-titles | grep -q '(Private)'"
-    sleep 0.5; "$X" type "$P" "$B/context.html"; k return
+    # A new window has no tab (since 2026-12-11): ⌘T opens its command bar for the address.
+    sleep 0.5; k t cmd; sleep 0.4; "$X" type "$P" "$B/context.html"; k return
     until_ 10 bash -c "'$D' $P window-titles | grep -q 'Context'"; sleep 0.5
     read -r px py _ _ <<<"$(AXDRIVER_WINDOW='(Private)' "$D" "$P" frame page-view)"
     menu_at 30 70

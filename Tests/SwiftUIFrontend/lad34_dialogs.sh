@@ -689,6 +689,7 @@ else
     w_before="$(cg_count)"
     click_css 170 40
     expect "a-file-input-opens-a-panel" "windows on screen: $(cg_count), were $w_before; picker-requests: $(read_ picker-requests)" until_ 5 bash -c "[[ \$('$D' $P cg-windows | grep -c .) -gt $w_before ]]"
+    sleep 1.5 # The panel takes the keyboard a moment after it shows; a key sent at once goes to the window.
     "$X" key "$P" escape
     expect "escape-cancels-the-panel" "windows on screen: $(cg_count), were $w_before" until_ 5 is "$w_before" cg_count
     expect "a-cancelled-panel-picks-nothing" "changes: $(events_of change f | paste -sd ' ' -)" bash -c "sleep 0.5; [[ \$(grep -c '^/event?kind=change&id=f&' '$WORK/requests.log') == 0 ]]"

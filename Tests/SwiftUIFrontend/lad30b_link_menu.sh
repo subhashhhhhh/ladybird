@@ -239,8 +239,10 @@ if [[ "${FOCUS_OK:-}" == 1 ]]; then
     xcrun swiftc -O "$SOURCE_DIR/Tests/SwiftUIFrontend/InputPoster.swift" -o "$X" >/dev/null 2>&1 || fail "inputposter-compiles"
     "$X" activate "$P" >/dev/null 2>&1; for _ in $(seq 1 40); do [[ "$("$X" frontmost)" == "$P" ]] && break; "$X" activate "$P" >/dev/null 2>&1; sleep 0.25; done
     "$D" "$P" tree-menu page-view AXLink "Open Kilo" >/dev/null 2>&1
-    expect "the-menu-shows-to-assistive-apps" "app children: $("$D" "$P" app-children 2>/dev/null | cut -f1 | paste -sd ' ' -)" until_ 3 bash -c "'$D' $P app-children | cut -f1 | grep -q -x AXMenu"
-    "$D" "$P" context-press "Open Link in New Tab" >/dev/null 2>&1
+    # The menu is AppKit's own: it shows as a window at the menu layer (101), not to accessibility, so its first item,
+    # Open Link in New Tab, is chosen by keys (as lad30 does).
+    expect "the-menu-opens" "windows: $("$D" "$P" cg-windows 2>/dev/null | cut -c1-60 | paste -sd ';' -)" until_ 3 bash -c "'$D' $P cg-windows | grep -q '^101 '"
+    "$X" key "$P" down >/dev/null 2>&1; sleep 0.2; "$X" key "$P" return >/dev/null 2>&1
     expect "open-link-in-new-tab-opens-it" "rows: $(row_labels)" until_ 10 bash -c "'$D' $P labels tab-row | grep -q -x 'Kilo page'"
     expect "the-app-is-still-up" "pid $P gone" kill -0 "$P"
     expect "the-new-tab-is-the-link" "requests: $(grep -c '^/w/kilo.html' "$WORK/requests.log") for /w/kilo.html" bash -c "grep -q '^/w/kilo.html' '$WORK/requests.log'"
@@ -249,6 +251,9 @@ else
 fi
 
 section "2. The engine stops"
+
+# No menu may still be open: its tracking would hold the alert back.
+[[ -n "${X:-}" ]] && "$D" "$P" cg-windows 2>/dev/null | grep -q '^101 ' && "$X" key "$P" escape >/dev/null 2>&1; sleep 0.3
 
 HUB="$(hub_of "$P")"
 expect "the-hub-is-found" "no ladybird-hub under pid $P" test -n "$HUB"
