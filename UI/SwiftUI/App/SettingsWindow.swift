@@ -12,7 +12,7 @@ import SwiftUI
 // only about:settings has yet is a link there from Advanced.
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, appearance, tabsAndSpaces, search, privacy, adBlocking, passwords, sites, languages, advanced, about
+    case general, appearance, tabsAndSpaces, containers, search, privacy, adBlocking, passwords, sites, languages, advanced, about
 
     var id: String { rawValue }
 
@@ -21,6 +21,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: "General"
         case .appearance: "Appearance"
         case .tabsAndSpaces: "Tabs & Spaces"
+        case .containers: "Containers"
         case .search: "Search"
         case .privacy: "Privacy"
         case .adBlocking: "Ad Blocking"
@@ -37,6 +38,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: "gearshape"
         case .appearance: "paintbrush.pointed"
         case .tabsAndSpaces: "square.grid.2x2.fill"
+        case .containers: "person.2.fill"
         case .search: "magnifyingglass"
         case .privacy: "hand.raised.fill"
         case .adBlocking: "shield.lefthalf.filled"
@@ -54,6 +56,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: "default browser startup open windows last time import bring"
         case .appearance: "light dark theme sidebar left right compact page card edge zoom text size websites"
         case .tabsAndSpaces: "spaces tabs memory sleep unload edit"
+        case .containers: "containers accounts sign-ins cookies separate multi-account identity profiles"
         case .search: "engine google duckduckgo kagi bing suggestions"
         case .privacy: "tracking global privacy control gpc private window clear browsing data history cookies"
         case .adBlocking: "ads trackers content blocker filter lists easylist"
@@ -345,6 +348,7 @@ private struct SettingsPaneView: View {
         case .general: general
         case .appearance: appearancePane
         case .tabsAndSpaces: tabsAndSpaces
+        case .containers: containers
         case .search: searchPane
         case .privacy: privacy
         case .adBlocking: adBlocking
@@ -505,6 +509,70 @@ private struct SettingsPaneView: View {
                     .onChange(of: discardMinutes) { _, value in LBSettings.discardHiddenTabsAfterMinutes = value }
                     .accessibilityIdentifier("settings-tab-sleep")
                 }
+            }
+        }
+    }
+
+    // MARK: Containers
+
+    // The user's containers (LAD-27): as many as they like, each added, edited and removed here.
+    private var containers: some View {
+        let store = ContainerStore.shared
+        let window = BrowserController.shared.frontWindow
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("A container keeps the sign-ins, cookies and site data of its tabs apart from all others, so you can use one site with several accounts side by side. Right-click New Tab in the sidebar to open a tab in one.")
+                .font(.system(size: 13))
+                .foregroundStyle(Spinne.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 18)
+            SettingsGroup(title: store.containers.isEmpty ? nil : "Your containers") {
+                ForEach(store.containers) { container in
+                    let count = store.tabCount(in: container.id)
+                    HStack(spacing: 12) {
+                        ContainerBadge(color: container.color, icon: container.icon, size: 30)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(verbatim: container.name).font(.system(size: 14)).lineLimit(1)
+                            Text(count == 0 ? "No tabs open" : "\(count) \(count == 1 ? "tab" : "tabs") open")
+                                .font(.system(size: 12)).foregroundStyle(Spinne.ink2)
+                        }
+                        Spacer(minLength: 12)
+                        SettingsButton(title: "New Tab") {
+                            window?.composeNewTab(inContainer: container.id)
+                        }
+                        .accessibilityIdentifier("settings-container-new-tab")
+                        SettingsButton(title: "Edit…") {
+                            window?.containerEditor = ContainerEditorRequest(container: container)
+                        }
+                        .accessibilityIdentifier("settings-container-edit")
+                        SettingsButton(title: "Remove…", isDestructive: true) {
+                            window?.containerPendingRemoval = container.id
+                        }
+                        .accessibilityIdentifier("settings-container-remove")
+                    }
+                    .padding(.horizontal, 18)
+                    .frame(height: 56)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(Text(verbatim: container.name))
+                    .accessibilityIdentifier("settings-container-row")
+                }
+                HStack(spacing: 12) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Spinne.ink2)
+                        .frame(width: 30, height: 30)
+                        .background(Spinne.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .accessibilityHidden(true)
+                    Text(store.containers.isEmpty ? "You have no containers yet" : "Add another").font(.system(size: 14))
+                        .foregroundStyle(store.containers.isEmpty ? AnyShapeStyle(Spinne.ink2) : AnyShapeStyle(Spinne.ink))
+                    Spacer(minLength: 12)
+                    SettingsButton(title: "Add Container…") {
+                        window?.containerEditor = ContainerEditorRequest()
+                    }
+                    .accessibilityIdentifier("settings-add-container")
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 56)
             }
         }
     }

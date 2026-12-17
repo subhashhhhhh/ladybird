@@ -139,6 +139,21 @@ struct BrowserWindowView: View {
                 .id(request.id)
             }
         }
+        // Adding or editing a container (LAD-27): a card too.
+        .overlay {
+            if let request = window.containerEditor {
+                ZStack {
+                    Color.black.opacity(0.3)
+                        .onTapGesture { window.containerEditor = nil }
+                    ContainerEditor(request: request) { window.containerEditor = nil }
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+                        .shadow(radius: 20)
+                        .onExitCommand { window.containerEditor = nil }
+                        .accessibilityAction(.escape) { window.containerEditor = nil }
+                }
+                .id(request.id)
+            }
+        }
         // Importing from another browser (LAD-20): a card, as the bookmark editor is.
         .overlay {
             if window.isShowingImporter {
@@ -205,6 +220,28 @@ struct BrowserWindowView: View {
                 .accessibilityIdentifier("container-move-cancel-button")
         } message: {
             Text("That Space keeps its sites apart, so the page reloads there, without this tab’s history, and you may need to sign in again.")
+        }
+        // Removing a container (LAD-27) deletes what it kept, so the user agrees first.
+        .alert(
+            "Remove “\(ContainerStore.shared.container(window.containerPendingRemoval)?.name ?? "")”?",
+            isPresented: Binding(get: { window.containerPendingRemoval != nil }, set: { if !$0 { window.containerPendingRemoval = nil } })
+        ) {
+            Button("Remove", role: .destructive) {
+                if let containerID = window.containerPendingRemoval {
+                    ContainerStore.shared.remove(containerID)
+                }
+                window.containerPendingRemoval = nil
+            }
+            .accessibilityIdentifier("remove-container-confirm-button")
+            Button("Cancel", role: .cancel) { window.containerPendingRemoval = nil }
+                .accessibilityIdentifier("remove-container-cancel-button")
+        } message: {
+            let count = window.containerPendingRemoval.map { ContainerStore.shared.tabCount(in: $0) } ?? 0
+            if count == 0 {
+                Text("The cookies and site data it kept are deleted, so its sites are signed out. This can’t be undone.")
+            } else {
+                Text("Its \(count == 1 ? "tab closes" : "\(count) tabs close") for good, and the cookies and site data it kept are deleted, so its sites are signed out. This can’t be undone.")
+            }
         }
         .alert(
             "Delete “\(window.spaces.first { $0.id == window.spacePendingDeletion }?.name ?? "")”?",
@@ -906,7 +943,11 @@ private struct SidebarView: View {
             }
 
             HStack(spacing: 6) {
-                if composesHere || tab == nil {
+                if composesHere, let container = window.composingContainer {
+                    // A new tab for a container (LAD-27): the container's badge, where the plus is.
+                    ContainerBadge(color: container.color, icon: container.icon, size: 16)
+                        .help(container.name)
+                } else if composesHere || tab == nil {
                     // NB: With no tab the field is where a search starts, as Zen's: a glass, and no page's star.
                     Image(systemName: composesHere ? "plus" : "magnifyingglass")
                         .font(.system(size: 12, weight: .medium))
@@ -950,6 +991,16 @@ private struct SidebarView: View {
                         suggestions.textEdited(text, cursorAtEnd: addressCursorIsAtEnd)
                     }
                 if !composesHere, !addressIsFocused {
+                    // The container the tab is in (LAD-27), as the label in Zen's address field: its badge here, as
+                    // the field is narrow, and its name for the pointer and for assistive apps.
+                    if let container = ContainerStore.shared.container(tab?.containerID) {
+                        ContainerBadge(color: container.color, icon: container.icon, size: 18)
+                            .help("Container: \(container.name)")
+                            .accessibilityHidden(false)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Container: \(container.name)")
+                            .accessibilityIdentifier("address-container-badge")
+                    }
                     if let tab, tab.contentBlockingState != .unavailable {
                         ContentBlockingButton(tab: tab)
                     }
@@ -1191,6 +1242,24 @@ private struct RestoreOfferView: View {
 private struct TabListView: View {
     let window: WindowModel
 
+    // New Tab's menu, as Zen's: a plain tab, a tab in each container, then adding a container and managing them.
+    // NB: A private window has no containers: nothing of it is kept.
+    private var newTabMenuItems: [RowMouseView.MenuItem] {
+        var items: [RowMouseView.MenuItem] = [.init(title: "New Tab") { window.composeNewTab() }]
+        guard !window.isPrivate else { return items }
+        items.append(.separator)
+        let containers = ContainerStore.shared.containers
+        for container in containers {
+            items.append(.init(title: container.name, image: container.menuImage) { window.composeNewTab(inContainer: container.id) })
+        }
+        if !containers.isEmpty {
+            items.append(.separator)
+        }
+        items.append(.init(title: "Add New Container…") { window.containerEditor = ContainerEditorRequest() })
+        items.append(.init(title: "Manage Containers") { ContainerStore.showSettings(in: window) })
+        return items
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             Button {
@@ -1214,7 +1283,19 @@ private struct TabListView: View {
             .foregroundStyle(.white.opacity(window.isComposingNewTab ? 1 : 0.75))
             // NB: Lit while a new tab is being typed, in the field or in the command bar, as Zen's is.
             .background(.white.opacity(window.isComposingNewTab ? 0.14 : 0), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            // Its menu opens a tab in a container, and adds and manages them (LAD-27), as Zen's.
+            .overlay(RowMouseView(onHover: { _ in }, menuItems: newTabMenuItems))
             .accessibilityLabel("New Tab")
+            // NB: The menu's items are the button's actions too, for assistive apps (see SidebarRow).
+            .accessibilityActions {
+                if !window.isPrivate {
+                    ForEach(ContainerStore.shared.containers) { container in
+                        Button("New Tab in \(container.name)") { window.composeNewTab(inContainer: container.id) }
+                    }
+                    Button("Add New Container") { window.containerEditor = ContainerEditorRequest() }
+                    Button("Manage Containers") { ContainerStore.showSettings(in: window) }
+                }
+            }
             .accessibilityIdentifier("new-tab-button")
 
             SwipingTabList(window: window)
@@ -1356,10 +1437,12 @@ private struct SidebarRow: View {
     private var isInSplit: Bool { tab.map { window.split(containing: $0.id) != nil } ?? false }
 
     private var title: String { tab?.displayTitle ?? folder?.name ?? "" }
+    // The container of the user's the tab is in (LAD-27), if any.
+    private var tabContainer: TabContainer? { ContainerStore.shared.container(tab?.containerID) }
 
     private var value: String {
         if let folder { return folder.isCollapsed ? "collapsed" : "expanded" }
-        return isInSplit ? "split view" : ""
+        return [isInSplit ? "split view" : nil, tabContainer.map { "container \($0.name)" }].compactMap { $0 }.joined(separator: ", ")
     }
 
     private var symbol: String {
@@ -1445,11 +1528,27 @@ private struct SidebarRow: View {
     }
 
     private var menuItems: [RowMouseView.MenuItem] {
-        actions.map { action in
+        var items: [RowMouseView.MenuItem] = actions.map { action in
             guard let action else { return .separator }
             // NB: Renaming asks for the name, so its menu item says so.
             return .init(title: action.title == "Rename Folder" ? "Rename Folder…" : action.title, action: action.perform)
         }
+        // "Reopen in Container" (LAD-27), after Copy Link: the page opens again in another container, or in none.
+        if let tab, !window.isPrivate, tab.url != nil, tab.nativePage == nil, !ContainerStore.shared.containers.isEmpty,
+            let place = items.firstIndex(where: { $0.title == "Copy Link" }) {
+            var children: [RowMouseView.MenuItem] = []
+            if tabContainer != nil {
+                children.append(.init(title: "No Container") { window.reopen(tab, inContainer: nil) })
+                children.append(.separator)
+            }
+            for container in ContainerStore.shared.containers where container.id != tab.containerID {
+                children.append(.init(title: container.name, image: container.menuImage) { window.reopen(tab, inContainer: container.id) })
+            }
+            if !children.isEmpty {
+                items.insert(.init(title: "Reopen in Container", children: children), at: place + 1)
+            }
+        }
+        return items
     }
 
     var body: some View {
@@ -1528,12 +1627,24 @@ private struct SidebarRow: View {
                 .fill(isSelected ? AnyShapeStyle(Spinne.sidebarChip) : AnyShapeStyle(.white.opacity(isHovered ? 0.08 : 0)))
                 .shadow(color: .black.opacity(isSelected ? 0.12 : 0), radius: 1.5, y: 1)
         }
+        // A tab in a container: a line of the container's colour down its leading edge, as Zen's.
+        .overlay(alignment: .leading) {
+            if let tabContainer {
+                Capsule()
+                    .fill(tabContainer.color.color)
+                    .frame(width: 3)
+                    .padding(.vertical, 7)
+                    .padding(.leading, 2)
+                    .accessibilityHidden(true)
+            }
+        }
         // The tabs of a split view: a bar at their left, which joins them.
         .overlay(alignment: .leading) {
             Capsule()
                 .fill(Color.accentColor.opacity(isInSplit ? 0.9 : 0))
                 .frame(width: 3)
                 .padding(.vertical, 3)
+                .padding(.leading, tabContainer == nil ? 0 : 6)
                 .accessibilityHidden(true)
         }
         .contentShape(Rectangle())
@@ -2306,6 +2417,12 @@ private struct PinnedTile: View {
                 Circle().fill(.white.opacity(0.8)).frame(width: 5, height: 5).padding(5)
             }
         }
+        // A tile in a container: a short line of the container's colour at its top (LAD-27).
+        .overlay(alignment: .top) {
+            if let container = ContainerStore.shared.container(tab.containerID) {
+                Capsule().fill(container.color.color).frame(width: 14, height: 3).padding(.top, 4).accessibilityHidden(true)
+            }
+        }
         // A pinned site that plays sound has a dot under its icon.
         .overlay(alignment: .bottom) {
             if tab.isPlayingAudio && !tab.isMuted {
@@ -2428,10 +2545,21 @@ private struct RowMouseView: NSViewRepresentable {
     struct MenuItem {
         var title: String
         var action: (() -> Void)?
+        // An icon before the title, as a container's (LAD-27).
+        var image: NSImage?
+        // The items of a submenu, which the item opens instead of doing something itself.
+        var children: [MenuItem] = []
 
-        init(title: String, action: @escaping () -> Void) {
+        init(title: String, image: NSImage? = nil, action: @escaping () -> Void) {
             self.title = title
+            self.image = image
             self.action = action
+        }
+
+        init(title: String, children: [MenuItem]) {
+            self.title = title
+            self.action = {}
+            self.children = children
         }
 
         private init() {
@@ -2712,14 +2840,21 @@ private struct RowMouseView: NSViewRepresentable {
             }
         }
 
-        private func makeMenu() -> NSMenu {
+        private func makeMenu(_ items: [MenuItem]? = nil) -> NSMenu {
             let menu = NSMenu()
-            for item in menuItems {
+            for item in items ?? menuItems {
                 guard let action = item.action else {
                     menu.addItem(.separator())
                     continue
                 }
+                if !item.children.isEmpty {
+                    let parent = NSMenuItem(title: item.title, action: nil, keyEquivalent: "")
+                    parent.submenu = makeMenu(item.children)
+                    menu.addItem(parent)
+                    continue
+                }
                 let menuItem = NSMenuItem(title: item.title, action: #selector(MenuAction.runAction), keyEquivalent: "")
+                menuItem.image = item.image
                 let title = item.title
                 let target = MenuAction {
                     RightClickDiagnostics.record("ran \(title)")

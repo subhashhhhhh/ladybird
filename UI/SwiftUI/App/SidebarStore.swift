@@ -44,6 +44,9 @@ final class SidebarStore {
         // The folders of the Spaces' lists, and the folder of each tab in one (LAD-51).
         var folders: [FolderRecord] = []
         var tabFolders: [String: String] = [:]
+        // The container of each tab opened in one of the user's own (LAD-27), tiles too, by the tab's ID in the store.
+        // A tab that isn't here is in its Space's.
+        var tabContainers: [String: String] = [:]
 
         init() {}
 
@@ -56,6 +59,7 @@ final class SidebarStore {
             tabSpaces = try container.decodeIfPresent([String: String].self, forKey: .tabSpaces) ?? [:]
             folders = try container.decodeIfPresent([FolderRecord].self, forKey: .folders) ?? []
             tabFolders = try container.decodeIfPresent([String: String].self, forKey: .tabFolders) ?? [:]
+            tabContainers = try container.decodeIfPresent([String: String].self, forKey: .tabContainers) ?? [:]
         }
     }
 
@@ -64,6 +68,17 @@ final class SidebarStore {
         var space: String
         // Where it was among its Space's tabs, to go back there.
         var position: Int?
+        // The container of the user's it was opened in, if any (LAD-27).
+        var container: String?
+    }
+
+    // A container the user made (LAD-27): tabs opened in it keep their cookies, storage and caches apart from all
+    // others. Its ID names its data in the profile, and never changes.
+    struct ContainerRecord: Codable, Equatable {
+        var id: String
+        var name: String
+        var color: String
+        var icon: String
     }
 
     // A site that always opens in a Space (LAD-27): the Space's container if it keeps its sites apart, else its name.
@@ -76,6 +91,7 @@ final class SidebarStore {
     private struct Contents: Codable {
         var pinnedURLs: [String: String] = [:]
         var siteRules: [SiteRuleRecord] = []
+        var containers: [ContainerRecord] = []
         var windows: [String: WindowRecord] = [:]
         // Closed windows and tabs ⇧⌘T may bring back, the most recently closed last.
         var closedWindows: [String: WindowRecord] = [:]
@@ -96,6 +112,7 @@ final class SidebarStore {
             closedTabs = try container.decodeIfPresent([ClosedTabRecord].self, forKey: .closedTabs) ?? []
             siteRules = try container.decodeIfPresent([SiteRuleRecord].self, forKey: .siteRules) ?? []
             lastSpaces = try container.decodeIfPresent(WindowRecord.self, forKey: .lastSpaces)
+            containers = try container.decodeIfPresent([ContainerRecord].self, forKey: .containers) ?? []
         }
     }
 
@@ -109,6 +126,12 @@ final class SidebarStore {
 
     private var fileURL: URL? {
         LBSession.dataDirectory.map { URL(fileURLWithPath: $0).appendingPathComponent("Sidebar.json") }
+    }
+
+    // Whether the file has been read, which it can't be before the profile's folder is known.
+    var isReady: Bool {
+        loadIfNeeded()
+        return isLoaded
     }
 
     private func loadIfNeeded() {
@@ -153,6 +176,19 @@ final class SidebarStore {
         set {
             loadIfNeeded()
             contents.siteRules = newValue
+            scheduleSave()
+        }
+    }
+
+    var containers: [ContainerRecord] {
+        get {
+            loadIfNeeded()
+            return contents.containers
+        }
+        set {
+            loadIfNeeded()
+            guard contents.containers != newValue else { return }
+            contents.containers = newValue
             scheduleSave()
         }
     }
@@ -272,13 +308,13 @@ final class SidebarStore {
     }
 
     // A tab closed for ⇧⌘T: its Space is kept while the store may bring it back. A tab closed for good keeps nothing.
-    func tabClosed(_ tabID: Int64, space: String?, position: Int? = nil, keepForReopening: Bool) {
+    func tabClosed(_ tabID: Int64, space: String?, position: Int? = nil, container: String? = nil, keepForReopening: Bool) {
         guard tabID != 0 else { return }
         loadIfNeeded()
         contents.pinnedURLs.removeValue(forKey: String(tabID))
         contents.closedTabs.removeAll { $0.tabID == tabID }
         if keepForReopening, let space {
-            contents.closedTabs.append(ClosedTabRecord(tabID: tabID, space: space, position: position))
+            contents.closedTabs.append(ClosedTabRecord(tabID: tabID, space: space, position: position, container: container))
             if contents.closedTabs.count > Self.maximumClosedTabs {
                 contents.closedTabs.removeFirst(contents.closedTabs.count - Self.maximumClosedTabs)
             }

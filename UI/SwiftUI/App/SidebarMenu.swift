@@ -63,6 +63,9 @@ struct SidebarMenu: View {
 
     var body: some View {
         Button("New Tab") { window.composeNewTab() }
+        if !window.isPrivate {
+            Menu("New Container Tab") { ContainerTabMenuItems(window: window) }
+        }
         Button("New Folder") { window.newFolder() }
         Divider()
         Button("Reload All Tabs") { window.reloadAllTabs() }

@@ -75,6 +75,9 @@ struct CommandBar: View {
     private static let listInset: CGFloat = 8
 
     private var opensForNewTab: Bool { window.commandBarTarget == .newTab }
+    private var barContainer: TabContainer? {
+        opensForNewTab ? window.composingContainer : ContainerStore.shared.container(window.selectedTab?.containerID)
+    }
 
     var body: some View {
         let rows = self.rows
@@ -103,6 +106,11 @@ struct CommandBar: View {
                 if let siteChip {
                     Pill(text: siteChip.name)
                         .accessibilityIdentifier("command-bar-site-chip")
+                }
+                // The container the tab opens in (LAD-27): the one chosen for a new tab, or the shown tab's own.
+                if let container = barContainer {
+                    ContainerChip(container: container)
+                        .accessibilityIdentifier("command-bar-container-chip")
                 }
                 TextField("", text: $text, prompt: Text(verbatim: placeholder).foregroundStyle(Color.primary.opacity(0.3)))
                     .textFieldStyle(.plain)
@@ -804,7 +812,7 @@ struct CommandBar: View {
         opensInNewTab = false
         opensInSplit = false
         window.commandBarDraft = nil
-        if split, let url, window.selectedTab != nil, let tab = window.openNewTab(url: url, activate: false) {
+        if split, let url, window.selectedTab != nil, let tab = window.openNewTab(url: url, activate: false, inContainer: window.composingContainerID) {
             window.closeCommandBar()
             window.openInSplitView(tab)
             return

@@ -137,6 +137,7 @@ add_executable(ladybird_swiftui
     App/AddressSuggestions.swift
     App/BrowserCommands.swift
     App/SiteRules.swift
+    App/Containers.swift
     App/BrowserImport.swift
     App/Importer.swift
     App/ImportView.swift

@@ -120,9 +120,13 @@ final class WindowModel {
         didSet {
             if !isComposingNewTab {
                 startTab = nil
+                composingContainerID = nil
             }
         }
     }
+    // The container of the user's the new tab being composed opens in (LAD-27), chosen from New Tab's menu; nil for
+    // the active Space's own.
+    var composingContainerID: String?
     // The new tab page a new window opened with, which takes what is typed while the address field is still open for it.
     private weak var startTab: TabModel?
     // The command bar (LAD-55): one box over the page to type an address, a search, an open tab's name or a command
@@ -308,6 +312,8 @@ final class WindowModel {
 
     // Opens the command bar, to type a new tab's address or search into.
     func composeNewTab() {
+        // NB: A plain new tab, even while one was being composed for a container.
+        composingContainerID = nil
         isComposingNewTab = true
         commandBarTarget = .newTab
         commandBarRequests += 1
@@ -443,6 +449,18 @@ final class WindowModel {
 
     // Opens what was typed into the address field after ⌘T in a new tab, in front. False if it isn't a URL or search.
     func openNewTab(userInput: String) -> Bool {
+        // In the container the user chose for it (LAD-27), here: not where its site's rule says, which is for tabs
+        // that didn't say, nor in the start page's tab, which is in another.
+        if let container = composingContainer {
+            guard let tab = TabModel(isPrivate: false, container: container.id) else { return false }
+            guard tab.load(userInput: userInput) else {
+                tab.close()
+                return false
+            }
+            insert(tab, after: selectedTab, activate: true)
+            isComposingNewTab = false
+            return true
+        }
         // A site whose rule names a Space of another window opens there, which comes forward.
         if !isPrivate, let site = SiteRules.site(ofUserInput: userInput), space(forSiteRuleOf: site) == nil,
             let other = BrowserController.shared.windowWithSpace(forSiteRuleOf: site), other !== self {
@@ -506,8 +524,10 @@ final class WindowModel {
 
     // Opens a new tab with the URL at the end of the list, in front or behind.
     @discardableResult
-    func openNewTab(url: URL, activate: Bool = true) -> TabModel? {
-        guard let tab = TabModel(isPrivate: isPrivate, container: containerOfActiveSpace) else { return nil }
+    func openNewTab(url: URL, activate: Bool = true, inContainer containerID: String? = nil) -> TabModel? {
+        // NB: Only a container the user still has; else the active Space's own, as ever.
+        let container = isPrivate ? nil : (ContainerStore.shared.has(containerID) ? containerID : containerOfActiveSpace)
+        guard let tab = TabModel(isPrivate: isPrivate, container: container) else { return nil }
         if let selectedTab {
             tab.matchViewport(of: selectedTab)
         }
@@ -581,7 +601,8 @@ final class WindowModel {
             tab.spaceID = previous.flatMap { $0.isPinned ? nil : $0.spaceID } ?? activeSpaceID
         }
         // But only a Space with the tab's container takes it, as from another window: its pages can't leave theirs.
-        if !tab.isPinned, !isPrivate, container(ofSpace: tab.spaceID) != tab.containerID {
+        // A tab of one of the user's containers (LAD-27) is at home in any Space.
+        if !tab.isPinned, !isPrivate, !canHold(tab, inSpace: tab.spaceID) {
             tab.spaceID = space(forContainer: tab.containerID)
         }
         dropUnknownFolder(of: tab)
@@ -617,6 +638,9 @@ final class WindowModel {
 
     // The bookmark editor sheet on this window, while it shows (LAD-31).
     var bookmarkEditor: BookmarkEditorRequest?
+    // The card that adds or edits a container (LAD-27), and the container Settings asked to remove, once agreed to.
+    var containerEditor: ContainerEditorRequest?
+    var containerPendingRemoval: String?
 
     // ⌘D and the address field's star: a new bookmark of the page, or its bookmark to edit.
     func toggleBookmarkEditor() {
@@ -1086,9 +1110,9 @@ final class WindowModel {
     }
 
     // A tab's pages keep their cookies and storage in its container, which a tab can't leave, so it only moves to a
-    // Space with the same one.
+    // Space with the same one, or to any if its container is one of the user's (LAD-27).
     func canMove(_ tab: TabModel, toSpace spaceID: String) -> Bool {
-        tab.containerID == container(ofSpace: spaceID)
+        canHold(tab, inSpace: spaceID)
     }
 
     // A Space keeps its sites apart, or stops, only while it has no tabs: the pages of a tab can't change containers.
@@ -1377,6 +1401,12 @@ final class WindowModel {
                 record.tabFolders[String(tabID)] = folderID
             }
         }
+        // The container of each tab in one of the user's (LAD-27), tiles too: a tab comes back in it.
+        for tab in tabs where tab.sessionWindowID == sessionWindowID {
+            let tabID = LBSession.sessionTabID(of: tab.sessionTab)
+            guard tabID != 0, let containerID = tab.containerID, ContainerStore.shared.has(containerID) else { continue }
+            record.tabContainers[String(tabID)] = containerID
+        }
         record.folders = folders.map(\.record)
         for (spaceID, viewID) in lastShownInSpace {
             guard let tab = tabs.first(where: { $0.id == viewID }), tab.sessionWindowID == sessionWindowID else { continue }
@@ -1390,7 +1420,8 @@ final class WindowModel {
 
     private func recordClosed(_ tab: TabModel, position: Int? = nil, keepForReopening: Bool) {
         guard tab.sessionWindowID != 0 else { return }
-        SidebarStore.shared.tabClosed(LBSession.sessionTabID(of: tab.sessionTab), space: tab.spaceID, position: position, keepForReopening: keepForReopening)
+        SidebarStore.shared.tabClosed(LBSession.sessionTabID(of: tab.sessionTab), space: tab.spaceID, position: position,
+            container: ContainerStore.shared.has(tab.containerID) ? tab.containerID : nil, keepForReopening: keepForReopening)
         LBSession.tabClosed(tab.sessionTab, keepForReopening: keepForReopening)
         tab.sessionWindowID = 0
     }
@@ -1707,9 +1738,10 @@ final class WindowModel {
         var lastShown: [String: UInt64] = [:]
         for (index, savedTab) in saved.tabs.enumerated() {
             let key = String(savedTab.sessionTabID)
-            // NB: A tab comes back in its Space's container, which it must be opened in.
+            // NB: A tab comes back in the container it was in, which it must be opened in: the user's it was opened
+            //     in (LAD-27), or else its Space's.
             let spaceID = savedTab.pinned ? nil : record?.tabSpaces[key].flatMap { spaceIDs[$0] }
-            guard let tab = TabModel(container: container(ofSpace: spaceID)) else { continue }
+            guard let tab = TabModel(container: container(restoring: record?.tabContainers[key], inSpace: spaceID)) else { continue }
             LBSession.restore(tab.sessionTab, from: savedTab)
             tab.sessionWindowID = sessionWindowID
             if savedTab.pinned {
@@ -1754,14 +1786,18 @@ final class WindowModel {
             // NB: The tab comes back in its Space's container, so its Space is found first. One whose Space is gone
             //     goes in the active Space, and so in its container.
             var spaceID: String?
+            var ownContainer: String?
             if let record {
                 spaceID = record.tabSpaces[String(originalID)].flatMap { spaceIDs[$0] }
+                ownContainer = record.tabContainers[String(originalID)]
             } else {
                 let closed = SidebarStore.shared.takeClosedTab(originalID)
                 spaceID = closed?.space
                 placeAt = closed?.position
+                ownContainer = closed?.container
             }
-            let container = spaces.contains(where: { $0.id == spaceID }) ? container(ofSpace: spaceID) : containerOfActiveSpace
+            // NB: One of the user's containers it was opened in (LAD-27) comes first, if they still have it.
+            let container = container(restoring: ownContainer, inSpace: spaces.contains(where: { $0.id == spaceID }) ? spaceID : activeSpaceID)
             guard let bridgeTab = LBSession.openTab(unitIndex, of: unit, inWindow: windowID, at: index, container: container) else { continue }
             let tab = TabModel(tab: bridgeTab)
             tab.sessionWindowID = windowID

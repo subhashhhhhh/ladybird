@@ -98,6 +98,9 @@ private struct TabCommands: Commands {
     var body: some Commands {
         CommandGroup(replacing: .newItem) {
             CommandMenuButton(BrowserCommands.newTab, context)
+            // A tab in one of the user's containers (LAD-27).
+            Menu("New Container Tab") { ContainerTabMenuItems(window: context.window) }
+                .disabled(context.window == nil || context.window?.isPrivate == true)
             CommandMenuButton(BrowserCommands.newWindow, context)
             CommandMenuButton(BrowserCommands.newPrivateWindow, context)
             CommandMenuButton(BrowserCommands.openLocation, context)
