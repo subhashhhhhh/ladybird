@@ -45,6 +45,16 @@ enum ContainerColor: String, CaseIterable, Identifiable {
 
     var color: Color { Color(hex: hex) }
 
+    // The colour of a container from Firefox or Zen, by its name there; Zen has its own names for three of them.
+    init(foreignName: String) {
+        switch foreignName.lowercased() {
+        case "cyan": self = .turquoise
+        case "violet": self = .purple
+        case "gray", "grey": self = .toolbar
+        default: self = ContainerColor(rawValue: foreignName.lowercased()) ?? .blue
+        }
+    }
+
     var nsColor: NSColor {
         NSColor(srgbRed: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255, blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
     }

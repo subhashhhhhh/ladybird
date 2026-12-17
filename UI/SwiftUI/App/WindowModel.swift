@@ -563,6 +563,24 @@ final class WindowModel {
         tab.bridgeTab?.onOpenLinkInSpace = { [weak self] spaceID, url in
             MainActor.assumeIsolated { self?.openURL(url, inSpace: spaceID) }
         }
+        // And in the user's containers (LAD-27), but the tab's own: its links open there already.
+        tab.bridgeTab?.linkMenuContainers = { [weak self, weak tab] in
+            MainActor.assumeIsolated {
+                guard let self, let tab, !self.isPrivate else { return [] }
+                return ContainerStore.shared.containers.filter { $0.id != tab.containerID }.map { container in
+                    container.menuImage.map { [container.id, container.name, $0] as [Any] } ?? [container.id, container.name]
+                }
+            }
+        }
+        tab.bridgeTab?.onOpenLinkInContainer = { [weak self, weak tab] containerID, url in
+            MainActor.assumeIsolated {
+                guard let self, let tab, let opened = TabModel(isPrivate: false, container: containerID), ContainerStore.shared.has(containerID) else { return }
+                // NB: After the tab, in its folder, behind it, as Open Link in New Tab.
+                opened.matchViewport(of: tab)
+                opened.load(url)
+                self.insert(opened, after: tab, activate: false)
+            }
+        }
         tab.onCloseRequest = { [weak self, weak tab] in
             guard let self, let tab else { return }
             self.close(tab)

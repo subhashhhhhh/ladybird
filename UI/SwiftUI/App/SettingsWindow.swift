@@ -318,6 +318,129 @@ private struct SettingsButton: View {
     }
 }
 
+// MARK: - Containers
+
+// The user's containers (LAD-27): as many as they like, each added, edited and removed here, and those of Zen or
+// Firefox brought over with their sign-ins.
+private struct ContainersPane: View {
+    // The Firefox-family browsers on this Mac that have containers, and how many each has.
+    @State private var sources: [(source: BrowserImport.Source, count: Int)] = []
+    @State private var importing: String?
+    @State private var progress = ""
+    @State private var result: [String: BrowserImporter.ContainersOutcome] = [:]
+
+    private var store: ContainerStore { .shared }
+    private var window: WindowModel? { BrowserController.shared.frontWindow }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("A container keeps the sign-ins, cookies and site data of its tabs apart from all others, so you can use one site with several accounts side by side. Right-click New Tab in the sidebar to open a tab in one.")
+                .font(.system(size: 13))
+                .foregroundStyle(Spinne.ink2)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 6)
+                .padding(.bottom, 18)
+            SettingsGroup(title: store.containers.isEmpty ? nil : "Your containers") {
+                ForEach(store.containers) { container in
+                    row(container)
+                }
+                HStack(spacing: 12) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Spinne.ink2)
+                        .frame(width: 30, height: 30)
+                        .background(Spinne.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .accessibilityHidden(true)
+                    Text(store.containers.isEmpty ? "You have no containers yet" : "Add another").font(.system(size: 14))
+                        .foregroundStyle(store.containers.isEmpty ? AnyShapeStyle(Spinne.ink2) : AnyShapeStyle(Spinne.ink))
+                    Spacer(minLength: 12)
+                    SettingsButton(title: "Add Container…") {
+                        window?.containerEditor = ContainerEditorRequest()
+                    }
+                    .accessibilityIdentifier("settings-add-container")
+                }
+                .padding(.horizontal, 18)
+                .frame(height: 56)
+            }
+            if !sources.isEmpty {
+                SettingsGroup(title: "From another browser") {
+                    ForEach(sources, id: \.source.id) { entry in
+                        SettingsRow(title: entry.source.name, detail: detail(for: entry)) {
+                            if importing == entry.source.id {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                SettingsButton(title: "Bring Over") { bringOver(entry.source) }
+                                    .disabled(importing != nil)
+                                    .accessibilityIdentifier("settings-containers-bring-over")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .task {
+            let found = await Task.detached(priority: .userInitiated) {
+                BrowserImport.findSources().compactMap { source -> (source: BrowserImport.Source, count: Int)? in
+                    let count = BrowserImport.readContainers(from: source).count
+                    return count > 0 ? (source, count) : nil
+                }
+            }.value
+            sources = found
+        }
+    }
+
+    private func detail(for entry: (source: BrowserImport.Source, count: Int)) -> String {
+        if importing == entry.source.id {
+            return progress
+        }
+        if let outcome = result[entry.source.id] {
+            return outcome.summary
+        }
+        return "\(entry.count == 1 ? "1 container" : "\(entry.count) containers"), with the sign-ins each one keeps. Quit \(entry.source.browser) first, so its newest sign-ins are read."
+    }
+
+    private func bringOver(_ source: BrowserImport.Source) {
+        guard importing == nil else { return }
+        importing = source.id
+        progress = "Reading…"
+        Task { @MainActor in
+            let outcome = await BrowserImporter.importContainers(from: source) { progress = $0 }
+            result[source.id] = outcome
+            importing = nil
+        }
+    }
+
+    private func row(_ container: TabContainer) -> some View {
+        let count = store.tabCount(in: container.id)
+        return HStack(spacing: 12) {
+            ContainerBadge(color: container.color, icon: container.icon, size: 30)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: container.name).font(.system(size: 14)).lineLimit(1)
+                Text(count == 0 ? "No tabs open" : "\(count) \(count == 1 ? "tab" : "tabs") open")
+                    .font(.system(size: 12)).foregroundStyle(Spinne.ink2)
+            }
+            Spacer(minLength: 12)
+            SettingsButton(title: "New Tab") {
+                window?.composeNewTab(inContainer: container.id)
+            }
+            .accessibilityIdentifier("settings-container-new-tab")
+            SettingsButton(title: "Edit…") {
+                window?.containerEditor = ContainerEditorRequest(container: container)
+            }
+            .accessibilityIdentifier("settings-container-edit")
+            SettingsButton(title: "Remove…", isDestructive: true) {
+                window?.containerPendingRemoval = container.id
+            }
+            .accessibilityIdentifier("settings-container-remove")
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 56)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(Text(verbatim: container.name))
+        .accessibilityIdentifier("settings-container-row")
+    }
+}
+
 // MARK: - The panes
 
 private struct SettingsPaneView: View {
@@ -348,7 +471,7 @@ private struct SettingsPaneView: View {
         case .general: general
         case .appearance: appearancePane
         case .tabsAndSpaces: tabsAndSpaces
-        case .containers: containers
+        case .containers: ContainersPane()
         case .search: searchPane
         case .privacy: privacy
         case .adBlocking: adBlocking
@@ -509,70 +632,6 @@ private struct SettingsPaneView: View {
                     .onChange(of: discardMinutes) { _, value in LBSettings.discardHiddenTabsAfterMinutes = value }
                     .accessibilityIdentifier("settings-tab-sleep")
                 }
-            }
-        }
-    }
-
-    // MARK: Containers
-
-    // The user's containers (LAD-27): as many as they like, each added, edited and removed here.
-    private var containers: some View {
-        let store = ContainerStore.shared
-        let window = BrowserController.shared.frontWindow
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("A container keeps the sign-ins, cookies and site data of its tabs apart from all others, so you can use one site with several accounts side by side. Right-click New Tab in the sidebar to open a tab in one.")
-                .font(.system(size: 13))
-                .foregroundStyle(Spinne.ink2)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 6)
-                .padding(.bottom, 18)
-            SettingsGroup(title: store.containers.isEmpty ? nil : "Your containers") {
-                ForEach(store.containers) { container in
-                    let count = store.tabCount(in: container.id)
-                    HStack(spacing: 12) {
-                        ContainerBadge(color: container.color, icon: container.icon, size: 30)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(verbatim: container.name).font(.system(size: 14)).lineLimit(1)
-                            Text(count == 0 ? "No tabs open" : "\(count) \(count == 1 ? "tab" : "tabs") open")
-                                .font(.system(size: 12)).foregroundStyle(Spinne.ink2)
-                        }
-                        Spacer(minLength: 12)
-                        SettingsButton(title: "New Tab") {
-                            window?.composeNewTab(inContainer: container.id)
-                        }
-                        .accessibilityIdentifier("settings-container-new-tab")
-                        SettingsButton(title: "Edit…") {
-                            window?.containerEditor = ContainerEditorRequest(container: container)
-                        }
-                        .accessibilityIdentifier("settings-container-edit")
-                        SettingsButton(title: "Remove…", isDestructive: true) {
-                            window?.containerPendingRemoval = container.id
-                        }
-                        .accessibilityIdentifier("settings-container-remove")
-                    }
-                    .padding(.horizontal, 18)
-                    .frame(height: 56)
-                    .accessibilityElement(children: .contain)
-                    .accessibilityLabel(Text(verbatim: container.name))
-                    .accessibilityIdentifier("settings-container-row")
-                }
-                HStack(spacing: 12) {
-                    Image(systemName: "plus")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(Spinne.ink2)
-                        .frame(width: 30, height: 30)
-                        .background(Spinne.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .accessibilityHidden(true)
-                    Text(store.containers.isEmpty ? "You have no containers yet" : "Add another").font(.system(size: 14))
-                        .foregroundStyle(store.containers.isEmpty ? AnyShapeStyle(Spinne.ink2) : AnyShapeStyle(Spinne.ink))
-                    Spacer(minLength: 12)
-                    SettingsButton(title: "Add Container…") {
-                        window?.containerEditor = ContainerEditorRequest()
-                    }
-                    .accessibilityIdentifier("settings-add-container")
-                }
-                .padding(.horizontal, 18)
-                .frame(height: 56)
             }
         }
     }

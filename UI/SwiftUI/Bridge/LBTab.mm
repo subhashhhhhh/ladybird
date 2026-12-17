@@ -1224,6 +1224,8 @@ static LBPasskeyPrompt* passkey_message_prompt(WebView::PasskeyMessage message, 
         }
         auto* spaces = strong_self.linkMenuSpaces ? strong_self.linkMenuSpaces() : nil;
         auto* menu = Ladybird::create_page_context_menu(strong_self->_view->view_id(), request, strong_self.isPrivate, spaces, strong_self.onOpenLinkInSpace);
+        if (!strong_self.isPrivate && strong_self.linkMenuContainers)
+            Ladybird::add_open_in_container_items(menu, request, strong_self.linkMenuContainers(), strong_self.onOpenLinkInContainer);
         strong_self->_contextMenuLog = describe_context_menu(menu);
         if ([NSUserDefaults.standardUserDefaults boolForKey:@"LadybirdLogContextMenu"])
             warnln("ContextMenu: showing {}", WebView::ns_string_to_string(strong_self->_contextMenuLog));

@@ -409,6 +409,43 @@ enum BrowserImport {
         return counts
     }
 
+    // A container as Firefox or Zen keeps it (LAD-27): its number there, which its cookies are kept under, and its
+    // name, colour and icon by their names there.
+    struct ForeignContainer: Hashable, Sendable {
+        var contextID: Int
+        var name: String
+        var color: String
+        var icon: String
+    }
+
+    // The containers the user sees in a Firefox-family browser, from its containers.json. None for other browsers.
+    static func readContainers(from source: Source) -> [ForeignContainer] {
+        guard source.family == .firefox,
+            let data = try? Data(contentsOf: source.directory.appending(path: "containers.json")),
+            let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let identities = root["identities"] as? [[String: Any]] else { return [] }
+        // NB: The four a new profile starts with have no name of their own, only the key of a translated one.
+        let builtIn = ["userContextPersonal.label": "Personal", "userContextWork.label": "Work",
+            "userContextBanking.label": "Banking", "userContextShopping.label": "Shopping"]
+        return identities.compactMap { identity in
+            // NB: Not the browser's own, as the one its page thumbnails load in: those aren't public.
+            guard identity["public"] as? Bool == true, let contextID = identity["userContextId"] as? Int, contextID > 0 else { return nil }
+            let key = (identity["l10nId"] ?? identity["l10nID"]) as? String
+            let name = ((identity["name"] as? String) ?? key.flatMap { builtIn[$0] } ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty else { return nil }
+            return ForeignContainer(contextID: contextID, name: name, color: identity["color"] as? String ?? "", icon: identity["icon"] as? String ?? "")
+        }
+    }
+
+    // The cookies a Firefox-family browser keeps for one of its containers.
+    static func readCookies(from source: Source, ofContainer container: ForeignContainer) throws -> [Cookie] {
+        guard source.family == .firefox else { return [] }
+        let now = Date()
+        // NB: Exactly the container's, and of no partition: a cookie a site set while embedded in another stays there.
+        return try readFirefoxCookies(source.directory.appending(path: "cookies.sqlite"), originAttributes: "^userContextId=\(container.contextID)")
+            .filter { cookie in !cookie.domain.isEmpty && (cookie.expiry.map { $0 > now } ?? true) }
+    }
+
     static func readCookies(from source: Source) throws -> [Cookie] {
         let now = Date()
         let cookies: [Cookie]
@@ -425,9 +462,10 @@ enum BrowserImport {
         host.hasPrefix(".") ? (String(host.dropFirst()).lowercased(), false) : (host.lowercased(), true)
     }
 
-    private static func readFirefoxCookies(_ file: URL) throws -> [Cookie] {
-        // NB: Only the cookies of no container and no partition: Firefox's containers aren't ours.
-        try query(file, "SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite, creationTime FROM moz_cookies WHERE originAttributes = ''") { row in
+    // NB: originAttributes is made here from a container's number alone, never from text of the profile's.
+    private static func readFirefoxCookies(_ file: URL, originAttributes: String = "") throws -> [Cookie] {
+        // NB: Only the cookies of no container and no partition, or of the one container asked for (LAD-27).
+        try query(file, "SELECT host, name, value, path, expiry, isSecure, isHttpOnly, sameSite, creationTime FROM moz_cookies WHERE originAttributes = '\(originAttributes)'") { row in
             let (domain, hostOnly) = domain(row.text(0))
             // NB: Firefox keeps the expiry in seconds, and in milliseconds since version 135.
             let expiry = row.double(4)

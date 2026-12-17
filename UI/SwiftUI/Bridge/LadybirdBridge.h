@@ -683,6 +683,10 @@ typedef NS_ENUM(NSInteger, LBSelectItemKind) {
 // The page's menu lists them when there are any.
 @property (copy, nullable) NSArray<NSArray<NSString*>*>* _Nonnull (^linkMenuSpaces)(void);
 @property (copy, nullable) void (^onOpenLinkInSpace)(NSString* spaceID, NSURL* url);
+// "Open Link in Container" (LAD-27): the user's containers a link of the page can open in, as [ID, name] or
+// [ID, name, NSImage], and what opens it there. The page's menu lists them when there are any.
+@property (copy, nullable) NSArray<NSArray*>* _Nonnull (^linkMenuContainers)(void);
+@property (copy, nullable) void (^onOpenLinkInContainer)(NSString* containerID, NSURL* url);
 
 // Screenshots (LAD-43). A screenshot starts from the page's menu, or when the Hub asks with onScreenshotRequest. The UI
 // freezes the page's frame, which beginScreenshot gives it, for the user to select part of; the Hub saves the selection,

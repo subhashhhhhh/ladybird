@@ -80,6 +80,60 @@ enum BrowserImporter {
         return await finish(source: source, read, container: container, csvFile: csvFile, noFileChosen: options.noPasswordsFileChosen, progress: progress)
     }
 
+    // Bringing over the containers of a Firefox-family browser, as Zen (LAD-27): each becomes a container here, with
+    // its name, colour and icon, and takes the cookies the browser kept for it, so its sites stay signed in. One of the
+    // same name here takes them instead of a second being made, so doing it twice adds nothing twice.
+    struct ContainersOutcome {
+        var summary: String
+        var failed = false
+    }
+
+    static func importContainers(from source: BrowserImport.Source, progress: (@MainActor (String) -> Void)? = nil) async -> ContainersOutcome {
+        let foreign = await Task.detached(priority: .userInitiated) { BrowserImport.readContainers(from: source) }.value
+        guard !foreign.isEmpty else {
+            return ContainersOutcome(summary: "\(source.name) has no containers to bring over.", failed: true)
+        }
+        var made = 0
+        var sites = Set<String>()
+        var unreadable = false
+        for container in foreign {
+            progress?("Bringing over “\(container.name)”…")
+            let store = ContainerStore.shared
+            let existing = store.containers.first { $0.name.compare(container.name, options: .caseInsensitive) == .orderedSame }
+            let own = existing ?? store.add(name: container.name, color: ContainerColor(foreignName: container.color), icon: ContainerIcon(rawValue: container.icon) ?? store.unusedIcon)
+            guard let own else { continue }
+            if existing == nil {
+                made += 1
+            }
+            let cookies = await Task.detached(priority: .userInitiated) { () -> [BrowserImport.Cookie]? in
+                try? BrowserImport.readCookies(from: source, ofContainer: container)
+            }.value
+            guard let cookies else {
+                unreadable = true
+                continue
+            }
+            if !cookies.isEmpty, LBImport.importCookies(cookies.map(bridged), container: own.id) > 0 {
+                sites.formUnion(cookies.map { $0.domain.hasPrefix("www.") ? String($0.domain.dropFirst(4)) : $0.domain })
+            }
+            await Task.yield()
+        }
+        // NB: Only counts: never a cookie, nor a site's name.
+        var parts: [String] = []
+        let kept = foreign.count - made
+        if made > 0 {
+            parts.append(made == 1 ? "1 container added" : "\(made) containers added")
+        }
+        if kept > 0 {
+            parts.append(kept == 1 ? "1 you already had" : "\(kept) you already had")
+        }
+        var summary = parts.joined(separator: ", ") + ". "
+        summary += sites.isEmpty ? "No sign-ins came with them." : "Sign-ins for \(sites.count == 1 ? "1 site" : "\(sites.count.formatted()) sites") came with them."
+        if unreadable {
+            summary += " Some sign-ins couldn’t be read."
+        }
+        return ContainersOutcome(summary: summary)
+    }
+
     private struct Read: @unchecked Sendable {
         var bookmarks: [BrowserImport.Bookmark]
         var visits: [BrowserImport.Visit]

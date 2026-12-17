@@ -509,6 +509,38 @@ static void add_open_in_space_items(NSMenu* menu, URL::URL url, NSArray<NSArray<
         [menu insertItem:item atIndex:index + 1];
 }
 
+// "Open Link in Container ▸", after the Spaces, or else after the link's other ways to open (LAD-27).
+void add_open_in_container_items(NSMenu* menu, ContextMenuRequest const& request, NSArray<NSArray*>* containers, void (^open_in_container)(NSString*, NSURL*))
+{
+    if (!menu || request.kind != ContextMenuKind::Link || !request.link_navigation.has_value() || containers.count == 0 || !open_in_container)
+        return;
+    auto* ns_url = [NSURL URLWithString:WebView::string_to_ns_string(request.link_navigation->url.serialize())];
+    if (!ns_url)
+        return;
+    auto* submenu = [[NSMenu alloc] initWithTitle:@"Open Link in Container"];
+    for (NSArray* container in containers) {
+        if (container.count < 2 || ![container[0] isKindOfClass:NSString.class] || ![container[1] isKindOfClass:NSString.class])
+            continue;
+        NSString* container_id = container[0];
+        add_item(submenu, container[1], ^{
+            open_in_container(container_id, ns_url);
+        });
+        if (container.count > 2 && [container[2] isKindOfClass:NSImage.class])
+            submenu.itemArray.lastObject.image = container[2];
+    }
+    if (submenu.numberOfItems == 0)
+        return;
+    auto* item = [[NSMenuItem alloc] initWithTitle:@"Open Link in Container" action:nil keyEquivalent:@""];
+    item.submenu = submenu;
+    NSInteger index = [menu indexOfItemWithTitle:@"Open Link in Space"];
+    if (index < 0)
+        index = [menu indexOfItemWithTitle:@"Open Link in Private Window"];
+    if (index < 0)
+        [menu addItem:item];
+    else
+        [menu insertItem:item atIndex:index + 1];
+}
+
 NSMenu* create_page_context_menu(u64 view_id, ContextMenuRequest const& request, bool is_private, NSArray<NSArray<NSString*>*>* spaces, void (^open_in_space)(NSString*, NSURL*))
 {
     NSMenu* menu = nil;
