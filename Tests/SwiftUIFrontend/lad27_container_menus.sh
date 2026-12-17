@@ -295,7 +295,9 @@ k() { "$X" key "$P" "$@" >/dev/null 2>&1; sleep 0.3; }
 menu_up() { "$D" "$P" cg-windows 2>/dev/null | grep -q '^101 '; }
 menu_gone() { until_ 3 bash -c "! '$D' $P cg-windows | grep -q '^101 '"; }
 # right_click <identifier> [n]: the middle of that element.
-right_click() { local x y w h; read -r x y w h <<<"$("$D" "$P" nth "$1" "${2:-1}" frame 2>/dev/null)"; [[ -n "${h:-}" ]] || return 1; "$X" click "$P" $((x + w / 2)) $((y + h / 2)) 1 >/dev/null 2>&1; until_ 3 menu_up; sleep 0.3; }
+# A tab row is about 28 points high, though the first one's frame can be taller (the list's minimum height, 96), as
+# lad12 and lad15 know: a taller frame is clicked 14 points down.
+right_click() { local x y w h; read -r x y w h <<<"$("$D" "$P" nth "$1" "${2:-1}" frame 2>/dev/null)"; [[ -n "${h:-}" ]] || return 1; [[ $h -gt 40 ]] && h=28; "$X" click "$P" $((x + w / 2)) $((y + h / 2)) 1 >/dev/null 2>&1; until_ 3 menu_up; sleep 0.3; }
 # choose <item> [submenu item]: types the item's name in the open menu, opens its submenu, and so on, then Return.
 choose() { "$X" type "$P" "$1" >/dev/null 2>&1; sleep 0.3; if [[ -n "${2:-}" ]]; then k right; "$X" type "$P" "$2" >/dev/null 2>&1; sleep 0.3; fi; k return; sleep 0.6; }
 last_log() { grep -o "$1.*" "$WORK/app.log" 2>/dev/null | tail -1; }
@@ -303,6 +305,8 @@ row_n() { "$D" "$P" labels tab-row 2>/dev/null | grep -n -x -F -- "$1" | tail -1
 row_value_n() { "$D" "$P" nth tab-row "$1" attrs 2>/dev/null | awk -F '\t' '$1 == "AXValue" { print $2 }'; }
 values_of() { local i; for i in $("$D" "$P" labels tab-row 2>/dev/null | grep -n -x -F -- "$1" | cut -d: -f1); do printf '[%s] ' "$(row_value_n "$i")"; done; }
 rows() { "$D" "$P" labels tab-row 2>/dev/null | paste -sd '|' -; }
+# all_rows: every row as title[value], for a failure's detail.
+all_rows() { local i n; n="$("$D" "$P" count tab-row 2>/dev/null)"; for ((i = 1; i <= n; i++)); do printf '%s[%s] ' "$("$D" "$P" labels tab-row | sed -n "${i}p")" "$(row_value_n "$i")"; done; }
 
 section "1. Setup"
 
@@ -334,6 +338,7 @@ expect "manage-containers-opens-their-settings" "pane: $("$D" "$P" count setting
 section "3. A tab's Reopen in Container"
 
 n="$(row_n 'Page A')"
+echo "       (rows before: $(all_rows); right-clicking row $n at [$("$D" "$P" nth tab-row "$n" frame)])"
 right_click tab-row "$n"
 expect "a-tabs-menu-opens" "windows: $("$D" "$P" cg-windows | cut -c1-50 | paste -sd ';' -)" menu_up
 echo "       (the row menu: '$(last_log 'row menu opens: ')')"
@@ -341,20 +346,16 @@ expect "it-has-reopen-in-container-after-copy-link" "log: '$(last_log 'row menu 
 # A submenu is reached by arrows: the item's place in the logged menu, then Right, then the submenu's first item.
 by_keys() { local items="$(last_log 'row menu opens: ' | sed 's/^row menu opens: //')" i; i="$(tr '|' '\n' <<<"$items" | grep -n -x -F -- "$1" | cut -d: -f1)"
     [[ -n "$i" ]] || return 1; for ((j = 0; j < i; j++)); do k down; done; k right; for ((j = 1; j < ${2:-1}; j++)); do k down; done; k return; sleep 0.6; }
-by_keys "Reopen in Container" 1 # A plain tab's submenu: the containers only, so its first item is Work.
-picked="$(last_log 'row menu item picked: ')"
-expect "a-plain-tabs-submenu-starts-with-the-containers" "the first item picked was '${picked#row menu item picked: }' (No Container is only for a tab in one)" is "row menu item picked: Work" last_log "row menu item picked: "
-if [[ "$picked" == *"No Container" ]]; then
-    # Past the No Container item and its separator, to see the move itself work.
-    sleep 0.5; n="$(row_n 'Page A')"; right_click tab-row "$n"; by_keys "Reopen in Container" 2
-    echo "       (then picked: '$(last_log 'row menu item picked: ')')"
-fi
+by_keys "Reopen in Container" 1 # A plain tab's submenu: the containers, in the order made, so Work first.
+expect "a-plain-tabs-submenu-starts-with-the-containers" "picked: '$(last_log 'row menu item picked: ')'" is "row menu item picked: Work" last_log "row menu item picked: "
+echo "       (rows after it: $(sleep 2; all_rows))"
 expect "the-tab-comes-back-in-the-container" "Page A rows: $(values_of 'Page A')" until_ 10 bash -c "[[ '$(sleep 2; values_of 'Page A')' == *'container Work'* ]]"
-expect "and-the-plain-tab-is-gone" "Page A rows: $(values_of 'Page A')" bash -c "! grep -q '\[\]' <<<'$(values_of 'Page A')'"
+expect "and-the-plain-tab-is-gone" "Page A rows: $(values_of 'Page A')" is "[container Work] " values_of "Page A"
+expect "in-the-same-place" "rows: $(all_rows)" is 1 row_n "Page A"
 n="$(row_n 'Page A')"
 right_click tab-row "$n"
 echo "       (the row menu of a tab in Work: '$(last_log 'row menu opens: ')')"
-by_keys "Reopen in Container" 1 # No Container, first
+by_keys "Reopen in Container" 1 # No Container, first for a tab in one
 expect "no-container-takes-it-out-again" "Page A rows: $(values_of 'Page A')" until_ 10 bash -c "[[ '$(sleep 2; values_of 'Page A')' == '[] ' ]]"
 
 section "4. A link's Open Link in Container"
